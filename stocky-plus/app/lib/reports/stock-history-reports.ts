@@ -17,6 +17,7 @@ import type {
 } from "../analytics/stock-history.server";
 import type { StockLocation } from "../analytics/stock-levels.server";
 import { count, money, sumValues, valueOf } from "./stock-reports";
+import { RETENTION_DAYS } from "../stock-history/snapshot-day";
 import type { VariantDirectory } from "./variant-directory";
 import type { ReportData, ReportNotice, ReportTile } from "./types";
 
@@ -116,7 +117,7 @@ export function buildStockHistoryReport(
       body:
         input.firstCapturedDate !== null &&
         input.start < input.firstCapturedDate
-          ? `The first saved day is ${input.firstCapturedDate}. Days before it were never saved or were removed after the 400 days the app keeps, and any day the app did not run is blank, not zero.`
+          ? `The first saved day is ${input.firstCapturedDate}. Days before it were never saved or were removed after the ${RETENTION_DAYS} days the app keeps, and any day the app did not run is blank, not zero.`
           : "The app did not save stock on these days, so they are blank, not zero.",
     });
   }
