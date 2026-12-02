@@ -1695,6 +1695,42 @@ describe("stocktake workflow", () => {
         expect(await complete(id)).toMatchObject({ blocker: "UNCOUNTED" });
       });
 
+      it("sends nothing and asks for a review when stock is found to have moved after the count was read", async () => {
+        const { id, lineFor } = await startCount();
+        await count(lineFor(RED), 7);
+        await count(lineFor(WHITE), 20);
+
+        // Right after this request has read Shopify, two reds are delivered
+        // and someone else's press of Complete finds that the stock moved.
+        let interfered = false;
+        const first = await complete(id, {
+          readQuantities: async (...read) => {
+            const quantities = await readQuantities(...read);
+            if (!interfered) {
+              interfered = true;
+              shopify.setLevel(101, 12);
+              await prisma.stocktakeLineItem.update({
+                where: { id: lineFor(RED) },
+                data: { movementDetectedQty: 12 },
+              });
+            }
+            return quantities;
+          },
+        });
+
+        expect(first).toEqual({
+          ok: false,
+          error:
+            "Stock moved in Shopify while this stocktake was being completed, so it stays open. Review the items that moved, then complete it again.",
+          problems: [],
+          blocker: "MOVEMENT",
+        });
+        expect(shopify.requests).toHaveLength(0);
+        expect(shopify.level(101)).toBe(12);
+        expect(await status(id)).toBe("IN_PROGRESS");
+        expect(await complete(id)).toMatchObject({ blocker: "MOVEMENT" });
+      });
+
       it("completes when the same count is saved again, because nothing it sends has changed", async () => {
         const { id, lineFor } = await startCount();
         await count(lineFor(RED), 7);

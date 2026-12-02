@@ -1672,23 +1672,25 @@ async function checkAgainstShopify(
 const itemsText = (count: number) =>
   `${count.toLocaleString("en-US")} ${count === 1 ? "item" : "items"}`;
 
+/** Why a count that was being completed stays open instead. */
+type StayedOpen = "recount" | "movement" | "changed";
+
 /**
  * The document a count stands for now, or why it may not be completed as it
- * stands: a line waits for its recount ("recount"), or a line waits for a
- * movement review, has no count that was not accepted, or cannot be sent
- * ("changed"). Call it under the count's lock, so no line changes after it.
+ * stands: a line waits for its recount ("recount"), a line waits for a
+ * movement review ("movement"), or a line has no count that was not accepted
+ * or cannot be sent ("changed"). Call it under the count's lock, so no line
+ * changes after it.
  */
 async function documentToComplete(
   tx: TenantDb,
   stocktake: StocktakeRow,
   acceptUncounted: boolean | undefined,
-): Promise<InventoryDocument | "recount" | "changed"> {
+): Promise<InventoryDocument | StayedOpen> {
   const lines = await loadCountLines(tx, stocktake.id);
   if (lines.some(awaitsRecount)) return "recount";
-  if (
-    lines.some(awaitsMovementReview) ||
-    (!acceptUncounted && lines.some((line) => line.countedQty === null))
-  ) {
+  if (lines.some(awaitsMovementReview)) return "movement";
+  if (!acceptUncounted && lines.some((line) => line.countedQty === null)) {
     return "changed";
   }
   const built = await buildStocktakeDocument(tx, stocktake, lines);
@@ -1747,15 +1749,24 @@ export async function completeStocktake(
       : fail("Only a count that is in progress can be completed.");
   };
   /** The count was changed by someone else while this request completed it. */
-  const stayedOpen = (why: "recount" | "changed"): CompleteStocktakeResult =>
-    why === "recount"
-      ? fail(
-          "A recount was asked for while this stocktake was being completed, so it stays open. Count the item again, or keep its count, then complete it again.",
-          { blocker: "RECOUNT" },
-        )
-      : fail(
-          "A count was saved while this stocktake was being completed. Complete it again to apply the latest counts.",
-        );
+  const stayedOpen = (why: StayedOpen): CompleteStocktakeResult => {
+    if (why === "recount") {
+      return fail(
+        "A recount was asked for while this stocktake was being completed, so it stays open. Count the item again, or keep its count, then complete it again.",
+        { blocker: "RECOUNT" },
+      );
+    }
+    if (why === "movement") {
+      // Another press of Complete compared the count with Shopify meanwhile.
+      return fail(
+        "Stock moved in Shopify while this stocktake was being completed, so it stays open. Review the items that moved, then complete it again.",
+        { blocker: "MOVEMENT" },
+      );
+    }
+    return fail(
+      "A count was saved while this stocktake was being completed. Complete it again to apply the latest counts.",
+    );
+  };
 
   const stocktake = await findStocktake(db, stocktakeId);
   if (!stocktake) return fail(NOT_FOUND_MESSAGE);
@@ -1822,7 +1833,7 @@ export async function completeStocktake(
   }
 
   const document = built.document;
-  let outOfDate: "recount" | "changed" | null = null;
+  let outOfDate: StayedOpen | null = null;
   let settle;
   try {
     settle = await settleInventoryDocument(

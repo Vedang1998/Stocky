@@ -266,7 +266,8 @@ each difference to Shopify through `settleInventoryDocument`.
   review, a line has no count that was not accepted, or the changes the
   count stands for differ from the ones this request worked out, nothing is
   recorded or sent and the count stays open with "A count was saved while
-  this stocktake was being completed" (or the recount message). Every step
+  this stocktake was being completed" (or the recount message, or the
+  movement message with its review). Every step
   that changes a line takes the same lock. A change that lands after the
   operation is recorded is caught by the closing step instead: what was sent
   stays in Shopify, the count stays open, and completing again sends only
