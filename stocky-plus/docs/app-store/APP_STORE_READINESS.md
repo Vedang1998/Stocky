@@ -2,7 +2,7 @@
 
 What stands between the current code and a ProPo listing Shopify would accept. One list, three states: done, in progress, blocked on the owner. Kept by the App Store readiness lane; update it in the same pull request that changes an item.
 
-Last updated: 2026-11-25.
+Last updated: 2026-12-02.
 
 ## Done
 
@@ -19,6 +19,11 @@ Last updated: 2026-11-25.
 | A webhook or background job delivered a moment before the dispatcher recorded it runs once instead of being lost; a job whose queue delivery is gone is retried or dead-lettered within about six minutes | #111 (issue #122) |
 | The first page load after a reinstall renders: requests wait up to five seconds for the afterAuth hook to re-enable the shop, instead of answering 500 | #111 (issue #123) |
 | Merchant screens carry no developer or planning wording (issue #80). A unit test refuses developer commands, environment variable names and internal phrases in the `app.*` route screens, shared components, services and the lib and billing modules that hold merchant wording; it does not read the POS extension, `.ts` routes or text split across joined strings | #125 |
+| First install no longer fails with an empty 500 and no first sync when two requests create the shop's settings row at once (issue #73) | #141, #164 |
+| A reinstall whose setup step is slow no longer shows an empty store or an error (TEN-02); Home and Bundles show the plan notice, and every write route refuses changes without an active plan (SEC-18) | #134 |
+| A development-only plan override lets plan-gated features be tested on a development store before App Pricing plans exist; it cannot be turned on in production | #133 |
+| An uninstalled shop's data is kept at most 28 days, so it is erased within the 30 days Shopify's API Terms (section 6.2.3) allow; the erasure is due 30 days after the uninstall, and no caller can open the sweep with a longer window | #154, #164 |
+| A reinstalled shop starts with no paid plan until Shopify confirms one, so an old plan does not carry over the uninstall | #159 |
 | Container image builds on the pinned Node and npm, runs as a non-root user, does not run migrations at start and does not carry the migration files | `Dockerfile`, R-189 |
 | Drafts for the listing, privacy policy, reviewer instructions and the protected customer data form | `LISTING_DRAFT.md`, `PRIVACY_POLICY_DRAFT.md`, `REVIEWER_TEST_INSTRUCTIONS.md`, `PROTECTED_CUSTOMER_DATA_ANSWERS.md` |
 | `read_all_orders` approved by Shopify for the public app | Checked in the Partner Dashboard on 2026-11-10 |
@@ -27,11 +32,7 @@ Last updated: 2026-11-25.
 
 | Item | State |
 |---|---|
-| First install can hang on "Handling response" and skip the first sync (issue #73) | Fix open in #141 (replaces #82); merges after #134. |
-| A reinstall whose setup step is slow shows an empty store or an error (TEN-02); Home and Bundles do not show the plan notice (SEC-18) | Fix open in #134. |
-| Plan-gated features cannot be tested on a development store, because no App Pricing plans exist yet | Development-only plan override open in #133. |
-| An uninstalled shop's data could be kept up to 365 days, while Shopify's API Terms (section 6.2.3) require deletion within 30 days of uninstall | Fix in #154: the window is 28 days at most and the erasure is due 30 days after uninstall. Open in #154. |
-| Plan limits are not enforced on feature routes | Once #134 is merged, changes are refused without an active plan on every write route (SEC-18). Either way the routes read the plan stored on `ShopSettings`, which only Billing and Replenishment refresh, so a cancellation is noticed only when one of them is opened (security pass BIL-02). Of the limits the Billing page shows, only purchase orders per billing month is enforced, and only when orders are created from a replenishment worksheet: not from New purchase order, not on annual plans, and not while Shopify reports no billing period (for example during a trial). Locations, active variants, users and reporting history are shown but not enforced. Wiring waits for the plan decision below. |
+| Plan limits are not enforced on feature routes | Changes are refused without an active plan on every write route (#134, SEC-18). The routes read the plan stored on `ShopSettings`, which is refreshed only by Billing, Replenishment and the sign-in step after an install or reinstall (#159), so a cancellation is noticed only when one of them runs (security pass BIL-02). Of the limits the Billing page shows, only purchase orders per billing month is enforced, and only when orders are created from a replenishment worksheet: not from New purchase order, not on annual plans, and not while Shopify reports no billing period (for example during a trial). Locations, active variants, users and reporting history are shown but not enforced. Wiring waits for the plan decision below. |
 | Database and Redis connections not required to use TLS (R-191) | Depends on the host; set `sslmode=require` in the database URLs and a `rediss://` Redis URL once it is chosen. |
 | Subscription status has not been observed against a real subscription, from either source | Needs the plans below and a dev-store test with the $0 private test plan. |
 | In-app links to the privacy policy and terms | Not started; needs the published URLs. |
