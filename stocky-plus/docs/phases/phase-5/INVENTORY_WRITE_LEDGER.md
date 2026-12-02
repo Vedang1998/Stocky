@@ -143,6 +143,7 @@ if (result.settled) {
 | ---------------- | ------------------ | ------------------------------------------ | ----------------------- |
 | Stocktake        | `Stocktake`        | counted − expected at the counted location | `cycle_count_available` |
 | Transfer ship    | `TransferShipment` | −shipped units at the source               | `movement_created`      |
+| Transfer more    | `TransferShipment` | −units of a later shipment at the source   | `movement_created`      |
 | Transfer cancel  | `TransferShipment` | puts back whatever a partial ship took out | `movement_canceled`     |
 | Transfer close   | `TransferShipment` | +missing units back at the source          | `movement_canceled`     |
 | Transfer receive | `TransferReceipt`  | +received units at the destination         | `movement_received`     |
@@ -351,10 +352,30 @@ source type `InventoryAdjustment`, and the ledger is its history.
   line instead of being overwritten. An item that is not stocked at the
   location is refused, never treated as 0. Items already at the target are
   left out.
-- **Reasons** are a fixed list of codes Shopify accepts for `available`
-  (correction, recount, damaged, theft or loss, received, returned to stock,
-  promotion or donation, other), so the reason also shows in Shopify's own
-  inventory history.
+- **Reasons.** The built-in reasons are the codes Shopify accepts for
+  `available` (correction, recount, damaged, theft or loss, received, returned
+  to stock, promotion or donation, other), so the reason also shows in
+  Shopify's own inventory history.
+- **The shop's own reasons** (feature F-072, page `/app/adjustments/reasons`,
+  table `AdjustmentReason`). A shop can add up to 50 reasons of its own. Each
+  has a name, unique in the shop whatever its capitals and never the name of a
+  built-in reason or "Reversal" (the heading the history gives an undone
+  adjustment), and the built-in code it counts as, because Shopify takes
+  no reason outside its list. The row keeps who added the reason and who
+  changed it last (`createdByUserId`, `updatedByUserId`); a removed reason
+  leaves no row, and its name stays on the adjustments recorded with it. An adjustment made with one records that code
+  in `InventoryOperation.reason` and the name in
+  `InventoryOperation.reasonLabel`, both as they read at that moment.
+  `reasonLabel` is a request column: the ledger guard refuses any later
+  change to it. Renaming or removing a reason therefore changes nothing in
+  the history or the report. The name is not part of the payload digest (it
+  does not change what Shopify applies). A reason removed while a form was
+  open makes that adjustment fail before anything is recorded. Changing the
+  list needs an active plan and a named staff member; it does not depend on
+  the adjustment kill switch, since it sends nothing to Shopify. The report
+  shows the name under "Reason" and the built-in reason under "Shopify
+  reason", a column added right after "Reason": every later column of the
+  report sits one place further right than before F-072.
 - **Reversal** applies the opposite of the applied lines, once per
   adjustment, by a named staff member; a reversal cannot be reversed.
 - **Quantity after a change.** Each applied line stores the quantity Shopify
@@ -404,7 +425,44 @@ documents above are the record of what moved.
   go below zero. If the quantities cannot be read, nothing is sent. After a
   partial failure only the units that have not left yet are checked again.
   When every change is confirmed the transfer goes in transit and each line's
-  shipped quantity is frozen in `pickedQty`.
+  shipped quantity is frozen in `shippedQty` (and, as before, in `pickedQty`
+  unless the transfer stays open for more shipments).
+- **Several shipments** (PRD 3.12, "multiple shipments"). A draft can be set
+  to ship in several shipments (`TransferOrder.shipsInParts`). Then only the
+  units entered as picked leave with a shipment, a line with none entered
+  sends nothing, and a shipment with no units at all is refused. After the
+  first shipment the transfer is in transit and stays open for the rest:
+  staff enter the units of the next shipment per line (never more than what
+  has not shipped) and ship them, as often as needed. Each shipment settles
+  the same `TransferShipment:<id>` document, now built from the shipped units
+  plus the units picked for the shipment being sent, so a second press, two
+  presses at once and a retry send only what Shopify has not confirmed, and
+  the source is checked only for the units of that shipment. A transfer stays
+  in transit from one shipment to the next, so its status cannot stop a
+  request that read it before another one changed the picks or sent a
+  shipment; a next shipment therefore records an operation only if, under the
+  transfer's lock, every line still has the shipped, picked and returned
+  units the request read. A late request records and sends nothing. The lines move
+  on (`shippedQty` grows, `pickedQty` returns to 0) only when the ledger
+  shows the whole shipment out. When the last unit has shipped, or the
+  transfer is closed, `shipsInParts` is cleared and `pickedQty` holds the
+  shipped units again, so a finished transfer reads the same whichever way it
+  shipped. Units that never shipped stay in stock at the source when the
+  transfer is closed; nothing is sent to Shopify for them. There is no
+  shipment table: the shipments are the ledger operations of the shipment
+  document, listed in the transfer's history. A transfer that ships in one go
+  behaves exactly as before.
+  **Rolling back** to code from before this feature, with or without
+  dropping the two columns, needs one check first: no transfer in transit
+  may still be open for shipments
+  (`SELECT "id" FROM "TransferOrder" WHERE "shipsInParts" AND "status" = 'IN_TRANSIT'`
+  returns no row). The earlier code reads a line between two shipments as
+  shipped whole and would receive, return or write off units that never left
+  the source. In the other direction the code protects itself: a transfer in
+  transit whose lines do not say what they shipped (`shippedQty` null) was
+  shipped whole by earlier code and is read as shipped in one go, whatever
+  its flag says (`transferShipsInParts`), so its shipped units are never
+  taken for units picked for a next shipment.
 - **Cancelling** is for drafts. If an interrupted shipment already took stock
   out, cancelling puts it back first; the transfer is cancelled only when the
   ledger shows the source whole again.
@@ -415,8 +473,9 @@ documents above are the record of what moved.
   destination and needs a named staff member; a transfer takes as many
   receipts as it needs. Units counted in while a receipt is being posted are
   kept for the next one. The transfer finishes when every shipped unit is
-  received or rejected. Nothing is added at the destination unless the ledger
-  shows the whole shipment out of the source.
+  received or rejected and, on a transfer that ships in several shipments,
+  nothing is left to ship. Nothing is added at the destination unless the
+  ledger shows exactly the shipped units out of the source.
 - **Rejects.** Units that arrived and are not fit for sale are recorded on
   their line with a reason. They enter stock at neither location and no change
   is sent to Shopify for them.
@@ -433,13 +492,16 @@ documents above are the record of what moved.
 - **Unfinished steps.** The transfer page compares the lines with the ledger
   (`transferAttention`) and says which step did not finish: a shipment partly
   sent, a cancelled transfer whose stock is not all back, a receipt partly
-  posted, a return partly applied, or a transfer in transit that the ledger
-  never saw leave the source. For the last one the app moves no stock at all.
+  posted, a return partly applied, a later shipment that took stock out
+  without the transfer showing it as shipped (ship again to finish it, or
+  close the transfer to put that stock back; nothing is received meanwhile),
+  or a transfer in transit that the ledger never saw leave the source. For
+  the last one the app moves no stock at all.
 - **History and report.** The page lists the transfer's ledger operations:
   what left, arrived and went back, who did it, and whether Shopify confirmed
   or refused it. The transfer report exports one row per item as CSV with
   requested, shipped, received, counted-in, rejected, returned, written-off
-  and outstanding units.
+  and outstanding units, and, as the last column, the units not shipped yet.
 - **Papers.** Two PDFs print from the transfer page
   (`transfer-documents.server.ts`, routes `…/document` and `…/pick-list`).
   The pick list exists while the transfer is a draft: the items in SKU order
