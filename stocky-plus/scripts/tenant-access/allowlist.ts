@@ -182,6 +182,7 @@ const ENFORCEMENT_FILES = [
   "scripts/tenant-enforcement/tests/adjustment-ledger.test.ts",
   "scripts/tenant-enforcement/tests/pos-stocktake-count.test.ts",
   "scripts/tenant-enforcement/tests/stocktake-workflow.test.ts",
+  "scripts/tenant-enforcement/tests/pos-transfer-receive.test.ts",
   "scripts/tenant-enforcement/tests/transfer-workflow.test.ts",
   "scripts/tenant-enforcement/tests/stocktake-transfer-ledger-race.test.ts",
 ] as const;
