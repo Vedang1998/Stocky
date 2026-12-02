@@ -17,6 +17,7 @@ import {
   SWITCHED_OFF_MESSAGE,
 } from "../../services/transfers/transfer-core.server";
 import {
+  getTransfer,
   getTransferLines,
   TRANSFER_LINE_PAGE_SIZE,
   type TransferHeader,
@@ -26,7 +27,10 @@ import {
   recordTransferReceiptScan,
   setTransferReceiveQuantity,
 } from "../../services/transfers/transfer-receiving.server";
-import { transferTotals } from "../../services/transfers/transfer-quantities";
+import {
+  transferShipsInParts,
+  transferTotals,
+} from "../../services/transfers/transfer-quantities";
 import { PosApiError } from "./pos-api.server";
 import { requirePosPlan } from "./pos-plan.server";
 import { parseTransferReceiveBody } from "./transfer-receiving-body";
@@ -119,19 +123,10 @@ async function openTransfer(
   /** A finished transfer is let through to read, or to confirm a post that already went through. */
   allowReceived = false,
 ): Promise<TransferHeader> {
-  const transfer = (await db.transferOrder.findFirst({
-    where: { id: transferId },
-    select: {
-      id: true,
-      destinationLocationId: true,
-      status: true,
-      shopifyTransferId: true,
-      shippedAt: true,
-    },
-  })) as Pick<
-    TransferHeader,
-    "id" | "destinationLocationId" | "status" | "shopifyTransferId" | "shippedAt"
-  > | null;
+  // Read the way the admin screen reads it, so a transfer sent in several
+  // shipments is known as one: its lines then count what has shipped, not
+  // what is picked for the next shipment.
+  const transfer = await getTransfer(db, transferId);
   if (!transfer) {
     throw new PosApiError(404, "not_found", "This transfer wasn’t found.");
   }
@@ -151,7 +146,7 @@ async function openTransfer(
   if (transfer.shopifyTransferId) {
     throw new PosApiError(409, "conflict", SHOPIFY_MANAGED_MESSAGE);
   }
-  return transfer as TransferHeader;
+  return transfer;
 }
 
 export async function listReceivableTransfers(
@@ -169,10 +164,12 @@ export async function listReceivableTransfers(
     select: {
       id: true,
       shippedAt: true,
+      shipsInParts: true,
       lineItems: {
         select: {
           quantity: true,
           pickedQty: true,
+          shippedQty: true,
           receivedQty: true,
           pendingReceiveQty: true,
           rejectedQty: true,
@@ -185,13 +182,25 @@ export async function listReceivableTransfers(
   })) as Array<{
     id: string;
     shippedAt: Date | null;
-    lineItems: Parameters<typeof transferTotals>[1];
+    shipsInParts: boolean;
+    lineItems: Array<
+      Parameters<typeof transferTotals>[1][number] & {
+        shippedQty: number | null;
+      }
+    >;
   }>;
   return {
     receivingEnabled: switchedOn(deps),
     hasMore: rows.length > POS_TRANSFER_LIST_SIZE,
     transfers: rows.slice(0, POS_TRANSFER_LIST_SIZE).map((row) => {
-      const totals = transferTotals("IN_TRANSIT", row.lineItems);
+      const totals = transferTotals(
+        "IN_TRANSIT",
+        row.lineItems,
+        transferShipsInParts(
+          { status: "IN_TRANSIT", shipsInParts: row.shipsInParts },
+          row.lineItems,
+        ),
+      );
       return {
         id: row.id,
         shippedAt: row.shippedAt ? row.shippedAt.toISOString() : null,
@@ -205,7 +214,7 @@ export async function listReceivableTransfers(
 
 async function buildSheet(
   db: TenantDb,
-  transfer: Pick<TransferHeader, "id" | "status">,
+  transfer: Pick<TransferHeader, "id" | "status" | "shipsInParts">,
   deps: Pick<TransferReceivingDeps, "stock">,
 ): Promise<PosTransferSheet> {
   const page = await getTransferLines(db, {
@@ -258,10 +267,7 @@ async function sheetAfter(
 ): Promise<PosTransferSheet | null> {
   try {
     // Posting the last units finishes the transfer, so it is read as it now is.
-    const transfer = (await db.transferOrder.findFirst({
-      where: { id: transferId },
-      select: { id: true, status: true },
-    })) as Pick<TransferHeader, "id" | "status"> | null;
+    const transfer = await getTransfer(db, transferId);
     return transfer ? await buildSheet(db, transfer, deps) : null;
   } catch (error) {
     console.error("POS transfer receiving could not reload the transfer", {

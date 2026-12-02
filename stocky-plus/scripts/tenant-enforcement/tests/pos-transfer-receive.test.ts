@@ -20,6 +20,9 @@ import type { InventoryActor } from "../../../app/services/inventory-writes/type
 import {
   addTransferLine,
   createTransfer,
+  setTransferPickedQuantity,
+  setTransferShipsInParts,
+  shipNextTransferShipment,
   shipTransfer,
 } from "../../../app/services/transfers/transfer.server";
 import type { PosTenantContext } from "../../../app/tenant/require-pos-tenant.server";
@@ -451,6 +454,94 @@ describe("receiving a transfer at POS", () => {
       expect((await lineOf(id, RED)).pendingReceiveQty).toBe(2);
       const sheet = await getTransferReceiveSheet(dbA, id, DESTINATION, { stock: switchedOff() });
       expect(sheet.receivingEnabled).toBe(false);
+    });
+  });
+
+  describe("a transfer sent in several shipments", () => {
+    const pick = async (lineId: string, pickedQty: number) => {
+      const picked = await setTransferPickedQuantity(dbA, { lineId, pickedQty });
+      if (!picked.ok) throw new Error(picked.error);
+    };
+
+    /**
+     * 4 red and 6 white, sent in parts: 1 red has left the source, no white
+     * yet, and 2 more red are picked for the next shipment but still there.
+     */
+    async function firstShipmentSent() {
+      const id = await draft();
+      const set = await setTransferShipsInParts(dbA, { transferId: id, shipsInParts: true });
+      if (!set.ok) throw new Error(set.error);
+      const red = await lineOf(id, RED);
+      await pick(red.id, 1);
+      const sent = await shipTransfer(dbA, null, STAFF, id, enabled());
+      if (!sent.ok) throw new Error(sent.error);
+      await pick(red.id, 2);
+      return { id, red };
+    }
+
+    it("lists and shows the units that have shipped, not the ones picked for the next shipment", async () => {
+      const { id } = await firstShipmentSent();
+
+      const list = await listReceivableTransfers(dbA, DESTINATION, { stock: enabled() });
+      expect(list.transfers).toEqual([
+        expect.objectContaining({ id, shippedUnits: 1, outstandingUnits: 1, countedInUnits: 0 }),
+      ]);
+
+      const sheet = await getTransferReceiveSheet(dbA, id, DESTINATION, { stock: enabled() });
+      expect(sheet.transfer).toMatchObject({ shippedUnits: 1, receivedUnits: 0, outstandingUnits: 1 });
+      expect(sheet.lines.find((line) => line.name === "Red wine")).toMatchObject({
+        shippedQty: 1,
+        outstandingQty: 1,
+      });
+      // No line offers more to receive than has left the source.
+      for (const line of sheet.lines) {
+        expect(line.outstandingQty + line.countedInQty).toBeLessThanOrEqual(line.shippedQty);
+      }
+    });
+
+    it("cannot count in or receive units that have not shipped", async () => {
+      const { id, red } = await firstShipmentSent();
+
+      // 2 red are picked at the source; only the 1 that shipped can arrive.
+      const tooMany = await scan(id, "5010001", 2);
+      expect(tooMany.ok).toBe(false);
+      const setTooMany = await receive(id, { intent: "set", lineId: red.id, quantity: 3 });
+      expect(setTooMany.ok).toBe(false);
+      // No white has shipped at all.
+      const notShipped = await scan(id, "5010002", 1);
+      expect(notShipped.ok).toBe(false);
+      expect((await lineOf(id, RED)).pendingReceiveQty).toBe(0);
+      expect((await lineOf(id, WHITE)).pendingReceiveQty).toBe(0);
+
+      expect(await scan(id, "5010001", 1)).toMatchObject({
+        ok: true,
+        scanned: { title: "Red wine", countedIn: 1, outstanding: 0 },
+      });
+      const posted = await receive(id, { intent: "post" });
+      // Everything that shipped has arrived, but 9 units have yet to ship.
+      expect(posted).toMatchObject({
+        ok: true,
+        posted: { receivedUnits: 1, completed: false, alreadyDone: false },
+      });
+      expect(stockAt(101, 12)).toBe(1);
+      expect(stockAt(102, 12)).toBe(0);
+      expect((await load(id)).status).toBe("IN_TRANSIT");
+      if (posted.ok) {
+        expect(posted.sheet?.transfer).toMatchObject({ shippedUnits: 1, receivedUnits: 1, outstandingUnits: 0 });
+      }
+    });
+
+    it("shows the next shipment's units once it has left the source", async () => {
+      const { id } = await firstShipmentSent();
+      const next = await shipNextTransferShipment(dbA, null, STAFF, id, enabled());
+      if (!next.ok) throw new Error(next.error);
+
+      const sheet = await getTransferReceiveSheet(dbA, id, DESTINATION, { stock: enabled() });
+      expect(sheet.transfer).toMatchObject({ shippedUnits: 3, outstandingUnits: 3 });
+      expect(await scan(id, "5010001", 3)).toMatchObject({
+        ok: true,
+        scanned: { countedIn: 3, outstanding: 0 },
+      });
     });
   });
 
