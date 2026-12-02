@@ -35,12 +35,15 @@ describe("report registry", () => {
       "gross-profit",
       "abc-analysis",
       "stock-on-hand",
+      "stock-history",
+      "stock-on-date",
       "dead-stock",
       "transfers",
       "stocktake-variances",
       "inventory-adjustments",
       "purchase-orders",
       "purchase-order-items",
+      "low-stock",
       "suppliers",
     ]);
   });
