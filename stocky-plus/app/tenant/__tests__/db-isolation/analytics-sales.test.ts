@@ -2,15 +2,20 @@
  * Reports analytics over canonical facts, through TenantDb on the restricted
  * runtime role with FORCE RLS enforced. Facts are seeded by the migration owner.
  */
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { PrismaClient } from "@prisma/client";
 import { loadAbcParityRun } from "../../../lib/analytics/abc-parity.server";
 import { loadCatalogVariants } from "../../../lib/analytics/catalog.server";
 import { AnalyticsPrerequisiteError } from "../../../lib/analytics/errors";
 import { aggregateVariantWindow } from "../../../lib/analytics/net-units";
+import { loadLowStock } from "../../../lib/analytics/low-stock.server";
 import { loadPurchaseOrders } from "../../../lib/analytics/purchase-orders.server";
 import { loadSalesHistory } from "../../../lib/analytics/sales-history.server";
-import { loadDemandHistory } from "../../../lib/smart-forecast/history.server";
+import {
+  DemandHistoryTooLargeError,
+  loadDemandHistories,
+  loadDemandHistory,
+} from "../../../lib/smart-forecast/history.server";
 import { localRangeToUtc } from "../../../lib/analytics/shop-calendar";
 import {
   loadAppliedInventoryChanges,
@@ -588,6 +593,33 @@ describe("reports analytics over canonical facts (RLS enforced)", () => {
     const NOW = new Date("2026-11-10T17:00:00Z");
     const RANGE = "range=custom&start=2026-09-15&end=2026-11-09";
 
+    // Created directly in its final state: job states only move forward.
+    async function seedOrderSync(state: "RUNNING" | "SUCCEEDED") {
+      const at = new Date("2026-08-01T01:00:00Z");
+      await migrationPrisma.durableJob.create({
+        data: {
+          shopId: shopAId,
+          jobType: "order-facts-sync",
+          source: "order_facts_sync",
+          queueName: "cron",
+          payloadSchemaVersion: "order-facts-sync-v1",
+          sanitizedPayload: {},
+          payloadDigest: "test-digest",
+          idempotencyKey: `order-facts-sync:${shopAId}:${state}`,
+          correlationId: `corr-${shopAId}-${state}`,
+          authorityVersion: "v1",
+          state,
+          createdAt: at,
+          startedAt: at,
+          completedAt: state === "SUCCEEDED" ? at : null,
+        },
+      });
+    }
+
+    beforeAll(async () => {
+      await seedOrderSync("SUCCEEDED");
+    });
+
     const contextFor = (shopId: string, domain: string, db: TenantDb) =>
       loadReportContext({
         tenant: issueTenantAuthority({
@@ -614,6 +646,51 @@ describe("reports analytics over canonical facts (RLS enforced)", () => {
 
     const tiles = (result: Awaited<ReturnType<typeof page>>) =>
       Object.fromEntries(result.table.tiles.map((tile) => [tile.label, tile.value]));
+
+    it("warns on sales reports, and only on those, until the order history is in", async () => {
+      const heading = (result: Awaited<ReturnType<typeof page>>) =>
+        result.notices.map((notice) => notice.heading);
+      try {
+        await migrationPrisma.durableJob.deleteMany({ where: { shopId: shopAId } });
+        expect(heading(await page("best-sellers", RANGE))).toContain(
+          "Your order history has not been imported",
+        );
+        expect(heading(await page("stock-on-hand"))).not.toContain(
+          "Your order history has not been imported",
+        );
+
+        await seedOrderSync("RUNNING");
+        expect(heading(await page("best-sellers", RANGE))).toContain(
+          "Your order history is still being imported",
+        );
+      } finally {
+        await migrationPrisma.durableJob.deleteMany({ where: { shopId: shopAId } });
+        await seedOrderSync("SUCCEEDED");
+      }
+      expect(heading(await page("best-sellers", RANGE))).toEqual([]);
+    });
+
+    it("still shows a sales report when the order history status cannot be read", async () => {
+      const report = findReport("best-sellers");
+      const context = await contextFor(shopAId, SHOP_A_DOMAIN, dbA);
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+      try {
+        const result = await report?.page(
+          {
+            ...context,
+            orderHistory: async () => {
+              throw new Error("control plane unavailable");
+            },
+          },
+          new URLSearchParams(RANGE),
+        );
+        expect(result?.table.rows.length).toBeGreaterThan(0);
+        expect(result?.notices.map((notice) => notice.heading)).toEqual([]);
+        expect(warn).toHaveBeenCalled();
+      } finally {
+        warn.mockRestore();
+      }
+    });
 
     it("resolves the shop's calendar and currency, and refuses to guess them", async () => {
       expect(await contextFor(shopAId, SHOP_A_DOMAIN, dbA)).toMatchObject({
@@ -1141,6 +1218,136 @@ describe("reports analytics over canonical facts (RLS enforced)", () => {
         expect(await loadFirstStockSnapshotDate(dbA)).toBe("2026-11-04");
       });
     });
+
+    describe("low stock", () => {
+      const SETTINGS = {
+        params: { method: "LAST_X_DAYS", sampleDays: 30, suggestDays: 14 },
+        scopeKey: "SHOP",
+        incomingSource: "SHOPIFY_INCOMING",
+        rounding: {
+          applyMinimumOrderQuantity: false,
+          roundUpToPackSize: false,
+        },
+        selection: { vendor: null, productType: null, supplierId: null },
+      };
+
+      async function seedWorksheet(
+        shopId: string,
+        generatedAt: string,
+        lines: Array<{
+          variantGid: string;
+          title: string;
+          status: "OUT_OF_STOCK" | "LOW" | "OK" | "UNKNOWN";
+        }>,
+      ) {
+        const worksheet = await migrationPrisma.replenishmentWorksheet.create({
+          data: {
+            shopId,
+            method: "LAST_X_DAYS",
+            scopeKey: "SHOP",
+            settings: SETTINGS,
+            asOfLocalDate: generatedAt.slice(0, 10),
+            timeZone: TZ,
+            generatedAt: new Date(generatedAt),
+            lineCount: lines.length,
+          },
+        });
+        await migrationPrisma.replenishmentWorksheetLine.createMany({
+          data: lines.map((line) => ({
+            shopId,
+            worksheetId: worksheet.id,
+            variantGid: line.variantGid,
+            productGid: `gid://shopify/Product/${line.variantGid.split("/").pop()}`,
+            productTitle: line.title,
+            variantTitle: "Default Title",
+            tracked: true,
+            stockStatus: line.status,
+            availableQuantity: line.status === "OUT_OF_STOCK" ? 0 : 3,
+            unitsPerDay: "2",
+            priceAmount: "10",
+            priceCurrencyCode: "USD",
+            suggestedQuantity: 12,
+            orderQuantity: 12,
+            detail: {},
+          })),
+        });
+      }
+
+      beforeAll(async () => {
+        await seedWorksheet(shopAId, "2026-11-01T15:00:00Z", [
+          {
+            variantGid: "gid://shopify/ProductVariant/1",
+            title: "Stale",
+            status: "LOW",
+          },
+        ]);
+        await seedWorksheet(shopAId, "2026-11-09T15:00:00Z", [
+          {
+            variantGid: "gid://shopify/ProductVariant/2",
+            title: "Gone",
+            status: "OUT_OF_STOCK",
+          },
+          {
+            variantGid: "gid://shopify/ProductVariant/3",
+            title: "Running low",
+            status: "LOW",
+          },
+          {
+            variantGid: "gid://shopify/ProductVariant/4",
+            title: "Fine",
+            status: "OK",
+          },
+          {
+            variantGid: "gid://shopify/ProductVariant/5",
+            title: "Untracked",
+            status: "UNKNOWN",
+          },
+        ]);
+        await seedWorksheet(shopBId, "2026-11-09T16:00:00Z", [
+          {
+            variantGid: "gid://shopify/ProductVariant/6",
+            title: "Other shop",
+            status: "OUT_OF_STOCK",
+          },
+        ]);
+      });
+
+      it("reads the latest worksheet's low and out-of-stock lines only", async () => {
+        const { worksheet, lines } = await loadLowStock(dbA);
+
+        expect(worksheet).toMatchObject({ allLocations: true });
+        expect(worksheet?.generatedAt.toISOString()).toBe(
+          "2026-11-09T15:00:00.000Z",
+        );
+        expect(lines.map((line) => line.productTitle).sort()).toEqual([
+          "Gone",
+          "Running low",
+        ]);
+      });
+
+      it("keeps each shop's worksheet to itself", async () => {
+        const { lines } = await loadLowStock(dbB);
+
+        expect(lines.map((line) => line.productTitle)).toEqual(["Other shop"]);
+      });
+
+      it("shows the report with the worksheet it came from", async () => {
+        const result = await page("low-stock");
+
+        expect(tiles(result)).toMatchObject({
+          "Variants low or out": "2",
+          "Out of stock": "1",
+        });
+        expect(result.notices.map((notice) => notice.heading)).toEqual([
+          expect.stringMatching(/^From the worksheet generated Nov 9, 2026/),
+        ]);
+        expect(
+          table(result)
+            .map((row) => row.product)
+            .sort(),
+        ).toEqual(["Gone", "Running low"]);
+      });
+    });
   });
 
   it("gives Smart Forecast one variant's daily demand from the shop's own history", async () => {
@@ -1179,5 +1386,50 @@ describe("reports analytics over canonical facts (RLS enforced)", () => {
       days: [],
       startLocalDate: null,
     });
+  });
+
+  it("refuses to scan a history window with more orders than the caller allows", async () => {
+    const input = {
+      endLocalDate: "2026-10-05" as const,
+      horizonDays: 14,
+      averageDays: 28,
+      timeZone: TZ,
+      currencyCode: "USD",
+      installedAt: null,
+      variantGids: [VARIANT_OLD],
+    };
+    // Shop A has orders in the window: a cap of 1 is exceeded, a large one is not.
+    await expect(loadDemandHistories(dbA, { ...input, maxOrders: 1 })).rejects.toBeInstanceOf(
+      DemandHistoryTooLargeError,
+    );
+    const allowed = await loadDemandHistories(dbA, { ...input, maxOrders: 20_000 });
+    expect(allowed.byVariant.get(VARIANT_OLD)?.length).toBeGreaterThan(0);
+  });
+
+  it("gives Smart Forecast every row's daily demand from one read", async () => {
+    const input = {
+      endLocalDate: "2026-10-05" as const,
+      horizonDays: 14,
+      averageDays: 28,
+      timeZone: TZ,
+      currencyCode: "USD",
+      installedAt: null,
+    };
+    const UNSOLD = "gid://shopify/ProductVariant/9500";
+    const single = await loadDemandHistory(dbA, { ...input, variantGid: VARIANT_OLD });
+    const many = await loadDemandHistories(dbA, {
+      ...input,
+      variantGids: [VARIANT_OLD, VARIANT_NEW, UNSOLD],
+    });
+    expect(many.startLocalDate).toBe(single.startLocalDate);
+    // The same days for a variant whichever way it is read.
+    expect(many.byVariant.get(VARIANT_OLD)).toEqual(single.days);
+    expect(many.byVariant.get(VARIANT_NEW)?.filter((day) => day.units !== 0)).toEqual([
+      { date: "2026-10-03", units: 2, inStock: null },
+    ]);
+    // A variant with no sales still gets every day, as zero.
+    const unsold = many.byVariant.get(UNSOLD);
+    expect(unsold).toHaveLength(single.days.length);
+    expect(unsold?.every((day) => day.units === 0)).toBe(true);
   });
 });

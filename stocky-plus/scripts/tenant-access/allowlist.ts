@@ -125,11 +125,13 @@ const TEST_FILES = [
   "app/tenant/__tests__/db-isolation/replenishment-planning.test.ts",
   "app/tenant/__tests__/db-isolation/analytics-sales.test.ts",
   "app/tenant/__tests__/db-isolation/purchasing-ledger.test.ts",
+  "app/tenant/__tests__/db-isolation/pos-receiving.test.ts",
   "app/tenant/__tests__/db-isolation/purchasing-receiving.test.ts",
   "app/tenant/__tests__/db-isolation/purchasing-screens.test.ts",
   "app/tenant/__tests__/db-isolation/purchasing-supplier-screens.test.ts",
   "app/tenant/__tests__/db-isolation/replenishment-worksheet.test.ts",
   "app/tenant/__tests__/db-isolation/daily-stock-snapshots.test.ts",
+  "app/tenant/__tests__/db-isolation/first-install-race.test.ts",
 ] as const;
 
 const ENFORCEMENT_FILES = [
@@ -178,6 +180,7 @@ const ENFORCEMENT_FILES = [
   "scripts/tenant-enforcement/tests/inventory-operation-ledger.test.ts",
   "scripts/tenant-enforcement/tests/stocktake-transfer-ledger.test.ts",
   "scripts/tenant-enforcement/tests/adjustment-ledger.test.ts",
+  "scripts/tenant-enforcement/tests/pos-stocktake-count.test.ts",
   "scripts/tenant-enforcement/tests/stocktake-workflow.test.ts",
   "scripts/tenant-enforcement/tests/transfer-workflow.test.ts",
   "scripts/tenant-enforcement/tests/stocktake-transfer-ledger-race.test.ts",
@@ -328,7 +331,7 @@ export const ACCESS_EXCEPTIONS: AccessException[] = [
     category: "tenant_bound_access",
     reason: "Tenant-bound DB contract wraps raw client; never returns it to callers",
     permittedModelsOrOperations: [
-      "All 47 merchant-owned models via scoped delegates",
+      "All 48 merchant-owned models via scoped delegates",
     ],
     productionRuntime: "yes",
     owner: "phase-1-pr2-tenant-access",
@@ -430,6 +433,21 @@ export const ACCESS_EXCEPTIONS: AccessException[] = [
     permittedModelsOrOperations: [
       "PrismaClient construction for test DB lifecycle",
       "Shop, ShopSettings and Supplier fixtures for one test shop",
+    ],
+    productionRuntime: "no",
+    owner: "phase-1-pr4-sync-control-plane",
+    expirationPhaseOrRemovalCondition:
+      "Retain while the sync-integration suite requires disposable fixtures",
+  },
+  {
+    id: "EX-SYNC-TEST-REINSTALL-PLAN-SNAPSHOT-001",
+    path: "app/sync/__tests__/reinstall-plan-snapshot.test.ts",
+    category: "migration_tests",
+    reason:
+      "Security round 8 regression test: a stored plan snapshot must not survive uninstall and reinstall, on the disposable PostgreSQL harness with row-level security",
+    permittedModelsOrOperations: [
+      "PrismaClient construction for test DB lifecycle",
+      "Shop, ShopSettings, Session and WebhookDelivery fixtures for one test shop",
     ],
     productionRuntime: "no",
     owner: "phase-1-pr4-sync-control-plane",
