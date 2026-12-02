@@ -328,7 +328,7 @@ describe("privacy compliance", () => {
     const recorded = await shopRedact(SHOP_A, "shop-redact-a");
     expect(recorded.resolution).toBeNull();
     const summary = await runPrivacyMaintenance({
-      retentionDays: 30,
+      retentionDays: 28,
       deps: realDeps,
     });
 
@@ -360,13 +360,13 @@ describe("privacy compliance", () => {
     await seedShop(SHOP_A);
     await uninstall(SHOP_A);
     await shopRedact(SHOP_A, "shop-redact-first");
-    await runPrivacyMaintenance({ retentionDays: 30, deps: realDeps });
+    await runPrivacyMaintenance({ retentionDays: 28, deps: realDeps });
 
     // Same domain installed again: a new shop row with new data.
     const reinstalled = await seedShop(SHOP_A);
     const before = await rowsByTable(reinstalled);
     const late = await shopRedact(SHOP_A, "shop-redact-late");
-    await runPrivacyMaintenance({ retentionDays: 30, deps: realDeps });
+    await runPrivacyMaintenance({ retentionDays: 28, deps: realDeps });
 
     const request = await prisma.privacyRequest.findUniqueOrThrow({
       where: { id: late.requestId },
@@ -388,7 +388,7 @@ describe("privacy compliance", () => {
     });
 
     const recorded = await shopRedact(SHOP_A, "shop-redact-unknown");
-    await runPrivacyMaintenance({ retentionDays: 30, deps: realDeps });
+    await runPrivacyMaintenance({ retentionDays: 28, deps: realDeps });
 
     const request = await prisma.privacyRequest.findUniqueOrThrow({
       where: { id: recorded.requestId },
@@ -407,7 +407,7 @@ describe("privacy compliance", () => {
     // recorded, and a reading taken before that would find nothing to do.
     const now = new Date();
     const first = await runPrivacyMaintenance({
-      retentionDays: 30,
+      retentionDays: 28,
       deps: realDeps,
       now,
     });
@@ -422,7 +422,7 @@ describe("privacy compliance", () => {
     expect(await rowsByTable(shopA)).toEqual(before);
 
     const atDeadline = await runPrivacyMaintenance({
-      retentionDays: 30,
+      retentionDays: 28,
       deps: realDeps,
       now: waiting.dueAt,
     });
@@ -447,13 +447,13 @@ describe("privacy compliance", () => {
 
     // app/uninstalled was missed, so shop/redact finds the shop installed.
     const recorded = await shopRedact(SHOP_A, "shop-redact-before-uninstall");
-    await runPrivacyMaintenance({ retentionDays: 30, deps: realDeps, now });
+    await runPrivacyMaintenance({ retentionDays: 28, deps: realDeps, now });
     expect(Object.keys(await rowsByTable(shopA)).length).toBeGreaterThan(3);
 
     await uninstall(SHOP_A);
     const later = new Date(now.getTime() + 6 * 60 * 60_000);
     const summary = await runPrivacyMaintenance({
-      retentionDays: 30,
+      retentionDays: 28,
       deps: realDeps,
       now: later,
     });
@@ -477,7 +477,7 @@ describe("privacy compliance", () => {
 
     const recorded = await shopRedact(SHOP_A, "shop-redact-on-hold");
     const summary = await runPrivacyMaintenance({
-      retentionDays: 30,
+      retentionDays: 28,
       deps: realDeps,
     });
 
@@ -492,6 +492,115 @@ describe("privacy compliance", () => {
     expect(request.resolution).toBeNull();
   });
 
+  // An uninstall leaves an operator hold in place (attack round 8, SEC-23),
+  // so the retention sweep has to find such a shop by its uninstall time.
+  it("erases an uninstalled shop on operator hold once the retention period is over", async () => {
+    const shopA = await seedShop(SHOP_A);
+    await prisma.shop.update({
+      where: { id: shopA },
+      data: { processingEnabled: false, processingDisabledReason: "MANUAL" },
+    });
+    await uninstall(SHOP_A);
+    const held = await prisma.shop.findUniqueOrThrow({ where: { id: shopA } });
+    expect(held.processingDisabledReason).toBe("MANUAL");
+    expect(held.uninstalledAt).not.toBeNull();
+    const day = 24 * 60 * 60_000;
+
+    const early = await runPrivacyMaintenance({
+      retentionDays: 28,
+      deps: realDeps,
+      now: new Date(held.uninstalledAt!.getTime() + 27 * day),
+    });
+    expect(early.retentionRequestsOpened).toBe(0);
+    expect(Object.keys(await rowsByTable(shopA)).length).toBeGreaterThan(3);
+
+    await runPrivacyMaintenance({
+      retentionDays: 28,
+      deps: realDeps,
+      now: new Date(held.uninstalledAt!.getTime() + 29 * day),
+    });
+
+    expect(await rowsByTable(shopA)).toEqual({});
+    expect(await prisma.shop.findUnique({ where: { id: shopA } })).toBeNull();
+    const request = await prisma.privacyRequest.findFirstOrThrow({
+      where: { shopRecordId: shopA, origin: "RETENTION_SWEEP" },
+    });
+    expect(request.resolution).toBe("SHOP_DATA_ERASED");
+  });
+
+  it("leaves a shop on operator hold that was never uninstalled out of the retention sweep", async () => {
+    const shopA = await seedShop(SHOP_A);
+    const disabledAt = new Date(Date.now() - 400 * 24 * 60 * 60_000);
+    await prisma.shop.update({
+      where: { id: shopA },
+      data: {
+        processingEnabled: false,
+        processingDisabledReason: "MANUAL",
+        processingDisabledAt: disabledAt,
+      },
+    });
+    const before = await rowsByTable(shopA);
+
+    await runPrivacyMaintenance({ retentionDays: 28, deps: realDeps });
+
+    expect(await rowsByTable(shopA)).toEqual(before);
+    const shop = await prisma.shop.findUniqueOrThrow({ where: { id: shopA } });
+    expect(shop.processingDisabledReason).toBe("MANUAL");
+  });
+
+  // The uninstall time of an earlier install must never make an installed
+  // shop due: uninstall, reinstall, then an operator hold while installed.
+  it("does not erase an installed shop on operator hold that was uninstalled once before", async () => {
+    const shopA = await seedShop(SHOP_A);
+    await uninstall(SHOP_A);
+    await reactivateShopAfterVerifiedReinstall({ verifiedDomain: SHOP_A });
+    await prisma.shop.update({
+      where: { id: shopA },
+      data: { processingEnabled: false, processingDisabledReason: "MANUAL" },
+    });
+    const before = await rowsByTable(shopA);
+    const farFuture = new Date(Date.now() + 400 * 24 * 60 * 60_000);
+
+    await runPrivacyMaintenance({
+      retentionDays: 28,
+      deps: realDeps,
+      now: farFuture,
+    });
+
+    expect(await rowsByTable(shopA)).toEqual(before);
+    const shop = await prisma.shop.findUniqueOrThrow({ where: { id: shopA } });
+    expect(shop.processingDisabledReason).toBe("MANUAL");
+    expect(shop.uninstalledAt).toBeNull();
+    expect(
+      await prisma.privacyRequest.count({ where: { shopRecordId: shopA } }),
+    ).toBe(0);
+  });
+
+  it("does not erase a shop whose recorded uninstall is older than its last reinstall", async () => {
+    // A row as it could exist from before reinstalls cleared the uninstall
+    // time: the sweep's own comparison has to hold without that.
+    const shopA = await seedShop(SHOP_A);
+    const day = 24 * 60 * 60_000;
+    for (const reason of ["MANUAL", "UNINSTALLED"] as const) {
+      await prisma.shop.update({
+        where: { id: shopA },
+        data: {
+          processingEnabled: false,
+          processingDisabledReason: reason,
+          uninstalledAt: new Date(Date.now() - 90 * day),
+          reinstalledAt: new Date(Date.now() - 60 * day),
+        },
+      });
+      const before = await rowsByTable(shopA);
+
+      await runPrivacyMaintenance({ retentionDays: 28, deps: realDeps });
+
+      expect(await rowsByTable(shopA)).toEqual(before);
+      const shop = await prisma.shop.findUniqueOrThrow({ where: { id: shopA } });
+      expect(shop.processingDisabledReason).toBe(reason);
+    }
+  });
+
   it("keeps the session of a merchant who installs again just as the erasure finishes", async () => {
     const shopA = await seedShop(SHOP_A);
     await uninstall(SHOP_A);
@@ -501,7 +610,7 @@ describe("privacy compliance", () => {
     // at that moment creates a new row and a new offline session.
     let purges = 0;
     const summary = await runPrivacyMaintenance({
-      retentionDays: 30,
+      retentionDays: 28,
       deps: {
         deleteSessions: deleteSessionsForShop,
         purgeQueuedJobs: async (shopId) => {
@@ -537,7 +646,7 @@ describe("privacy compliance", () => {
     const now = new Date();
 
     const failed = await runPrivacyMaintenance({
-      retentionDays: 30,
+      retentionDays: 28,
       now,
       deps: {
         ...realDeps,
@@ -565,14 +674,14 @@ describe("privacy compliance", () => {
 
     // Not due yet: nothing is claimed.
     const early = await runPrivacyMaintenance({
-      retentionDays: 30,
+      retentionDays: 28,
       now: new Date(now.getTime() + 30_000),
       deps: realDeps,
     });
     expect(early).toMatchObject({ resolved: 0, failed: 0 });
 
     const retried = await runPrivacyMaintenance({
-      retentionDays: 30,
+      retentionDays: 28,
       now: new Date(now.getTime() + 61_000),
       deps: realDeps,
     });
@@ -611,18 +720,19 @@ describe("privacy compliance", () => {
     await uninstall(SHOP_A);
     await uninstall(SHOP_B);
     const now = new Date();
+    const expiredUninstalledAt = new Date(now.getTime() - 29 * DAY_MS);
     await prisma.shop.update({
       where: { id: expired },
-      data: { uninstalledAt: new Date(now.getTime() - 31 * DAY_MS) },
+      data: { uninstalledAt: expiredUninstalledAt },
     });
     await prisma.shop.update({
       where: { id: recent },
-      data: { uninstalledAt: new Date(now.getTime() - 29 * DAY_MS) },
+      data: { uninstalledAt: new Date(now.getTime() - 27 * DAY_MS) },
     });
     const recentBefore = await rowsByTable(recent);
 
     const summary = await runPrivacyMaintenance({
-      retentionDays: 30,
+      retentionDays: 28,
       now,
       deps: realDeps,
     });
@@ -639,11 +749,70 @@ describe("privacy compliance", () => {
       resolution: "SHOP_DATA_ERASED",
       shopifyWebhookId: null,
     });
+    // Shopify's 30 days count from the uninstall, not from the sweep.
+    expect(request.dueAt.getTime()).toBe(
+      expiredUninstalledAt.getTime() + 30 * DAY_MS,
+    );
 
     const kept = await prisma.shop.findUniqueOrThrow({ where: { id: recent } });
     expect(kept.processingDisabledReason).toBe("UNINSTALLED");
     expect(await rowsByTable(recent)).toEqual(recentBefore);
     expect(await prisma.privacyRequest.count()).toBe(1);
+  });
+
+  it("erases a shop the sweep reaches after its deadline, and reports it overdue until then", async () => {
+    // The worker was down, or more than one run's worth of shops expired at
+    // once: the request is born overdue, and the erasure still goes ahead.
+    const late = await seedShop(SHOP_A);
+    await uninstall(SHOP_A);
+    const now = new Date();
+    const uninstalledAt = new Date(now.getTime() - 40 * DAY_MS);
+    await prisma.shop.update({
+      where: { id: late },
+      data: { uninstalledAt },
+    });
+
+    const failedRun = await runPrivacyMaintenance({
+      retentionDays: 28,
+      now,
+      deps: {
+        ...realDeps,
+        deleteSessions: async () => {
+          throw new Error("database unavailable");
+        },
+      },
+    });
+    expect(failedRun).toMatchObject({
+      retentionRequestsOpened: 1,
+      failed: 1,
+      overdue: 1,
+    });
+
+    const retry = await runPrivacyMaintenance({
+      retentionDays: 28,
+      now: new Date(now.getTime() + DAY_MS),
+      deps: realDeps,
+    });
+    expect(retry).toMatchObject({ resolved: 1, overdue: 0 });
+    expect(await prisma.shop.findUnique({ where: { id: late } })).toBeNull();
+    expect(await rowsByTable(late)).toEqual({});
+  });
+
+  it("refuses a retention window above 28 days before touching any shop", async () => {
+    const shopId = await seedShop(SHOP_A);
+    await uninstall(SHOP_A);
+    await prisma.shop.update({
+      where: { id: shopId },
+      data: { uninstalledAt: new Date(Date.now() - 40 * DAY_MS) },
+    });
+
+    await expect(
+      runPrivacyMaintenance({ retentionDays: 30, deps: realDeps }),
+    ).rejects.toThrow(RangeError);
+    expect(await prisma.privacyRequest.count()).toBe(0);
+    expect(
+      await prisma.shop.findUnique({ where: { id: shopId } }),
+    ).not.toBeNull();
   });
 
   it("reports open requests that are past the deadline", async () => {
@@ -653,7 +822,7 @@ describe("privacy compliance", () => {
     const later = new Date(Date.now() + 31 * DAY_MS);
 
     const summary = await runPrivacyMaintenance({
-      retentionDays: 30,
+      retentionDays: 28,
       now: later,
       deps: {
         ...realDeps,
