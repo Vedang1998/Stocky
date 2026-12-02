@@ -7,7 +7,7 @@
  */
 import type { Prisma } from "@prisma/client";
 import { getControlPlanePrisma } from "../sync/control-plane-db.server";
-import { PRIVACY_REQUEST_DUE_DAYS } from "./config.server";
+import { assertRetentionDays, PRIVACY_REQUEST_DUE_DAYS } from "./config.server";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const SHOPS_PER_SWEEP = 50;
@@ -22,6 +22,7 @@ export async function openRetentionErasureRequests(
   retentionDays: number,
   now: Date = new Date(),
 ): Promise<number> {
+  assertRetentionDays(retentionDays);
   const prisma = getControlPlanePrisma();
   const cutoff = new Date(now.getTime() - retentionDays * DAY_MS);
   // An operator hold (MANUAL) stops a reinstall from switching the shop on.
