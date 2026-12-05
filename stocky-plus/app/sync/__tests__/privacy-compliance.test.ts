@@ -13,6 +13,7 @@ import {
   getWebhookQueue,
   resetQueueClientsForTests,
 } from "../../jobs/queue.server";
+import { PRIVACY_REQUEST_DUE_DAYS } from "../../privacy/config.server";
 import { recordPrivacyRequest } from "../../privacy/intake.server";
 import { runPrivacyMaintenance } from "../../privacy/maintenance.server";
 import { purgeQueuedJobsForShop } from "../../privacy/queue-purge.server";
@@ -484,16 +485,21 @@ describe("privacy compliance", () => {
     );
     const forInstalled = await shopRedact(SHOP_B, "shop-redact-due-installed");
 
-    const [a, b] = await Promise.all(
-      [forUninstalled, forInstalled].map(({ requestId }) =>
-        prisma.privacyRequest.findUniqueOrThrow({ where: { id: requestId } }),
-      ),
+    const uninstalledRequest = await prisma.privacyRequest.findUniqueOrThrow({
+      where: { id: forUninstalled.requestId },
+    });
+    expect(uninstalledRequest.shopRecordId).toBe(uninstalled);
+    expect(uninstalledRequest.dueAt.getTime()).toBe(
+      uninstalledAt.getTime() + PRIVACY_REQUEST_DUE_DAYS * DAY_MS,
     );
-    expect(a.shopRecordId).toBe(uninstalled);
-    expect(a.dueAt.getTime()).toBe(uninstalledAt.getTime() + 30 * DAY_MS);
     // No uninstall recorded here: the 30 days run from arrival.
-    expect(b.shopRecordId).toBe(installed);
-    expect(b.dueAt.getTime() - b.receivedAt.getTime()).toBe(30 * DAY_MS);
+    const installedRequest = await prisma.privacyRequest.findUniqueOrThrow({
+      where: { id: forInstalled.requestId },
+    });
+    expect(installedRequest.shopRecordId).toBe(installed);
+    expect(
+      installedRequest.dueAt.getTime() - installedRequest.receivedAt.getTime(),
+    ).toBe(PRIVACY_REQUEST_DUE_DAYS * DAY_MS);
   });
 
   it("does not erase a shop an operator has put on hold", async () => {

@@ -7,7 +7,7 @@
  */
 import type { Prisma } from "@prisma/client";
 import { getControlPlanePrisma } from "../sync/control-plane-db.server";
-import { assertRetentionDays, PRIVACY_REQUEST_DUE_DAYS } from "./config.server";
+import { assertRetentionDays, privacyDueAt } from "./config.server";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const SHOPS_PER_SWEEP = 50;
@@ -56,7 +56,11 @@ export async function openRetentionErasureRequests(
     opened += await prisma.$transaction(async (tx) => {
       // Shopify's own shop/redact is already waiting for this shop.
       const pending = await tx.privacyRequest.findFirst({
-        where: { topic: "SHOP_REDACT", resolution: null, shopRecordId: shop.id },
+        where: {
+          topic: "SHOP_REDACT",
+          resolution: null,
+          shopRecordId: shop.id,
+        },
         select: { id: true },
       });
       if (pending) return 0;
@@ -74,9 +78,7 @@ export async function openRetentionErasureRequests(
           shopDomain: shop.myshopifyDomain,
           shopRecordId: shop.id,
           receivedAt: now,
-          dueAt: new Date(
-            uninstalledAt.getTime() + PRIVACY_REQUEST_DUE_DAYS * DAY_MS,
-          ),
+          dueAt: privacyDueAt(uninstalledAt),
           nextAttemptAt: now,
         },
       });

@@ -9,10 +9,8 @@ import { Prisma, type PrivacyRequestResolution } from "@prisma/client";
 import { getControlPlanePrisma } from "../sync/control-plane-db.server";
 import { SyncControlPlaneError } from "../sync/errors";
 import { normalizeShopDomain } from "../tenant/shop-domain";
-import { PRIVACY_REQUEST_DUE_DAYS } from "./config.server";
+import { privacyDueAt } from "./config.server";
 import type { ComplianceTopic } from "./topics";
-
-const DAY_MS = 24 * 60 * 60 * 1000;
 
 const STORED_TOPIC = {
   "customers/data_request": "CUSTOMERS_DATA_REQUEST",
@@ -47,16 +45,23 @@ function field(payload: unknown, key: string): unknown {
  * (section 6.2.3) count the 30 days for deleting a shop's data from the
  * uninstall. A shop/redact for a shop uninstalled here is therefore due 30
  * days after that uninstall, not after the webhook arrived. A reinstall clears
- * the uninstall time, so an installed shop counts from arrival.
+ * the uninstall time, so an installed shop counts from arrival, as does any
+ * other request.
  */
-function dueFrom(
+function dueAt(
   topic: ComplianceTopic,
   receivedAt: Date,
-  uninstalledAt: Date | null | undefined,
+  shop: { uninstalledAt: Date | null; reinstalledAt: Date | null } | null,
 ): Date {
-  return topic === "shop/redact" && uninstalledAt && uninstalledAt < receivedAt
-    ? uninstalledAt
-    : receivedAt;
+  const uninstalledAt = shop?.uninstalledAt;
+  // Same test as the retention sweep: uninstalled, and not installed since.
+  const uninstalled =
+    uninstalledAt &&
+    (!shop.reinstalledAt || uninstalledAt > shop.reinstalledAt) &&
+    uninstalledAt < receivedAt;
+  return privacyDueAt(
+    topic === "shop/redact" && uninstalled ? uninstalledAt : receivedAt,
+  );
 }
 
 export async function recordPrivacyRequest(input: {
@@ -98,7 +103,7 @@ export async function recordPrivacyRequest(input: {
 
   const shop = await prisma.shop.findUnique({
     where: { myshopifyDomain: domain.normalized },
-    select: { id: true, uninstalledAt: true },
+    select: { id: true, uninstalledAt: true, reinstalledAt: true },
   });
 
   // ProPo stores no customer records, so a customer request is answered the
@@ -127,10 +132,7 @@ export async function recordPrivacyRequest(input: {
         ordersListed:
           customerRequest && Array.isArray(orders) ? orders.length : null,
         receivedAt: now,
-        dueAt: new Date(
-          dueFrom(input.topic, now, shop?.uninstalledAt).getTime() +
-            PRIVACY_REQUEST_DUE_DAYS * DAY_MS,
-        ),
+        dueAt: dueAt(input.topic, now, shop),
         nextAttemptAt: now,
         resolution: customerRequest ? "NO_CUSTOMER_DATA_HELD" : null,
         resolvedAt: customerRequest ? now : null,
