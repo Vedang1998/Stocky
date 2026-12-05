@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "preact/hooks";
 import type { ResolvedVariant } from "./api-types";
 import { MESSAGES, lookupCode, lookupVariant, type LookupView } from "./lookup";
 import { LookupError, StockDetails, identifiers } from "./stock-views";
+import { useScanner } from "./use-scanner";
 
 type ChooseView = Extract<LookupView, { kind: "choose" }>;
 type Load = (signal: AbortSignal | undefined) => Promise<LookupView | null>;
@@ -10,9 +11,6 @@ export function StockLookup({ onBack }: { onBack: () => void }) {
   const locationId = shopify.session.currentSession.locationId ?? null;
   const [view, setView] = useState<LookupView>({ kind: "idle" });
   const [choices, setChoices] = useState<ChooseView | null>(null);
-  const [cameraAvailable, setCameraAvailable] = useState(() =>
-    shopify.scanner.sources.current.value.includes("camera"),
-  );
   const sequenceRef = useRef(0);
   const controllerRef = useRef<AbortController | null>(null);
   const lastRequestRef = useRef<{ label: string; load: Load } | null>(null);
@@ -57,24 +55,9 @@ export function StockLookup({ onBack }: { onBack: () => void }) {
     if (last) void run(last.label, last.load);
   }, [run]);
 
-  useEffect(() => {
-    // Subscribing replays the last scan, which may predate this screen.
-    let listening = false;
-    const stopScans = shopify.scanner.scannerData.current.subscribe((result) => {
-      if (!listening || !result.data) return;
-      if (result.source === "camera") shopify.scanner.hideCameraScanner();
-      search(result.data);
-    });
-    listening = true;
-    const stopSources = shopify.scanner.sources.current.subscribe((sources) =>
-      setCameraAvailable(sources.includes("camera")),
-    );
-    return () => {
-      stopScans();
-      stopSources();
-      controllerRef.current?.abort();
-    };
-  }, [search]);
+  const { cameraAvailable, showCamera } = useScanner(search);
+  // A lookup still in flight when the screen closes is dropped.
+  useEffect(() => () => controllerRef.current?.abort(), []);
 
   return (
     <s-page heading="Inventory lookup">
@@ -89,7 +72,7 @@ export function StockLookup({ onBack }: { onBack: () => void }) {
               onChange={(event) => search(event.currentTarget.value ?? "")}
             />
             {cameraAvailable && (
-              <s-button onClick={() => shopify.scanner.showCameraScanner()}>
+              <s-button onClick={showCamera}>
                 Scan with camera
               </s-button>
             )}
