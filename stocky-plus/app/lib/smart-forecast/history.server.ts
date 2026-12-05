@@ -30,7 +30,9 @@ export type DemandHistoryResult = {
 /** The history window holds more orders than the caller allowed reading. */
 export class DemandHistoryTooLargeError extends Error {
   constructor(readonly orders: number, readonly maxOrders: number) {
-    super(`The sales history holds ${orders} orders; at most ${maxOrders} are read here.`);
+    super(
+      `The requested variants are on ${orders} orders in the history window; at most ${maxOrders} are read here.`,
+    );
     this.name = "DemandHistoryTooLargeError";
   }
 }

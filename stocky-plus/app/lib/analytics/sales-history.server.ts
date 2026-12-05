@@ -44,6 +44,44 @@ import {
   type LocalDate,
 } from "./shop-calendar";
 
+/**
+ * Step 2 of a variant-limited read: orders holding the variants, processed
+ * outside the range, with an ORDER-action sale inside it. Found from the
+ * variants' side, so the work grows with those variants' orders rather than
+ * with every sale the shop made in the range.
+ */
+async function outsideOrdersHoldingVariants(
+  db: TenantDb,
+  holding: ReturnType<typeof ordersHoldingVariants>,
+  startUtc: Date,
+  endUtcExclusive: Date,
+): Promise<Set<string>> {
+  const rows: Array<{ shopifyGid: string }> = await db.shopifyOrderFact.findMany({
+    where: {
+      existenceState: LIVE,
+      ...holding,
+      OR: [
+        { processedAt: null },
+        { processedAt: { lt: startUtc } },
+        { processedAt: { gte: endUtcExclusive } },
+      ],
+      agreements: {
+        some: {
+          sales: {
+            some: {
+              existenceState: LIVE,
+              actionType: ORDER_ACTION,
+              happenedAt: { gte: startUtc, lt: endUtcExclusive },
+            },
+          },
+        },
+      },
+    },
+    select: { shopifyGid: true },
+  });
+  return new Set(rows.map((row) => row.shopifyGid));
+}
+
 /** Orders per child-fact query; keeps `IN (...)` lists bounded. */
 export const SALES_HISTORY_ORDER_BATCH = 500;
 
@@ -57,10 +95,11 @@ export type SalesHistoryInput = {
   /** Restrict events to these variants. */
   variantGids?: readonly string[];
   /**
-   * With `variantGids`, read only orders that hold a line for one of them,
-   * so the read grows with those variants' sales instead of the whole shop's.
-   * Events are the same; order-level diagnostics then describe only those
-   * orders.
+   * With `variantGids` (required), read only orders that hold a line for
+   * one of them, both those processed in range and those with later
+   * additions in range, so the read grows with those variants' orders
+   * instead of the whole shop's. Events are the same; order-level
+   * diagnostics then describe only those orders.
    */
   onlyOrdersWithVariants?: boolean;
   /** First install (`Shop.createdAt`); widens coverage by the import window. */
@@ -128,6 +167,7 @@ export type SalesHistory = {
 };
 
 const LIVE = "LIVE";
+const ORDER_ACTION = { equals: "ORDER", mode: "insensitive" } as const;
 
 /**
  * Order filter for orders holding a live line sold as one of `variantGids`.
@@ -394,10 +434,12 @@ export async function loadSalesHistory(
     throw new RangeError("orderBatchSize must be a positive integer");
   }
   const variantFilter = input.variantGids ? new Set(input.variantGids) : null;
-  const holding =
-    input.onlyOrdersWithVariants && input.variantGids
-      ? ordersHoldingVariants(input.variantGids)
-      : {};
+  if (input.onlyOrdersWithVariants && !input.variantGids) {
+    throw new RangeError("onlyOrdersWithVariants needs variantGids");
+  }
+  const holding = input.onlyOrdersWithVariants
+    ? ordersHoldingVariants(input.variantGids ?? [])
+    : null;
   const inRange = (localDate: LocalDate) =>
     isWithinLocalRange(localDate, startLocalDate, endLocalDate);
 
@@ -471,14 +513,16 @@ export async function loadSalesHistory(
   // 2. Later additions inside the range on orders processed outside it. A
   // sale fact carries its agreement's happenedAt, so ORDER-action sales that
   // happened in range and belong to no in-range order are the candidates.
-  const outsideOrderGids = new Set<string>();
+  const outsideOrderGids = holding
+    ? await outsideOrdersHoldingVariants(db, holding, startUtc, endUtcExclusive)
+    : new Set<string>();
   let saleCursor: Cursor | null = null;
-  for (;;) {
+  while (!holding) {
     const rows: Array<{ id: string; happenedAt: Date; shopifyOrderGid: string }> =
       await db.shopifyOrderAgreementSaleFact.findMany({
         where: {
           existenceState: LIVE,
-          actionType: { equals: "ORDER", mode: "insensitive" },
+          actionType: ORDER_ACTION,
           ...afterCursor("happenedAt", startUtc, endUtcExclusive, saleCursor),
         },
         select: { id: true, happenedAt: true, shopifyOrderGid: true },
@@ -498,7 +542,7 @@ export async function loadSalesHistory(
 
   for (const batch of chunk([...outsideOrderGids], batchSize)) {
     const rows: OrderRow[] = await db.shopifyOrderFact.findMany({
-      where: { existenceState: LIVE, ...holding, shopifyGid: { in: batch } },
+      where: { existenceState: LIVE, shopifyGid: { in: batch } },
       select: ORDER_SELECT,
     });
     if (rows.length === 0) continue;

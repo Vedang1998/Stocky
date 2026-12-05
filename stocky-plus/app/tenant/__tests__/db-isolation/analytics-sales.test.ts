@@ -497,6 +497,45 @@ describe("reports analytics over canonical facts (RLS enforced)", () => {
     ]);
   });
 
+  it("finds later additions from the variants' side, without paging the shop's sales", async () => {
+    const day = {
+      startLocalDate: "2026-10-02" as const,
+      endLocalDate: "2026-10-02" as const,
+      timeZone: TZ,
+      reportCurrency: "USD",
+      onlyOrdersWithVariants: true,
+    };
+    const saleScan = vi.spyOn(dbA.shopifyOrderAgreementSaleFact, "findMany");
+    try {
+      const mid = await loadSalesHistory(dbA, { ...day, variantGids: [VARIANT_MID] });
+      expect(mid.events.map((e) => [e.variantGid, e.kind, e.units])).toEqual([
+        [VARIANT_MID, "ADDED", 2],
+      ]);
+      // An order that does not hold the variant is never a candidate.
+      const old = await loadSalesHistory(dbA, { ...day, variantGids: [VARIANT_OLD] });
+      expect(old.events).toEqual([]);
+      // Only the per-order child reads touch sale facts; no shop-wide sale scan.
+      expect(saleScan).toHaveBeenCalled();
+      for (const [args] of saleScan.mock.calls) {
+        expect((args as { where?: object } | undefined)?.where).toHaveProperty("shopifyOrderGid");
+      }
+    } finally {
+      saleScan.mockRestore();
+    }
+  });
+
+  it("refuses a variant-limited read with no variants", async () => {
+    await expect(
+      loadSalesHistory(dbA, {
+        startLocalDate: "2026-10-02",
+        endLocalDate: "2026-10-02",
+        timeZone: TZ,
+        reportCurrency: "USD",
+        onlyOrdersWithVariants: true,
+      }),
+    ).rejects.toBeInstanceOf(RangeError);
+  });
+
   it("never returns another shop's facts", async () => {
     const historyA = await loadSalesHistory(dbA, {
       startLocalDate: "2026-09-25",

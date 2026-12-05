@@ -100,10 +100,12 @@ When the recent average is kept it shows only "Recent average kept", with no
 figure, so that it never sits beside a different, recalculated number next
 to the worksheet's own Forecast demand.
 
-**Limits and failures.** The sales history read takes only the orders in the
-window that hold a line for one of the page's variants (or the row's own
-variant), so its cost grows with those variants' sales, not with the whole
-shop's order volume. The events are the same as a full scan filtered to those
+**Limits and failures.** The sales history read takes only the orders that
+hold a line for one of the page's variants (or the row's own variant): those
+processed in the window, and older ones with items added in the window,
+which are found from the variants' side rather than by paging the shop's
+sales. Its cost grows with those variants' orders, not with the whole
+shop's order volume (not yet timed on a large shop). The events are the same as a full scan filtered to those
 variants. One count runs first: when the window holds more than
 `SMART_FORECAST_COLUMN_MAX_ORDERS` (20,000) such orders, the read is skipped. Any
 failure, including that one, shows "Not available now" in the column and is
