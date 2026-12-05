@@ -5,8 +5,7 @@ import type {
 } from "./api-types";
 import {
   call,
-  MAX_COUNT,
-  RECEIVING_MESSAGES,
+  isUnsure,
   failure,
   withLocation,
   type FetchLike,
@@ -17,6 +16,7 @@ export const COUNT_MESSAGES = {
   noLocation: "Choose a location in POS before counting.",
   scanUnsure:
     "ProPo couldn't confirm that scan. Check the count shown for the item before scanning again.",
+  countUnsure: "ProPo couldn't confirm that count. Check the count shown, then try again.",
 } as const;
 
 export async function loadStocktakes(
@@ -51,6 +51,7 @@ async function send(
   locationId: number | null,
   stocktakeId: string,
   body: object,
+  unsureMessage: string,
 ): Promise<Result<CountResponse>> {
   if (locationId === null) return failure(COUNT_MESSAGES.noLocation);
   const result = await call<CountResponse>(
@@ -62,17 +63,9 @@ async function send(
       body: JSON.stringify(body),
     },
   );
-  // A dropped connection, or a server error after the work may have been
-  // saved, leaves unknown whether the scan was added.
-  if (
-    result === null ||
-    (!result.ok &&
-      (result.message === RECEIVING_MESSAGES.offline ||
-        (result.status !== undefined && result.status >= 500)))
-  ) {
-    return failure(COUNT_MESSAGES.scanUnsure);
-  }
-  return result;
+  // A lost or unreadable answer leaves unknown whether the change was saved.
+  if (isUnsure(result)) return failure(unsureMessage);
+  return result as Result<CountResponse>;
 }
 
 /** Add `quantity` units of a scanned item to the count. Not safe to repeat blindly. */
@@ -83,7 +76,7 @@ export function sendScan(
   code: string,
   quantity = 1,
 ) {
-  return send(fetchImpl, locationId, stocktakeId, { intent: "scan", code, quantity });
+  return send(fetchImpl, locationId, stocktakeId, { intent: "scan", code, quantity }, COUNT_MESSAGES.scanUnsure);
 }
 
 /** Set one item's count, or clear it with null. Safe to repeat. */
@@ -94,7 +87,7 @@ export function sendCount(
   lineId: string,
   countedQty: number | null,
 ) {
-  return send(fetchImpl, locationId, stocktakeId, { intent: "count", lineId, countedQty });
+  return send(fetchImpl, locationId, stocktakeId, { intent: "count", lineId, countedQty }, COUNT_MESSAGES.countUnsure);
 }
 
 export type CountedItem = {
@@ -120,51 +113,4 @@ export function removeCounted(
 
 export function progressText(counted: number, total: number): string {
   return `${counted} of ${total} ${total === 1 ? "item" : "items"} counted`;
-}
-
-/**
- * Read what staff typed into a count field. Empty or invalid text is `null`
- * (leave the saved count alone); a number saves, capped at MAX_COUNT.
- */
-export function parseCount(value: string | null | undefined): number | null {
-  const text = (value ?? "").trim();
-  if (!/^\d{1,7}$/.test(text)) return null;
-  return Math.min(Number(text), MAX_COUNT);
-}
-
-/**
- * Sends scans one at a time, in the order they arrive, so quick scans are
- * all counted. If one cannot be confirmed (`run` returns false) the scans
- * behind it are dropped and reported through the return of `push`'s drain.
- */
-export function createScanQueue(options: {
-  run: (code: string) => Promise<boolean>;
-  onIdle: (dropped: number) => void;
-}) {
-  const pending: string[] = [];
-  let draining = false;
-
-  async function drain() {
-    draining = true;
-    let dropped = 0;
-    try {
-      while (pending.length > 0) {
-        const code = pending.shift() as string;
-        if (!(await options.run(code))) {
-          dropped += pending.length;
-          pending.length = 0;
-        }
-      }
-    } finally {
-      draining = false;
-      options.onIdle(dropped);
-    }
-  }
-
-  return {
-    push(code: string) {
-      pending.push(code);
-      if (!draining) void drain();
-    },
-  };
 }

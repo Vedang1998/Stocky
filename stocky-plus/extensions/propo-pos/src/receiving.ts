@@ -24,6 +24,7 @@ export const RECEIVING_MESSAGES = {
   unavailable: "ProPo isn't available for this store right now.",
   offline: "Can't reach ProPo. Check the device's connection and try again.",
   failed: "ProPo couldn't finish that. Try again.",
+  serverError: "ProPo ran into a problem on its side. Wait a moment and try again.",
   busy: "Too many requests in a short time. Wait a moment and try again.",
   noLocation: "Choose a location in POS before receiving.",
   notFound: "This purchase order wasn't found. It may have been removed.",
@@ -75,7 +76,11 @@ async function errorResult(
       return code ? { ...refusal, code } : refusal;
     }
     default:
-      return failure(RECEIVING_MESSAGES.failed, {}, response.status);
+      return failure(
+        response.status >= 500 ? RECEIVING_MESSAGES.serverError : RECEIVING_MESSAGES.failed,
+        {},
+        response.status,
+      );
   }
 }
 
@@ -215,6 +220,15 @@ export function setCount(counts: Counts, lineItemId: string, value: number): Cou
 export function parseCount(value: string | null | undefined): number | null {
   const text = (value ?? "").trim();
   return /^\d{1,7}$/.test(text) ? Math.min(Number(text), MAX_COUNT) : null;
+}
+
+/**
+ * Whether the app may have saved a change without the device hearing: a
+ * dropped connection, an answer that could not be read, or a server error.
+ * Every refusal the app explains carries a status below 500.
+ */
+export function isUnsure(result: Result<unknown> | null): boolean {
+  return result === null || (!result.ok && (result.status === undefined || result.status >= 500));
 }
 
 export function readCount(value: string | null | undefined): number {
