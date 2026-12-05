@@ -273,6 +273,22 @@ each difference to Shopify through `settleInventoryDocument`.
   operation is recorded is caught by the closing step instead: what was sent
   stays in Shopify, the count stays open, and completing again sends only
   the difference to the latest counts.
+- **A count that is busy for too long.** Completing reads all of a count's
+  lines under its lock up to three times: to save what Shopify now holds,
+  before an operation is recorded, and before the count closes. Each of
+  those transactions has explicit limits (5 seconds to start, 15 to run:
+  `COMPLETION_LIMITS`, the limits the tenant layer gives its own
+  transactions; the database client's own are 2 and 5). One that still runs
+  out of time, for instance behind another request that holds the lock,
+  saves nothing, and the request is answered in words instead of an error
+  page: "This count could not be checked in time, so it was not completed
+  and stays open" before anything of that step is sent, or "Shopify has the
+  counted quantities, but the count could not be closed in time" when only
+  the close is missing. The ledger reports the middle case as
+  `InventoryDocumentBusyError` (`recordLimits` on a document), only for the
+  transaction that records an operation: a transaction refused while an
+  operation is being sent stays the executor's to report, because Shopify
+  may hold the change. Transfers do not pass limits or catch that error yet.
 - **Partial failure.** Lines Shopify accepted stay accepted. The count stays
   in progress, shows which lines were refused and why, and a second press
   sends only what is still outstanding.

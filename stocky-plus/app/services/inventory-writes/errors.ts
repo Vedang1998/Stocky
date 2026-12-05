@@ -36,6 +36,45 @@ export class InventoryDocumentClosedError extends Error {
   }
 }
 
+/** Time limits of one database transaction, in milliseconds. */
+export interface TransactionLimits {
+  /** How long to wait for a connection before the transaction starts. */
+  maxWait: number;
+  /** How long the transaction may run. */
+  timeout: number;
+}
+
+/**
+ * Whether the database refused a transaction for time: it could not start
+ * within `maxWait`, or it ran past `timeout` and its next statement or its
+ * commit was refused (Prisma's P2028). Nothing that transaction wrote was
+ * saved.
+ */
+export const isTransactionTimeout = (err: unknown): boolean =>
+  typeof err === "object" &&
+  err !== null &&
+  (err as { code?: unknown }).code === "P2028";
+
+/**
+ * The transaction that records a new operation for a document ran out of
+ * time, for instance while it waited for the document's lock. That operation
+ * was not recorded, so nothing was sent for it.
+ */
+export class InventoryDocumentBusyError extends Error {
+  readonly code = "INVENTORY_DOCUMENT_BUSY" as const;
+
+  constructor(
+    readonly source: { type: string; id: string },
+    options?: { cause?: unknown },
+  ) {
+    super(
+      `${source.type} ${source.id} could not be checked in time; nothing was recorded.`,
+      options,
+    );
+    this.name = "InventoryDocumentBusyError";
+  }
+}
+
 export class InventoryOperationNotFoundError extends Error {
   readonly code = "INVENTORY_OPERATION_NOT_FOUND" as const;
 
