@@ -749,6 +749,10 @@ model ShopSettings {
   abcMetric           AbcMetric @default(REVENUE)
   subscriptionActive  Boolean   @default(false)
   subscriptionPlan    String?
+  /// End of the billing period when the last plan read showed a cancellation
+  /// at the end of the cycle; Shopify sends no webhook when it takes effect,
+  /// so the stored-plan gate refuses once it has passed. Null: renews or none.
+  subscriptionEndsAt  DateTime?
 
   @@index([shopId])
   @@unique([shopId, id])

@@ -80,6 +80,7 @@ describe("development plan override", () => {
     expect(entitlementSnapshot(entitlements)).toEqual({
       subscriptionActive: true,
       subscriptionPlan: "growth",
+      subscriptionEndsAt: null,
     });
     expect(admin.graphql).not.toHaveBeenCalled();
   });

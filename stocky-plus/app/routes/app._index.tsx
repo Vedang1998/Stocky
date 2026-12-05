@@ -35,7 +35,11 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
       // not write (TEN-02).
       db.shopSettings.findUnique({
         where: { shop },
-        select: { subscriptionActive: true, subscriptionPlan: true },
+        select: {
+          subscriptionActive: true,
+          subscriptionPlan: true,
+          subscriptionEndsAt: true,
+        },
       }),
       getLowStockAlerts(db),
       // The same orders as the Open view of the purchase-order list.
