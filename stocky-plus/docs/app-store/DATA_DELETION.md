@@ -43,7 +43,7 @@ Not covered:
 - Once erasure of a shop has started it cannot be reinstalled into the same record. A merchant who reinstalls during those seconds gets an error and a clean install on the next attempt.
 - The control-plane database role, which records requests and runs the erasure, cannot delete merchant rows directly. Deletion is one database function, owned by a role that cannot log in, that only works on a shop already marked as being erased and only sees that shop's rows. The runtime role the app uses for merchant requests can read and change a shop's rows only inside that shop's tenant context, and cannot execute the function. `npm run sync:roles:verify` and `npm run tenant:enforcement:verify` check those privileges and CI runs both.
 - A shop is recorded as erased only after the worker has confirmed its `Shop` row is gone.
-- A failed erasure stays open and is retried after 1 minute, 5 minutes, 30 minutes, 2 hours, then every 6 hours. Requests still open after their due date are logged as errors every hour. The due date is 30 days after a webhook request arrived, or 30 days after the uninstall for a request the worker opens itself, so a sweep that runs late can open a request that is already overdue.
+- A failed erasure stays open and is retried after 1 minute, 5 minutes, 30 minutes, 2 hours, then every 6 hours. Requests still open after their due date are logged as errors every hour. The due date is 30 days after the uninstall for a `shop/redact` about a shop recorded as uninstalled, and for a request the worker opens itself; otherwise it is 30 days after the webhook arrived. So a sweep that runs late can open a request that is already overdue.
 
 ## Operating it
 
