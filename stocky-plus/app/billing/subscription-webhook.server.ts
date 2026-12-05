@@ -20,7 +20,7 @@ import {
   resolveCanonicalShopProcessingState,
 } from "../tenant/bootstrap.server";
 import { createTenantDb } from "../tenant/tenant-db.server";
-import { getShopEntitlements, withTimeout } from "./entitlements.server";
+import { readPlanWithTimeout } from "./entitlements.server";
 
 /** Shopify waits five seconds for an answer; leave room to reply. */
 export const SUBSCRIPTION_WEBHOOK_PLAN_READ_TIMEOUT_MS = 4_000;
@@ -55,11 +55,10 @@ export async function refreshPlanForSubscriptionWebhook({
     source: "verified_webhook",
     createIfMissing: false,
   });
-  const read = (async () =>
-    getShopEntitlements({
-      admin: await adminFor(tenant.myshopifyDomain),
-      db: createTenantDb(tenant),
-    }))();
-  await withTimeout(read, timeoutMs);
+  await readPlanWithTimeout({
+    admin: adminFor(tenant.myshopifyDomain),
+    db: createTenantDb(tenant),
+    timeoutMs,
+  });
   return "refreshed";
 }

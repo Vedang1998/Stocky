@@ -16,34 +16,16 @@ import {
   vi,
 } from "vitest";
 import { PrismaClient } from "@prisma/client";
-import { requireActivePlanSnapshot } from "../../billing/entitlements.server";
 import { refreshPlanForSubscriptionWebhook } from "../../billing/subscription-webhook.server";
 import { resolveAuthorityAfterVerifiedAuth } from "../../tenant/bootstrap.server";
-import { createTenantDb } from "../../tenant/tenant-db.server";
-import type { AdminGraphQLClient } from "../../services/shopify-gql.server";
+import {
+  adminThatFails,
+  adminWithNoSubscription,
+  gateStatus,
+} from "./plan-snapshot-fixtures";
 import { resetControlPlanePrismaForTests } from "../control-plane-db.server";
 
 const SHOP = "subscription-webhook-plan.myshopify.com";
-
-/** Shopify after the merchant cancelled: the installation lists no subscription. */
-function adminWithNoSubscription(): AdminGraphQLClient {
-  return {
-    graphql: async () =>
-      new Response(
-        JSON.stringify({
-          data: { currentAppInstallation: { activeSubscriptions: [] } },
-        }),
-      ),
-  } as unknown as AdminGraphQLClient;
-}
-
-function adminThatFails(): AdminGraphQLClient {
-  return {
-    graphql: async () => {
-      throw new Error("Shopify unavailable");
-    },
-  } as unknown as AdminGraphQLClient;
-}
 
 describe("app_subscriptions/update refreshes the stored plan", () => {
   let prisma: PrismaClient;
@@ -89,16 +71,6 @@ describe("app_subscriptions/update refreshes the stored plan", () => {
       createIfMissing: false,
     });
     return tenant;
-  }
-
-  async function gateStatus(tenant: Parameters<typeof createTenantDb>[0]) {
-    try {
-      await requireActivePlanSnapshot(createTenantDb(tenant));
-      return 200;
-    } catch (error) {
-      if (error instanceof Response) return error.status;
-      throw error;
-    }
   }
 
   async function storedPlan() {

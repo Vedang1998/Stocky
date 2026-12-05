@@ -33,10 +33,8 @@ function args(): ActionFunctionArgs {
 describe("app_subscriptions/update webhook route", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
+    // The route reads only the verified shop and topic, never the body.
     authenticateWebhook.mockReset().mockResolvedValue({
-      payload: { app_subscription: { status: "CANCELLED" } },
-      session: undefined,
-      admin: undefined,
       topic: "APP_SUBSCRIPTIONS_UPDATE",
       shop: "shop-a.myshopify.com",
     });

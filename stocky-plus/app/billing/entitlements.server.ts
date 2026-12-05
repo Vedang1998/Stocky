@@ -83,7 +83,7 @@ export async function refreshPlanSnapshotAfterAuth({
     attempt += 1
   ) {
     try {
-      await withTimeout(getShopEntitlements({ admin, db }), timeoutMs);
+      await readPlanWithTimeout({ admin, db, timeoutMs });
       return;
     } catch (error) {
       console.error(
@@ -95,6 +95,27 @@ export async function refreshPlanSnapshotAfterAuth({
   }
 }
 
+/**
+ * Reads the plan from Shopify and stores it, or rejects after `timeoutMs`.
+ * `admin` may be a promise, so getting the client counts toward the limit.
+ */
+export async function readPlanWithTimeout({
+  admin,
+  db,
+  timeoutMs,
+}: {
+  admin: AdminGraphQLClient | Promise<AdminGraphQLClient>;
+  db: TenantDb;
+  timeoutMs: number;
+}): Promise<ShopEntitlements> {
+  return withTimeout(
+    Promise.resolve(admin).then((client) =>
+      getShopEntitlements({ admin: client, db }),
+    ),
+    timeoutMs,
+  );
+}
+
 const NO_PLAN_SNAPSHOT: EntitlementSnapshot = {
   subscriptionActive: false,
   subscriptionPlan: null,
@@ -104,7 +125,7 @@ const NO_PLAN_SNAPSHOT: EntitlementSnapshot = {
  * Rejects after `ms`; the read itself is not cancelled, and if it finishes
  * later it still stores what Shopify reported.
  */
-export function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<never>((_, reject) => {
     timer = setTimeout(() => reject(new Error(`timed out after ${ms} ms`)), ms);
