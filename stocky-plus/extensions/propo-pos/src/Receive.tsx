@@ -24,6 +24,7 @@ import {
   type Counts,
 } from "./receiving";
 import { formatQuantity } from "./format";
+import { useScanner } from "./use-scanner";
 
 export function Receive({ onBack }: { onBack: () => void }) {
   const locationId = shopify.session.currentSession.locationId ?? null;
@@ -197,9 +198,6 @@ function ReceiveOrder({
   const [sending, setSending] = useState(false);
   const [notice, setNotice] = useState<Notice | null>(null);
   const [lineErrors, setLineErrors] = useState<Record<string, string>>({});
-  const [cameraAvailable, setCameraAvailable] = useState(() =>
-    shopify.scanner.sources.current.value.includes("camera"),
-  );
   const submissionKey = useMemo(() => createSubmissionKey(newSubmissionKey), []);
   const linesRef = useRef<readonly ReceivingLine[]>([]);
   const scanOpenRef = useRef(false);
@@ -246,23 +244,7 @@ function ReceiveOrder({
     setCounts((current) => bumpCount(current, line.lineItemId, 1));
   }, []);
 
-  useEffect(() => {
-    // Subscribing replays the last scan, which may predate this screen.
-    let listening = false;
-    const stopScans = shopify.scanner.scannerData.current.subscribe((result) => {
-      if (!listening || !result.data) return;
-      if (result.source === "camera") shopify.scanner.hideCameraScanner();
-      scan(result.data);
-    });
-    listening = true;
-    const stopSources = shopify.scanner.sources.current.subscribe((sources) =>
-      setCameraAvailable(sources.includes("camera")),
-    );
-    return () => {
-      stopScans();
-      stopSources();
-    };
-  }, [scan]);
+  const { cameraAvailable, showCamera } = useScanner(scan);
 
   const receive = async () => {
     if (state.kind !== "ready" || sendingRef.current) return;
@@ -331,6 +313,7 @@ function ReceiveOrder({
                 frozen={unfinished !== null}
                 sending={sending}
                 cameraAvailable={cameraAvailable}
+                onCamera={showCamera}
                 onScan={scan}
                 onCount={(lineItemId, value) => {
                   setLineErrors({});
@@ -359,6 +342,7 @@ function SheetBody({
   frozen,
   sending,
   cameraAvailable,
+  onCamera,
   onScan,
   onCount,
   onBump,
@@ -373,6 +357,7 @@ function SheetBody({
   frozen: boolean;
   sending: boolean;
   cameraAvailable: boolean;
+  onCamera: () => void;
   onScan: (code: string) => void;
   onCount: (lineItemId: string, value: number) => void;
   onBump: (lineItemId: string, delta: number) => void;
@@ -420,7 +405,7 @@ function SheetBody({
             }}
           />
           {cameraAvailable && (
-            <s-button onClick={() => shopify.scanner.showCameraScanner()}>
+            <s-button onClick={onCamera}>
               Scan with camera
             </s-button>
           )}
