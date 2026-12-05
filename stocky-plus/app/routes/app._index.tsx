@@ -71,7 +71,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
         sku: line.sku,
         outOfStock: line.status === "OUT_OF_STOCK",
         available: line.available,
-        daysOfStock: line.daysOfStock?.toString() ?? null,
+        daysOfStock: line.daysOfStock?.toFixed(1) ?? null,
       })),
     },
     openPOs,

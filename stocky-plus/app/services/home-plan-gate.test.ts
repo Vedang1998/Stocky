@@ -161,7 +161,7 @@ describe("Home page plan gate (SEC-18)", () => {
           sku: null,
           status: "LOW",
           available: 3,
-          daysOfStock: { toString: () => "4.5" },
+          daysOfStock: { toFixed: () => "4.5" },
         },
       ],
     });
