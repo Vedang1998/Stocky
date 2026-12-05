@@ -20,6 +20,7 @@ import {
   CONTROL_TABLES,
   IMMUTABILITY_TRIGGER_FN,
   MERCHANT_SQL_TABLES,
+  MERCHANT_TABLES,
   PLATFORM_CONTROL_PLANE_SQL_TABLES,
   TENANT_CONTEXT_HELPER_FN,
   TENANT_CONTEXT_VERSION_FN,
@@ -36,12 +37,9 @@ import {
 } from "../sync-control-plane/roles";
 export { defaultControlPlaneRoleName, provisionControlPlaneRole };
 
-const ALLOWED_TABLE_PRIVS = new Set([
-  "SELECT",
-  "INSERT",
-  "UPDATE",
-  "DELETE",
-]);
+const MERCHANT_DML_PRIVS = ["SELECT", "INSERT", "UPDATE", "DELETE"] as const;
+
+const ALLOWED_TABLE_PRIVS = new Set<string>(MERCHANT_DML_PRIVS);
 
 const FORBIDDEN_TABLE_PRIVS = [
   "TRUNCATE",
@@ -614,16 +612,31 @@ export async function revokeMerchantDml(
   return revokes;
 }
 
+/**
+ * Gives the runtime role the privileges the manifest names for each merchant
+ * table, and takes away any of the four it does not name. Most tables get all
+ * four; a write-once table gets no DELETE, also on a database where an earlier
+ * apply granted it.
+ */
 export async function grantMerchantDml(
   client: Client,
   runtimeRole: string,
 ): Promise<string[]> {
   const grants: string[] = [];
-  for (const table of MERCHANT_SQL_TABLES) {
+  for (const t of MERCHANT_TABLES) {
+    const expected = t.expectedRuntimePrivileges;
+    const withheld = MERCHANT_DML_PRIVS.filter((p) => !expected.includes(p));
+    if (withheld.length > 0) {
+      await client.query(
+        `REVOKE ${withheld.join(", ")} ON TABLE ${quoteIdent(t.sqlTable)} FROM ${quoteIdent(runtimeRole)}`,
+      );
+    }
     await client.query(
-      `GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE ${quoteIdent(table)} TO ${quoteIdent(runtimeRole)}`,
+      `GRANT ${expected.join(", ")} ON TABLE ${quoteIdent(t.sqlTable)} TO ${quoteIdent(runtimeRole)}`,
     );
-    grants.push(`${table}:DML`);
+    grants.push(
+      `${t.sqlTable}:${withheld.length > 0 ? expected.join("/") : "DML"}`,
+    );
   }
   return grants;
 }
@@ -1542,15 +1555,25 @@ export async function verifyRoles(
   // enforcement is incomplete only because a later migration added a table,
   // the grants on the tables that are already under forced RLS are the ones
   // the last apply gave, not drift (SEC-22).
+  //
+  // The manifest names the privileges for each table. One of the four that it
+  // does not name (DELETE on a write-once table) is reported under its own
+  // code and not as an excess privilege: a database whose last apply was
+  // before the table became write-once still holds it, the next apply takes
+  // it away, and preflight must not ask for a drift repair before that apply.
   const forcedRls = await merchantTablesWithForcedRls(client);
-  for (const table of MERCHANT_SQL_TABLES) {
-    for (const priv of ["SELECT", "INSERT", "UPDATE", "DELETE"] as const) {
+  for (const { sqlTable: table, expectedRuntimePrivileges } of MERCHANT_TABLES) {
+    for (const priv of MERCHANT_DML_PRIVS) {
       const res = await client.query<{ has: boolean }>(
         `SELECT has_table_privilege($1, format('%I.%I', 'public', $2::text), $3) AS has`,
         [runtimeRole, table, priv],
       );
-      if (requireMerchantDml && !res.rows[0]?.has) {
+      const expected = expectedRuntimePrivileges.includes(priv);
+      if (requireMerchantDml && expected && !res.rows[0]?.has) {
         failures.push(`missing_priv:${table}:${priv}`);
+      }
+      if (!expected && res.rows[0]?.has) {
+        failures.push(`withheld_priv_granted:${table}:${priv}`);
       }
       if (
         !requireMerchantDml &&
