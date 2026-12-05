@@ -104,7 +104,7 @@ const NO_PLAN_SNAPSHOT: EntitlementSnapshot = {
  * Rejects after `ms`; the read itself is not cancelled, and if it finishes
  * later it still stores what Shopify reported.
  */
-function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+export function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<never>((_, reject) => {
     timer = setTimeout(() => reject(new Error(`timed out after ${ms} ms`)), ms);
@@ -117,7 +117,7 @@ function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
  * throws on an HTTP error (for a 401 it has already dropped the stored token,
  * and the next request exchanges again). Never the whole error.
  */
-function describeFailure(error: unknown): string {
+export function describeFailure(error: unknown): string {
   if (error instanceof Response) return `HTTP ${error.status}`;
   return error instanceof Error
     ? `${error.name}: ${error.message}`

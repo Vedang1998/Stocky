@@ -456,6 +456,21 @@ export const ACCESS_EXCEPTIONS: AccessException[] = [
       "Retain while the sync-integration suite requires disposable fixtures",
   },
   {
+    id: "EX-SYNC-TEST-SUBSCRIPTION-WEBHOOK-PLAN-001",
+    path: "app/sync/__tests__/subscription-webhook-plan.test.ts",
+    category: "migration_tests",
+    reason:
+      "BIL-02 regression test: an app_subscriptions/update delivery must rewrite the stored plan from Shopify, on the disposable PostgreSQL harness with row-level security",
+    permittedModelsOrOperations: [
+      "PrismaClient construction for test DB lifecycle",
+      "Shop and ShopSettings fixtures for one test shop",
+    ],
+    productionRuntime: "no",
+    owner: "phase-1-pr4-sync-control-plane",
+    expirationPhaseOrRemovalCondition:
+      "Retain while the sync-integration suite requires disposable fixtures",
+  },
+  {
     id: "EX-SYNC-TEST-DISPATCH-ACK-RACE-001",
     path: "app/sync/__tests__/dispatch-ack-race.test.ts",
     category: "migration_tests",
