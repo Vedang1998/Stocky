@@ -2715,7 +2715,9 @@ model PrivacyRequest {
   /// themselves are not kept.
   ordersListed      Int?
   receivedAt        DateTime                  @default(now())
-  /// Shopify requires completion within 30 days of the request.
+  /// Shopify requires completion within 30 days: of the uninstall for a
+  /// shop/redact about a shop uninstalled here or a retention-sweep request,
+  /// otherwise of the request's arrival.
   dueAt             DateTime
   attempts          Int                       @default(0)
   nextAttemptAt     DateTime                  @default(now())

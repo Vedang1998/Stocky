@@ -502,6 +502,58 @@ describe("privacy compliance", () => {
     ).toBe(PRIVACY_REQUEST_DUE_DAYS * DAY_MS);
   });
 
+  it("counts shop/redact from arrival when the recorded uninstall no longer describes the shop", async () => {
+    const cases = [
+      {
+        // Installed again since the uninstall.
+        domain: SHOP_A,
+        state: {
+          processingEnabled: false,
+          uninstalledAt: new Date(Date.now() - 10 * DAY_MS),
+          reinstalledAt: new Date(Date.now() - 5 * DAY_MS),
+        },
+      },
+      {
+        // Switched on, though an old uninstall time is still on the row.
+        domain: SHOP_B,
+        state: {
+          processingEnabled: true,
+          uninstalledAt: new Date(Date.now() - 10 * DAY_MS),
+          reinstalledAt: null,
+        },
+      },
+    ];
+    for (const { domain, state } of cases) {
+      const id = await seedShop(domain);
+      await prisma.shop.update({ where: { id }, data: state });
+      const { requestId } = await shopRedact(domain, `shop-redact-${domain}`);
+      const request = await prisma.privacyRequest.findUniqueOrThrow({
+        where: { id: requestId },
+      });
+      expect(request.dueAt.getTime() - request.receivedAt.getTime()).toBe(
+        PRIVACY_REQUEST_DUE_DAYS * DAY_MS,
+      );
+    }
+  });
+
+  it("counts shop/redact from arrival when the recorded uninstall is not before it", async () => {
+    const id = await seedShop(SHOP_A);
+    await uninstall(SHOP_A);
+    await prisma.shop.update({
+      where: { id },
+      data: { uninstalledAt: new Date(Date.now() + 60 * 60_000) },
+    });
+
+    const { requestId } = await shopRedact(SHOP_A, "shop-redact-future");
+
+    const request = await prisma.privacyRequest.findUniqueOrThrow({
+      where: { id: requestId },
+    });
+    expect(request.dueAt.getTime() - request.receivedAt.getTime()).toBe(
+      PRIVACY_REQUEST_DUE_DAYS * DAY_MS,
+    );
+  });
+
   it("does not erase a shop an operator has put on hold", async () => {
     const shopA = await seedShop(SHOP_A);
     await prisma.shop.update({

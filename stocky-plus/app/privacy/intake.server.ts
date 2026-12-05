@@ -44,18 +44,26 @@ function field(payload: unknown, key: string): unknown {
  * Shopify sends shop/redact 48 hours after the uninstall, and its API Terms
  * (section 6.2.3) count the 30 days for deleting a shop's data from the
  * uninstall. A shop/redact for a shop uninstalled here is therefore due 30
- * days after that uninstall, not after the webhook arrived. A reinstall clears
- * the uninstall time, so an installed shop counts from arrival, as does any
- * other request.
+ * days after that uninstall, not after the webhook arrived. Any other request,
+ * and a shop/redact for a shop that is switched on or not recorded as
+ * uninstalled, counts from arrival.
  */
+type ShopUninstallState = {
+  processingEnabled: boolean;
+  uninstalledAt: Date | null;
+  reinstalledAt: Date | null;
+};
+
 function dueAt(
   topic: ComplianceTopic,
   receivedAt: Date,
-  shop: { uninstalledAt: Date | null; reinstalledAt: Date | null } | null,
+  shop: ShopUninstallState | null,
 ): Date {
   const uninstalledAt = shop?.uninstalledAt;
-  // Same test as the retention sweep: uninstalled, and not installed since.
+  // As the retention sweep decides it: switched off, uninstalled, and not
+  // installed since. The uninstall must also come before this request.
   const uninstalled =
+    !shop?.processingEnabled &&
     uninstalledAt &&
     (!shop.reinstalledAt || uninstalledAt > shop.reinstalledAt) &&
     uninstalledAt < receivedAt;
@@ -103,7 +111,12 @@ export async function recordPrivacyRequest(input: {
 
   const shop = await prisma.shop.findUnique({
     where: { myshopifyDomain: domain.normalized },
-    select: { id: true, uninstalledAt: true, reinstalledAt: true },
+    select: {
+      id: true,
+      processingEnabled: true,
+      uninstalledAt: true,
+      reinstalledAt: true,
+    },
   });
 
   // ProPo stores no customer records, so a customer request is answered the
