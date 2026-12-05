@@ -1135,6 +1135,9 @@ export async function processCronJob(job: Job, token?: string) {
           ctx.tenant.myshopifyDomain,
         );
         const writerConfig = await assertCanonicalWriterCapacityAtStartup();
+        // On a job's last attempt an order job cannot ask to continue later,
+        // so it records where it stopped instead.
+        const finalAttempt = claimedJob.attemptCount >= claimedJob.maxAttempts;
         const result =
           job.name === "catalog-sync"
             ? await runCatalogFactsSyncStep({
@@ -1171,6 +1174,7 @@ export async function processCronJob(job: Job, token?: string) {
                       writerConfig.effectiveCanonicalIdentitiesPerTransaction,
                     configuredWorstCaseConcurrentCanonicalTransactions:
                       writerConfig.configuredWorstCaseConcurrentCanonicalTransactions,
+                    finalAttempt,
                   })
                 : await runOrderFactsReconcileJob({
                     authority: ctx.tenant,
@@ -1183,6 +1187,7 @@ export async function processCronJob(job: Job, token?: string) {
                       writerConfig.effectiveCanonicalIdentitiesPerTransaction,
                     configuredWorstCaseConcurrentCanonicalTransactions:
                       writerConfig.configuredWorstCaseConcurrentCanonicalTransactions,
+                    finalAttempt,
                   });
 
         if (result.status === "SUCCEEDED") {

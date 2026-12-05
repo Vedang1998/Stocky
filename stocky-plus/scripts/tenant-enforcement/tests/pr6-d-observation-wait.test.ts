@@ -6,21 +6,33 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { PrismaClient } from "@prisma/client";
-import { runOrderFactsSyncJob } from "../../../app/jobs/workers/order-facts/sync-jobs";
+import {
+  runOrderFactsReconcileJob,
+  runOrderFactsSyncJob,
+} from "../../../app/jobs/workers/order-facts/sync-jobs";
 import {
   ORDER_FACTS_BULK_POLL_MAX_ATTEMPTS,
+  ORDER_FACTS_CURSOR_SWEEP,
   ORDER_FACTS_HEALTH_DOMAIN,
+  ORDER_FACTS_OBSERVATION_WAIT_EXHAUSTED_CODE,
+  ORDER_FACTS_OBSERVATION_WAIT_EXHAUSTED_REASON,
   ORDER_FACTS_OBSERVATION_WAIT_REASON,
+  ORDER_FACTS_OBSERVATION_WAIT_RECONCILE_RETRY_MS,
   ORDER_FACTS_OBSERVATION_WAIT_RETRY_MS,
 } from "../../../app/lib/order-facts/sync/constants";
 import { processOrderFactsWebhookJob } from "../../../app/lib/order-facts/sync";
+import { recordOrderFactsDataIssue } from "../../../app/lib/order-facts/sync/control-plane";
 import { runOrderFactsImportStep } from "../../../app/lib/order-facts/sync/import";
+import { runOrderFactsReconcileStep } from "../../../app/lib/order-facts/sync/reconcile";
 import type { DirectOrderObservationHandle } from "../../../app/lib/order-facts/sync/observations";
 import {
   getControlPlanePrisma,
   resetControlPlanePrismaForTests,
 } from "../../../app/sync/control-plane-db.server";
 import {
+  AHEAD_UPDATED_ISO,
+  D_NOW,
+  IN_WINDOW_ISO,
   SHOP_A_DOMAIN,
   bulkARoot,
   countActiveOrderObservations,
@@ -69,6 +81,7 @@ describe("order jobs that meet another job's open read of the same order", () =>
     admin: ReturnType<typeof createOrderFactsAdmin>;
     roots: Record<string, unknown>[];
     parentTransportMaxRequests?: number;
+    finalAttempt?: boolean;
   }) {
     return withTxnHost(shopAId, (db) =>
       runOrderFactsImportStep({
@@ -83,6 +96,7 @@ describe("order jobs that meet another job's open read of the same order", () =>
         expectedObjectCount: String(input.roots.length),
         expectedRootObjectCount: String(input.roots.length),
         parentTransportMaxRequests: input.parentTransportMaxRequests,
+        finalAttempt: input.finalAttempt,
       }),
     );
   }
@@ -515,6 +529,367 @@ describe("order jobs that meet another job's open read of the same order", () =>
         status: "PARTIAL_FAILURE",
         reason: "bulk_poll_budget_exhausted",
       });
+    });
+  });
+
+  describe("an import that is still waiting when its job has no attempt left", () => {
+    it("records why it stopped, and a later import closes that record", async () => {
+      const key = "import-wait-last-attempt";
+      const busyGid = "gid://shopify/Order/wait-last-busy";
+      const quietGid = "gid://shopify/Order/wait-last-quiet";
+      const admin = createOrderFactsAdmin({
+        stores: {
+          [busyGid]: standardStore(busyGid),
+          [quietGid]: standardStore(quietGid),
+        },
+      });
+      const roots = [
+        bulkARoot(busyGid, { currentSubtotalLineItemsQuantity: 0 }),
+        bulkARoot(quietGid, { currentSubtotalLineItemsQuantity: 0 }),
+      ];
+      const issuesBefore = await issueCount();
+      const webhook = await openWebhookObservation(busyGid);
+
+      const stopped = await runImport({
+        key,
+        admin,
+        roots,
+        finalAttempt: true,
+      });
+
+      expect(stopped, JSON.stringify(stopped)).toEqual({
+        status: "PARTIAL_FAILURE",
+        reason: ORDER_FACTS_OBSERVATION_WAIT_EXHAUSTED_REASON,
+      });
+      // The orders that were free are imported all the same.
+      expect(await factCount(busyGid)).toBe(0);
+      expect(await factCount(quietGid)).toBe(1);
+      const run = await latestRun(key);
+      expect(run?.status).toBe("PARTIAL_FAILURE");
+      expect(run?.errorCode).toBe(ORDER_FACTS_OBSERVATION_WAIT_EXHAUSTED_CODE);
+      expect(await issueCount()).toBe(issuesBefore + 1);
+      const issue = await latestIssue();
+      expect(issue?.reasonCode).toBe(
+        ORDER_FACTS_OBSERVATION_WAIT_EXHAUSTED_CODE,
+      );
+      expect(issue?.status).toBe("OPEN");
+      expect(issue?.syncRunId).toBe(run?.id);
+      expect((await orderHealth())?.state).toBe("DEGRADED");
+
+      // A replayed job picks the same run up again once the order is free.
+      await endWebhookObservation(webhook);
+      const finished = await runImport({ key, admin, roots });
+
+      expect(finished.status, JSON.stringify(finished)).toBe("SUCCEEDED");
+      expect(await factCount(busyGid)).toBe(1);
+      const settled = await getControlPlanePrisma().dataIssue.findUniqueOrThrow(
+        {
+          where: { id: issue!.id },
+        },
+      );
+      expect(settled.status).toBe("RESOLVED");
+      expect(settled.resolvedAt).not.toBeNull();
+      const runAfter = await latestRun(key);
+      expect(runAfter?.id).toBe(run?.id);
+      expect(runAfter?.status).toBe("SUCCEEDED");
+      expect(runAfter?.errorCode).toBeNull();
+    });
+
+    it("keeps waiting, with nothing recorded, while the job has attempts left", async () => {
+      const key = "import-wait-attempts-left";
+      const gid = "gid://shopify/Order/wait-attempts-left";
+      const admin = createOrderFactsAdmin({
+        stores: { [gid]: standardStore(gid) },
+      });
+      const roots = [bulkARoot(gid, { currentSubtotalLineItemsQuantity: 0 })];
+      const issuesBefore = await issueCount();
+      const webhook = await openWebhookObservation(gid);
+
+      const waiting = await runImport({
+        key,
+        admin,
+        roots,
+        finalAttempt: false,
+      });
+
+      expect(waiting.status, JSON.stringify(waiting)).toBe("CONTINUE");
+      expect(await issueCount()).toBe(issuesBefore);
+      await endWebhookObservation(webhook);
+    });
+
+    it("tells the worker the import failed, so the job ends with a reason", async () => {
+      const key = "import-wait-last-attempt-job";
+      const gid = "gid://shopify/Order/wait-last-attempt-job";
+      const admin = createOrderFactsAdmin({
+        stores: { [gid]: standardStore(gid) },
+      });
+      const webhook = await openWebhookObservation(gid);
+
+      const result = await withTxnHost(shopAId, (db) =>
+        runOrderFactsSyncJob({
+          authority: {
+            shopId: shopAId,
+            myshopifyDomain: SHOP_A_DOMAIN,
+            source: "verified_job",
+            correlationId: key,
+          },
+          admin,
+          db,
+          durableJobId: key,
+          correlationId: key,
+          payload: {
+            pollBulkOperation: false,
+            expectedObjectCount: "1",
+            expectedRootObjectCount: "1",
+          },
+          jsonlSource: jsonlLines([
+            bulkARoot(gid, { currentSubtotalLineItemsQuantity: 0 }),
+          ]),
+          finalAttempt: true,
+        }),
+      );
+
+      expect(result).toEqual({
+        status: "PARTIAL_FAILURE",
+        reason: ORDER_FACTS_OBSERVATION_WAIT_EXHAUSTED_REASON,
+      });
+      await endWebhookObservation(webhook);
+    });
+  });
+
+  describe("error records an import leaves behind", () => {
+    it("closes its own records when a later pass succeeds, and leaves other records open", async () => {
+      const key = "import-issue-settled";
+      const gid = "gid://shopify/Order/issue-settled";
+      const admin = createOrderFactsAdmin({
+        stores: { [gid]: standardStore(gid) },
+      });
+      // Changed since the export, so the import re-reads the order itself.
+      const roots = [
+        bulkARoot(gid, {
+          currentSubtotalLineItemsQuantity: 0,
+          updatedAt: "2026-01-01T00:00:00Z",
+        }),
+      ];
+      const unrelated = await recordOrderFactsDataIssue({
+        shopId: shopAId,
+        reasonCode: "order_facts_scope_continuity",
+        redactedEvidence: { shopifyGid: gid },
+      });
+
+      // One Shopify request leaves nothing for the re-read: really incomplete.
+      const failed = await runImport({
+        key,
+        admin,
+        roots,
+        parentTransportMaxRequests: 1,
+      });
+
+      expect(failed, JSON.stringify(failed)).toEqual({
+        status: "PARTIAL_FAILURE",
+        reason: "import_incomplete",
+      });
+      const run = await latestRun(key);
+      const own = await latestIssue();
+      expect(own?.reasonCode).toBe("ORDER_FACTS_IMPORT_PARTIAL");
+      expect(own?.status).toBe("OPEN");
+      expect(own?.syncRunId).toBe(run?.id);
+
+      const finished = await runImport({ key, admin, roots });
+
+      expect(finished.status, JSON.stringify(finished)).toBe("SUCCEEDED");
+      const issues = getControlPlanePrisma().dataIssue;
+      const ownAfter = await issues.findUniqueOrThrow({
+        where: { id: own!.id },
+      });
+      expect(ownAfter.status).toBe("RESOLVED");
+      expect(ownAfter.resolvedAt).not.toBeNull();
+      const unrelatedAfter = await issues.findUniqueOrThrow({
+        where: { id: unrelated.id },
+      });
+      expect(unrelatedAfter.status).toBe("OPEN");
+      expect(unrelatedAfter.resolvedAt).toBeNull();
+    });
+  });
+
+  describe("a reconcile sweep that meets another job's open read", () => {
+    const listedOrder = (id: string, iso?: string) => ({
+      id,
+      updatedAt: iso ?? AHEAD_UPDATED_ISO,
+      processedAt: iso ?? IN_WINDOW_ISO,
+      createdAt: iso ?? IN_WINDOW_ISO,
+      cancelledAt: null,
+    });
+
+    function runSweep(input: {
+      key: string;
+      admin: ReturnType<typeof createOrderFactsAdmin>;
+      finalAttempt?: boolean;
+    }) {
+      return withTxnHost(shopAId, (db) =>
+        runOrderFactsReconcileStep({
+          db,
+          admin: input.admin,
+          shop: { id: shopAId, myshopifyDomain: SHOP_A_DOMAIN },
+          shopId: shopAId,
+          durableJobId: input.key,
+          correlationId: input.key,
+          mode: "window_sweep",
+          now: D_NOW,
+          finalAttempt: input.finalAttempt,
+        }),
+      );
+    }
+
+    function sweepCursor() {
+      return getControlPlanePrisma().syncCursor.findUnique({
+        where: {
+          shopId_syncDomain: {
+            shopId: shopAId,
+            syncDomain: ORDER_FACTS_CURSOR_SWEEP,
+          },
+        },
+      });
+    }
+
+    /** `iso` dates the orders for a sweep that runs on the real clock. */
+    function sweepAdmin(gids: string[], iso?: string) {
+      const dated = (gid: string) =>
+        iso
+          ? {
+              header: inWindowHeader({
+                id: gid,
+                createdAt: iso,
+                updatedAt: iso,
+                processedAt: iso,
+              }),
+            }
+          : undefined;
+      return createOrderFactsAdmin({
+        stores: Object.fromEntries(
+          gids.map((gid) => [gid, standardStore(gid, dated(gid))]),
+        ),
+        listed: gids.map((gid) => listedOrder(gid, iso)),
+      });
+    }
+
+    it("applies the other orders, waits without recording a failure, and finishes on the next pass", async () => {
+      const key = "reconcile-wait-two-orders";
+      const busyGid = "gid://shopify/Order/reconcile-wait-busy";
+      const quietGid = "gid://shopify/Order/reconcile-wait-quiet";
+      const admin = sweepAdmin([busyGid, quietGid]);
+      const issuesBefore = await issueCount();
+      const healthBefore = await orderHealth();
+      const cursorBefore = await sweepCursor();
+      const webhook = await openWebhookObservation(busyGid);
+
+      const waiting = await runSweep({ key, admin });
+
+      expect(waiting, JSON.stringify(waiting)).toMatchObject({
+        status: "CONTINUE",
+        backoffMs: ORDER_FACTS_OBSERVATION_WAIT_RECONCILE_RETRY_MS,
+        reason: ORDER_FACTS_OBSERVATION_WAIT_REASON,
+      });
+      expect(await factCount(busyGid)).toBe(0);
+      expect(await factCount(quietGid)).toBe(1);
+      expect(await issueCount()).toBe(issuesBefore);
+      expect((await orderHealth())?.updatedAt).toEqual(healthBefore?.updatedAt);
+      expect((await sweepCursor())?.updatedAt).toEqual(cursorBefore?.updatedAt);
+      // Only the other job's read is open; the sweep closed its own.
+      expect(await activeObservationCount(busyGid)).toBe(1);
+
+      await endWebhookObservation(webhook);
+      const finished = await runSweep({ key, admin });
+
+      expect(finished.status, JSON.stringify(finished)).toBe("SUCCEEDED");
+      expect(finished.coverage.watermarkPersisted).toBe(true);
+      expect(await factCount(busyGid)).toBe(1);
+      expect(await factCount(quietGid)).toBe(1);
+    });
+
+    it("finishes in the same pass when the other read ends before the sweep does", async () => {
+      const key = "reconcile-wait-same-pass";
+      const busyGid = "gid://shopify/Order/reconcile-same-pass-busy";
+      const quietGid = "gid://shopify/Order/reconcile-same-pass-quiet";
+      const base = sweepAdmin([busyGid, quietGid]);
+      const webhook = await openWebhookObservation(busyGid);
+      let ended = false;
+      // The other job finishes its read while the sweep is on the next order.
+      const admin = {
+        ...base,
+        graphql: async (
+          ...args: Parameters<typeof base.graphql>
+        ): ReturnType<typeof base.graphql> => {
+          const [, options] = args;
+          if (
+            !ended &&
+            JSON.stringify(options?.variables ?? {}).includes(quietGid)
+          ) {
+            ended = true;
+            await endWebhookObservation(webhook);
+          }
+          return base.graphql(...args);
+        },
+      };
+
+      const finished = await runSweep({ key, admin });
+
+      expect(ended).toBe(true);
+      expect(finished.status, JSON.stringify(finished)).toBe("SUCCEEDED");
+      expect(finished.coverage.appliedGids).toBe(2);
+      expect(await factCount(busyGid)).toBe(1);
+      expect(await factCount(quietGid)).toBe(1);
+    });
+
+    it("records the order as incomplete when the job has no attempt left", async () => {
+      const key = "reconcile-wait-last-attempt";
+      const gid = "gid://shopify/Order/reconcile-wait-last";
+      const admin = sweepAdmin([gid]);
+      const webhook = await openWebhookObservation(gid);
+
+      const stopped = await runSweep({ key, admin, finalAttempt: true });
+
+      expect(stopped, JSON.stringify(stopped)).toMatchObject({
+        status: "PARTIAL_FAILURE",
+        reason: "reconcile_incomplete",
+      });
+      expect(stopped.coverage.incompleteGids).toBe(1);
+      expect((await orderHealth())?.state).not.toBe("HEALTHY");
+      await endWebhookObservation(webhook);
+    });
+
+    it("hands the wait to the worker as a continuation", async () => {
+      const key = "reconcile-wait-job";
+      const gid = "gid://shopify/Order/reconcile-wait-job";
+      const admin = sweepAdmin([gid], new Date().toISOString());
+      const runJob = (finalAttempt: boolean) =>
+        withTxnHost(shopAId, (db) =>
+          runOrderFactsReconcileJob({
+            authority: {
+              shopId: shopAId,
+              myshopifyDomain: SHOP_A_DOMAIN,
+              source: "verified_job",
+              correlationId: key,
+            },
+            admin,
+            db,
+            durableJobId: key,
+            correlationId: key,
+            finalAttempt,
+          }),
+        );
+      const webhook = await openWebhookObservation(gid);
+
+      expect(await runJob(false)).toEqual({
+        status: "CONTINUE",
+        backoffMs: ORDER_FACTS_OBSERVATION_WAIT_RECONCILE_RETRY_MS,
+        reason: ORDER_FACTS_OBSERVATION_WAIT_REASON,
+      });
+      expect(await runJob(true)).toEqual({
+        status: "PARTIAL_FAILURE",
+        reason: "reconcile_incomplete",
+      });
+      await endWebhookObservation(webhook);
     });
   });
 });
