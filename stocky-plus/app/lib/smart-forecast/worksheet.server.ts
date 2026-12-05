@@ -26,6 +26,16 @@ export const SMART_FORECAST_METHOD_MESSAGE =
 export const SMART_FORECAST_SETTINGS_MESSAGE =
   "This worksheet's settings can't be read, so Smart Forecast has nothing to compare with. Make a new worksheet to use it.";
 
+/**
+ * For a worksheet whose settings can't be read: making a new one helps only
+ * when its recorded method is Last X days; otherwise the method is the reason.
+ */
+export function unreadableSettingsStatus(
+  worksheet: Pick<WorksheetHeader, "method">,
+): "SETTINGS" | "METHOD" {
+  return worksheet.method === "LAST_X_DAYS" ? "SETTINGS" : "METHOD";
+}
+
 /** What every Smart Forecast on a worksheet is measured against. */
 export type SmartForecastBasis = {
   horizonDays: number;
@@ -126,7 +136,10 @@ export async function smartForecastColumn(
   input: {
     shown: boolean;
     entitlements: ShopEntitlements;
-    worksheet: Pick<WorksheetHeader, "settings" | "asOfLocalDate" | "timeZone" | "summary">;
+    worksheet: Pick<
+      WorksheetHeader,
+      "method" | "settings" | "asOfLocalDate" | "timeZone" | "summary"
+    >;
     rows: readonly SmartForecastRow[];
     /** The shop's currency and install date; read only once both gates pass. */
     readProfile: () => Promise<{ currencyCode: string | null; installedAt: Date | null }>;
@@ -134,7 +147,7 @@ export async function smartForecastColumn(
 ): Promise<SmartForecastColumn> {
   if (!input.shown) return { status: "OFF" };
   if (!hasCapability(input.entitlements, "forecast.smart")) return { status: "PLAN" };
-  if (!input.worksheet.settings) return { status: "SETTINGS" };
+  if (!input.worksheet.settings) return { status: unreadableSettingsStatus(input.worksheet) };
   const basis = smartForecastBasis(input.worksheet);
   if (!basis) return { status: "METHOD" };
 

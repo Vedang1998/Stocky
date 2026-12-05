@@ -61,6 +61,7 @@ const ESSENTIALS = plan("essentials", "Essentials");
 
 const WORKSHEET = {
   id: "ws-1",
+  method: "LAST_X_DAYS",
   asOfLocalDate: "2026-11-14" as LocalDate,
   timeZone: "America/New_York",
   settings: { params: { method: "LAST_X_DAYS", sampleDays: 28, suggestDays: 14 } },
@@ -152,6 +153,12 @@ describe("Smart Forecast route", () => {
       reason: "SETTINGS",
       message: expect.stringContaining("Make a new worksheet"),
     });
+    expect(mocks.loadDemandHistories).not.toHaveBeenCalled();
+  });
+
+  it("names the method, not the settings, when an unreadable worksheet was not Last X days", async () => {
+    mocks.getWorksheet.mockResolvedValue({ ...WORKSHEET, method: "FILL_SHELVES", settings: null });
+    expect(await loader(get(QUERY))).toMatchObject({ ok: false, reason: "METHOD" });
     expect(mocks.loadDemandHistories).not.toHaveBeenCalled();
   });
 

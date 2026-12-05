@@ -166,8 +166,10 @@ export const MARGIN_GAP_CELL: Record<MarginGap, string> = {
 
 /** The sentence the row detail shows under a margin it cannot work out. */
 export const MARGIN_GAP_SENTENCE: Record<MarginGap, string> = {
-  NO_COST: "Margin and markup need a cost: add a Shopify unit cost or a supplier cost.",
-  NO_PRICE: "Margin and markup need a price, and this variant has none on file.",
+  NO_COST:
+    "Margin and markup need a cost, and none was on file when this worksheet was made. A new worksheet picks up a cost added since.",
+  NO_PRICE:
+    "Margin and markup need a price, and none was on file when this worksheet was made.",
   CURRENCY_UNKNOWN:
     "Margin and markup are not shown because the currency of the price or the cost is not known.",
   CURRENCIES_DIFFER:
