@@ -13,6 +13,7 @@ import {
   getWebhookQueue,
   resetQueueClientsForTests,
 } from "../../jobs/queue.server";
+import { PRIVACY_REQUEST_DUE_DAYS } from "../../privacy/config.server";
 import { recordPrivacyRequest } from "../../privacy/intake.server";
 import { runPrivacyMaintenance } from "../../privacy/maintenance.server";
 import { purgeQueuedJobsForShop } from "../../privacy/queue-purge.server";
@@ -465,6 +466,92 @@ describe("privacy compliance", () => {
       where: { id: recorded.requestId },
     });
     expect(request.resolution).toBe("SHOP_DATA_ERASED");
+  });
+
+  it("makes shop/redact due 30 days after the uninstall, not after the webhook arrived", async () => {
+    const uninstalled = await seedShop(SHOP_A);
+    await uninstall(SHOP_A);
+    // Shopify sends shop/redact 48 hours after the uninstall.
+    const uninstalledAt = new Date(Date.now() - 2 * DAY_MS);
+    await prisma.shop.update({
+      where: { id: uninstalled },
+      data: { uninstalledAt },
+    });
+    const installed = await seedShop(SHOP_B);
+
+    const forUninstalled = await shopRedact(
+      SHOP_A,
+      "shop-redact-due-uninstalled",
+    );
+    const forInstalled = await shopRedact(SHOP_B, "shop-redact-due-installed");
+
+    const uninstalledRequest = await prisma.privacyRequest.findUniqueOrThrow({
+      where: { id: forUninstalled.requestId },
+    });
+    expect(uninstalledRequest.shopRecordId).toBe(uninstalled);
+    expect(uninstalledRequest.dueAt.getTime()).toBe(
+      uninstalledAt.getTime() + PRIVACY_REQUEST_DUE_DAYS * DAY_MS,
+    );
+    // No uninstall recorded here: the 30 days run from arrival.
+    const installedRequest = await prisma.privacyRequest.findUniqueOrThrow({
+      where: { id: forInstalled.requestId },
+    });
+    expect(installedRequest.shopRecordId).toBe(installed);
+    expect(
+      installedRequest.dueAt.getTime() - installedRequest.receivedAt.getTime(),
+    ).toBe(PRIVACY_REQUEST_DUE_DAYS * DAY_MS);
+  });
+
+  it("counts shop/redact from arrival when the recorded uninstall no longer describes the shop", async () => {
+    const cases = [
+      {
+        // Installed again since the uninstall.
+        domain: SHOP_A,
+        state: {
+          processingEnabled: false,
+          uninstalledAt: new Date(Date.now() - 10 * DAY_MS),
+          reinstalledAt: new Date(Date.now() - 5 * DAY_MS),
+        },
+      },
+      {
+        // Switched on, though an old uninstall time is still on the row.
+        domain: SHOP_B,
+        state: {
+          processingEnabled: true,
+          uninstalledAt: new Date(Date.now() - 10 * DAY_MS),
+          reinstalledAt: null,
+        },
+      },
+    ];
+    for (const { domain, state } of cases) {
+      const id = await seedShop(domain);
+      await prisma.shop.update({ where: { id }, data: state });
+      const { requestId } = await shopRedact(domain, `shop-redact-${domain}`);
+      const request = await prisma.privacyRequest.findUniqueOrThrow({
+        where: { id: requestId },
+      });
+      expect(request.dueAt.getTime() - request.receivedAt.getTime()).toBe(
+        PRIVACY_REQUEST_DUE_DAYS * DAY_MS,
+      );
+    }
+  });
+
+  it("counts shop/redact from arrival when the recorded uninstall is not before it", async () => {
+    const id = await seedShop(SHOP_A);
+    await uninstall(SHOP_A);
+    await prisma.shop.update({
+      where: { id },
+      data: { uninstalledAt: new Date(Date.now() + 60 * 60_000) },
+    });
+
+    const { requestId } = await shopRedact(SHOP_A, "shop-redact-future");
+
+    const request = await prisma.privacyRequest.findUniqueOrThrow({
+      where: { id: requestId },
+    });
+    expect(request.dueAt.getTime() - request.receivedAt.getTime()).toBe(
+      PRIVACY_REQUEST_DUE_DAYS * DAY_MS,
+    );
   });
 
   it("does not erase a shop an operator has put on hold", async () => {
