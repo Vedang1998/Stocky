@@ -22,6 +22,9 @@ export const SMART_FORECAST_PLAN_MESSAGE = `Smart Forecast is included in the ${
 export const SMART_FORECAST_COLUMN_MAX_ORDERS = 20_000;
 export const SMART_FORECAST_METHOD_MESSAGE =
   "Smart Forecast is compared with the Last X days method, so it is available on worksheets made with that method.";
+/** For a worksheet whose saved settings this version of the app cannot read. */
+export const SMART_FORECAST_SETTINGS_MESSAGE =
+  "This worksheet's settings can't be read, so Smart Forecast has nothing to compare with. Make a new worksheet to use it.";
 
 /** What every Smart Forecast on a worksheet is measured against. */
 export type SmartForecastBasis = {
@@ -108,7 +111,7 @@ export type SmartForecastCell = Pick<SmartForecast, "outcome" | "label" | "forec
 /** The Smart Forecast column's data for the rows on the page. */
 export type SmartForecastColumn =
   | { status: "OFF" }
-  | { status: "PLAN" | "METHOD" }
+  | { status: "PLAN" | "METHOD" | "SETTINGS" }
   /** The forecasts could not be read; the rest of the worksheet still shows. */
   | { status: "UNAVAILABLE" }
   | { status: "OK"; byRow: Record<string, SmartForecastCell> };
@@ -131,6 +134,7 @@ export async function smartForecastColumn(
 ): Promise<SmartForecastColumn> {
   if (!input.shown) return { status: "OFF" };
   if (!hasCapability(input.entitlements, "forecast.smart")) return { status: "PLAN" };
+  if (!input.worksheet.settings) return { status: "SETTINGS" };
   const basis = smartForecastBasis(input.worksheet);
   if (!basis) return { status: "METHOD" };
 

@@ -145,6 +145,16 @@ describe("Smart Forecast route", () => {
     expect(mocks.loadDemandHistories).not.toHaveBeenCalled();
   });
 
+  it("says the settings cannot be read, not that the method is wrong, when they are unreadable", async () => {
+    mocks.getWorksheet.mockResolvedValue({ ...WORKSHEET, settings: null });
+    expect(await loader(get(QUERY))).toMatchObject({
+      ok: false,
+      reason: "SETTINGS",
+      message: expect.stringContaining("Make a new worksheet"),
+    });
+    expect(mocks.loadDemandHistories).not.toHaveBeenCalled();
+  });
+
   it("forecasts from the worksheet's own days and stock", async () => {
     const result = await loader(get(QUERY));
     expect(mocks.loadDemandHistories).toHaveBeenCalledWith(context.db, {

@@ -121,6 +121,15 @@ describe("smartForecastColumn", () => {
     expect(mocks.readProfile).not.toHaveBeenCalled();
   });
 
+  it("tells a worksheet with unreadable settings apart from one made with another method", async () => {
+    const worksheet = { ...WORKSHEET, settings: null };
+    expect(await smartForecastColumn(db, input({ worksheet: worksheet as never }))).toEqual({
+      status: "SETTINGS",
+    });
+    expect(mocks.loadDemandHistories).not.toHaveBeenCalled();
+    expect(mocks.readProfile).not.toHaveBeenCalled();
+  });
+
   it("forecasts every row on the page from one history read", async () => {
     const column = await smartForecastColumn(db, input());
     expect(mocks.loadDemandHistories).toHaveBeenCalledTimes(1);

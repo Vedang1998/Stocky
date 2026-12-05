@@ -128,10 +128,14 @@ export function marginAndMarkup(
   return { margin: percent(priceValue), markup: percent(costValue) };
 }
 
+/** Why a row has no margin or markup, when it has none. */
+export type MarginGap = "NO_COST" | "NO_PRICE" | "CURRENCY_UNKNOWN" | "CURRENCIES_DIFFER";
+
 /**
- * A row's margin and markup on the supplier's listed cost when there is one, otherwise the Shopify unit cost. Both are null when
- * the price and that cost are in different currencies, because comparing
- * them would mean nothing.
+ * A row's margin and markup on the supplier's listed cost when there is one,
+ * otherwise the Shopify unit cost. When they cannot be worked out, `gap` says
+ * why: no cost or no price on file, a currency that is not known, or a price
+ * and cost in different currencies (comparing them would mean nothing).
  */
 export function lineMargin(line: {
   priceAmount: string | null;
@@ -140,13 +144,32 @@ export function lineMargin(line: {
   unitCostCurrencyCode: string | null;
   supplierCostAmount: string | null;
   supplierCostCurrencyCode: string | null;
-}): { margin: string | null; markup: string | null; currenciesDiffer: boolean } {
+}): { margin: string | null; markup: string | null; gap: MarginGap | null } {
   const cost = line.supplierCostAmount ?? line.unitCostAmount;
   const costCurrency =
     line.supplierCostAmount != null ? line.supplierCostCurrencyCode : line.unitCostCurrencyCode;
-  if (cost == null) return { margin: null, markup: null, currenciesDiffer: false };
-  if (costCurrency !== line.priceCurrencyCode) {
-    return { margin: null, markup: null, currenciesDiffer: true };
-  }
-  return { ...marginAndMarkup(line.priceAmount, cost), currenciesDiffer: false };
+  const none = (gap: MarginGap) => ({ margin: null, markup: null, gap });
+  if (cost == null) return none("NO_COST");
+  if (line.priceAmount == null) return none("NO_PRICE");
+  if (!costCurrency || !line.priceCurrencyCode) return none("CURRENCY_UNKNOWN");
+  if (costCurrency !== line.priceCurrencyCode) return none("CURRENCIES_DIFFER");
+  return { ...marginAndMarkup(line.priceAmount, cost), gap: null };
 }
+
+/** Short words for a margin or markup cell that has no figure. */
+export const MARGIN_GAP_CELL: Record<MarginGap, string> = {
+  NO_COST: "No cost",
+  NO_PRICE: "No price",
+  CURRENCY_UNKNOWN: "Currency unknown",
+  CURRENCIES_DIFFER: "Other currency",
+};
+
+/** The sentence the row detail shows under a margin it cannot work out. */
+export const MARGIN_GAP_SENTENCE: Record<MarginGap, string> = {
+  NO_COST: "Margin and markup need a cost: add a Shopify unit cost or a supplier cost.",
+  NO_PRICE: "Margin and markup need a price, and this variant has none on file.",
+  CURRENCY_UNKNOWN:
+    "Margin and markup are not shown because the currency of the price or the cost is not known.",
+  CURRENCIES_DIFFER:
+    "Margin and markup are not shown because the price and the cost are in different currencies.",
+};
