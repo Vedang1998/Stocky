@@ -4,6 +4,7 @@ import { formatQuantity } from "./format";
 import { parseCount } from "./receiving";
 import {
   createActionQueue,
+  describeStillToShip,
   describeTransfer,
   failureOutcome,
   loadTransferSheet,
@@ -312,6 +313,7 @@ function TransferSheetScreen({
   };
 
   const sheet = state.kind === "ready" ? state.sheet : null;
+  const stillToShip = sheet ? describeStillToShip(sheet.transfer.toShipUnits) : null;
 
   return (
     <s-page heading="Receive a transfer">
@@ -346,6 +348,7 @@ function TransferSheetScreen({
                   {sheet.transfer.receivedUnits} of {sheet.transfer.shippedUnits} units received ·{" "}
                   {sheet.transfer.countedInUnits} counted in, not added to stock yet
                 </s-text>
+                {stillToShip && <s-text color="subdued">{stillToShip}</s-text>}
                 {!sheet.receivingEnabled && (
                   <s-banner heading="Receiving is switched off" tone="warning">
                     <s-text>
@@ -371,6 +374,13 @@ function TransferSheetScreen({
                   <s-banner heading={notice.heading} tone={notice.tone}>
                     {notice.detail && <s-text>{notice.detail}</s-text>}
                   </s-banner>
+                )}
+                {sheet.lines.length === 0 && (
+                  <s-section heading="Nothing to receive right now">
+                    <s-text color="subdued">
+                      Everything sent so far is received or accounted for.
+                    </s-text>
+                  </s-section>
                 )}
                 {sheet.lines.map((line) => (
                   <TransferLineRow

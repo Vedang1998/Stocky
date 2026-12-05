@@ -4,6 +4,7 @@ import {
   createActionQueue,
   failureOutcome,
   type ActionOutcome,
+  describeStillToShip,
   describeTransfer,
   loadTransferSheet,
   loadTransfers,
@@ -132,6 +133,55 @@ describe("describeTransfer", () => {
     expect(
       describeTransfer({ id: "t", shippedAt: null, shippedUnits: 4, outstandingUnits: 4, countedInUnits: 0 }, now),
     ).toBe("4 of 4 units to receive");
+  });
+
+  it("says how many units are still to ship on a transfer sent in several shipments", () => {
+    expect(
+      describeTransfer(
+        {
+          id: "t",
+          shippedAt: "2026-11-25T08:00:00Z",
+          shippedUnits: 10,
+          outstandingUnits: 7,
+          countedInUnits: 0,
+          toShipUnits: 5,
+        },
+        now,
+      ),
+    ).toBe("Sent today · 7 of 10 units to receive · 5 still to ship");
+    // Everything sent so far is in stock, and more is coming.
+    expect(
+      describeTransfer(
+        {
+          id: "t",
+          shippedAt: "2026-11-22T08:00:00Z",
+          shippedUnits: 1,
+          outstandingUnits: 0,
+          countedInUnits: 0,
+          toShipUnits: 1,
+        },
+        now,
+      ),
+    ).toBe("Sent 3 d ago · Nothing to receive yet · 1 still to ship");
+  });
+
+  it("reads an answer from an app version that does not say what is still to ship", () => {
+    expect(
+      describeTransfer({ id: "t", shippedAt: null, shippedUnits: 4, outstandingUnits: 0, countedInUnits: 4 }, now),
+    ).toBe("0 of 4 units to receive · 4 counted in");
+  });
+});
+
+describe("describeStillToShip", () => {
+  it("is empty unless units are still at the other location", () => {
+    expect(describeStillToShip(0)).toBeNull();
+    expect(describeStillToShip(undefined)).toBeNull();
+    expect(describeStillToShip(1)).toBe(
+      "1 more unit has not been sent yet. It appears here once it leaves the other location.",
+    );
+    expect(describeStillToShip(9)).toBe(
+      "9 more units have not been sent yet. They appear here once they leave the other location.",
+    );
   });
 });
 

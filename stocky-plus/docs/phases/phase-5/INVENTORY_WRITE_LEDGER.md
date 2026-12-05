@@ -325,8 +325,7 @@ each difference to Shopify through `settleInventoryDocument`.
   (`AVAILABLE`), so their expected quantities and differences still mean what
   they did.
 
-Not built yet: counting from Shopify POS (the POS scan endpoint follows the POS
-extension work), assigning sections of a count to staff, and approval of a
+Not built yet: assigning sections of a count to staff, and approval of a
 count by a second person.
 
 ## Adjustments
@@ -544,8 +543,19 @@ documents above are the record of what moved.
   with nothing left to move can be finished or written off; nothing that
   changes stock in Shopify is sent.
 
-Not built yet: approval before a transfer ships, several shipments for one
-transfer, receiving from Shopify POS, labels, transfers suggested from
+Receiving from Shopify POS (`app/lib/pos/transfer-receiving-api.server.ts`)
+uses the same receiving steps. Its sheet lists only what the destination can
+act on now: lines with shipped units nobody has accounted for, or units
+counted in (the "receivable" selection of `getTransferLines`; the admin
+page's "open" selection also keeps lines with units still to ship, which the
+source acts on). On a transfer sent in several shipments the list and the
+sheet say how many units have not left the source (`toShipUnits`), and a
+scan of an item whose remaining units have not shipped is refused with "No
+more … can be received yet: N units have not left the source". A transfer
+whose shipped units are all received stays on the POS list while more is to
+ship.
+
+Not built yet: approval before a transfer ships, labels, transfers suggested from
 replenishment or balancing, cost value in transit, and a paper size other
 than US Letter. In-transit units are not shown as incoming at the destination
 in Shopify, because no Shopify transfer object exists.
