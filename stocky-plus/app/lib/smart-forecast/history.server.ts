@@ -2,7 +2,7 @@
  * One variant's daily demand for Smart Forecast, from the same sales history
  * the reports and the parity worksheet read.
  */
-import { loadSalesHistory } from "../analytics/sales-history.server";
+import { loadSalesHistory, ordersHoldingVariants } from "../analytics/sales-history.server";
 import { enumerateLocalDates, localRangeToUtc } from "../analytics/shop-calendar";
 import { addDays, compareLocalDates, type LocalDate } from "../replenishment/local-date";
 import type { TenantDb } from "../../tenant/tenant-db.server";
@@ -56,9 +56,9 @@ export async function loadDemandHistories(
   input: HistoryWindow & {
     variantGids: readonly string[];
     /**
-     * The sales history read scans every order in the window, not only the
-     * requested variants. When set, a window with more orders than this is
-     * refused with `DemandHistoryTooLargeError` after one count.
+     * The read scans only orders in the window that hold a requested
+     * variant. When set, a window with more such orders than this is refused
+     * with `DemandHistoryTooLargeError` after one count.
      */
     maxOrders?: number;
   },
@@ -75,11 +75,16 @@ export async function loadDemandHistories(
       input.endLocalDate,
       input.timeZone,
     );
-    // Must count the same orders the scan below reads: live orders by
-    // processedAt over the same local-date window (see loadSalesHistory).
-    // If the scan's filter or timestamp changes, change this count with it.
+    // Must count the same orders the scan below reads: live orders holding
+    // a requested variant, by processedAt over the same local-date window
+    // (see loadSalesHistory). If the scan's filter or timestamp changes,
+    // change this count with it.
     const orders: number = await db.shopifyOrderFact.count({
-      where: { existenceState: "LIVE", processedAt: { gte: startUtc, lt: endUtcExclusive } },
+      where: {
+        existenceState: "LIVE",
+        ...ordersHoldingVariants(variantGids),
+        processedAt: { gte: startUtc, lt: endUtcExclusive },
+      },
     });
     if (orders > input.maxOrders) throw new DemandHistoryTooLargeError(orders, input.maxOrders);
   }
@@ -89,6 +94,7 @@ export async function loadDemandHistories(
     timeZone: input.timeZone,
     reportCurrency: input.currencyCode,
     variantGids,
+    onlyOrdersWithVariants: true,
     installedAt: input.installedAt,
   });
 

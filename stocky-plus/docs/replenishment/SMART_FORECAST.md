@@ -100,23 +100,21 @@ When the recent average is kept it shows only "Recent average kept", with no
 figure, so that it never sits beside a different, recalculated number next
 to the worksheet's own Forecast demand.
 
-**Limits and failures.** The sales history read scans every order in the
-window, not only the page's variants, so its cost grows with the shop's
-order volume. One count runs first: when the window holds more than
-`SMART_FORECAST_COLUMN_MAX_ORDERS` (20,000) orders, the read is skipped. Any
+**Limits and failures.** The sales history read takes only the orders in the
+window that hold a line for one of the page's variants (or the row's own
+variant), so its cost grows with those variants' sales, not with the whole
+shop's order volume. The events are the same as a full scan filtered to those
+variants. One count runs first: when the window holds more than
+`SMART_FORECAST_COLUMN_MAX_ORDERS` (20,000) such orders, the read is skipped. Any
 failure, including that one, shows "Not available now" in the column and is
 logged; the worksheet itself still opens, so the merchant can always turn
 the column off. Each row's own "Run Smart Forecast" button is not capped.
-Making the read proportional to the rows shown (a per-variant daily rollup,
-or a per-worksheet cache) is listed below. The column is not sortable and is not in the CSV
+The column is not sortable and is not in the CSV
 export, because it is worked out when the page is shown and is never stored.
 Ordering from a forecast stays in the row detail panel, which shows why the
 model was chosen.
 
 ## Not done yet
-
-- The worksheet column's history read is proportional to the shop's orders
-  in the window, not to the rows shown; see "Limits and failures".
 
 - Out-of-stock days from inventory history (the adapter marks every day as
   unknown until the app keeps daily stock levels per variant).

@@ -56,6 +56,13 @@ export type SalesHistoryInput = {
   reportCurrency: string | null;
   /** Restrict events to these variants. */
   variantGids?: readonly string[];
+  /**
+   * With `variantGids`, read only orders that hold a line for one of them,
+   * so the read grows with those variants' sales instead of the whole shop's.
+   * Events are the same; order-level diagnostics then describe only those
+   * orders.
+   */
+  onlyOrdersWithVariants?: boolean;
   /** First install (`Shop.createdAt`); widens coverage by the import window. */
   installedAt?: Date | null;
   /** Orders per page; defaults to `SALES_HISTORY_ORDER_BATCH`. */
@@ -121,6 +128,17 @@ export type SalesHistory = {
 };
 
 const LIVE = "LIVE";
+
+/**
+ * Order filter for orders holding a live line sold as one of `variantGids`.
+ * Callers that count the orders a variant-limited read will scan use this
+ * same filter, so the count and the scan stay in step.
+ */
+export function ordersHoldingVariants(variantGids: readonly string[]) {
+  return {
+    lines: { some: { existenceState: LIVE, variantGidAtSale: { in: [...variantGids] } } },
+  };
+}
 const ADDED_ONLY: ReadonlySet<UnitEventKind> = new Set(["ADDED"]);
 /** Sale rows per page when looking for later additions. */
 const LATE_SALE_PAGE = 5000;
@@ -376,6 +394,10 @@ export async function loadSalesHistory(
     throw new RangeError("orderBatchSize must be a positive integer");
   }
   const variantFilter = input.variantGids ? new Set(input.variantGids) : null;
+  const holding =
+    input.onlyOrdersWithVariants && input.variantGids
+      ? ordersHoldingVariants(input.variantGids)
+      : {};
   const inRange = (localDate: LocalDate) =>
     isWithinLocalRange(localDate, startLocalDate, endLocalDate);
 
@@ -417,6 +439,7 @@ export async function loadSalesHistory(
     const rows: OrderRow[] = await db.shopifyOrderFact.findMany({
       where: {
         existenceState: LIVE,
+        ...holding,
         ...afterCursor("processedAt", startUtc, endUtcExclusive, orderCursor),
       },
       select: ORDER_SELECT,
@@ -475,7 +498,7 @@ export async function loadSalesHistory(
 
   for (const batch of chunk([...outsideOrderGids], batchSize)) {
     const rows: OrderRow[] = await db.shopifyOrderFact.findMany({
-      where: { existenceState: LIVE, shopifyGid: { in: batch } },
+      where: { existenceState: LIVE, ...holding, shopifyGid: { in: batch } },
       select: ORDER_SELECT,
     });
     if (rows.length === 0) continue;
