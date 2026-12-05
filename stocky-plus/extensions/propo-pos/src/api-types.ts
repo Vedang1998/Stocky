@@ -180,6 +180,8 @@ export type ReceivableTransfer = {
   shippedUnits: number;
   outstandingUnits: number;
   countedInUnits: number;
+  /** Units that have not left the other location yet. An app version from before shipments in parts does not send it. */
+  toShipUnits?: number;
 };
 
 export type TransferListResponse = {
@@ -211,7 +213,10 @@ export type TransferSheet = {
     receivedUnits: number;
     countedInUnits: number;
     outstandingUnits: number;
+    /** Units that have not left the other location yet. An app version from before shipments in parts does not send it. */
+    toShipUnits?: number;
   };
+  /** Items with units to receive or counted in; an item with nothing sent yet is not listed. */
   lines: TransferLine[];
   hasMoreLines: boolean;
   /** Every shipped unit is received or rejected. */
