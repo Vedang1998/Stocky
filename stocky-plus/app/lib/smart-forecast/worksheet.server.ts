@@ -14,10 +14,10 @@ import { loadDemandHistories } from "./history.server";
 export const SMART_FORECAST_PLAN_NAME = lowestPlanWith("forecast.smart")?.displayName ?? "a higher";
 export const SMART_FORECAST_PLAN_MESSAGE = `Smart Forecast is included in the ${SMART_FORECAST_PLAN_NAME} plan.`;
 /**
- * The most orders the worksheet column reads in its history window. The
- * sales history read scans every order in the window, so above this a page
- * view would be slow; the column then says it is unavailable and each row's
- * own Smart Forecast button still works.
+ * The most orders the worksheet column reads in its history window: orders
+ * holding one of the page's variants. Above this a page view would be slow;
+ * the column then says it is unavailable and each row's own Smart Forecast
+ * button still works.
  */
 export const SMART_FORECAST_COLUMN_MAX_ORDERS = 20_000;
 export const SMART_FORECAST_METHOD_MESSAGE =
