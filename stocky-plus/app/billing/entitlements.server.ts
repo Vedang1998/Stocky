@@ -98,6 +98,10 @@ export async function refreshPlanSnapshotAfterAuth({
 /**
  * Reads the plan from Shopify and stores it, or rejects after `timeoutMs`.
  * `admin` may be a promise, so getting the client counts toward the limit.
+ *
+ * A read that timed out is not cancelled and still stores when it finishes.
+ * Stores are last-write-wins, so if the plan changes within those seconds an
+ * older read can land after a newer one; the next read corrects it.
  */
 export async function readPlanWithTimeout({
   admin,

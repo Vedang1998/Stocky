@@ -4,6 +4,9 @@
  * Before this webhook the stored plan was rewritten only when Billing or
  * Replenishment was opened, or at sign-in after an install.
  *
+ * Not covered here: a cancellation that waits for the end of the billing
+ * cycle. Shopify sends nothing when it takes effect (R-207 stays open).
+ *
  * Runs the webhook's refresh against the real database.
  */
 import {
@@ -17,6 +20,7 @@ import {
 } from "vitest";
 import { PrismaClient } from "@prisma/client";
 import { refreshPlanForSubscriptionWebhook } from "../../billing/subscription-webhook.server";
+import type { AdminGraphQLClient } from "../../services/shopify-gql.server";
 import { resolveAuthorityAfterVerifiedAuth } from "../../tenant/bootstrap.server";
 import {
   adminThatFails,
@@ -80,7 +84,7 @@ describe("app_subscriptions/update refreshes the stored plan", () => {
     });
   }
 
-  it("refuses changes once a cancellation is delivered", async () => {
+  it("refuses changes once a delivery's read shows no subscription (cancelled now, declined or frozen)", async () => {
     const tenant = await shopOnGrowth();
     expect(await gateStatus(tenant)).toBe(200);
     const adminFor = vi.fn(async () => adminWithNoSubscription());
@@ -109,6 +113,35 @@ describe("app_subscriptions/update refreshes the stored plan", () => {
         adminFor: async () => adminThatFails(),
       }),
     ).rejects.toThrow("Shopify unavailable");
+
+    expect(await storedPlan()).toEqual({
+      subscriptionActive: true,
+      subscriptionPlan: "growth",
+    });
+    expect(await gateStatus(tenant)).toBe(200);
+  });
+
+  it("throws when Shopify does not answer in time, and keeps the stored plan", async () => {
+    const tenant = await shopOnGrowth();
+    const never = new Promise<never>(() => {});
+    const adminThatHangs = {
+      graphql: () => never,
+    } as unknown as AdminGraphQLClient;
+
+    await expect(
+      refreshPlanForSubscriptionWebhook({
+        verifiedShop: SHOP,
+        adminFor: () => never,
+        timeoutMs: 20,
+      }),
+    ).rejects.toThrow("timed out after 20 ms");
+    await expect(
+      refreshPlanForSubscriptionWebhook({
+        verifiedShop: SHOP,
+        adminFor: async () => adminThatHangs,
+        timeoutMs: 20,
+      }),
+    ).rejects.toThrow("timed out after 20 ms");
 
     expect(await storedPlan()).toEqual({
       subscriptionActive: true,

@@ -7,6 +7,11 @@
  * the app stays installed kept unlocking plan features (security pass
  * BIL-02, R-207).
  *
+ * Not covered: a cancellation or plan change that waits for the end of the
+ * billing cycle. The delivery comes when the merchant asks for it, the read
+ * then still shows the subscription active (cancelAtEndOfCycle), and Shopify
+ * sends nothing when it takes effect, so R-207 stays open for that case.
+ *
  * The body is not trusted for the plan. Shopify signs the body but not the
  * shop header, and a shop can hold more than one subscription while it
  * changes plan, so deliveries for the old and new one can arrive in either
@@ -34,8 +39,10 @@ export type SubscriptionWebhookOutcome =
  * again later.
  *
  * A shop that is unknown here, or whose processing is off (uninstalled,
- * redacted or on hold), is left alone: a reinstall reads the plan again at
- * sign-in.
+ * redacted or on hold), is left alone and the change is not kept. For an
+ * uninstalled shop a reinstall reads the plan again at sign-in. Lifting an
+ * operator hold reads nothing, so the stored plan stays as it was until
+ * Billing or Replenishment is opened.
  */
 export async function refreshPlanForSubscriptionWebhook({
   verifiedShop,
