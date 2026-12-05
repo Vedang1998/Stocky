@@ -59,6 +59,7 @@ import {
   ORDER_FACTS_DIRECT_LEASE_MS,
   ORDER_FACTS_FIRST_CONFIRMATION_RETRY_MS,
   ORDER_FACTS_OBSERVATION_WAIT_REASON,
+  ORDER_FACTS_OBSERVATION_WAIT_FREE_RETRIES,
   ORDER_FACTS_OBSERVATION_WAIT_WEBHOOK_RETRY_MS,
 } from "../../lib/order-facts/sync/constants";
 import type { OrderFactsMerchantHost } from "../../lib/order-facts/sync/types";
@@ -372,6 +373,11 @@ function orderFactsRetryPlan(retry: {
       ? ORDER_FACTS_OBSERVATION_WAIT_WEBHOOK_RETRY_MS
       : ORDER_FACTS_FIRST_CONFIRMATION_RETRY_MS,
     retryClassification: retry.classification,
+    // Being held back is not a failure of this job, so it does not cost one
+    // of its few attempts, up to a limit.
+    freeRetryLimit: waitingOnObservation
+      ? ORDER_FACTS_OBSERVATION_WAIT_FREE_RETRIES
+      : undefined,
   };
 }
 

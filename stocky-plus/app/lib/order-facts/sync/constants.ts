@@ -117,6 +117,12 @@ export const ORDER_FACTS_OBSERVATION_WAIT_REASON =
 export const ORDER_FACTS_OBSERVATION_WAIT_RECONCILE_RETRY_MS =
   ORDER_FACTS_OBSERVATION_WAIT_WEBHOOK_RETRY_MS;
 /**
+ * A webhook job held back by another job's open read gets its attempt back,
+ * this many times per job. After that a wait costs an attempt like any other
+ * retry, so a job cannot wait for ever.
+ */
+export const ORDER_FACTS_OBSERVATION_WAIT_FREE_RETRIES = 10;
+/**
  * How an import ends when it is still waiting for an order on its job's last
  * attempt: a recorded failure, not a job that stops with its run left open.
  */
