@@ -20,6 +20,10 @@ import {
   vi,
 } from "vitest";
 import { PrismaClient } from "@prisma/client";
+import {
+  entitlementSnapshot,
+  resolveEntitlements,
+} from "../../billing/entitlements";
 import { persistEntitlementSnapshot } from "../../billing/entitlements.server";
 import { refreshPlanForSubscriptionWebhook } from "../../billing/subscription-webhook.server";
 import type { AdminGraphQLClient } from "../../services/shopify-gql.server";
@@ -156,11 +160,32 @@ describe("app_subscriptions/update refreshes the stored plan", () => {
 
   it("refuses changes once a plan set to end has passed its end, until a read shows it renewing", async () => {
     const tenant = await shopOnGrowth();
-    await persistEntitlementSnapshot(createTenantDb(tenant), {
-      subscriptionActive: true,
-      subscriptionPlan: "growth",
-      subscriptionEndsAt: new Date(Date.now() + 60_000),
-    });
+    // A read that shows the cancellation scheduled stores its end (R180-3).
+    const periodEnd = new Date(Date.now() + 60_000);
+    const cancelling = resolveEntitlements([
+      {
+        id: "gid://shopify/AppSubscription/1001",
+        name: "Growth",
+        status: "ACTIVE",
+        planHandle: "growth",
+        createdAt: new Date(Date.now() - 86_400_000).toISOString(),
+        trialEndsAt: null,
+        currentPeriodEnd: periodEnd.toISOString(),
+        endsAtPeriodEnd: true,
+        billingInterval: "EVERY_30_DAYS",
+        price: { amount: "79.0", currencyCode: "USD" },
+      },
+    ]);
+    await persistEntitlementSnapshot(
+      createTenantDb(tenant),
+      entitlementSnapshot(cancelling),
+    );
+    expect(
+      await prisma.shopSettings.findUniqueOrThrow({
+        where: { shop: SHOP },
+        select: { subscriptionActive: true, subscriptionEndsAt: true },
+      }),
+    ).toEqual({ subscriptionActive: true, subscriptionEndsAt: periodEnd });
     expect(await gateStatus(tenant)).toBe(200);
 
     await prisma.shopSettings.update({
