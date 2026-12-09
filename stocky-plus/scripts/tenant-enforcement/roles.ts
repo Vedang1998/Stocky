@@ -39,6 +39,12 @@ export { defaultControlPlaneRoleName, provisionControlPlaneRole };
 
 const MERCHANT_DML_PRIVS = ["SELECT", "INSERT", "UPDATE", "DELETE"] as const;
 
+/**
+ * Verify code for a privilege the manifest withholds from the runtime role on
+ * a merchant table and the role still holds (DELETE on a write-once table).
+ */
+export const WITHHELD_PRIV_GRANTED = "withheld_priv_granted:";
+
 const ALLOWED_TABLE_PRIVS = new Set<string>(MERCHANT_DML_PRIVS);
 
 const FORBIDDEN_TABLE_PRIVS = [
@@ -1573,7 +1579,7 @@ export async function verifyRoles(
         failures.push(`missing_priv:${table}:${priv}`);
       }
       if (!expected && res.rows[0]?.has) {
-        failures.push(`withheld_priv_granted:${table}:${priv}`);
+        failures.push(`${WITHHELD_PRIV_GRANTED}${table}:${priv}`);
       }
       if (
         !requireMerchantDml &&

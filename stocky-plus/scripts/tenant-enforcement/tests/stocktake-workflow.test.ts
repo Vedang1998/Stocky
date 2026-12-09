@@ -3353,9 +3353,11 @@ describe("stocktake workflow", () => {
           data: { ...step, shopId: shopAId },
         }),
       ).rejects.toThrow();
+      // The history is write-once: the app's database role has no DELETE on
+      // it, for any shop.
       await expect(
         dbB.stocktakeRecountEvent.deleteMany({ where: { stocktakeId: id } }),
-      ).resolves.toEqual({ count: 0 });
+      ).rejects.toThrow(/permission denied/);
 
       expect(await prisma.stocktakeRecountEvent.count()).toBe(1);
     });
