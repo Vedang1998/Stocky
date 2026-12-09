@@ -302,6 +302,39 @@ describe("Buying Table order through the purchasing service", () => {
     expect(createPurchaseOrderDraft).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ["a thousands separator", "1,000"],
+    ["a decimal", "2.9"],
+    ["trailing letters", "12abc"],
+    ["a word", "abc"],
+    ["a negative number", "-3"],
+  ])("refuses the order, reading nothing, for a quantity with %s", async (_case, quantity) => {
+    const result = await createOrder({
+      supplierId: SUPPLIER,
+      locationId: LOCATION,
+      "qty-map-a": "2",
+      "qty-map-b": quantity,
+    });
+    expect(result).toEqual({
+      intent: "createPO",
+      error: "Quantities must be whole numbers of 0 or more. Check the amounts entered and try again.",
+    });
+    expect(db.supplierSkuMapping.findMany).not.toHaveBeenCalled();
+    expect(createPurchaseOrderDraft).not.toHaveBeenCalled();
+  });
+
+  it("treats a blank or padded quantity as typed, not as an error", async () => {
+    await createOrder({
+      supplierId: SUPPLIER,
+      locationId: LOCATION,
+      "qty-map-a": " 3 ",
+      "qty-map-b": "",
+    });
+    expect(createPurchaseOrderDraft.mock.calls[0][2].lines).toEqual([
+      { variantGid: "variant-map-a", quantity: 3 },
+    ]);
+  });
+
   it("refuses the whole order, with a count, when some entered products are gone", async () => {
     // map-b and map-c were removed from the supplier in another tab.
     db.supplierSkuMapping.findMany.mockResolvedValue([
