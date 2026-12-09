@@ -1,25 +1,25 @@
 /**
- * SEC-18: the Home page's actions (start a catalog sync, dismiss a low stock
- * alert) refuse a shop without an active plan on the server.
+ * SEC-18: the Home page's actions (start a catalog sync) refuse a shop without an active plan on the server.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
 
-const { db, enqueueCatalogSync, enqueueOrderFactsSync } = vi.hoisted(() => ({
-  db: {
-    authority: {
-      shopId: "shop-home",
-      myshopifyDomain: "home.myshopify.com",
+const { db, enqueueCatalogSync, enqueueOrderFactsSync, loadLowStockPreview } =
+  vi.hoisted(() => ({
+    db: {
+      authority: {
+        shopId: "shop-home",
+        myshopifyDomain: "home.myshopify.com",
+      },
+      shopSettings: { findUnique: vi.fn(), upsert: vi.fn() },
+      purchaseOrder: { count: vi.fn(async () => 0) },
+      supplier: { count: vi.fn(async () => 0) },
+      shopifyVariantCache: { count: vi.fn(async () => 0) },
     },
-    shopSettings: { findUnique: vi.fn(), upsert: vi.fn() },
-    lowStockAlert: { updateMany: vi.fn() },
-    purchaseOrder: { count: vi.fn(async () => 0) },
-    supplier: { count: vi.fn(async () => 0) },
-    shopifyVariantCache: { count: vi.fn(async () => 0) },
-  },
-  enqueueCatalogSync: vi.fn(),
-  enqueueOrderFactsSync: vi.fn(),
-}));
+    enqueueCatalogSync: vi.fn(),
+    enqueueOrderFactsSync: vi.fn(),
+    loadLowStockPreview: vi.fn(),
+  }));
 
 vi.mock("../tenant/require-admin-tenant.server", () => ({
   requireAdminTenant: vi.fn(async () => ({
@@ -31,9 +31,7 @@ vi.mock("../jobs/queue.server", () => ({
   enqueueCatalogSync,
   enqueueOrderFactsSync,
 }));
-vi.mock("../services/forecasting.server", () => ({
-  getLowStockAlerts: vi.fn(async () => []),
-}));
+vi.mock("../lib/analytics/low-stock.server", () => ({ loadLowStockPreview }));
 vi.mock("../services/setup-guide.server", () => ({
   loadSetupGuide: vi.fn(async () => ({
     steps: [],
@@ -70,14 +68,17 @@ async function post(fields: Record<string, string>): Promise<unknown> {
   }
 }
 
-const WRITES: Record<string, string>[] = [
-  { intent: "syncCatalog" },
-  { intent: "ackAlert", alertId: "alert-1" },
-];
+const WRITES: Record<string, string>[] = [{ intent: "syncCatalog" }];
 
 describe("Home page plan gate (SEC-18)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    loadLowStockPreview.mockResolvedValue({
+      worksheet: null,
+      outOfStockCount: 0,
+      lowCount: 0,
+      lines: [],
+    });
   });
 
   it.each([
@@ -93,7 +94,6 @@ describe("Home page plan gate (SEC-18)", () => {
     }
     expect(enqueueCatalogSync).not.toHaveBeenCalled();
     expect(enqueueOrderFactsSync).not.toHaveBeenCalled();
-    expect(db.lowStockAlert.updateMany).not.toHaveBeenCalled();
   });
 
   it("lets the actions through with an active plan", async () => {
@@ -102,19 +102,14 @@ describe("Home page plan gate (SEC-18)", () => {
     expect(await post(WRITES[0])).toEqual({ synced: true });
     expect(enqueueCatalogSync).toHaveBeenCalledTimes(1);
     expect(enqueueOrderFactsSync).toHaveBeenCalledTimes(1);
-
-    expect(await post(WRITES[1])).toEqual({ ok: true });
-    expect(db.lowStockAlert.updateMany).toHaveBeenCalledWith({
-      where: { id: "alert-1" },
-      data: { acknowledged: true },
-    });
   });
 
-  it("writes nothing for an alert dismissal without an alert id", async () => {
+  it("ignores the retired alert dismissal: it changes nothing", async () => {
     db.shopSettings.findUnique.mockResolvedValue({ subscriptionActive: true });
 
-    expect(await post({ intent: "ackAlert" })).toEqual({ ok: false });
-    expect(db.lowStockAlert.updateMany).not.toHaveBeenCalled();
+    expect(await post({ intent: "ackAlert", alertId: "alert-1" })).toEqual({
+      ok: false,
+    });
   });
 
   it.each([
@@ -140,4 +135,72 @@ describe("Home page plan gate (SEC-18)", () => {
       expect(db.shopSettings.upsert).not.toHaveBeenCalled();
     },
   );
+
+  it("hands Home a few low-stock lines with a readable name, not the alert table", async () => {
+    db.shopSettings.findUnique.mockResolvedValue({ subscriptionActive: true });
+    loadLowStockPreview.mockResolvedValue({
+      worksheet: {
+        generatedAt: new Date("2026-12-04T10:00:00Z"),
+      },
+      outOfStockCount: 2,
+      lowCount: 7,
+      lines: [
+        {
+          variantGid: "gid://shopify/ProductVariant/1",
+          productTitle: "Tea",
+          variantTitle: "Default Title",
+          sku: "TEA-1",
+          status: "OUT_OF_STOCK",
+          available: 0,
+          daysOfStock: null,
+        },
+        {
+          variantGid: "gid://shopify/ProductVariant/2",
+          productTitle: "Mug",
+          variantTitle: "Blue",
+          sku: null,
+          status: "LOW",
+          available: 3,
+          daysOfStock: { toFixed: () => "4.5" },
+        },
+      ],
+    });
+
+    const data = await load();
+
+    expect(loadLowStockPreview).toHaveBeenCalledWith(db, 5);
+    expect(data.lowStock).toEqual({
+      hasWorksheet: true,
+      generatedAt: "2026-12-04T10:00:00.000Z",
+      outOfStockCount: 2,
+      lowCount: 7,
+      lines: [
+        {
+          variantGid: "gid://shopify/ProductVariant/1",
+          name: "Tea",
+          sku: "TEA-1",
+          outOfStock: true,
+          available: 0,
+          daysOfStock: null,
+        },
+        {
+          variantGid: "gid://shopify/ProductVariant/2",
+          name: "Mug - Blue",
+          sku: null,
+          outOfStock: false,
+          available: 3,
+          daysOfStock: "4.5",
+        },
+      ],
+    });
+  });
+
+  it("says there is no worksheet yet instead of showing zeros", async () => {
+    db.shopSettings.findUnique.mockResolvedValue({ subscriptionActive: true });
+
+    const data = await load();
+
+    expect(data.lowStock).toMatchObject({ hasWorksheet: false, lines: [] });
+    expect(data.lowStock.generatedAt).toBeNull();
+  });
 });
