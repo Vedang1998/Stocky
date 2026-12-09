@@ -436,11 +436,3 @@ export async function getInventoryValuation(db: TenantDb) {
 
   return { totalValue, lines };
 }
-
-export async function getLowStockAlerts(db: TenantDb) {
-  return db.lowStockAlert.findMany({
-    where: { acknowledged: false },
-    orderBy: { createdAt: "desc" },
-    take: 50,
-  });
-}
