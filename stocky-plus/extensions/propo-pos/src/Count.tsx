@@ -1,11 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "preact/hooks";
 import type { CountableStocktake, CountSheet } from "./api-types";
+import { createActionQueue, failureOutcome, type ActionOutcome } from "./action-queue";
 import {
-  createScanQueue,
   loadCountSheet,
   loadStocktakes,
   noteCounted,
-  parseCount,
   progressText,
   removeCounted,
   sendCount,
@@ -13,6 +12,8 @@ import {
   type CountedItem,
 } from "./counting";
 import { formatQuantity } from "./format";
+import { parseCount } from "./receiving";
+import { useScanner } from "./use-scanner";
 
 export function Count({ onBack }: { onBack: () => void }) {
   const locationId = shopify.session.currentSession.locationId ?? null;
@@ -142,10 +143,6 @@ function CountSheetScreen({
   const [progress, setProgress] = useState({ lineCount: 0, countedCount: 0 });
   const [notice, setNotice] = useState<Notice | null>(null);
   const [busy, setBusy] = useState(false);
-  const [cameraAvailable, setCameraAvailable] = useState(() =>
-    shopify.scanner.sources.current.value.includes("camera"),
-  );
-  const busyRef = useRef(false);
   const [fieldKey, setFieldKey] = useState(0);
 
   useEffect(() => {
@@ -178,20 +175,49 @@ function CountSheetScreen({
     scanOpenRef.current = state.kind === "ready";
   }, [state.kind]);
 
-  const runScan = useCallback(
-    async (code: string): Promise<boolean> => {
-      busyRef.current = true;
+  // One queue for scans and count edits, so none overlaps and each goes in
+  // the order it was asked for.
+  const [queue] = useState(() =>
+    createActionQueue({
+      onIdle: (dropped) => {
+        setBusy(false);
+        if (dropped > 0) {
+          const more = `${dropped} later ${dropped === 1 ? "action was" : "actions were"} not sent. Check the counts shown, then try again.`;
+          setNotice((current) =>
+            current
+              ? { ...current, detail: current.detail ? `${current.detail} ${more}` : more }
+              : { tone: "critical", heading: "Not confirmed", detail: more },
+          );
+        }
+      },
+    }),
+  );
+  const enqueue = useCallback(
+    (action: () => Promise<ActionOutcome>) => {
       setBusy(true);
+      queue.push(action);
+    },
+    [queue],
+  );
+
+  /** Turn a failed answer into the notice and the outcome the queue acts on. */
+  const failed = useCallback(
+    (heading: string, failure: { status?: number; message: string }): ActionOutcome => {
+      setNotice({ tone: "critical", heading, detail: failure.message });
+      return failureOutcome(failure);
+    },
+    [],
+  );
+
+  const runScan = useCallback(
+    async (code: string): Promise<ActionOutcome> => {
       setNotice(null);
       const result = await sendScan(fetch, locationId, stocktakeId, code);
-      if (!result.ok) {
-        setNotice({ tone: "critical", heading: "Scan not confirmed", detail: result.message });
-        return false;
-      }
+      if (!result.ok) return failed("Scan not confirmed", result);
       setProgress(result.value.progress);
       if (!result.value.ok) {
         setNotice({ tone: "warning", heading: `“${code}” wasn’t counted`, detail: result.value.message });
-        return true;
+        return "refused";
       }
       const { line } = result.value;
       const counted = line.countedQty;
@@ -209,81 +235,39 @@ function CountSheetScreen({
             ? "Added to this count."
             : undefined,
       });
-      return true;
+      return "ok";
     },
-    [locationId, stocktakeId],
-  );
-
-  const runScanRef = useRef(runScan);
-  useEffect(() => {
-    runScanRef.current = runScan;
-  }, [runScan]);
-  const [queue] = useState(() =>
-    createScanQueue({
-      run: (code) => runScanRef.current(code),
-      onIdle: (dropped) => {
-        busyRef.current = false;
-        setBusy(false);
-        if (dropped > 0) {
-          setNotice({
-            tone: "critical",
-            heading: "Scan not confirmed",
-            detail: `${dropped} later ${dropped === 1 ? "scan was" : "scans were"} not sent. Check the counts shown, then scan again.`,
-          });
-        }
-      },
-    }),
+    [locationId, stocktakeId, failed],
   );
 
   const scan = useCallback(
     (raw: string) => {
       const code = raw.trim();
       if (!code || !scanOpenRef.current) return;
-      queue.push(code);
+      enqueue(() => runScan(code));
     },
-    [queue],
+    [enqueue, runScan],
   );
+  const { cameraAvailable, showCamera } = useScanner(scan);
 
-  useEffect(() => {
-    // Subscribing replays the last scan, which may predate this screen.
-    let listening = false;
-    const stopScans = shopify.scanner.scannerData.current.subscribe((result) => {
-      if (!listening || !result.data) return;
-      if (result.source === "camera") shopify.scanner.hideCameraScanner();
-      scan(result.data);
+  const setLine = (item: CountedItem, value: number | null) => {
+    if (!scanOpenRef.current) return;
+    enqueue(async () => {
+      setNotice(null);
+      const result = await sendCount(fetch, locationId, stocktakeId, item.lineId, value);
+      if (!result.ok) return failed("Count not saved", result);
+      setProgress(result.value.progress);
+      if (!result.value.ok) {
+        setNotice({ tone: "warning", heading: "Count not saved", detail: result.value.message });
+        return "refused";
+      }
+      setItems((current) =>
+        value === null
+          ? removeCounted(current, item.lineId)
+          : noteCounted(current, { ...item, countedQty: value }),
+      );
+      return "ok";
     });
-    listening = true;
-    const stopSources = shopify.scanner.sources.current.subscribe((sources) =>
-      setCameraAvailable(sources.includes("camera")),
-    );
-    return () => {
-      stopScans();
-      stopSources();
-    };
-  }, [scan]);
-
-  const setLine = async (item: CountedItem, value: number | null) => {
-    if (busyRef.current || !scanOpenRef.current) return;
-    busyRef.current = true;
-    setBusy(true);
-    setNotice(null);
-    const result = await sendCount(fetch, locationId, stocktakeId, item.lineId, value);
-    busyRef.current = false;
-    setBusy(false);
-    if (!result.ok) {
-      setNotice({ tone: "critical", heading: "Count not saved", detail: result.message });
-      return;
-    }
-    setProgress(result.value.progress);
-    if (!result.value.ok) {
-      setNotice({ tone: "warning", heading: "Count not saved", detail: result.value.message });
-      return;
-    }
-    setItems((current) =>
-      value === null
-        ? removeCounted(current, item.lineId)
-        : noteCounted(current, { ...item, countedQty: value }),
-    );
   };
 
   return (
@@ -324,7 +308,7 @@ function CountSheetScreen({
                   }}
                 />
                 {cameraAvailable && (
-                  <s-button onClick={() => shopify.scanner.showCameraScanner()}>
+                  <s-button onClick={showCamera}>
                     Scan with camera
                   </s-button>
                 )}
@@ -343,7 +327,7 @@ function CountSheetScreen({
                       key={item.lineId}
                       item={item}
                       disabled={busy}
-                      onSet={(value) => void setLine(item, value)}
+                      onSet={(value) => setLine(item, value)}
                     />
                   ))
                 )}

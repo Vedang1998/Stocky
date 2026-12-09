@@ -12,6 +12,7 @@ import { POS_NO_PLAN_MESSAGE } from "../../../app/lib/pos/pos-plan.server";
 import {
   getTransferReceiveSheet,
   listReceivableTransfers,
+  POS_TRANSFERS_OFF_MESSAGE,
   receiveTransferAtPos,
   type TransferReceivingDeps,
 } from "../../../app/lib/pos/transfer-receiving-api.server";
@@ -312,7 +313,13 @@ describe("receiving a transfer at POS", () => {
 
       expect(list.receivingEnabled).toBe(true);
       expect(list.transfers).toEqual([
-        expect.objectContaining({ id: here, shippedUnits: 10, outstandingUnits: 10, countedInUnits: 0 }),
+        expect.objectContaining({
+          id: here,
+          sourceName: "Location 11",
+          shippedUnits: 10,
+          outstandingUnits: 10,
+          countedInUnits: 0,
+        }),
       ]);
     });
 
@@ -448,7 +455,7 @@ describe("receiving a transfer at POS", () => {
 
       for (const body of [{ intent: "post" }, { intent: "scan", code: "5010001" }]) {
         const result = await receive(id, body, { stock: switchedOff() });
-        expect(result.ok).toBe(false);
+        expect(result).toMatchObject({ ok: false, message: POS_TRANSFERS_OFF_MESSAGE });
       }
       expect(stockAt(101, 12)).toBe(0);
       expect((await lineOf(id, RED)).pendingReceiveQty).toBe(2);
