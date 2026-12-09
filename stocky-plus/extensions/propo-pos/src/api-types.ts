@@ -176,6 +176,8 @@ export type CountResponse =
 
 export type ReceivableTransfer = {
   id: string;
+  /** Where it was sent from, or null when that location is gone. */
+  sourceName: string | null;
   shippedAt: string | null;
   shippedUnits: number;
   outstandingUnits: number;

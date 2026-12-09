@@ -1,11 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   COUNT_MESSAGES,
-  createScanQueue,
   loadCountSheet,
   loadStocktakes,
   noteCounted,
-  parseCount,
   progressText,
   removeCounted,
   sendCount,
@@ -110,88 +108,6 @@ describe("requests", () => {
   });
 });
 
-describe("typed counts", () => {
-  it("ignores empty and invalid text instead of counting 0", () => {
-    for (const text of ["", "  ", "abc", "-1", "1.5", "12345678", null, undefined]) {
-      expect(parseCount(text)).toBeNull();
-    }
-  });
-
-  it("reads real numbers, including a typed 0", () => {
-    expect(parseCount("12")).toBe(12);
-    expect(parseCount(" 0 ")).toBe(0);
-    expect(parseCount("9999999")).toBe(1_000_000);
-  });
-});
-
-describe("scan queue", () => {
-  it("counts quick scans one at a time, in order, and the same code twice", async () => {
-    const seen: string[] = [];
-    let inFlight = 0;
-    let maxInFlight = 0;
-    const idle = vi.fn();
-    const queue = createScanQueue({
-      run: async (code) => {
-        inFlight += 1;
-        maxInFlight = Math.max(maxInFlight, inFlight);
-        await Promise.resolve();
-        seen.push(code);
-        inFlight -= 1;
-        return true;
-      },
-      onIdle: idle,
-    });
-
-    queue.push("A");
-    queue.push("A");
-    queue.push("B");
-    await vi.waitFor(() => expect(idle).toHaveBeenCalled());
-
-    expect(seen).toEqual(["A", "A", "B"]);
-    expect(maxInFlight).toBe(1);
-    expect(idle).toHaveBeenCalledTimes(1);
-    expect(idle).toHaveBeenCalledWith(0);
-  });
-
-  it("drops the scans behind one that could not be confirmed and says how many", async () => {
-    const seen: string[] = [];
-    const idle = vi.fn();
-    const queue = createScanQueue({
-      run: async (code) => {
-        seen.push(code);
-        return code !== "B";
-      },
-      onIdle: idle,
-    });
-
-    queue.push("A");
-    queue.push("B");
-    queue.push("C");
-    queue.push("D");
-    await vi.waitFor(() => expect(idle).toHaveBeenCalled());
-
-    expect(seen).toEqual(["A", "B"]);
-    expect(idle).toHaveBeenCalledWith(2);
-  });
-
-  it("accepts new scans after going idle", async () => {
-    const seen: string[] = [];
-    const idle = vi.fn();
-    const queue = createScanQueue({
-      run: async (code) => {
-        seen.push(code);
-        return true;
-      },
-      onIdle: idle,
-    });
-    queue.push("A");
-    await vi.waitFor(() => expect(idle).toHaveBeenCalledTimes(1));
-    queue.push("B");
-    await vi.waitFor(() => expect(idle).toHaveBeenCalledTimes(2));
-    expect(seen).toEqual(["A", "B"]);
-  });
-});
-
 describe("counted list", () => {
   const a = { lineId: "a", title: "A", countedQty: 1 };
   const b = { lineId: "b", title: "B", countedQty: 2 };
@@ -207,5 +123,29 @@ describe("counted list", () => {
   it("describes progress", () => {
     expect(progressText(1, 1)).toBe("1 of 1 item counted");
     expect(progressText(3, 40)).toBe("3 of 40 items counted");
+  });
+});
+
+describe("unreadable answers", () => {
+  it("treats a 2xx the device cannot read as unsure, for a scan and for a count", async () => {
+    const unreadable = vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      json: async () => {
+        throw new SyntaxError("bad json");
+      },
+    })) as unknown as Parameters<typeof sendScan>[0];
+    expect(await sendScan(unreadable, 11, "st-1", "1")).toMatchObject({
+      ok: false,
+      message: COUNT_MESSAGES.scanUnsure,
+    });
+    expect(await sendCount(unreadable, 11, "st-1", "l1", 3)).toMatchObject({
+      ok: false,
+      message: COUNT_MESSAGES.countUnsure,
+    });
+  });
+
+  it("still shows what the app said for a refusal", async () => {
+    expect(await sendScan(respond(429), 11, "st-1", "1")).toMatchObject({ ok: false, status: 429 });
   });
 });

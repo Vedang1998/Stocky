@@ -1,19 +1,19 @@
 import { useCallback, useEffect, useRef, useState } from "preact/hooks";
 import type { ReceivableTransfer, TransferLine, TransferSheet } from "./api-types";
+import { createActionQueue, failureOutcome, type ActionOutcome } from "./action-queue";
 import { formatQuantity } from "./format";
 import { parseCount } from "./receiving";
+import { useScanner } from "./use-scanner";
 import {
-  createActionQueue,
   describeStillToShip,
   describeTransfer,
-  failureOutcome,
   loadTransferSheet,
   loadTransfers,
   mostCountedIn,
   postTransferReceipt,
+  transferHeading,
   sendTransferCount,
   sendTransferScan,
-  type ActionOutcome,
 } from "./transfers";
 
 export function TransferReceive({ onBack }: { onBack: () => void }) {
@@ -101,7 +101,7 @@ function TransferList({
                     <s-clickable key={transfer.id} onClick={() => onPick(transfer.id)}>
                       <s-box padding="small">
                         <s-stack direction="block">
-                          <s-text type="strong">Transfer …{transfer.id.slice(-6)}</s-text>
+                          <s-text type="strong">{transferHeading(transfer)}</s-text>
                           <s-text color="subdued">{describeTransfer(transfer, now)}</s-text>
                         </s-stack>
                       </s-box>
@@ -142,9 +142,6 @@ function TransferSheetScreen({
   const [notice, setNotice] = useState<Notice | null>(null);
   const [busy, setBusy] = useState(false);
   const [fieldKey, setFieldKey] = useState(0);
-  const [cameraAvailable, setCameraAvailable] = useState(() =>
-    shopify.scanner.sources.current.value.includes("camera"),
-  );
   const scanOpenRef = useRef(false);
   // A finished transfer has nothing left to receive; its sheet is gone.
   const [finished, setFinished] = useState<string | null>(null);
@@ -240,29 +237,7 @@ function TransferSheetScreen({
     },
     [enqueue, runScan],
   );
-  // The scanner callback below is set up once per screen; it calls the latest scan.
-  const scanRef = useRef(scan);
-  useEffect(() => {
-    scanRef.current = scan;
-  }, [scan]);
-
-  useEffect(() => {
-    // Subscribing replays the last scan, which may predate this screen.
-    let listening = false;
-    const stopScans = shopify.scanner.scannerData.current.subscribe((result) => {
-      if (!listening || !result.data) return;
-      if (result.source === "camera") shopify.scanner.hideCameraScanner();
-      scanRef.current(result.data);
-    });
-    listening = true;
-    const stopSources = shopify.scanner.sources.current.subscribe((sources) =>
-      setCameraAvailable(sources.includes("camera")),
-    );
-    return () => {
-      stopScans();
-      stopSources();
-    };
-  }, []);
+  const { cameraAvailable, showCamera } = useScanner(scan);
 
   const setLine = (line: TransferLine, quantity: number) => {
     if (!scanOpenRef.current) return;
@@ -366,7 +341,7 @@ function TransferSheetScreen({
                   }}
                 />
                 {cameraAvailable && (
-                  <s-button onClick={() => shopify.scanner.showCameraScanner()}>
+                  <s-button onClick={showCamera}>
                     Scan with camera
                   </s-button>
                 )}

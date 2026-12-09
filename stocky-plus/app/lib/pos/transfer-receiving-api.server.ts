@@ -14,7 +14,6 @@ import {
   isSwitchedOn,
   NOT_IN_TRANSIT_MESSAGE,
   SHOPIFY_MANAGED_MESSAGE,
-  SWITCHED_OFF_MESSAGE,
 } from "../../services/transfers/transfer-core.server";
 import {
   getTransfer,
@@ -37,6 +36,10 @@ import { parseTransferReceiveBody } from "./transfer-receiving-body";
 
 export const POS_TRANSFER_LIST_SIZE = 20;
 
+/** Shown when a transfer is received while the transfer-write kill switch is off. */
+export const POS_TRANSFERS_OFF_MESSAGE =
+  "Receiving transfers is turned off for this store, so nothing was received and no stock changed.";
+
 /** The POS location as a Shopify GID, required to receive a transfer. */
 export function requireTransferLocation(location: string | null): string {
   if (location === null) {
@@ -51,6 +54,8 @@ export function requireTransferLocation(location: string | null): string {
 
 export type PosReceivableTransfer = {
   id: string;
+  /** Where it was sent from, or null when that location is not in the catalog any more. */
+  sourceName: string | null;
   /** ISO time the transfer left the source, or null. */
   shippedAt: string | null;
   shippedUnits: number;
@@ -171,6 +176,7 @@ export async function listReceivableTransfers(
     },
     select: {
       id: true,
+      sourceLocationId: true,
       shippedAt: true,
       shipsInParts: true,
       lineItems: {
@@ -189,6 +195,7 @@ export async function listReceivableTransfers(
     take: POS_TRANSFER_LIST_SIZE + 1,
   })) as Array<{
     id: string;
+    sourceLocationId: string;
     shippedAt: Date | null;
     shipsInParts: boolean;
     lineItems: Array<
@@ -197,10 +204,21 @@ export async function listReceivableTransfers(
       }
     >;
   }>;
+  const page = rows.slice(0, POS_TRANSFER_LIST_SIZE);
+  const sources = page.length
+    ? ((await db.shopifyLocationFact.findMany({
+        where: {
+          shopifyGid: { in: [...new Set(page.map((row) => row.sourceLocationId))] },
+          existenceState: "LIVE",
+        },
+        select: { shopifyGid: true, name: true },
+      })) as Array<{ shopifyGid: string; name: string }>)
+    : [];
+  const sourceName = new Map(sources.map((row) => [row.shopifyGid, row.name]));
   return {
     receivingEnabled: switchedOn(deps),
     hasMore: rows.length > POS_TRANSFER_LIST_SIZE,
-    transfers: rows.slice(0, POS_TRANSFER_LIST_SIZE).map((row) => {
+    transfers: page.map((row) => {
       const totals = transferTotals(
         "IN_TRANSIT",
         row.lineItems,
@@ -211,6 +229,7 @@ export async function listReceivableTransfers(
       );
       return {
         id: row.id,
+        sourceName: sourceName.get(row.sourceLocationId) ?? null,
         shippedAt: row.shippedAt ? row.shippedAt.toISOString() : null,
         shippedUnits: totals.shipUnits,
         outstandingUnits: totals.outstandingUnits,
@@ -317,7 +336,7 @@ export async function receiveTransferAtPos(
     sheet: await sheetAfter(db, transferId, deps),
   });
   // Confirming a finished transfer sends nothing, so the switch does not matter.
-  if (open.status !== "RECEIVED" && !switchedOn(deps)) return refuse(SWITCHED_OFF_MESSAGE);
+  if (open.status !== "RECEIVED" && !switchedOn(deps)) return refuse(POS_TRANSFERS_OFF_MESSAGE);
 
   if (request.intent === "scan") {
     const result = await recordTransferReceiptScan(db, {

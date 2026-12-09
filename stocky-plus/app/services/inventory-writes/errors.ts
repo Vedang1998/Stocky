@@ -47,8 +47,8 @@ export interface TransactionLimits {
 /**
  * Whether the database refused a transaction for time: it could not start
  * within `maxWait`, or it ran past `timeout` and its next statement or its
- * commit was refused (Prisma's P2028). Nothing that transaction wrote was
- * saved.
+ * commit was refused (Prisma's P2028). Treated as not saved; a caller must
+ * still be safe if it was.
  */
 export const isTransactionTimeout = (err: unknown): boolean =>
   typeof err === "object" &&
