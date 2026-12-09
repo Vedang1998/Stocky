@@ -453,6 +453,36 @@ saved on the line when it was added.
   **Line amount** is net of the line discount and before tax.
 - Currency conversion and blanks follow 9.9.
 
+### 9.10.1 Receiving and rejections
+
+One row per line of every delivery received against a purchase order, listed by
+the day the receipt was recorded (shop-local), whatever the receipt's status.
+These are the app's own receipts, read as recorded: nothing is worked out again
+and nothing is changed.
+
+| Figure | Definition |
+| --- | --- |
+| Ordered | Units on the order line, less units cancelled. |
+| Accepted | Units the receiver accepted into stock on this delivery. |
+| Rejected | Units refused at the door. They are never stocked and are still owed by the supplier. The reject reason is the one typed at receiving. |
+| Counted in stock | Accepted units Shopify confirmed, less units since taken back. It is lower than Accepted while Shopify has not confirmed the receipt. |
+| Packing slip | The packing slip or delivery note number on the receipt. |
+
+- **Status** is the receipt's state: waiting for Shopify, in stock, partly in
+  stock, failed, being taken back, taken back, partly taken back, or take-back
+  failed. A warning counts the receipts that are not fully in stock or fully
+  taken back, so a merchant can filter to them.
+- **Rejection rate** is rejected units divided by accepted plus rejected units
+  on the lines shown, and follows the filters and search. With nothing
+  delivered there is no rate. The rate is not a supplier score: the supplier
+  performance report (9.11) is where fill rate and lead time are defined.
+- Names are today's catalog names; an item no longer in the catalog keeps the
+  title saved on the order line.
+- Open on every plan, like the other purchasing reports. No schema, job or
+  write path: the report reads `PurchaseOrderReceipt`,
+  `PurchaseOrderReceiptLine`, the purchase order and its supplier through the
+  tenant database.
+
 ### 9.11 Supplier performance
 
 One row per supplier that has at least one purchase order created in the range
