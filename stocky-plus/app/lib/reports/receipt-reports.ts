@@ -242,6 +242,7 @@ export function buildReceiptsReport(
       "A receipt is listed by the day it was recorded, in your store's time zone.",
       "Quantities are as recorded when the goods were received. Shopify's confirmation of the stock change decides the Counted in stock column.",
       "The rejection rate is rejected units divided by accepted plus rejected units on the lines shown. A line with nothing delivered has no rate.",
+      "Units accepted and the rejection rate count every receipt shown, including receipts that were later taken back. Filter by status to leave them out. The Counted in stock column shows what is left in stock after a take-back.",
       "An item's name is today's name in Shopify. An item that has since been deleted keeps the name it had when it was added to the order.",
     ],
   };

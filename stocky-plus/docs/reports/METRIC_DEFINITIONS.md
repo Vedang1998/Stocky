@@ -476,6 +476,9 @@ and nothing is changed.
   on the lines shown, and follows the filters and search. With nothing
   delivered there is no rate. The rate is not a supplier score: the supplier
   performance report (9.11) is where fill rate and lead time are defined.
+- Accepted units and the rejection rate include receipts that were later taken
+  back. Filter by status to leave them out; Counted in stock shows what
+  remains after a take-back.
 - Names are today's catalog names; an item no longer in the catalog keeps the
   title saved on the order line.
 - Open on every plan, like the other purchasing reports. No schema, job or
