@@ -144,6 +144,9 @@ type CellContext = Pick<LineDetailContext, "currencyCode" | "salesDays"> & {
   smartForecast: SmartForecastColumn;
 };
 
+/** The product column's narrowest width: a thumbnail and a readable name. */
+const PRODUCT_MIN_WIDTH = "240px";
+
 const SMART_FORECAST_STATUS_TEXT = {
   PLAN: `${lowestPlanWith("forecast.smart")?.displayName ?? "Higher"} plan`,
   METHOD: "Last X days only",
@@ -414,15 +417,20 @@ export function WorksheetTable({
         {lines.map((line) => (
           <s-table-row key={line.id}>
             <s-table-cell>
-              <s-grid gridTemplateColumns="auto 1fr" gap="small-200" alignItems="center">
-                <s-thumbnail size="small" src={line.imageUrl ?? undefined} alt="" />
-                <s-stack direction="block" gap="none">
-                  <s-text type="strong">{line.productTitle}</s-text>
-                  {variantLabel(line) !== line.productTitle && (
-                    <s-text color="subdued">{line.variantTitle}</s-text>
-                  )}
-                </s-stack>
-              </s-grid>
+              {/* A floor on the product column: with many columns on, the
+                  table scrolls sideways instead of squeezing the name into
+                  the next column. */}
+              <s-box minInlineSize={PRODUCT_MIN_WIDTH}>
+                <s-grid gridTemplateColumns="auto 1fr" gap="small-200" alignItems="center">
+                  <s-thumbnail size="small" src={line.imageUrl ?? undefined} alt="" />
+                  <s-stack direction="block" gap="none">
+                    <s-text type="strong">{line.productTitle}</s-text>
+                    {variantLabel(line) !== line.productTitle && (
+                      <s-text color="subdued">{line.variantTitle}</s-text>
+                    )}
+                  </s-stack>
+                </s-grid>
+              </s-box>
             </s-table-cell>
             {columns.map((column) => (
               <s-table-cell key={column}>{COLUMNS[column].cell(line, cellContext)}</s-table-cell>
