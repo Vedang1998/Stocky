@@ -17,10 +17,9 @@ import { boundary } from "@shopify/shopify-app-react-router/server";
 import type { AbcMetric, SupplierSkuMapping } from "@prisma/client";
 import { ActionFeedback } from "../components/ActionFeedback";
 import { requireAdminTenant } from "../tenant/require-admin-tenant.server";
-import {
-  requireActivePlanSnapshot,
-  snapshotAllowsChanges,
-} from "../billing/entitlements.server";
+import { PLAN_ENDED_MESSAGE } from "../billing/entitlements";
+import { requireActivePlanSnapshot } from "../billing/entitlements.server";
+import { readPlanAccess } from "../services/inventory-writes/plan-access.server";
 import {
   fetchInventoryLevels,
   fetchLocations,
@@ -68,16 +67,13 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   const metric: AbcMetric =
     url.searchParams.get("metric") === "VOLUME" ? "VOLUME" : "REVENUE";
 
-  const [settings, suppliers, locations] = await Promise.all([
-    // Read only: the afterAuth hook creates the row (TEN-02).
-    db.shopSettings.findUnique({
-      where: { shop },
-      select: { subscriptionActive: true, subscriptionEndsAt: true },
-    }),
-    db.supplier.findMany({ where: {}, orderBy: { name: "asc" } }),
-    fetchLocations(admin),
-  ]);
-  const subscriptionActive = snapshotAllowsChanges(settings);
+  const [{ planActive: subscriptionActive, planEnded }, suppliers, locations] =
+    await Promise.all([
+      // Read only: the afterAuth hook creates the row (TEN-02).
+      readPlanAccess(db),
+      db.supplier.findMany({ where: {}, orderBy: { name: "asc" } }),
+      fetchLocations(admin),
+    ]);
   const locationId =
     url.searchParams.get("locationId") || locations[0]?.id || "all";
 
@@ -172,6 +168,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     metric,
     rows,
     gated: !subscriptionActive,
+    planEnded,
     // The page's part of the key that lets a second press of Create open the same draft.
     creationKey: crypto.randomUUID(),
   };
@@ -398,6 +395,7 @@ export default function BuyingTable() {
     metric,
     rows,
     gated,
+    planEnded,
     creationKey,
   } = useLoaderData<typeof loader>();
   const actionData = useActionData<typeof action>();
@@ -407,16 +405,23 @@ export default function BuyingTable() {
   if (gated) {
     return (
       <s-page heading="Buying Table">
-        <s-section heading="Choose a plan">
-          <s-banner tone="info" heading="The Buying Table needs an active plan">
-            <s-paragraph>
-              Reorder suggestions, ABC analysis and purchase order creation
-              are included in every plan. Choose a plan to start using them.
-            </s-paragraph>
-          </s-banner>
+        <s-section heading={planEnded ? "Check your plan" : "Choose a plan"}>
+          {planEnded ? (
+            // The stored plan's end has passed (R172-1, R211-1).
+            <s-banner tone="warning" heading="Your ProPo plan's end date has passed">
+              <s-paragraph>{PLAN_ENDED_MESSAGE}</s-paragraph>
+            </s-banner>
+          ) : (
+            <s-banner tone="info" heading="The Buying Table needs an active plan">
+              <s-paragraph>
+                Reorder suggestions, ABC analysis and purchase order creation
+                are included in every plan. Choose a plan to start using them.
+              </s-paragraph>
+            </s-banner>
+          )}
           <s-stack direction="inline" gap="base">
             <s-button href="/app/billing" variant="primary">
-              View plans
+              {planEnded ? "Open Billing" : "View plans"}
             </s-button>
           </s-stack>
         </s-section>
