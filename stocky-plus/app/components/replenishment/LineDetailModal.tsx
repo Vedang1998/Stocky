@@ -87,6 +87,53 @@ function WarningList({ warnings }: { warnings: Warning[] }) {
   );
 }
 
+/**
+ * For a row with several suppliers and none preferred: order it from one of
+ * them. The row's suggestion is refigured with that supplier's minimum, pack
+ * size and lead time as saved on the worksheet.
+ */
+function ChooseSupplier({ line }: { line: WorksheetLine }) {
+  const choose = useFetcher<WorksheetActionResult>();
+  const result = choose.data?.intent === "chooseSupplier" ? choose.data : null;
+  return (
+    <s-stack direction="block" gap="base">
+      <s-heading>Choose a supplier for this row</s-heading>
+      <s-text color="subdued">
+        This variant has several suppliers and none is preferred, so it can&apos;t be ordered
+        yet. Choosing one here applies to this worksheet only; the suggestion is refigured with
+        that supplier&apos;s terms as saved on the worksheet.
+      </s-text>
+      <choose.Form method="post">
+        <input type="hidden" name="intent" value="chooseSupplier" />
+        <input type="hidden" name="lineId" value={line.id} />
+        <s-stack direction="inline" gap="base" alignItems="end">
+          <s-select label="Supplier" name="supplierId">
+            {line.detail.suppliers.map((supplier) => (
+              <s-option key={supplier.supplierId} value={supplier.supplierId}>
+                {supplier.supplierName}
+              </s-option>
+            ))}
+          </s-select>
+          <s-button type="submit" {...(choose.state !== "idle" ? { loading: true } : {})}>
+            Order from this supplier
+          </s-button>
+        </s-stack>
+      </choose.Form>
+      {result && !result.ok && (
+        <s-banner tone="critical">
+          <s-paragraph>{result.message}</s-paragraph>
+        </s-banner>
+      )}
+      {result?.ok && (
+        <s-text color="subdued">
+          Ordered from {result.supplierName ?? "the chosen supplier"}; order quantity{" "}
+          {quantity(result.orderQuantity)}.
+        </s-text>
+      )}
+    </s-stack>
+  );
+}
+
 function Preview({ line, defaults }: { line: WorksheetLine; defaults: PreviewFormValues }) {
   const preview = useFetcher<WorksheetActionResult>();
   const apply = useFetcher<WorksheetActionResult>();
@@ -464,6 +511,10 @@ function LineDetail({
           </s-table>
         )}
       </s-stack>
+
+      {line.supplierId == null &&
+        line.purchaseOrderId == null &&
+        detail.suppliers.length > 1 && <ChooseSupplier line={line} />}
 
       {previewDefaults && <Preview line={line} defaults={previewDefaults} />}
 

@@ -22,6 +22,7 @@ import {
 } from "../types";
 import type { WorksheetSummary } from "./generate.server";
 import { WORKSHEETS_KEPT } from "./limits";
+import { CHOOSE_SUPPLIER_REFUSALS, rowWithChosenSupplier } from "./choose-supplier";
 import type { WorksheetLineDetail } from "./line";
 import { readWorksheetSettings, type WorksheetSettings } from "./settings";
 import type { WorksheetSortKey, WorksheetView } from "./view";
@@ -546,5 +547,46 @@ export async function setFinalQuantity(
       );
     }
     return { finalQuantity: quantity, orderQuantity };
+  });
+}
+
+/**
+ * Orders one row with no supplier from `supplierId`, one of the suppliers
+ * saved with the row, and refigures what that supplier changes (see
+ * `rowWithChosenSupplier`). Refused for a row already on a purchase order
+ * or that already has a supplier, including one chosen by someone else in
+ * the meantime.
+ */
+export async function chooseLineSupplier(
+  db: TenantDb,
+  input: { worksheetId: string; lineId: string; supplierId: string },
+): Promise<{ ok: true; line: WorksheetLine } | { ok: false; message: string }> {
+  const { worksheetId, lineId, supplierId } = input;
+  return db.$transaction(async (tx) => {
+    const worksheet = await getWorksheet(tx as TenantDb, worksheetId);
+    const line = worksheet ? await getWorksheetLine(tx as TenantDb, worksheetId, lineId) : null;
+    if (!worksheet || !line) {
+      return { ok: false, message: "That row is no longer on this worksheet." };
+    }
+    if (!worksheet.settings || !worksheet.summary) {
+      return { ok: false, message: CHOOSE_SUPPLIER_REFUSALS.SAVED_BEFORE_CHOICE };
+    }
+    const result = rowWithChosenSupplier(
+      { asOfLocalDate: worksheet.asOfLocalDate, settings: worksheet.settings, summary: worksheet.summary },
+      line,
+      supplierId,
+    );
+    if (!result.ok) return { ok: false, message: CHOOSE_SUPPLIER_REFUSALS[result.reason] };
+    const updated: { count: number } = await tx.replenishmentWorksheetLine.updateMany({
+      // Still unordered and still without a supplier: a concurrent choice or
+      // order wins, and this one is refused rather than overwriting it.
+      where: { id: lineId, worksheetId, purchaseOrderId: null, supplierId: null },
+      data: { ...result.fields, detail: result.fields.detail as Prisma.InputJsonValue },
+    });
+    if (updated.count === 0) {
+      return { ok: false, message: CHOOSE_SUPPLIER_REFUSALS.HAS_SUPPLIER };
+    }
+    const saved = await getWorksheetLine(tx as TenantDb, worksheetId, lineId);
+    return saved ? { ok: true, line: saved } : { ok: false, message: "That row is no longer on this worksheet." };
   });
 }

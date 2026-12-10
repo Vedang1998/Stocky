@@ -114,8 +114,16 @@ one order holds. Drafts are created by the purchasing module, which prices
 each line at the supplier's price for its quantity. Nothing is sent to a
 supplier from here.
 
-A row with no supplier, or with several and none preferred, cannot be ordered
-from the worksheet. The page says how many such rows there are.
+A row with no supplier cannot be ordered from the worksheet. A row with
+several suppliers and none preferred can be given one in its detail panel
+("Choose a supplier for this row"): the choice applies to that worksheet
+only, and the row's minimum, pack size, lead time, reorder point and
+suggestion are refigured with that supplier's terms as saved on the
+worksheet, so the row matches what a run with that supplier preferred would
+have made. A quantity the merchant typed is kept. The choice is refused for
+a row already on a purchase order or that already has a supplier, and on a
+worksheet made before this was possible (make a new one). The page says how
+many rows still have no supplier.
 
 Creation is safe to repeat. Each order is identified by a key made from the
 worksheet, the supplier, the destination and the exact rows and quantities,
@@ -144,11 +152,12 @@ module's own permission check.
    are corrected where they live, then the worksheet is generated again.
 3. **5,000 variants per worksheet and 20 worksheets kept.**
 4. **One supplier per row.** A variant with several suppliers and no
-   preferred one is not ordered until a supplier is chosen for it.
+   preferred one is not ordered until a supplier is chosen for it, either as
+   its preferred supplier (then make a new worksheet) or for the row itself.
+   A row that already has a supplier is not changed on the worksheet.
 
 ## Not done yet
 
 - Shelf or bin location and landed or average cost columns: the app has no
   source for them yet.
-- Choosing a supplier for one row on the worksheet.
 - End-to-end run on the development store.

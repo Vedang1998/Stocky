@@ -43,6 +43,7 @@ import {
   getWorksheetTotals,
   listWorksheets,
   loadWorksheetPage,
+  chooseLineSupplier,
   setFinalQuantity,
   streamWorksheetLines,
   WorksheetEditError,
@@ -1013,6 +1014,82 @@ describe("replenishment worksheets", () => {
           data: { abcClass: "D" },
         }),
       ).rejects.toThrow("ReplenishmentWorksheetLine_abc_class_check");
+    });
+  });
+
+  describe("choosing a supplier for a row", () => {
+    /** Merlot 750 with both suppliers and neither preferred. */
+    function undecidedSources(): WorksheetSources {
+      const base = fakeSources();
+      return {
+        ...base,
+        async getSupplierTerms(db, request) {
+          const terms = await base.getSupplierTerms(db, request);
+          const merlot = terms.get(MERLOT_750);
+          if (merlot) {
+            terms.set(MERLOT_750, {
+              preferred: null,
+              all: merlot.all.map((entry) => ({ ...entry, isPreferred: false })),
+            });
+          }
+          return terms;
+        },
+      };
+    }
+    const PACKS = { applyMinimumOrderQuantity: false, roundUpToPackSize: true };
+
+    it("orders the row from the chosen supplier, as if it had been preferred", async () => {
+      const { id: worksheetId } = await generateWorksheet(
+        dbA(),
+        undecidedSources(),
+        input({ rounding: PACKS }),
+      );
+      const merlot = bySku(await linesOf(dbA(), worksheetId), "MER-750");
+      expect(merlot).toMatchObject({ supplierId: null, supplierCount: 2 });
+
+      const chosen = await chooseLineSupplier(dbA(), {
+        worksheetId,
+        lineId: merlot.id,
+        supplierId: "sup_backup",
+      });
+      expect(chosen.ok).toBe(true);
+      // The same figures as a run made for that supplier.
+      expect(await getWorksheetLine(dbA(), worksheetId, merlot.id)).toMatchObject({
+        supplierId: "sup_backup",
+        supplierName: "Backup Cellars",
+        vendorSku: "BK-MER",
+        packSize: 6,
+        leadTimeDays: 14,
+        parityQuantity: 17,
+        suggestedQuantity: 18,
+        orderQuantity: 18,
+      });
+
+      // A second choice, or another shop's, is refused and changes nothing.
+      expect(
+        await chooseLineSupplier(dbA(), { worksheetId, lineId: merlot.id, supplierId: "sup_acme" }),
+      ).toMatchObject({ ok: false, message: expect.stringContaining("already has a supplier") });
+      expect(
+        await chooseLineSupplier(dbB(), { worksheetId, lineId: merlot.id, supplierId: "sup_acme" }),
+      ).toEqual({ ok: false, message: "That row is no longer on this worksheet." });
+      expect(await getWorksheetLine(dbA(), worksheetId, merlot.id)).toMatchObject({
+        supplierId: "sup_backup",
+      });
+    });
+
+    it("refuses a supplier not saved with the row, and an ordered row", async () => {
+      const { id: worksheetId } = await generateWorksheet(dbA(), undecidedSources(), input());
+      const merlot = bySku(await linesOf(dbA(), worksheetId), "MER-750");
+      expect(
+        await chooseLineSupplier(dbA(), { worksheetId, lineId: merlot.id, supplierId: "sup_x" }),
+      ).toMatchObject({ ok: false, message: expect.stringContaining("not set up for this product") });
+      await migrationPrisma.replenishmentWorksheetLine.update({
+        where: { id: merlot.id },
+        data: { purchaseOrderId: "po_9", purchaseOrderNumber: "PO-9" },
+      });
+      expect(
+        await chooseLineSupplier(dbA(), { worksheetId, lineId: merlot.id, supplierId: "sup_acme" }),
+      ).toMatchObject({ ok: false, message: expect.stringContaining("already on a purchase order") });
     });
   });
 

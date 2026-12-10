@@ -60,6 +60,7 @@ import {
   listViewVariantGids,
   loadWorksheetPage,
   setFinalQuantity,
+  chooseLineSupplier,
   WorksheetEditError,
   type WorksheetHeader,
   type WorksheetLine,
@@ -279,6 +280,23 @@ export const action = async ({
       }
       throw error;
     }
+  }
+
+  if (intent === "chooseSupplier") {
+    const supplierId = field(form, "supplierId");
+    if (!supplierId || supplierId.length > 256) {
+      return { intent, lineId, ok: false, message: "Choose a supplier for this row." };
+    }
+    const chosen = await chooseLineSupplier(db, { worksheetId: worksheet.id, lineId, supplierId });
+    return chosen.ok
+      ? {
+          intent,
+          lineId,
+          ok: true,
+          supplierName: chosen.line.supplierName,
+          orderQuantity: chosen.line.orderQuantity,
+        }
+      : { intent, lineId, ok: false, message: chosen.message };
   }
 
   if (intent === "preview") {
