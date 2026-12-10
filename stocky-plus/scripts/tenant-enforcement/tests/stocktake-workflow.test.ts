@@ -284,6 +284,28 @@ describe("stocktake workflow", () => {
     });
   };
 
+  /**
+   * Someone else's request holds the count's lock for `ms`, as a save of many
+   * lines does. `held` settles once it has the lock, `released` once it has
+   * let go.
+   */
+  function holdCount(id: string, ms: number) {
+    let gotLock!: () => void;
+    const held = new Promise<void>((done) => (gotLock = done));
+    const released = prisma.$transaction(
+      async (tx) => {
+        await tx.$queryRaw`SELECT 1 FROM "Stocktake" WHERE "id" = ${id} FOR UPDATE`;
+        gotLock();
+        await new Promise((done) => setTimeout(done, ms));
+      },
+      { timeout: ms + 10_000 },
+    );
+    return { held, released };
+  }
+  /** Short limits, so a step that waits for the lock above runs out of time. */
+  const IMPATIENT = { maxWait: 5_000, timeout: 500 };
+  const HOLD_MS = 1_500;
+
   beforeAll(async () => {
     ({ prisma } = await resetSchemaAndApplyEnforcement());
     const [shopA, shopB] = await Promise.all([
@@ -1633,6 +1655,123 @@ describe("stocktake workflow", () => {
       expect(first).toMatchObject({ ok: false, blocker: null });
       expect(await status(id)).toBe("IN_PROGRESS");
       expect(await complete(id)).toMatchObject({ blocker: "UNCOUNTED" });
+    });
+
+    describe("the count is busy for too long while it is being completed", () => {
+      it("sends nothing and says to try again when the last check before sending runs out of time", async () => {
+        const { id, lineFor } = await startCount();
+        await count(lineFor(RED), 7);
+        await count(lineFor(WHITE), 20);
+        let busy: ReturnType<typeof holdCount> | undefined;
+
+        const first = await complete(id, {
+          transactionLimits: IMPATIENT,
+          readQuantities: async (...read) => {
+            if (!busy) {
+              busy = holdCount(id, HOLD_MS);
+              await busy.held;
+            }
+            return readQuantities(...read);
+          },
+        });
+
+        expect(first).toEqual({
+          ok: false,
+          error:
+            "This count could not be checked in time, so it was not completed and stays open. Try again in a moment; nothing is sent to Shopify twice.",
+          problems: [],
+          blocker: null,
+        });
+        expect(shopify.requests).toHaveLength(0);
+        expect(await operations(id)).toHaveLength(0);
+        expect(shopify.level(101)).toBe(10);
+        expect(await status(id)).toBe("IN_PROGRESS");
+
+        await busy?.released;
+        expect(await complete(id)).toEqual({
+          ok: true,
+          alreadyCompleted: false,
+        });
+        expect(shopify.requests).toHaveLength(1);
+        expect(shopify.level(101)).toBe(7);
+      });
+
+      it("sends nothing and says to try again when saving what Shopify now holds runs out of time", async () => {
+        const { id, lineFor } = await startCount();
+        await count(lineFor(RED), 7);
+        await count(lineFor(WHITE), 20);
+        let busy: ReturnType<typeof holdCount> | undefined;
+
+        const first = await complete(id, {
+          transactionLimits: IMPATIENT,
+          readQuantities: async (...read) => {
+            if (!busy) {
+              // Stock moved in Shopify, so the check has a line to mark.
+              shopify.setLevel(101, 12);
+              busy = holdCount(id, HOLD_MS);
+              await busy.held;
+            }
+            return readQuantities(...read);
+          },
+        });
+
+        expect(first).toEqual({
+          ok: false,
+          error:
+            "This count could not be checked in time, so it was not completed and stays open. Nothing was sent to Shopify. Try again in a moment.",
+          problems: [],
+          blocker: null,
+        });
+        expect(shopify.requests).toHaveLength(0);
+        expect(await operations(id)).toHaveLength(0);
+        expect(await status(id)).toBe("IN_PROGRESS");
+
+        await busy?.released;
+        // The next attempt finds the movement and asks for its review.
+        expect(await complete(id)).toMatchObject({
+          ok: false,
+          blocker: "MOVEMENT",
+        });
+        expect(shopify.requests).toHaveLength(0);
+      });
+
+      it("keeps the count open when closing it runs out of time, and closes it on the next attempt without sending again", async () => {
+        const { id, lineFor } = await startCount();
+        await count(lineFor(RED), 7);
+        await count(lineFor(WHITE), 20);
+        let busy: ReturnType<typeof holdCount> | undefined;
+
+        const first = await complete(id, {
+          transactionLimits: IMPATIENT,
+          sendBatch: async (request) => {
+            const answer = await shopify.send(request);
+            if (!busy) {
+              busy = holdCount(id, HOLD_MS);
+              await busy.held;
+            }
+            return answer;
+          },
+        });
+
+        expect(first).toEqual({
+          ok: false,
+          error:
+            "Shopify has the counted quantities, but the count could not be closed in time, so it stays open. Complete it again to close it; nothing is sent to Shopify twice.",
+          problems: [],
+          blocker: null,
+        });
+        expect(shopify.requests).toHaveLength(1);
+        expect(shopify.level(101)).toBe(7);
+        expect(await status(id)).toBe("IN_PROGRESS");
+
+        await busy?.released;
+        expect(await complete(id)).toEqual({
+          ok: true,
+          alreadyCompleted: false,
+        });
+        expect(shopify.requests).toHaveLength(1);
+        expect(await status(id)).toBe("COMPLETED");
+      });
     });
 
     describe("someone else changes the count while it is being completed, before anything is sent", () => {
@@ -3516,6 +3655,58 @@ describe("stocktake workflow", () => {
         unitsOver: 6,
         movementReviewCount: 0,
       });
+    });
+
+    it("reads %, _ and a backslash in a search as the characters themselves", async () => {
+      const id = await startPartialCount();
+      const items = [
+        { n: 7_001, title: "Tequila 100% agave", sku: "TEQ_100" },
+        { n: 7_002, title: "Tequila 1000 agave", sku: "TEQX100" },
+        { n: 7_003, title: "Back\\slash bitters", sku: "BIT-1" },
+      ];
+      await prisma.shopifyVariantCache.createMany({
+        data: items.map((v) => ({
+          shop: SHOP_A,
+          shopId: shopAId,
+          shopifyVariantId: variant(v.n),
+          title: v.title,
+          sku: v.sku,
+        })),
+      });
+      await prisma.stocktakeLineItem.createMany({
+        data: items.map((v) => ({
+          stocktakeId: id,
+          shopId: shopAId,
+          shopifyVariantId: variant(v.n),
+          expectedQty: 1,
+        })),
+      });
+      const found = async (search: string) =>
+        (
+          await getStocktakeLines(dbA, {
+            stocktakeId: id,
+            filter: "all",
+            search,
+            page: 1,
+          })
+        ).lines
+          .map((l) => l.title)
+          .sort();
+
+      // Without escaping, "%" and "_" stand for "anything" and find every item.
+      expect(await found("%")).toEqual(["Tequila 100% agave"]);
+      expect(await found("100%")).toEqual(["Tequila 100% agave"]);
+      expect(await found("_")).toEqual(["Tequila 100% agave"]);
+      expect(await found("teq_100")).toEqual(["Tequila 100% agave"]);
+      // Without escaping, a backslash makes the next character literal, so
+      // neither of these finds the item that holds one.
+      expect(await found("back\\slash")).toEqual(["Back\\slash bitters"]);
+      expect(await found("\\")).toEqual(["Back\\slash bitters"]);
+      expect(await found("bitters\\")).toEqual([]);
+      expect(await found("tequila")).toEqual([
+        "Tequila 100% agave",
+        "Tequila 1000 agave",
+      ]);
     });
 
     it("pages lines and keeps a page number within range", async () => {
