@@ -21,6 +21,7 @@ import {
   listTransfers,
   transferLedgerStanding,
 } from "../../../app/services/transfers/transfer-read.server";
+import { readTransferLabelRun } from "../../../app/services/transfers/transfer-labels.server";
 import { transferAttention } from "../../../app/services/transfers/transfer-quantities";
 import {
   closeTransfer,
@@ -2872,6 +2873,68 @@ describe("transfer workflow", () => {
       });
 
       expect(await attention(id)).toBe("NO_SHIPMENT_RECORD");
+    });
+  });
+
+  describe("labels for a transfer's items", () => {
+    const labels = (db: TenantDb, id: string) =>
+      readTransferLabelRun(db, id, null);
+
+    it("counts the units asked for on a draft, and the units that left once it has shipped", async () => {
+      const id = await draftTransfer();
+      const red = await lineOf(id, RED);
+      // Only 3 of the 4 red are picked: 3 ship.
+      await setTransferPickedQuantity(dbA, { lineId: red.id, pickedQty: 3 });
+
+      expect(await labels(dbA, id)).toEqual({
+        ok: true,
+        source: {
+          transferId: id,
+          draft: true,
+          first: 1,
+          last: 2,
+          total: 2,
+          next: null,
+          capped: 0,
+        },
+        items: [
+          { variantId: RED, count: 4 },
+          { variantId: WHITE, count: 6 },
+        ],
+      });
+
+      const shipped = await shipTransfer(dbA, null, STAFF, id, enabled());
+      if (!shipped.ok) throw new Error(shipped.error);
+      expect(await labels(dbA, id)).toMatchObject({
+        source: { draft: false, total: 2 },
+        items: [
+          { variantId: RED, count: 3 },
+          { variantId: WHITE, count: 6 },
+        ],
+      });
+    });
+
+    it("has none for a cancelled transfer", async () => {
+      const id = await draftTransfer([[RED, 2]]);
+      await cancelTransfer(dbA, null, STAFF, id, enabled());
+
+      expect(await labels(dbA, id)).toEqual({
+        ok: false,
+        message: "That transfer was cancelled, so it has no units to label.",
+      });
+    });
+
+    it("answers another shop's transfer exactly like one that does not exist", async () => {
+      const id = await shippedTransfer();
+      const unknown = await labels(dbA, "clxnosuchtransfer00000001");
+
+      expect(unknown).toEqual({
+        ok: false,
+        message: "No transfer of this shop has those items.",
+      });
+      expect(await labels(dbB, id)).toEqual(unknown);
+      expect(await readTransferLabelRun(dbB, id, "1")).toEqual(unknown);
+      expect(await labels(dbA, id)).toMatchObject({ ok: true });
     });
   });
 

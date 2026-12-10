@@ -539,6 +539,20 @@ documents above are the record of what moved.
   routes are signed-in admin routes, and a Redis outage should not stop a
   shop printing. A count of more than 3,000 items has more than 12 parts and
   cannot be printed whole within one minute; the refusal says when to go on.
+- **Labels for the items.** The transfer page links to the Labels page
+  (`/app/labels?transfer=<id>`), which opens with the transfer's items
+  queued: one label for every unit asked for while the transfer is a draft,
+  and for every unit that left the source once it has shipped, so an item
+  that has not shipped yet has none (`transfer-labels.server.ts`). An item on
+  two lines is queued once. A cancelled transfer has no labels and no link.
+  The Labels page holds 200 items and 5,000 labels in one print run; a larger
+  transfer is cut into runs in the order its items were added, each run
+  linking to the next (`&from=200`), and an item with more units than a run
+  holds gets a run of its own, cut at the limit and named as such. A transfer
+  of another shop, an unknown one and a link the page never gave out are
+  answered alike and queue nothing. Reads only: no plan, no write switch,
+  nothing asked of Shopify. The numbers can be changed on the Labels page
+  before printing, as for any other queue.
 - Gated by `FEATURE_TRANSFER_WRITES`. While it is off a transfer can be
   drafted and edited, units counted in and rejects recorded, and a transfer
   with nothing left to move can be finished or written off; nothing that
