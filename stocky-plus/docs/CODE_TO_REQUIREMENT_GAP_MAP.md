@@ -40,7 +40,7 @@ Disposition legend: **Keep** · **Refactor** · **Rewrite** · **Remove** · **D
 | Product sync missing fields | **Yes** | ingest sets title/sku/barcode/image/weight/inventoryItemId only |
 | Stocktake complete despite failed writes | **Was true; fixed Phase 0** | Route now leaves `IN_PROGRESS` on failures; writes kill-switched |
 | Schema lacks sales/receipt/audit facts | **Yes** | `prisma/schema.prisma` |
-| Premature subscription gate | **Yes** | Buying Table Boolean; `devActivate` now env-guarded |
+| Premature subscription gate | **Yes** | Buying Table Boolean; `devActivate` removed (R-205); development uses `STOCKY_DEV_PLAN_OVERRIDE` |
 | Public name/branding review | **Yes** | README/SETUP still Stocky++; UI heading softened |
 
 ## Pricing / AI gap (Phase 0 audit)

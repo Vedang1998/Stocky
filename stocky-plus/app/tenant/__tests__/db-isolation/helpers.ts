@@ -185,6 +185,7 @@ export async function withoutPlan<T>(
       data: {
         subscriptionActive,
         subscriptionPlan: subscriptionActive ? "growth" : null,
+        subscriptionEndsAt: null,
       },
     });
   await set(false);

@@ -18,6 +18,11 @@ api_version = "2026-07"
   topics = ["app/scopes_update"]
   uri = "/webhooks/app/scopes_update"
 
+  # A cancelled or changed subscription updates the stored plan while the app stays installed.
+  [[webhooks.subscriptions]]
+  topics = ["app_subscriptions/update"]
+  uri = "/webhooks/app_subscriptions/update"
+
   [[webhooks.subscriptions]]
   topics = ["orders/create"]
   uri = "/webhooks/orders/create"
