@@ -18,6 +18,7 @@ export const TRANSFER_MESSAGES = {
   scanUnsure:
     "ProPo couldn't confirm that scan. Check the count shown for the item before scanning again.",
   countUnsure: "ProPo couldn't confirm that count. Check the count shown, then try again.",
+  notFound: "This transfer wasn't found. It may have been cancelled or already received.",
   postUnsure:
     "ProPo couldn't confirm the receipt. Tap Post receipt again; units Shopify already has are not added twice.",
 } as const;
@@ -44,6 +45,7 @@ export async function loadTransferSheet(
     fetchImpl,
     withLocation(`/api/pos/transfers/${encodeURIComponent(transferId)}`, locationId),
     { signal },
+    TRANSFER_MESSAGES.notFound,
   );
 }
 
@@ -63,6 +65,7 @@ async function send(
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
     },
+    TRANSFER_MESSAGES.notFound,
   );
   return isUnsure(result) ? failure(unsureMessage) : (result as Result<TransferReceiveResponse>);
 }

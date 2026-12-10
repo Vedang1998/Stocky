@@ -204,3 +204,20 @@ describe("unreadable answers", () => {
     expect(result).toMatchObject({ ok: false, status: 429 });
   });
 });
+
+describe("a 404 with no reason", () => {
+  it("says the transfer was not found, not the purchase order, and keeps a reason the app gave", async () => {
+    expect(await loadTransferSheet(respond(404), 11, "tr-1")).toMatchObject({
+      ok: false,
+      status: 404,
+      message: TRANSFER_MESSAGES.notFound,
+    });
+    expect(await sendTransferScan(respond(404), 11, "tr-1", "1")).toMatchObject({
+      ok: false,
+      message: TRANSFER_MESSAGES.notFound,
+    });
+    expect(
+      await loadTransferSheet(respond(404, { error: { message: "Gone." } }), 11, "tr-1"),
+    ).toMatchObject({ ok: false, message: "Gone." });
+  });
+});
