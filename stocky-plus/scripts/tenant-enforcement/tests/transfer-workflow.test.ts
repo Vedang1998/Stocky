@@ -1956,10 +1956,11 @@ describe("transfer workflow", () => {
         error:
           "Only 1 unit of Red wine is still to be received on this transfer.",
       });
+      // No white has left the source yet, and the refusal says so.
       expect(await scan(id, "WHT-750")).toEqual({
         ok: false,
         error:
-          "Every unit of White wine shipped on this transfer is already accounted for.",
+          "No more White wine can be received yet: 6 units have not left the source.",
       });
 
       const first = await receiveTransfer(dbA, null, RECEIVER, id, enabled());
