@@ -23,7 +23,7 @@ import {
 } from "../services/inventory-writes/actor.server";
 import { readFormId } from "../services/inventory-writes/form-values";
 import { listSyncedLocations } from "../services/inventory-writes/locations.server";
-import { planAllowsChanges } from "../services/inventory-writes/plan-access.server";
+import { readPlanAccess } from "../services/inventory-writes/plan-access.server";
 import { readShopTimeZone } from "../services/inventory-writes/shop-clock.server";
 import { formatShopTime } from "../services/inventory-writes/shop-time";
 import { readPageNumber } from "../services/stocktakes/stocktake-read.server";
@@ -48,13 +48,17 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   const view = readTransferListView(params.get("view"));
   const page = readPageNumber(params.get("page"));
 
-  const [{ transfers, hasMore }, locations, planActive, timeZone] =
-    await Promise.all([
-      listTransfers(db, { view, page }),
-      listSyncedLocations(db),
-      planAllowsChanges(db),
-      readShopTimeZone(tenant),
-    ]);
+  const [
+    { transfers, hasMore },
+    locations,
+    { planActive, planEnded },
+    timeZone,
+  ] = await Promise.all([
+    listTransfers(db, { view, page }),
+    listSyncedLocations(db),
+    readPlanAccess(db),
+    readShopTimeZone(tenant),
+  ]);
   return {
     transfers,
     hasMore,
@@ -62,6 +66,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     page,
     locations,
     planActive,
+    planEnded,
     timeZone,
     writesEnabled: isInventoryWriteEnabled("transferWrites"),
   };
@@ -148,6 +153,7 @@ export default function Transfers() {
     page,
     locations,
     planActive,
+    planEnded,
     timeZone,
     writesEnabled,
   } = useLoaderData<typeof loader>();
@@ -164,7 +170,9 @@ export default function Transfers() {
 
   return (
     <s-page heading="Transfers">
-      {!planActive && <PlanRequiredBanner records="Transfers" />}
+      {!planActive && (
+        <PlanRequiredBanner records="Transfers" ended={planEnded} />
+      )}
       {!writesEnabled && (
         <s-banner
           tone="warning"

@@ -1,51 +1,88 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { TenantDb } from "../../tenant/tenant-db.server";
 
-const { requireActivePlanSnapshot } = vi.hoisted(() => ({
-  requireActivePlanSnapshot: vi.fn(),
-}));
+const findUnique = vi.fn();
+const db = {
+  authority: { shopId: "shop-a", myshopifyDomain: "shop-a.myshopify.com" },
+  shopSettings: { findUnique },
+} as unknown as TenantDb;
 
-vi.mock("../../billing/entitlements.server", () => ({
-  requireActivePlanSnapshot,
-}));
+import { requireActivePlanSnapshot } from "../../billing/entitlements.server";
+import { readPlanAccess } from "./plan-access.server";
 
-import { planAllowsChanges } from "./plan-access.server";
+const past = () => new Date(Date.now() - 1_000);
+const later = () => new Date(Date.now() + 86_400_000);
 
-const db = { tenant: "shop-a" } as unknown as TenantDb;
-
-describe("planAllowsChanges", () => {
+describe("readPlanAccess", () => {
   beforeEach(() => {
     vi.clearAllMocks();
   });
 
-  it("is true when the plan gate lets the shop through", async () => {
-    requireActivePlanSnapshot.mockResolvedValue(undefined);
+  it.each([
+    ["no settings row", null, false, false],
+    [
+      "no plan",
+      { subscriptionActive: false, subscriptionEndsAt: null },
+      false,
+      false,
+    ],
+    [
+      "a plan that renews",
+      { subscriptionActive: true, subscriptionEndsAt: null },
+      true,
+      false,
+    ],
+    [
+      "a plan set to end later",
+      { subscriptionActive: true, subscriptionEndsAt: later() },
+      true,
+      false,
+    ],
+    [
+      "a plan whose end has passed",
+      { subscriptionActive: true, subscriptionEndsAt: past() },
+      false,
+      true,
+    ],
+  ])(
+    "reads %s from the shop's stored plan",
+    async (_label, settings, planActive, planEnded) => {
+      findUnique.mockResolvedValue(settings);
 
-    expect(await planAllowsChanges(db)).toBe(true);
-    expect(requireActivePlanSnapshot).toHaveBeenCalledWith(db);
-  });
+      expect(await readPlanAccess(db)).toEqual({ planActive, planEnded });
+      expect(findUnique).toHaveBeenCalledWith({
+        where: { shop: "shop-a.myshopify.com" },
+        select: { subscriptionActive: true, subscriptionEndsAt: true },
+      });
+    },
+  );
 
-  it("is false when the plan gate refuses the shop", async () => {
-    requireActivePlanSnapshot.mockRejectedValue(
-      new Response("An active ProPo plan is required.", { status: 403 }),
-    );
+  it.each([
+    [{ subscriptionActive: true, subscriptionEndsAt: null }],
+    [{ subscriptionActive: true, subscriptionEndsAt: later() }],
+    [{ subscriptionActive: true, subscriptionEndsAt: past() }],
+    [{ subscriptionActive: false, subscriptionEndsAt: null }],
+    [null],
+  ])(
+    "opens the forms exactly when the action gate lets changes through (%o)",
+    async (settings) => {
+      findUnique.mockResolvedValue(settings);
+      const { planActive } = await readPlanAccess(db);
+      const gate = await requireActivePlanSnapshot(db).then(
+        () => true,
+        (thrown: unknown) => {
+          if (thrown instanceof Response && thrown.status === 403) return false;
+          throw thrown;
+        },
+      );
 
-    expect(await planAllowsChanges(db)).toBe(false);
-  });
-
-  it("passes on any other response the gate throws", async () => {
-    const elsewhere = new Response(null, {
-      status: 302,
-      headers: { Location: "/auth/login" },
-    });
-    requireActivePlanSnapshot.mockRejectedValue(elsewhere);
-
-    await expect(planAllowsChanges(db)).rejects.toBe(elsewhere);
-  });
+      expect(planActive).toBe(gate);
+    },
+  );
 
   it("passes on a failure to read the plan", async () => {
-    requireActivePlanSnapshot.mockRejectedValue(new Error("connection lost"));
+    findUnique.mockRejectedValue(new Error("connection lost"));
 
-    await expect(planAllowsChanges(db)).rejects.toThrow("connection lost");
+    await expect(readPlanAccess(db)).rejects.toThrow("connection lost");
   });
 });

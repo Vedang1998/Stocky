@@ -1,17 +1,28 @@
-import { requireActivePlanSnapshot } from "../../billing/entitlements.server";
+import {
+  readPlanSnapshot,
+  snapshotAllowsChanges,
+  snapshotHasEnded,
+} from "../../billing/entitlements.server";
 import type { TenantDb } from "../../tenant/tenant-db.server";
 
+export interface PlanAccess {
+  /** The shop may create or change records. */
+  planActive: boolean;
+  /** Changes are refused because the stored plan's end has passed (R172-1). */
+  planEnded: boolean;
+}
+
 /**
- * Whether the shop's plan lets it create or change records, for pages that
- * stay readable without one. Actions do not ask this: they call
- * `requireActivePlanSnapshot`, which refuses the request.
+ * What a page that stays readable without a plan shows: whether its forms
+ * are open, and which banner explains why not. It reads the same stored plan
+ * and applies the same rule as `requireActivePlanSnapshot`, which actions
+ * call to refuse the request.
  */
-export async function planAllowsChanges(db: TenantDb): Promise<boolean> {
-  try {
-    await requireActivePlanSnapshot(db);
-    return true;
-  } catch (thrown) {
-    if (thrown instanceof Response && thrown.status === 403) return false;
-    throw thrown;
-  }
+export async function readPlanAccess(db: TenantDb): Promise<PlanAccess> {
+  const settings = await readPlanSnapshot(db);
+  const now = new Date();
+  return {
+    planActive: snapshotAllowsChanges(settings, now),
+    planEnded: snapshotHasEnded(settings, now),
+  };
 }

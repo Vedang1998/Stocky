@@ -27,7 +27,7 @@ import {
   readFormId,
 } from "../services/inventory-writes/form-values";
 import { listSyncedLocations } from "../services/inventory-writes/locations.server";
-import { planAllowsChanges } from "../services/inventory-writes/plan-access.server";
+import { readPlanAccess } from "../services/inventory-writes/plan-access.server";
 import { readShopTimeZone } from "../services/inventory-writes/shop-clock.server";
 import { formatShopTime } from "../services/inventory-writes/shop-time";
 import { itemCount, staffText } from "../services/stocktakes/stocktake-display";
@@ -90,17 +90,18 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
 
   const query = new URL(request.url).searchParams;
   const filter = readTransferLineFilter(query.get("filter"));
-  const [lines, history, locations, planActive, timeZone] = await Promise.all([
-    getTransferLines(db, {
-      transfer,
-      filter,
-      page: readPageNumber(query.get("page")),
-    }),
-    getTransferHistory(db, transfer.id),
-    listSyncedLocations(db),
-    planAllowsChanges(db),
-    readShopTimeZone(tenant),
-  ]);
+  const [lines, history, locations, { planActive, planEnded }, timeZone] =
+    await Promise.all([
+      getTransferLines(db, {
+        transfer,
+        filter,
+        page: readPageNumber(query.get("page")),
+      }),
+      getTransferHistory(db, transfer.id),
+      listSyncedLocations(db),
+      readPlanAccess(db),
+      readShopTimeZone(tenant),
+    ]);
   const locationName = (id: string) =>
     locations.find((location) => location.id === id)?.name ??
     "Location no longer in Shopify";
@@ -122,6 +123,7 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
           transfer.shipsInParts,
         ),
     planActive,
+    planEnded,
     timeZone,
     writesEnabled: isInventoryWriteEnabled("transferWrites"),
   };
@@ -578,6 +580,7 @@ export default function TransferDetail() {
     history,
     attention,
     planActive,
+    planEnded,
     timeZone,
     writesEnabled,
   } = useLoaderData<typeof loader>();
@@ -645,7 +648,9 @@ export default function TransferDetail() {
         Transfers
       </s-link>
 
-      {!planActive && <PlanRequiredBanner records="This transfer" />}
+      {!planActive && (
+        <PlanRequiredBanner records="This transfer" ended={planEnded} />
+      )}
       {managedByShopify ? (
         <s-banner
           tone="info"
