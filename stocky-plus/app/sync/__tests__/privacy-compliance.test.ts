@@ -708,6 +708,53 @@ describe("privacy compliance", () => {
     expect(shop.processingDisabledReason).toBe("MANUAL");
   });
 
+  // Attack round 9 (SEC-25): the reinstall of a shop on operator hold is
+  // refused, but the app is installed again. The first uninstall must not
+  // make the shop due.
+  it("keeps the data of a shop on operator hold that uninstalled and was installed again", async () => {
+    const shopA = await seedShop(SHOP_A);
+    await prisma.shop.update({
+      where: { id: shopA },
+      data: { processingEnabled: false, processingDisabledReason: "MANUAL" },
+    });
+    await uninstall(SHOP_A);
+    await expect(
+      reactivateShopAfterVerifiedReinstall({ verifiedDomain: SHOP_A }),
+    ).rejects.toMatchObject({ code: "reinstall_denied" });
+    const before = await rowsByTable(shopA);
+    const day = 24 * 60 * 60_000;
+
+    const summary = await runPrivacyMaintenance({
+      retentionDays: 28,
+      deps: realDeps,
+      now: new Date(Date.now() + 400 * day),
+    });
+
+    expect(summary.retentionRequestsOpened).toBe(0);
+    expect(await rowsByTable(shopA)).toEqual(before);
+    const shop = await prisma.shop.findUniqueOrThrow({ where: { id: shopA } });
+    expect(shop.processingDisabledReason).toBe("MANUAL");
+    expect(
+      await prisma.privacyRequest.count({ where: { shopRecordId: shopA } }),
+    ).toBe(0);
+
+    // Uninstalled a second time, it is erased once that uninstall is old enough.
+    await processUninstall({
+      verifiedShop: SHOP_A,
+      webhookId: `${SHOP_A}-uninstalled-again`,
+      apiVersion: "2026-07",
+    });
+    const again = await prisma.shop.findUniqueOrThrow({ where: { id: shopA } });
+    expect(again.uninstalledAt).not.toBeNull();
+    await runPrivacyMaintenance({
+      retentionDays: 28,
+      deps: realDeps,
+      now: new Date(again.uninstalledAt!.getTime() + 29 * day),
+    });
+    expect(await rowsByTable(shopA)).toEqual({});
+    expect(await prisma.shop.findUnique({ where: { id: shopA } })).toBeNull();
+  });
+
   // The uninstall time of an earlier install must never make an installed
   // shop due: uninstall, reinstall, then an operator hold while installed.
   it("does not erase an installed shop on operator hold that was uninstalled once before", async () => {
