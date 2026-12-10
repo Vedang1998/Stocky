@@ -131,6 +131,7 @@ describe("first install race (issue #73)", () => {
         persistEntitlementSnapshot(createTenantDb(tenant), {
           subscriptionActive: false,
           subscriptionPlan: null,
+          subscriptionEndsAt: null,
         }),
       ]);
       for (const r of results) {

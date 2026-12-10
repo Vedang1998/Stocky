@@ -44,6 +44,7 @@ async function main() {
       shopId: canonicalShop.id,
       subscriptionActive: true,
       subscriptionPlan: "dev",
+      subscriptionEndsAt: null,
     },
   });
 
