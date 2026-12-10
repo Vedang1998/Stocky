@@ -261,6 +261,38 @@ Totals leave out rows whose value is blank, and the page says how many variants
 with stock have no cost. "Variants with stock" lists rows whose on-hand
 quantity is not zero, so negative quantities stay visible.
 
+**Low stock.** Variants that are low or out of stock, shown by variant, by
+product or by vendor. The report does not work out stock status itself. It reads
+the lines of the shop's most recently generated replenishment worksheet whose
+status is `LOW` or `OUT_OF_STOCK`, so it always matches what the merchant orders
+from, and `Replenishment: the worksheet` (`docs/replenishment/PARITY_ENGINE.md`)
+is where status, reorder point, days of stock, depletion date and the suggested
+quantity are defined.
+
+- The figures are a snapshot: stock, sales and supplier terms are as they were
+  when that worksheet was generated, and the page says when. There is no date
+  range. With no worksheet the report is empty and says so.
+- A worksheet that counted one location, or was limited to a vendor, product
+  type or supplier, covers only that; the page says so in a warning and does not
+  hide the gap.
+- **Lost revenue per day** is, for an out-of-stock variant only, the worksheet's
+  units sold per day × the price saved on the worksheet line when it was
+  generated, when the price is in the shop currency. It is blank without a
+  positive selling rate (a rate of zero or below, from returns, counts as none)
+  or a price. Low variants are
+  not losing sales yet and carry no figure. In the product and vendor views it is
+  the sum of the known figures of their variants.
+- **Runs out on** in the product and vendor views is the earliest day any of the
+  listed variants is expected to run out.
+- The CSV download holds the rows of the chosen view only.
+- **Home** shows the same worksheet's totals (out of stock, low) and its first
+  five variants: out-of-stock ones first, fastest sellers first, then low ones
+  that run out soonest, with variants whose days of stock are unknown last. It
+  says how long ago the worksheet was created and links to this report. With no
+  worksheet it says there is nothing to show yet and links to Replenishment; it
+  never shows a zero count for a worksheet that does not exist. The older
+  per-variant alert records are not used.
+
 ### 9.3.1 Stock history and stock on a past date
 
 Shopify serves no inventory level for a past date, so these two reports read
@@ -288,31 +320,6 @@ day is a calendar day in the shop's time zone as it was when the day was saved.
 - History starts the day the daily capture first ran for the shop. Earlier days
   cannot be rebuilt. Capture is not tied to a plan, and these reports follow
   the other stock reports: they are open on every plan.
-
-**Low stock.** Variants that are low or out of stock, shown by variant, by
-product or by vendor. The report does not work out stock status itself. It reads
-the lines of the shop's most recently generated replenishment worksheet whose
-status is `LOW` or `OUT_OF_STOCK`, so it always matches what the merchant orders
-from, and `Replenishment: the worksheet` (`docs/replenishment/PARITY_ENGINE.md`)
-is where status, reorder point, days of stock, depletion date and the suggested
-quantity are defined.
-
-- The figures are a snapshot: stock, sales and supplier terms are as they were
-  when that worksheet was generated, and the page says when. There is no date
-  range. With no worksheet the report is empty and says so.
-- A worksheet that counted one location, or was limited to a vendor, product
-  type or supplier, covers only that; the page says so in a warning and does not
-  hide the gap.
-- **Lost revenue per day** is, for an out-of-stock variant only, the worksheet's
-  units sold per day × the price saved on the worksheet line when it was
-  generated, when the price is in the shop currency. It is blank without a
-  positive selling rate (a rate of zero or below, from returns, counts as none)
-  or a price. Low variants are
-  not losing sales yet and carry no figure. In the product and vendor views it is
-  the sum of the known figures of their variants.
-- **Runs out on** in the product and vendor views is the earliest day any of the
-  listed variants is expected to run out.
-- The CSV download holds the rows of the chosen view only.
 
 ### 9.4 Dead stock
 

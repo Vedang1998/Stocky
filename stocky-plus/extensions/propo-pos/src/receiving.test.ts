@@ -12,6 +12,8 @@ import {
   newSubmissionKey,
   overReceived,
   readCount,
+  parseCount,
+  isUnsure,
   receiptRequest,
   setCount,
   submitReceipt,
@@ -231,7 +233,7 @@ describe("requests", () => {
   it.each([
     [401, RECEIVING_MESSAGES.signIn],
     [429, RECEIVING_MESSAGES.busy],
-    [500, RECEIVING_MESSAGES.failed],
+    [500, RECEIVING_MESSAGES.serverError],
   ])("turns status %i into a plain message", async (status, message) => {
     expect(await loadSheet(respond(status), 401, "po")).toMatchObject({ ok: false, message });
   });
@@ -318,5 +320,51 @@ describe("newSubmissionKey", () => {
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+});
+
+describe("parseCount", () => {
+  it("ignores empty and invalid text instead of counting 0", () => {
+    for (const text of ["", "  ", "abc", "-1", "1.5", "12345678", null, undefined]) {
+      expect(parseCount(text)).toBeNull();
+    }
+  });
+
+  it("reads real numbers, including a typed 0", () => {
+    expect(parseCount("12")).toBe(12);
+    expect(parseCount(" 0 ")).toBe(0);
+    expect(parseCount("9999999")).toBe(1_000_000);
+  });
+});
+
+describe("isUnsure", () => {
+  it("is true for a lost, unreadable or server-error answer and false for a refusal", () => {
+    expect(isUnsure(null)).toBe(true);
+    expect(isUnsure({ ok: false, message: "x", fieldErrors: {} })).toBe(true);
+    expect(isUnsure({ ok: false, message: "x", fieldErrors: {}, status: 500 })).toBe(true);
+    expect(isUnsure({ ok: false, message: "x", fieldErrors: {}, status: 503 })).toBe(true);
+    for (const status of [400, 403, 404, 409, 429]) {
+      expect(isUnsure({ ok: false, message: "x", fieldErrors: {}, status })).toBe(false);
+    }
+    expect(isUnsure({ ok: true, value: 1 })).toBe(false);
+  });
+});
+
+describe("server errors", () => {
+  it("tells staff the problem is on ProPo's side for any 5xx, and keeps the plain wording for other statuses", async () => {
+    const answer = (status: number) =>
+      loadOrders(
+        vi.fn(async () => ({ ok: false, status, json: async () => ({}) })) as never,
+        11,
+        "",
+      );
+    for (const status of [500, 502, 503]) {
+      expect(await answer(status)).toMatchObject({
+        ok: false,
+        message: RECEIVING_MESSAGES.serverError,
+        status,
+      });
+    }
+    expect(await answer(418)).toMatchObject({ ok: false, message: RECEIVING_MESSAGES.failed });
   });
 });

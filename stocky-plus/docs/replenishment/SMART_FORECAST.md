@@ -89,8 +89,9 @@ as zero demand.
 `lowestPlanWith("forecast.smart")`) is one of the optional columns under
 **Columns**. It is off by default, and nothing is read unless the merchant
 turned it on, the shop's plan includes `forecast.smart` and the worksheet was
-made with "Last X days". Otherwise the column shows "Pro plan" or "Last X
-days only" and nothing is read, not even the shop profile.
+made with "Last X days". Otherwise the column shows "Pro plan", "Last X
+days only", or "Make a new worksheet" for a worksheet whose saved settings
+can no longer be read, and nothing is read, not even the shop profile.
 
 When it runs, `smartForecastColumn` (`worksheet.server.ts`) forecasts only the
 rows on the current page (at most 100), from one read of the
