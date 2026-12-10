@@ -61,9 +61,13 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     readCatalogSyncStatus(tenant),
   ]);
 
+  const planActive = snapshotAllowsChanges(settings);
+
   return {
     plan: planSummary(settings),
-    planActive: snapshotAllowsChanges(settings),
+    planActive,
+    // Active when last read, but its recorded end has passed (R172-1).
+    planEnded: settings?.subscriptionActive === true && !planActive,
     lowStock: {
       hasWorksheet: lowStock.worksheet !== null,
       generatedAt: lowStock.worksheet?.generatedAt.toISOString() ?? null,
@@ -118,6 +122,7 @@ export default function Dashboard() {
   const {
     plan,
     planActive,
+    planEnded,
     lowStock,
     openPOs,
     supplierCount,
@@ -136,7 +141,9 @@ export default function Dashboard() {
 
   return (
     <s-page heading="Home">
-      {!planActive && <PlanRequiredBanner records="Your ProPo records" />}
+      {!planActive && (
+        <PlanRequiredBanner records="Your ProPo records" ended={planEnded} />
+      )}
       {syncStatus.attention && (
         <SyncAttentionBanner attention={syncStatus.attention} />
       )}

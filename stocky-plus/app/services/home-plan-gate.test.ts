@@ -113,25 +113,38 @@ describe("Home page plan gate (SEC-18)", () => {
   });
 
   it.each([
-    ["no settings row", null, false],
+    ["no settings row", null, false, false],
     [
       "an inactive plan",
       { subscriptionActive: false, subscriptionPlan: null },
+      false,
       false,
     ],
     [
       "an active plan",
       { subscriptionActive: true, subscriptionPlan: "growth" },
       true,
+      false,
+    ],
+    [
+      "a plan whose recorded end has passed",
+      {
+        subscriptionActive: true,
+        subscriptionPlan: "growth",
+        subscriptionEndsAt: new Date(Date.now() - 1_000),
+      },
+      false,
+      true,
     ],
   ])(
     "Home's page load reads the plan for %s and writes nothing",
-    async (_label, settings, active) => {
+    async (_label, settings, active, ended) => {
       db.shopSettings.findUnique.mockResolvedValue(settings);
 
       const data = await load();
 
       expect(data.planActive).toBe(active);
+      expect(data.planEnded).toBe(ended);
       expect(db.shopSettings.upsert).not.toHaveBeenCalled();
     },
   );
