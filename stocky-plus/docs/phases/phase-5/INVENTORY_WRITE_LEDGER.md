@@ -529,7 +529,26 @@ documents above are the record of what moved.
   what left, arrived and went back, who did it, and whether Shopify confirmed
   or refused it. The transfer report exports one row per item as CSV with
   requested, shipped, received, counted-in, rejected, returned, written-off
-  and outstanding units, and, as the last column, the units not shipped yet.
+  and outstanding units, the units not shipped yet and, as the last columns,
+  each item's units in transit with their unit cost, value and currency.
+- **Value in transit.** A transfer in transit says what its stock on the way
+  is worth (`transfer-value.server.ts`): "Value in transit: $1,240.00 for 62
+  units not yet in stock at the destination, at Shopify's unit cost as last
+  synced." A unit is in transit from the moment it leaves the source until it
+  is in stock at the destination, rejected there or put back at the source
+  (`transferInTransitQuantity`); units counted in and not posted are still in
+  transit, units that have not shipped yet are not. The cost is Shopify's
+  unit cost as last synced (`InventoryItem.unitCost`); none is kept on the
+  transfer, so the figure follows the cost. Units of an item without a
+  readable unit cost are left out and counted in the sentence, and the
+  arithmetic is exact decimals, as for the value of a count's differences.
+  The list of open transfers adds up every transfer in transit ("In transit:
+  62 units on 3 transfers, worth …"), read 2,000 lines at a time; past 10,000
+  lines in transit it says the value is not added up there, and when the
+  figure cannot be read the list opens without it and says so. A transfer
+  Shopify moves itself has no figure: the app does not know how much of it
+  has arrived. It only reads: nothing is posted to Shopify, and the
+  figure is no accounting record.
 - **Papers.** Two PDFs print from the transfer page
   (`transfer-documents.server.ts`, routes `…/document` and `…/pick-list`).
   The pick list exists while the transfer is a draft: the items in SKU order
@@ -586,9 +605,9 @@ ship. It is listed after the transfers with units to receive or counted in,
 so it never takes the place of one of them on the list of 20. The list is
 put in order from the 100 transfers sent last (`POS_TRANSFER_SCAN_SIZE`).
 
-Not built yet: approval before a transfer ships, labels, transfers suggested from
-replenishment or balancing, cost value in transit, and a paper size other
-than US Letter. In-transit units are not shown as incoming at the destination
+Not built yet: approval before a transfer ships, labels, transfers suggested
+from replenishment or balancing, and a paper size other than US Letter.
+In-transit units are not shown as incoming at the destination
 in Shopify, because no Shopify transfer object exists.
 
 ## Times on the shop's clock

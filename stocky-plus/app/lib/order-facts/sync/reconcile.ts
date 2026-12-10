@@ -94,12 +94,14 @@ export async function runOrderFactsReconcileStep(input: {
   let lastGraphQlCursor: string | null = null;
   let maxExaminedUpdatedAt: string | null = null;
   let hasNextPage = true;
-  const heldBackGids: string[] = [];
+  const heldBack: Array<{ id: string; updatedAt: string }> = [];
 
   /** "held" is an order another job is still reading: nothing was written. */
-  const applyListed = async (
-    shopifyGid: string,
-  ): Promise<"applied" | "incomplete" | "held"> => {
+  const applyListed = async (listed: {
+    id: string;
+    updatedAt: string;
+  }): Promise<"applied" | "incomplete" | "held"> => {
+    const shopifyGid = listed.id;
     let result;
     try {
       result = await applyNominatedOrderGid({
@@ -114,6 +116,10 @@ export async function runOrderFactsReconcileStep(input: {
           durableJobId: input.durableJobId,
           shopifyGid,
           sourceJobType: ORDER_FACTS_RECONCILE_JOB_TYPE,
+          // A job passes over its window more than once (it comes back for
+          // held-back orders, and it is retried). An order Shopify changed in
+          // between is a different receipt, so the later pass writes it.
+          listedUpdatedAt: listed.updatedAt,
         }),
         durableJobId: input.durableJobId,
         correlationId: input.correlationId,
@@ -160,10 +166,10 @@ export async function runOrderFactsReconcileStep(input: {
       ) {
         behindWatermarkExamined += 1;
       }
-      const outcome = await applyListed(listed.id);
+      const outcome = await applyListed(listed);
       if (outcome === "applied") applied += 1;
       else if (outcome === "incomplete") incomplete += 1;
-      else heldBackGids.push(listed.id);
+      else heldBack.push(listed);
     }
     if (!page.hasNextPage) break;
   }
@@ -171,8 +177,8 @@ export async function runOrderFactsReconcileStep(input: {
   // The other job's read is usually over by the time the sweep is: each
   // held-back order gets one more try before the sweep is called unfinished.
   let waitingOnObservation = 0;
-  for (const shopifyGid of heldBackGids) {
-    const outcome = await applyListed(shopifyGid);
+  for (const listed of heldBack) {
+    const outcome = await applyListed(listed);
     if (outcome === "applied") applied += 1;
     else if (outcome === "incomplete") incomplete += 1;
     else waitingOnObservation += 1;

@@ -7,10 +7,11 @@
  * the app stays installed kept unlocking plan features (security pass
  * BIL-02, R-207).
  *
- * Not covered: a cancellation or plan change that waits for the end of the
- * billing cycle. The delivery comes when the merchant asks for it, the read
- * then still shows the subscription active (cancelAtEndOfCycle), and Shopify
- * sends nothing when it takes effect, so R-207 stays open for that case.
+ * A cancellation that waits for the end of the billing cycle: the delivery
+ * comes when the merchant asks for it, and the read then still shows the
+ * subscription active (cancelAtEndOfCycle). Shopify sends nothing when it
+ * takes effect, so the read stores that end (ShopSettings.subscriptionEndsAt)
+ * and the stored-plan gate refuses once it has passed (R172-1).
  *
  * The body is not trusted for the plan. Shopify signs the body but not the
  * shop header, and a shop can hold more than one subscription while it

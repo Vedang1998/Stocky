@@ -32,15 +32,7 @@ import {
 } from "../../services/transfers/transfer-quantities";
 import { PosApiError } from "./pos-api.server";
 import { requirePosPlan } from "./pos-plan.server";
-import { parseTransferReceiveBody } from "./transfer-receiving-body";
-
-export const POS_TRANSFER_LIST_SIZE = 20;
-/**
- * Transfers in transit read to choose the list from, the latest sent first.
- * Whether a transfer has units to receive depends on its lines, which a
- * database filter cannot add up, so the list is put in order here.
- */
-export const POS_TRANSFER_SCAN_SIZE = 100;
+import { parseTransferReceiveBody, POS_TRANSFER_LIST_SIZE } from "./transfer-receiving-body";
 
 /** Shown when a transfer is received while the transfer-write kill switch is off. */
 export const POS_TRANSFERS_OFF_MESSAGE =
@@ -168,10 +160,66 @@ async function openTransfer(
   return transfer;
 }
 
+/** Transfers whose lines are read together; keeps one batch of rows in memory at a time. */
+const LIST_TOTALS_BATCH = 20;
+
+/**
+ * Where the units of each listed transfer stand. The lines are read a few
+ * transfers at a time and folded into totals before the next batch, so a long
+ * list never holds every line in memory at once, and the totals still come
+ * from the one set of quantity rules the rest of the app uses.
+ */
+async function transferListTotals(
+  db: TenantDb,
+  transfers: ReadonlyArray<{ id: string; shipsInParts: boolean }>,
+): Promise<Map<string, ReturnType<typeof transferTotals>>> {
+  const totals = new Map<string, ReturnType<typeof transferTotals>>();
+  for (let start = 0; start < transfers.length; start += LIST_TOTALS_BATCH) {
+    const batch = transfers.slice(start, start + LIST_TOTALS_BATCH);
+    const lines = (await db.transferLineItem.findMany({
+      where: { transferOrderId: { in: batch.map((transfer) => transfer.id) } },
+      select: {
+        transferOrderId: true,
+        quantity: true,
+        pickedQty: true,
+        shippedQty: true,
+        receivedQty: true,
+        pendingReceiveQty: true,
+        rejectedQty: true,
+        returnedQty: true,
+      },
+    })) as Array<
+      Parameters<typeof transferTotals>[1][number] & {
+        transferOrderId: string;
+        shippedQty: number | null;
+      }
+    >;
+    const byTransfer = new Map<string, typeof lines>();
+    for (const line of lines) {
+      const own = byTransfer.get(line.transferOrderId);
+      if (own) own.push(line);
+      else byTransfer.set(line.transferOrderId, [line]);
+    }
+    for (const transfer of batch) {
+      const own = byTransfer.get(transfer.id) ?? [];
+      totals.set(
+        transfer.id,
+        transferTotals(
+          "IN_TRANSIT",
+          own,
+          transferShipsInParts({ status: "IN_TRANSIT", shipsInParts: transfer.shipsInParts }, own),
+        ),
+      );
+    }
+  }
+  return totals;
+}
+
 export async function listReceivableTransfers(
   db: TenantDb,
   locationGid: string,
   deps: Pick<TransferReceivingDeps, "stock"> = {},
+  limit: number = POS_TRANSFER_LIST_SIZE,
 ): Promise<PosTransferList> {
   await requirePosPlan(db);
   const rows = (await db.transferOrder.findMany({
@@ -185,75 +233,42 @@ export async function listReceivableTransfers(
       sourceLocationId: true,
       shippedAt: true,
       shipsInParts: true,
-      lineItems: {
-        select: {
-          quantity: true,
-          pickedQty: true,
-          shippedQty: true,
-          receivedQty: true,
-          pendingReceiveQty: true,
-          rejectedQty: true,
-          returnedQty: true,
-        },
-      },
     },
     orderBy: [{ shippedAt: "desc" }, { id: "desc" }],
-    take: POS_TRANSFER_SCAN_SIZE,
+    take: limit + 1,
   })) as Array<{
     id: string;
     sourceLocationId: string;
     shippedAt: Date | null;
     shipsInParts: boolean;
-    lineItems: Array<
-      Parameters<typeof transferTotals>[1][number] & {
-        shippedQty: number | null;
-      }
-    >;
   }>;
-  const read = rows.map((row) => ({
-    row,
-    totals: transferTotals(
-      "IN_TRANSIT",
-      row.lineItems,
-      transferShipsInParts(
-        { status: "IN_TRANSIT", shipsInParts: row.shipsInParts },
-        row.lineItems,
-      ),
-    ),
-  }));
-  // A transfer sent in parts stays in transit between shipments with nothing
-  // to receive. Those go after the transfers someone can act on now, so they
-  // never push one of them off the list. Each group keeps the latest first.
-  const hasWork = ({ totals }: (typeof read)[number]) =>
-    totals.outstandingUnits > 0 || totals.countedInUnits > 0;
-  const page = [
-    ...read.filter(hasWork),
-    ...read.filter((entry) => !hasWork(entry)),
-  ].slice(0, POS_TRANSFER_LIST_SIZE);
+  const page = rows.slice(0, limit);
   const sources = page.length
     ? ((await db.shopifyLocationFact.findMany({
         where: {
-          shopifyGid: {
-            in: [...new Set(page.map(({ row }) => row.sourceLocationId))],
-          },
+          shopifyGid: { in: [...new Set(page.map((row) => row.sourceLocationId))] },
           existenceState: "LIVE",
         },
         select: { shopifyGid: true, name: true },
       })) as Array<{ shopifyGid: string; name: string }>)
     : [];
   const sourceName = new Map(sources.map((row) => [row.shopifyGid, row.name]));
+  const totalsById = await transferListTotals(db, page);
   return {
     receivingEnabled: switchedOn(deps),
-    hasMore: rows.length > POS_TRANSFER_LIST_SIZE,
-    transfers: page.map(({ row, totals }) => ({
-      id: row.id,
-      sourceName: sourceName.get(row.sourceLocationId) ?? null,
-      shippedAt: row.shippedAt ? row.shippedAt.toISOString() : null,
-      shippedUnits: totals.shipUnits,
-      outstandingUnits: totals.outstandingUnits,
-      countedInUnits: totals.countedInUnits,
-      toShipUnits: totals.toShipUnits,
-    })),
+    hasMore: rows.length > limit,
+    transfers: page.map((row) => {
+      const totals = totalsById.get(row.id) as ReturnType<typeof transferTotals>;
+      return {
+        id: row.id,
+        sourceName: sourceName.get(row.sourceLocationId) ?? null,
+        shippedAt: row.shippedAt ? row.shippedAt.toISOString() : null,
+        shippedUnits: totals.shipUnits,
+        outstandingUnits: totals.outstandingUnits,
+        countedInUnits: totals.countedInUnits,
+        toShipUnits: totals.toShipUnits,
+      };
+    }),
   };
 }
 

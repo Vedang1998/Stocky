@@ -61,6 +61,8 @@ import {
   type TransferLineFilter,
   type TransferLineView,
 } from "../services/transfers/transfer-read.server";
+import { inTransitValueLine } from "../services/transfers/transfer-value";
+import { getTransferInTransitValue } from "../services/transfers/transfer-value.server";
 import {
   SHORT_RESOLUTION_LABEL,
   transferEventLabel,
@@ -90,17 +92,19 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
 
   const query = new URL(request.url).searchParams;
   const filter = readTransferLineFilter(query.get("filter"));
-  const [lines, history, locations, planActive, timeZone] = await Promise.all([
-    getTransferLines(db, {
-      transfer,
-      filter,
-      page: readPageNumber(query.get("page")),
-    }),
-    getTransferHistory(db, transfer.id),
-    listSyncedLocations(db),
-    planAllowsChanges(db),
-    readShopTimeZone(tenant),
-  ]);
+  const [lines, history, locations, planActive, timeZone, inTransitValue] =
+    await Promise.all([
+      getTransferLines(db, {
+        transfer,
+        filter,
+        page: readPageNumber(query.get("page")),
+      }),
+      getTransferHistory(db, transfer.id),
+      listSyncedLocations(db),
+      planAllowsChanges(db),
+      readShopTimeZone(tenant),
+      getTransferInTransitValue(db, transfer),
+    ]);
   const locationName = (id: string) =>
     locations.find((location) => location.id === id)?.name ??
     "Location no longer in Shopify";
@@ -123,6 +127,7 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
         ),
     planActive,
     timeZone,
+    inTransitValue,
     writesEnabled: isInventoryWriteEnabled("transferWrites"),
   };
 };
@@ -579,6 +584,7 @@ export default function TransferDetail() {
     attention,
     planActive,
     timeZone,
+    inTransitValue,
     writesEnabled,
   } = useLoaderData<typeof loader>();
   const actionData = useActionData<typeof action>();
@@ -635,6 +641,7 @@ export default function TransferDetail() {
     change: Partial<{ filter: TransferLineFilter; page: number }>,
   ) => pageHref(transfer.id, { filter, page: 1, ...change });
   const closedShortUnits = totals.returnedUnits + totals.writtenOffUnits;
+  const valueLine = inTransitValueLine(inTransitValue);
   // A long transfer prints as several documents; one button for each.
   const partCount = pdfPartCount(totals.lineCount);
   const paperParts = Array.from({ length: partCount }, (_, index) => index + 1);
@@ -760,6 +767,7 @@ export default function TransferDetail() {
                       : []),
                   ].join(" · ")}
           </s-text>
+          {valueLine && <s-text>{valueLine}</s-text>}
           {totals.lineCount > 0 && (
             <s-stack direction="inline" gap="small">
               {draft &&

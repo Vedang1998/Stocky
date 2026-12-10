@@ -28,6 +28,7 @@ import {
 import {
   loadAppliedInventoryChanges,
   loadCompletedStocktakeLines,
+  loadReceiptLines,
   loadTransferLines,
 } from "../analytics/stock-documents.server";
 import {
@@ -66,6 +67,7 @@ import {
   buildPurchaseOrderItemsReport,
   buildPurchaseOrdersReport,
 } from "./purchase-order-reports";
+import { buildReceiptsReport } from "./receipt-reports";
 import { buildSuppliersReport } from "./supplier-reports";
 import {
   SELLER_VIEWS,
@@ -752,6 +754,32 @@ const REPORTS: readonly RegisteredReport[] = [
         timeZone: context.timeZone,
         currencyCode: context.currencyCode,
         today: context.today,
+      });
+    },
+  }),
+  register({
+    id: "receiving",
+    title: "Receiving and rejections",
+    description:
+      "Every delivery received against a purchase order in the period: what was accepted, what was refused at the door and why, and what Shopify confirmed.",
+    group: "Inventory",
+    usesDateRange: true,
+    defaultRangePreset: "month_to_date",
+    options: [],
+    load: async (context, request) => {
+      const [lines, locations] = await Promise.all([
+        loadReceiptLines(context.db, requestedUtcRange(context, request)),
+        loadStockLocations(context.db),
+      ]);
+      const { directory } = await loadVariantNames(
+        context,
+        lines.map((line) => line.variantGid),
+      );
+      return buildReceiptsReport({
+        lines,
+        directory,
+        locations,
+        timeZone: context.timeZone,
       });
     },
   }),
