@@ -37,11 +37,13 @@ import {
   bulkARoot,
   countActiveOrderObservations,
   countForShop,
+  countSyncApplicationReceipts,
   createOrderFactsAdmin,
   endOrderObservation,
   inWindowHeader,
   jsonlLines,
   openOrderObservation,
+  queryForShop,
   setupPr6DDatabase,
   standardStore,
   webhookWork,
@@ -795,6 +797,10 @@ describe("order jobs that meet another job's open read of the same order", () =>
       );
     }
 
+    /** Writes of one order by one sweep job, over all of its passes. */
+    const receiptCount = (key: string, gid: string) =>
+      countSyncApplicationReceipts(shopAId, `${key}:${gid}`);
+
     function sweepCursor() {
       return getControlPlanePrisma().syncCursor.findUnique({
         where: {
@@ -859,6 +865,76 @@ describe("order jobs that meet another job's open read of the same order", () =>
       expect(finished.coverage.watermarkPersisted).toBe(true);
       expect(await factCount(busyGid)).toBe(1);
       expect(await factCount(quietGid)).toBe(1);
+      // The quiet order did not change between the passes: written once.
+      expect(await receiptCount(key, quietGid)).toBe(1);
+    });
+
+    it("writes an order that changed between two passes of the same sweep", async () => {
+      const key = "reconcile-wait-changed-order";
+      const busyGid = "gid://shopify/Order/reconcile-changed-busy";
+      const quietGid = "gid://shopify/Order/reconcile-changed-quiet";
+      const changedIso = "2026-01-19T00:00:00Z";
+      const quietFact = async () =>
+        (
+          await queryForShop<{
+            displayFulfillmentStatus: string | null;
+            shopifyUpdatedAt: Date | null;
+          }>(
+            shopAId,
+            `SELECT "displayFulfillmentStatus", "shopifyUpdatedAt"
+               FROM "ShopifyOrderFact" WHERE "shopifyGid" = $1`,
+            [quietGid],
+          )
+        )[0];
+      const webhook = await openWebhookObservation(busyGid);
+
+      const waiting = await runSweep({
+        key,
+        admin: sweepAdmin([busyGid, quietGid]),
+      });
+
+      expect(waiting.status, JSON.stringify(waiting)).toBe("CONTINUE");
+      expect(await quietFact()).toMatchObject({
+        displayFulfillmentStatus: "UNFULFILLED",
+        shopifyUpdatedAt: new Date(AHEAD_UPDATED_ISO),
+      });
+
+      // The quiet order is fulfilled in Shopify while the sweep waits for the
+      // busy one. The sweep is then the only reader that sees the change.
+      const quietStore = standardStore(quietGid);
+      const changed = createOrderFactsAdmin({
+        stores: {
+          [busyGid]: standardStore(busyGid),
+          [quietGid]: {
+            ...quietStore,
+            header: {
+              ...quietStore.header,
+              updatedAt: changedIso,
+              displayFulfillmentStatus: "FULFILLED",
+            },
+          },
+        },
+        listed: [
+          listedOrder(busyGid),
+          { ...listedOrder(quietGid), updatedAt: changedIso },
+        ],
+      });
+      await endWebhookObservation(webhook);
+      const finished = await runSweep({ key, admin: changed });
+
+      expect(finished.status, JSON.stringify(finished)).toBe("SUCCEEDED");
+      // The sweep's bookmark moves past the change, so no later sweep in
+      // "changed since" mode reads this order again.
+      expect((await sweepCursor())?.cursorValue).toBe(changedIso);
+      expect(await quietFact()).toMatchObject({
+        displayFulfillmentStatus: "FULFILLED",
+        shopifyUpdatedAt: new Date(changedIso),
+      });
+      expect(await factCount(quietGid)).toBe(1);
+      expect(await factCount(busyGid)).toBe(1);
+      // One write for each state of the quiet order, one for the busy order.
+      expect(await receiptCount(key, quietGid)).toBe(2);
+      expect(await receiptCount(key, busyGid)).toBe(1);
     });
 
     it("finishes in the same pass when the other read ends before the sweep does", async () => {
