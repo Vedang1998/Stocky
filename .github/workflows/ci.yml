@@ -136,7 +136,6 @@ jobs:
       FEATURE_TRANSFER_WRITES: "false"
       FEATURE_PR5_ABSENCE_TOMBSTONE: "false"
       STOCKY_DISPATCHER_PROCESS_COUNT: "1"
-      ALLOW_DEV_SUBSCRIPTION_ACTIVATE: "false"
 
     steps:
       - &checkout
