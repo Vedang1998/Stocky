@@ -418,6 +418,33 @@ documents above are the record of what moved.
   can be changed or the line removed. A line ships its quantity unless a
   smaller picked quantity is saved for it. Up to 1,000 lines of up to
   1,000,000 units.
+- **Suggested transfers** (feature F-083, PRD 3.12 "replenishment and
+  balancing suggestions"; page `/app/transfers/suggestions`,
+  `app/services/transfers/transfer-suggestions.ts` and
+  `transfer-suggestions.server.ts`). For one location the page lists the
+  items below the Minimum set for them there on the replenishment levels page
+  (`ReplenishmentVariantRule` with that location as its scope; a shop-wide
+  Minimum says nothing about one location and is not used). An item is short
+  when its synced `available` plus the units already coming is below the
+  Minimum; it is then filled to its shelf limit, or to the Minimum when it
+  has no shelf limit above it. "Already coming" is every unit on a draft to
+  the location, and on a transfer in transit the units shipped and not yet
+  in stock (received, rejected and returned ones excluded) plus the ones
+  still to ship. The units are taken from the one other active location that
+  can spare the most: its `available`, minus its own Minimum for the item,
+  minus what drafts and unshipped parts already take from it. One source per
+  item; a source that cannot cover the need gives what it can spare, and an
+  item no location can spare is listed apart as a candidate for a purchase
+  order. "Start a draft transfer" works the list out again on the server and
+  creates an ordinary draft from that source with up to 250 items (what one
+  paste may add); nothing the browser sends decides a quantity. The draft
+  counts as coming from then on, so the same units are not suggested twice.
+  The page reads only: no stock changes and nothing is asked of Shopify. It
+  works through 2,000 items with a Minimum at the location and 2,000 open
+  transfers, and says so when there are more. Items that cannot be judged
+  (gone from the catalog, not tracked, no stock figure synced for the
+  location) are counted and left out. Starting a draft needs an active plan
+  and a named staff member, like creating any transfer.
 - **Shipping** needs a named staff member. Shopify's live `available` is read
   first at both locations. An item Shopify does not stock at the source or at
   the destination stops the shipment. A source with fewer units than the
