@@ -11,7 +11,6 @@ import { formatCell } from "./present";
 import {
   identityColumns,
   IDENTITY_SEARCH_KEYS,
-  NET_UNITS_DEFINITION,
   SALES_METHOD_NOTES,
   salesNotices,
   VENDOR_FACET,
@@ -35,6 +34,8 @@ export type SellThroughRow = {
   sellThrough: Decimal | null;
 };
 
+const SOLD_DEFINITION =
+  "Units ordered and added, minus units refunded, returned or removed by an order edit, in the range. A variant whose returns outweigh its orders shows zero.";
 const SELL_THROUGH_DEFINITION =
   "Net units sold in the range ÷ (net units sold + units on hand now). 100% means everything available was sold; 0% means nothing sold.";
 
@@ -88,7 +89,7 @@ export function buildSellThroughReport(
         key: "netUnits",
         label: "Net units sold",
         kind: "integer",
-        definition: NET_UNITS_DEFINITION,
+        definition: SOLD_DEFINITION,
         value: (r) => r.netUnits,
       },
       {
