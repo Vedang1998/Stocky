@@ -35,6 +35,12 @@ import { requirePosPlan } from "./pos-plan.server";
 import { parseTransferReceiveBody } from "./transfer-receiving-body";
 
 export const POS_TRANSFER_LIST_SIZE = 20;
+/**
+ * Transfers in transit read to choose the list from, the latest sent first.
+ * Whether a transfer has units to receive depends on its lines, which a
+ * database filter cannot add up, so the list is put in order here.
+ */
+export const POS_TRANSFER_SCAN_SIZE = 100;
 
 /** Shown when a transfer is received while the transfer-write kill switch is off. */
 export const POS_TRANSFERS_OFF_MESSAGE =
@@ -192,7 +198,7 @@ export async function listReceivableTransfers(
       },
     },
     orderBy: [{ shippedAt: "desc" }, { id: "desc" }],
-    take: POS_TRANSFER_LIST_SIZE + 1,
+    take: POS_TRANSFER_SCAN_SIZE,
   })) as Array<{
     id: string;
     sourceLocationId: string;
@@ -204,11 +210,32 @@ export async function listReceivableTransfers(
       }
     >;
   }>;
-  const page = rows.slice(0, POS_TRANSFER_LIST_SIZE);
+  const read = rows.map((row) => ({
+    row,
+    totals: transferTotals(
+      "IN_TRANSIT",
+      row.lineItems,
+      transferShipsInParts(
+        { status: "IN_TRANSIT", shipsInParts: row.shipsInParts },
+        row.lineItems,
+      ),
+    ),
+  }));
+  // A transfer sent in parts stays in transit between shipments with nothing
+  // to receive. Those go after the transfers someone can act on now, so they
+  // never push one of them off the list. Each group keeps the latest first.
+  const hasWork = ({ totals }: (typeof read)[number]) =>
+    totals.outstandingUnits > 0 || totals.countedInUnits > 0;
+  const page = [
+    ...read.filter(hasWork),
+    ...read.filter((entry) => !hasWork(entry)),
+  ].slice(0, POS_TRANSFER_LIST_SIZE);
   const sources = page.length
     ? ((await db.shopifyLocationFact.findMany({
         where: {
-          shopifyGid: { in: [...new Set(page.map((row) => row.sourceLocationId))] },
+          shopifyGid: {
+            in: [...new Set(page.map(({ row }) => row.sourceLocationId))],
+          },
           existenceState: "LIVE",
         },
         select: { shopifyGid: true, name: true },
@@ -218,25 +245,15 @@ export async function listReceivableTransfers(
   return {
     receivingEnabled: switchedOn(deps),
     hasMore: rows.length > POS_TRANSFER_LIST_SIZE,
-    transfers: page.map((row) => {
-      const totals = transferTotals(
-        "IN_TRANSIT",
-        row.lineItems,
-        transferShipsInParts(
-          { status: "IN_TRANSIT", shipsInParts: row.shipsInParts },
-          row.lineItems,
-        ),
-      );
-      return {
-        id: row.id,
-        sourceName: sourceName.get(row.sourceLocationId) ?? null,
-        shippedAt: row.shippedAt ? row.shippedAt.toISOString() : null,
-        shippedUnits: totals.shipUnits,
-        outstandingUnits: totals.outstandingUnits,
-        countedInUnits: totals.countedInUnits,
-        toShipUnits: totals.toShipUnits,
-      };
-    }),
+    transfers: page.map(({ row, totals }) => ({
+      id: row.id,
+      sourceName: sourceName.get(row.sourceLocationId) ?? null,
+      shippedAt: row.shippedAt ? row.shippedAt.toISOString() : null,
+      shippedUnits: totals.shipUnits,
+      outstandingUnits: totals.outstandingUnits,
+      countedInUnits: totals.countedInUnits,
+      toShipUnits: totals.toShipUnits,
+    })),
   };
 }
 

@@ -582,7 +582,9 @@ sheet say how many units have not left the source (`toShipUnits`), and a
 scan of an item whose remaining units have not shipped is refused with "No
 more … can be received yet: N units have not left the source". A transfer
 whose shipped units are all received stays on the POS list while more is to
-ship.
+ship. It is listed after the transfers with units to receive or counted in,
+so it never takes the place of one of them on the list of 20. The list is
+put in order from the 100 transfers sent last (`POS_TRANSFER_SCAN_SIZE`).
 
 Not built yet: approval before a transfer ships, labels, transfers suggested from
 replenishment or balancing, cost value in transit, and a paper size other
