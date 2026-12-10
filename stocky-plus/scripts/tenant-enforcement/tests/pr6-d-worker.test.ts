@@ -24,7 +24,10 @@ import {
   TENANT_JOB_ENVELOPE_V3_VERSION,
 } from "../../../app/sync/envelope-v3.server";
 import { issueSyncDispatchAuthority } from "../../../app/tenant/sync-dispatch-authority.server";
-import { ORDER_FACTS_OBSERVATION_WAIT_REASON } from "../../../app/lib/order-facts/sync/constants";
+import {
+  ORDER_FACTS_OBSERVATION_WAIT_FREE_RETRIES,
+  ORDER_FACTS_OBSERVATION_WAIT_REASON,
+} from "../../../app/lib/order-facts/sync/constants";
 import { formatQueueJobId } from "../../../app/sync/dispatcher.server";
 import type { WebhookJobData } from "../../../app/jobs/queue.server";
 import {
@@ -1210,6 +1213,95 @@ describe("PR6-D real processWebhookJob frozen topics", () => {
     expect(
       await countSyncApplicationReceipts(shopAId, job.webhookDeliveryId ?? ""),
     ).toBe(1);
+  });
+
+  describe("a held-back order webhook and its attempts", () => {
+    function heldOrder(key: string) {
+      const gid = `gid://shopify/Order/${key}`;
+      const iso = new Date().toISOString();
+      adminState.stores = {
+        [gid]: standardStore(gid, {
+          header: inWindowHeader({
+            id: gid,
+            createdAt: iso,
+            updatedAt: iso,
+            processedAt: iso,
+          }),
+        }),
+      };
+      return gid;
+    }
+
+    const jobRow = (id: string) =>
+      prisma.durableJob.findUniqueOrThrow({ where: { id } });
+
+    it("does not use up its attempts by waiting, and applies when the other read ends", async () => {
+      const key = "d-w-held-free";
+      const gid = heldOrder(key);
+      const other = await openOrderObservation(shopAId, gid);
+
+      const job = await ingestAndRun({
+        topic: "orders/edited",
+        webhookId: `wh-${key}`,
+        payload: { order_edit: { id: 1, order_id: key } },
+      });
+      // A webhook job has three attempts; this one is held back four times.
+      for (let attempt = 2; attempt <= 4; attempt += 1) {
+        await continueDurableJob(job.id, "orders/edited");
+      }
+
+      const held = await jobRow(job.id);
+      expect(held.state).toBe("RETRY_WAIT");
+      expect(held.failureCode).toBe("order_facts_observation_wait");
+      expect(held.attemptCount).toBe(4);
+      expect(await factCount(gid)).toBe(0);
+
+      await endOrderObservation(shopAId, other);
+      await continueDurableJob(job.id, "orders/edited");
+
+      expect((await jobRow(job.id)).state).toBe("SUCCEEDED");
+      expect(await factCount(gid)).toBe(1);
+      expect(
+        await countSyncApplicationReceipts(
+          shopAId,
+          job.webhookDeliveryId ?? "",
+        ),
+      ).toBe(1);
+    });
+
+    it("gives up after a limited number of waits, with the reason on the job", async () => {
+      const key = "d-w-held-limit";
+      const gid = heldOrder(key);
+      // A read that stays open for as long as this job keeps trying.
+      await openOrderObservation(shopAId, gid, { leaseDurationMs: 600_000 });
+
+      const job = await ingestAndRun({
+        topic: "orders/edited",
+        webhookId: `wh-${key}`,
+        payload: { order_edit: { id: 1, order_id: key } },
+        maxAttempts: 2,
+      });
+      // Every free wait, then the job's own two attempts.
+      const tries = ORDER_FACTS_OBSERVATION_WAIT_FREE_RETRIES + 2;
+      for (let attempt = 2; attempt <= tries; attempt += 1) {
+        expect((await jobRow(job.id)).state).toBe("RETRY_WAIT");
+        await continueDurableJob(job.id, "orders/edited");
+      }
+
+      const done = await jobRow(job.id);
+      expect(done.state).toBe("DEAD_LETTERED");
+      expect(done.attemptCount).toBe(tries);
+      expect(done.failureCode).toBe("order_facts_observation_wait");
+      expect(await factCount(gid)).toBe(0);
+      expect(
+        await prisma.jobAttempt.count({
+          where: {
+            durableJobId: job.id,
+            retryClassification: "observation_wait",
+          },
+        }),
+      ).toBe(tries - 1);
+    });
   });
 
   it("does not revive on an overlapping second confirmation", async () => {

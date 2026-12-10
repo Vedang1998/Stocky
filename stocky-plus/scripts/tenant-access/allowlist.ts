@@ -178,6 +178,7 @@ const ENFORCEMENT_FILES = [
   "scripts/tenant-enforcement/tests/pr5-f3-scale-completeness.test.ts",
   "scripts/tenant-enforcement/tests/pr5-f3-webhook-refetch.test.ts",
   "scripts/tenant-enforcement/tests/pr6-a-order-fact-foundation.test.ts",
+  "scripts/tenant-enforcement/tests/pr6-d-observation-wait.test.ts",
   "scripts/tenant-enforcement/tests/inventory-operation-ledger.test.ts",
   "scripts/tenant-enforcement/tests/stocktake-transfer-ledger.test.ts",
   "scripts/tenant-enforcement/tests/adjustment-ledger.test.ts",
@@ -450,6 +451,21 @@ export const ACCESS_EXCEPTIONS: AccessException[] = [
     permittedModelsOrOperations: [
       "PrismaClient construction for test DB lifecycle",
       "Shop, ShopSettings, Session and WebhookDelivery fixtures for one test shop",
+    ],
+    productionRuntime: "no",
+    owner: "phase-1-pr4-sync-control-plane",
+    expirationPhaseOrRemovalCondition:
+      "Retain while the sync-integration suite requires disposable fixtures",
+  },
+  {
+    id: "EX-SYNC-TEST-SUBSCRIPTION-WEBHOOK-PLAN-001",
+    path: "app/sync/__tests__/subscription-webhook-plan.test.ts",
+    category: "migration_tests",
+    reason:
+      "BIL-02 regression test: an app_subscriptions/update delivery must rewrite the stored plan from Shopify, on the disposable PostgreSQL harness with row-level security",
+    permittedModelsOrOperations: [
+      "PrismaClient construction for test DB lifecycle",
+      "Shop and ShopSettings fixtures for one test shop",
     ],
     productionRuntime: "no",
     owner: "phase-1-pr4-sync-control-plane",

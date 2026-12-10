@@ -47,7 +47,7 @@ export type LevelsActionResult =
 /** Smart Forecast for one row, as its resource route returns it. */
 export type SmartForecastLoaderResult =
   | { ok: true; forecast: SmartForecast; historyDays: number }
-  | { ok: false; reason: "PLAN" | "METHOD" | "UNAVAILABLE"; message: string };
+  | { ok: false; reason: "PLAN" | "METHOD" | "SETTINGS" | "UNAVAILABLE"; message: string };
 
 export type {
   SmartForecastCell,

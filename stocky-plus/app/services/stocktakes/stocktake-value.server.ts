@@ -25,9 +25,38 @@ export interface UnitCost {
  */
 const Exact = Prisma.Decimal.clone({ precision: 60 });
 
-/** A line's difference at its unit cost, as a plain decimal. */
-const valueOf = (delta: number, unitCost: UnitCost) =>
-  new Exact(unitCost.amount.toFixed()).times(delta);
+/** Units at a unit cost, as a plain decimal: a count's difference, or stock on its way. */
+export const valueOf = (units: number, unitCost: UnitCost) =>
+  new Exact(unitCost.amount.toFixed()).times(units);
+
+/** Running totals of values, one for each currency; currencies are never added together. */
+export type CurrencyTotals = Map<string, Prisma.Decimal>;
+
+/** Add units at their unit cost to the total of the cost's currency. */
+export function addValue(
+  totals: CurrencyTotals,
+  units: number,
+  unitCost: UnitCost,
+): void {
+  totals.set(
+    unitCost.currencyCode,
+    (totals.get(unitCost.currencyCode) ?? new Exact(0)).plus(
+      valueOf(units, unitCost),
+    ),
+  );
+}
+
+/** The totals as plain decimals, in the order of their currency codes. */
+export function listCurrencyTotals(
+  totals: CurrencyTotals,
+): Array<{ currencyCode: string; amount: string }> {
+  return [...totals.entries()]
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    .map(([currencyCode, amount]) => ({
+      currencyCode,
+      amount: amount.toFixed(),
+    }));
+}
 
 /** Lists longer than this are looked up or written in several queries. */
 const CHUNK = 2_000;
@@ -98,7 +127,7 @@ export function sumDifferenceValue(
   differences: Iterable<ValuedDifference>,
   basis: DifferenceValueBasis,
 ): DifferenceValue {
-  const byCurrency = new Map<string, Prisma.Decimal>();
+  const byCurrency: CurrencyTotals = new Map();
   let costedCount = 0;
   let uncostedCount = 0;
   for (const { delta, unitCost } of differences) {
@@ -108,21 +137,11 @@ export function sumDifferenceValue(
       continue;
     }
     costedCount += 1;
-    byCurrency.set(
-      unitCost.currencyCode,
-      (byCurrency.get(unitCost.currencyCode) ?? new Exact(0)).plus(
-        valueOf(delta, unitCost),
-      ),
-    );
+    addValue(byCurrency, delta, unitCost);
   }
   return {
     basis,
-    totals: [...byCurrency.entries()]
-      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-      .map(([currencyCode, amount]) => ({
-        currencyCode,
-        amount: amount.toFixed(),
-      })),
+    totals: listCurrencyTotals(byCurrency),
     costedCount,
     uncostedCount,
   };
