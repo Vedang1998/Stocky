@@ -56,8 +56,14 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
       listSyncedLocations(db),
       planAllowsChanges(db),
       readShopTimeZone(tenant),
-      // Over every transfer in transit, not only the ones on this page.
-      view === "open" ? getShopInTransitValue(db) : null,
+      // Over every transfer in transit, not only the ones on this page. One
+      // sentence must not keep the list from opening (SEC182-N1).
+      view === "open"
+        ? getShopInTransitValue(db).catch((error: unknown) => {
+            console.error("Transfers list: value in transit not read", error);
+            return "UNAVAILABLE" as const;
+          })
+        : null,
     ]);
   return {
     transfers,

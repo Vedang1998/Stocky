@@ -672,6 +672,23 @@ describe("Transfers list", () => {
       expect(data).toMatchObject({ inTransit: WORTH });
     });
 
+    it("still opens the list when the figure cannot be read, and says so", async () => {
+      const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+      values.getShopInTransitValue.mockRejectedValue(
+        new Error("statement timeout"),
+      );
+
+      const data = await listRoute.loader(get("/app/transfers"));
+
+      expect(data).toMatchObject({ inTransit: "UNAVAILABLE" });
+      expect(data.transfers).toBeDefined();
+      expect(logged).toHaveBeenCalledTimes(1);
+      logged.mockRestore();
+      expect(renderList({ inTransit: "UNAVAILABLE" })).toContain(
+        "<s-text>In transit: the value could not be added up just now. Each transfer in transit shows its own.</s-text>",
+      );
+    });
+
     it("adds nothing up for the list of closed transfers", async () => {
       const data = await listRoute.loader(get("/app/transfers?view=closed"));
 

@@ -38,7 +38,7 @@ const PAGE = 2_000;
  * this many lines it says so and leaves the figure to the transfers' own
  * pages, which stay cheap.
  */
-export const IN_TRANSIT_LINE_LIMIT = 50_000;
+export const IN_TRANSIT_LINE_LIMIT = 10_000;
 
 /** The part of a transfer that decides whether its stock in transit is valued. */
 interface ValuedTransfer {

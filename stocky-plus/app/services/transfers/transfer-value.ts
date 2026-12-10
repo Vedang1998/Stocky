@@ -30,6 +30,8 @@ export interface ShopInTransitValue extends InTransitValue {
 
 /** More lines are in transit than one page load adds up. */
 export type TooManyInTransit = "TOO_MANY_LINES";
+/** The figure could not be read; the list is shown without it. */
+export type InTransitUnavailable = "UNAVAILABLE";
 
 const AT_COST = "at Shopify's unit cost as last synced";
 
@@ -68,10 +70,13 @@ export function inTransitValueLine(
  * when nothing is in transit.
  */
 export function shopInTransitLine(
-  value: ShopInTransitValue | TooManyInTransit | null,
+  value: ShopInTransitValue | TooManyInTransit | InTransitUnavailable | null,
 ): string | null {
   if (value === "TOO_MANY_LINES") {
     return "In transit: too many items are in transit to add up their value here. Each transfer in transit shows its own.";
+  }
+  if (value === "UNAVAILABLE") {
+    return "In transit: the value could not be added up just now. Each transfer in transit shows its own.";
   }
   if (!value || value.units === 0) return null;
   const count = value.transferCount;

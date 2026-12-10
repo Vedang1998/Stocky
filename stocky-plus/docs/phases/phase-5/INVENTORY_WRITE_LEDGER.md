@@ -543,8 +543,9 @@ documents above are the record of what moved.
   readable unit cost are left out and counted in the sentence, and the
   arithmetic is exact decimals, as for the value of a count's differences.
   The list of open transfers adds up every transfer in transit ("In transit:
-  62 units on 3 transfers, worth …"), read 2,000 lines at a time; past 50,000
-  lines in transit it says the value is not added up there. A transfer
+  62 units on 3 transfers, worth …"), read 2,000 lines at a time; past 10,000
+  lines in transit it says the value is not added up there, and when the
+  figure cannot be read the list opens without it and says so. A transfer
   Shopify moves itself has no figure: the app does not know how much of it
   has arrived. It only reads: nothing is posted to Shopify, and the
   figure is no accounting record.

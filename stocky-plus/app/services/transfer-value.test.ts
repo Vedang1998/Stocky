@@ -348,6 +348,12 @@ describe("Saying what the whole shop has in transit", () => {
       "In transit: too many items are in transit to add up their value here. Each transfer in transit shows its own.",
     );
   });
+
+  it("says so when the figure could not be read", () => {
+    expect(shopInTransitLine("UNAVAILABLE")).toBe(
+      "In transit: the value could not be added up just now. Each transfer in transit shows its own.",
+    );
+  });
 });
 
 describe("Reading what one transfer has in transit", () => {
