@@ -38,6 +38,7 @@ describe("report registry", () => {
       "stock-history",
       "stock-on-date",
       "dead-stock",
+      "sell-through",
       "transfers",
       "stocktake-variances",
       "inventory-adjustments",

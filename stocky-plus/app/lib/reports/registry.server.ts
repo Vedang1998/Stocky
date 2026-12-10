@@ -66,6 +66,7 @@ import {
   buildPurchaseOrderItemsReport,
   buildPurchaseOrdersReport,
 } from "./purchase-order-reports";
+import { buildSellThroughReport } from "./sell-through-report";
 import { buildSuppliersReport } from "./supplier-reports";
 import {
   SELLER_VIEWS,
@@ -616,6 +617,23 @@ const REPORTS: readonly RegisteredReport[] = [
         today: context.today,
         days,
       });
+    },
+  }),
+  register({
+    id: "sell-through",
+    title: "Sell-through",
+    description:
+      "How much of the stock you had was sold: units sold in the range against units on hand now.",
+    group: "Inventory",
+    usesDateRange: true,
+    usesOrderHistory: true,
+    options: [],
+    load: async (context, request) => {
+      const [sales, levels] = await Promise.all([
+        loadSales(context, request, "all"),
+        loadStockLevels(context.db),
+      ]);
+      return buildSellThroughReport({ ...sales, levels, today: context.today });
     },
   }),
   register({

@@ -335,6 +335,27 @@ ordered. N is 30, 60, 90 (default), 180 or 365.
 - When the stored order history starts less than N days ago, the page warns
   that a variant may have sold inside the period before the history begins.
 
+### 9.4.1 Sell-through
+
+One row per variant with inventory tracking turned on that either sold in the
+range or has units on hand now. A variant with neither is left out.
+
+| Figure | Definition |
+| --- | --- |
+| Net units sold | Net units in the range, as in section 2. A variant whose returns outweigh its orders counts as zero. |
+| On hand now | Units on hand across all locations, as Shopify reports them in the last sync. Negative on-hand counts as zero. |
+| Sell-through | Net units sold ÷ (net units sold + on hand now), shown as a percentage. Blank when both are zero. |
+
+- The total tile uses the same formula on the rows shown, so it follows the
+  filters and search.
+- On hand is current stock, not stock at the end of the range. When the range
+  ends before today the page warns that earlier ranges read too low for
+  variants restocked since; Stock on a past date shows earlier stock.
+- It is a measure of what was sold out of what was available, not a forecast
+  and not inventory turns. Turns need average stock over time, which is only
+  available from daily snapshots.
+- Open on every plan. No schema, job or write path.
+
 ### 9.5 Gross profit
 
 Shopify stores one cost per inventory item and no history of it. Gross profit
