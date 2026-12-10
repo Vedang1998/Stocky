@@ -710,6 +710,60 @@ describe("order jobs that meet another job's open read of the same order", () =>
       expect(unrelatedAfter.status).toBe("OPEN");
       expect(unrelatedAfter.resolvedAt).toBeNull();
     });
+
+    it("keeps its records open when the run cannot be completed, and closes them once it is", async () => {
+      const key = "import-issue-run-not-completed";
+      const gid = "gid://shopify/Order/issue-run-not-completed";
+      const admin = createOrderFactsAdmin({
+        stores: { [gid]: standardStore(gid) },
+      });
+      const roots = [
+        bulkARoot(gid, {
+          currentSubtotalLineItemsQuantity: 0,
+          updatedAt: "2026-01-01T00:00:00Z",
+        }),
+      ];
+      await runImport({ key, admin, roots, parentTransportMaxRequests: 1 });
+      const run = await latestRun(key);
+      const own = await latestIssue();
+      expect(own?.syncRunId).toBe(run?.id);
+      const issueStatus = async () =>
+        (
+          await getControlPlanePrisma().dataIssue.findUniqueOrThrow({
+            where: { id: own!.id },
+          })
+        ).status;
+
+      // The database refuses the cursor write, the last step of completing a run.
+      await prisma.$executeRawUnsafe(
+        `CREATE FUNCTION pr6d_refuse_cursor() RETURNS trigger AS $$
+           BEGIN RAISE EXCEPTION 'cursor write refused for the test'; END
+         $$ LANGUAGE plpgsql`,
+      );
+      await prisma.$executeRawUnsafe(
+        `CREATE TRIGGER pr6d_refuse_cursor BEFORE INSERT OR UPDATE ON "SyncCursor"
+           FOR EACH ROW EXECUTE FUNCTION pr6d_refuse_cursor()`,
+      );
+      try {
+        await expect(runImport({ key, admin, roots })).rejects.toThrow(
+          /cursor write refused for the test/,
+        );
+      } finally {
+        await prisma.$executeRawUnsafe(
+          `DROP TRIGGER pr6d_refuse_cursor ON "SyncCursor"`,
+        );
+        await prisma.$executeRawUnsafe(`DROP FUNCTION pr6d_refuse_cursor()`);
+      }
+
+      // The run did not finish, so what it recorded as failed is still open.
+      expect((await latestRun(key))?.status).not.toBe("SUCCEEDED");
+      expect(await issueStatus()).toBe("OPEN");
+
+      const finished = await runImport({ key, admin, roots });
+
+      expect(finished.status, JSON.stringify(finished)).toBe("SUCCEEDED");
+      expect(await issueStatus()).toBe("RESOLVED");
+    });
   });
 
   describe("a reconcile sweep that meets another job's open read", () => {

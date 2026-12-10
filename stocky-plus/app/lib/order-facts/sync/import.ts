@@ -788,11 +788,6 @@ export async function runOrderFactsImportStep(input: {
     });
   }
 
-  // Whatever an earlier pass of this run recorded as failed is imported now.
-  await resolveOrderFactsSyncRunIssues({
-    shopId: input.shopId,
-    syncRunId: syncRun.id,
-  });
   await completeSyncRunAndCursor({
     shopId: input.shopId,
     syncRunId: syncRun.id,
@@ -800,6 +795,13 @@ export async function runOrderFactsImportStep(input: {
     examinedCount: examined,
     appliedCount: applied,
     skippedCount: 0,
+  });
+  // Whatever an earlier pass of this run recorded as failed is imported now.
+  // Only once the run is complete: if completing it fails, its records stay
+  // open with it.
+  await resolveOrderFactsSyncRunIssues({
+    shopId: input.shopId,
+    syncRunId: syncRun.id,
   });
   await persistOrderFactsCoverageHealth({
     shopId: input.shopId,
