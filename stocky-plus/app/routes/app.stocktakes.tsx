@@ -24,7 +24,7 @@ import {
 } from "../services/inventory-writes/actor.server";
 import { readFormId } from "../services/inventory-writes/form-values";
 import { listSyncedLocations } from "../services/inventory-writes/locations.server";
-import { planAllowsChanges } from "../services/inventory-writes/plan-access.server";
+import { readPlanAccess } from "../services/inventory-writes/plan-access.server";
 import { readShopTimeZone } from "../services/inventory-writes/shop-clock.server";
 import { formatShopTime } from "../services/inventory-writes/shop-time";
 import {
@@ -47,13 +47,17 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   const view = readListView(params.get("view"));
   const page = readPageNumber(params.get("page"));
 
-  const [{ stocktakes, hasMore }, locations, planActive, timeZone] =
-    await Promise.all([
-      listStocktakes(db, { view, page }),
-      listSyncedLocations(db),
-      planAllowsChanges(db),
-      readShopTimeZone(tenant),
-    ]);
+  const [
+    { stocktakes, hasMore },
+    locations,
+    { planActive, planEnded },
+    timeZone,
+  ] = await Promise.all([
+    listStocktakes(db, { view, page }),
+    listSyncedLocations(db),
+    readPlanAccess(db),
+    readShopTimeZone(tenant),
+  ]);
   return {
     stocktakes,
     hasMore,
@@ -61,6 +65,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     page,
     locations,
     planActive,
+    planEnded,
     timeZone,
     writesEnabled: isInventoryWriteEnabled("stocktakeInventoryWrites"),
   };
@@ -122,6 +127,7 @@ export default function Stocktakes() {
     page,
     locations,
     planActive,
+    planEnded,
     timeZone,
     writesEnabled,
   } = useLoaderData<typeof loader>();
@@ -140,7 +146,9 @@ export default function Stocktakes() {
 
   return (
     <s-page heading="Stocktakes">
-      {!planActive && <PlanRequiredBanner records="Stocktakes" />}
+      {!planActive && (
+        <PlanRequiredBanner records="Stocktakes" ended={planEnded} />
+      )}
       {!writesEnabled && (
         <s-banner
           tone="warning"

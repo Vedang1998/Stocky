@@ -2,6 +2,8 @@
  * The plan banner says why changes are refused: no plan, or a plan that was
  * set to end with its billing period and has passed that end (R172-1).
  */
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
@@ -30,4 +32,29 @@ describe("PlanRequiredBanner", () => {
     expect(html).toContain("Open Billing");
     expect(html).not.toContain("Choose a plan");
   });
+});
+
+describe("pages with the plan banner", () => {
+  const routesDir = join(__dirname, "..", "routes");
+  const pages = readdirSync(routesDir)
+    .filter((file) => file.endsWith(".tsx"))
+    .map((file) => ({
+      file,
+      source: readFileSync(join(routesDir, file), "utf8"),
+    }))
+    .filter(({ source }) => source.includes("<PlanRequiredBanner"));
+
+  it("are found", () => {
+    expect(pages.length).toBeGreaterThan(10);
+  });
+
+  it.each(pages.map(({ file, source }) => [file, source]))(
+    "%s tells a shop whose plan ended that it ended",
+    (_file, source) => {
+      const banners = source.match(/<PlanRequiredBanner[^>]*>/g) ?? [];
+      for (const banner of banners) {
+        expect(banner).toContain("ended={planEnded}");
+      }
+    },
+  );
 });
