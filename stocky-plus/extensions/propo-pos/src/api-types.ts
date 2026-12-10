@@ -176,10 +176,14 @@ export type CountResponse =
 
 export type ReceivableTransfer = {
   id: string;
+  /** Where it was sent from, or null when that location is gone. */
+  sourceName: string | null;
   shippedAt: string | null;
   shippedUnits: number;
   outstandingUnits: number;
   countedInUnits: number;
+  /** Units that have not left the other location yet. An app version from before shipments in parts does not send it. */
+  toShipUnits?: number;
 };
 
 export type TransferListResponse = {
@@ -211,7 +215,10 @@ export type TransferSheet = {
     receivedUnits: number;
     countedInUnits: number;
     outstandingUnits: number;
+    /** Units that have not left the other location yet. An app version from before shipments in parts does not send it. */
+    toShipUnits?: number;
   };
+  /** Items with units to receive or counted in; an item with nothing sent yet is not listed. */
   lines: TransferLine[];
   hasMoreLines: boolean;
   /** Every shipped unit is received or rejected. */

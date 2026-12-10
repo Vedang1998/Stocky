@@ -186,6 +186,14 @@ const ORDER_TARGET_MISSING =
   "Choose a supplier and a location before creating a purchase order.";
 const ORDER_NOTHING_TO_ORDER =
   "None of these products are set up for this supplier any more. Refresh the page and try again.";
+const ORDER_NO_QUANTITIES =
+  "Enter a quantity for at least one product before creating a purchase order.";
+/** Some entered products lost their supplier setup since the page loaded. */
+function orderLinesGone(count: number): string {
+  return count === 1
+    ? "1 of these products is no longer set up for this supplier. Refresh the page and try again."
+    : `${count} of these products are no longer set up for this supplier. Refresh the page and try again.`;
+}
 const ORDER_TOO_MANY_LINES = `A purchase order can have at most ${MAX_LINES_PER_ORDER} lines.`;
 const ORDER_QUANTITY_TOO_LARGE = `A quantity can be at most ${MAX_ORDER_QUANTITY.toLocaleString("en-US")}.`;
 const MAX_ID_LENGTH = 256;
@@ -337,7 +345,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
         quantity: parseInt(String(value), 10),
       }))
       .filter(({ quantity }) => quantity > 0);
-    if (entered.length === 0) return { ok: false };
+    if (entered.length === 0) return { intent, error: ORDER_NO_QUANTITIES };
 
     const found: SupplierSkuMapping[] = await db.supplierSkuMapping.findMany({
       where: {
@@ -346,11 +354,15 @@ export const action = async ({ request }: ActionFunctionArgs) => {
       },
     });
     const mappings = new Map(found.map((mapping) => [mapping.id, mapping]));
+    if (mappings.size === 0) return { intent, error: ORDER_NOTHING_TO_ORDER };
+    // An order missing some of what the merchant entered is refused whole:
+    // creating it without them would drop lines without a word.
+    const gone = entered.filter(({ mappingId }) => !mappings.has(mappingId));
+    if (gone.length > 0) return { intent, error: orderLinesGone(gone.length) };
 
     const lines: Array<{ variantGid: string; quantity: number }> = [];
     for (const { mappingId, quantity: requested } of entered) {
-      const mapping = mappings.get(mappingId);
-      if (!mapping) continue;
+      const mapping = mappings.get(mappingId)!;
       const { quantity } = applySupplierRules(
         requested,
         { minimumOrderQuantity: mapping.moq, packSize: mapping.packSize },
@@ -361,7 +373,6 @@ export const action = async ({ request }: ActionFunctionArgs) => {
       }
       lines.push({ variantGid: mapping.shopifyVariantId, quantity });
     }
-    if (lines.length === 0) return { intent, error: ORDER_NOTHING_TO_ORDER };
 
     try {
       // The shop's date only sets the expected date from the supplier's lead
