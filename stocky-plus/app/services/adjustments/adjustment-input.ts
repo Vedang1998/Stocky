@@ -45,16 +45,62 @@ export const MAX_ADJUSTMENT_REASON_NAME_LENGTH = 60;
 export const MAX_OWN_ADJUSTMENT_REASONS = 50;
 
 /**
- * A reason name as it is stored: surrounding space removed and runs of space
- * inside it collapsed, so two names that look the same are the same.
+ * Characters that draw nothing on a page: control characters, half characters
+ * the database refuses, the ones Unicode says to ignore when drawing
+ * (zero-width spaces and joiners, the soft hyphen, direction marks and
+ * overrides, variation selectors, fillers), and a few blanks that list
+ * misses (the braille blank, the interlinear annotation marks, the Egyptian
+ * format controls, the musical null notehead). With one of them inside it, a
+ * name can look exactly like another name and still be a different text.
+ */
+const DRAWS_NOTHING =
+  /[\p{Cc}\p{Cs}\p{Default_Ignorable_Code_Point}\u2800\ufff9-\ufffb\u{13430}-\u{1343f}\u{1d159}]/gu;
+
+/**
+ * The four of them a name is sometimes spelled with: the zero-width joiner
+ * and non-joiner (emoji such as a family or a profession, Persian and Indic
+ * words) and the two selectors that say whether a sign is drawn as an emoji.
+ * A stored name keeps these where they follow something visible;
+ * `reasonNameKey` does not count them.
+ */
+const SPELLED_WITH = new Set(["\u200c", "\u200d", "\ufe0e", "\ufe0f"]);
+/** One of the four at the start of a name or after a space joins or selects nothing. */
+const SPELLS_NOTHING = /(^| )(?:\u200c|\u200d|\ufe0e|\ufe0f)+/gu;
+
+/**
+ * A reason name as it is stored: surrounding space removed, runs of space
+ * inside it collapsed and the characters that draw nothing taken out, so two
+ * names that look the same are the same. Letters are put in one form twice:
+ * before, so a pasted full-width letter is an ordinary one, and after, so a
+ * letter and an accent that had something hidden between them are one letter.
  */
 export function normalizeReasonName(value: string): string {
-  return value.normalize("NFKC").trim().replace(/\s+/g, " ");
+  return value
+    .normalize("NFKC")
+    .replace(/\s+/g, " ")
+    .replace(DRAWS_NOTHING, (hidden) =>
+      SPELLED_WITH.has(hidden) ? hidden : "",
+    )
+    .replace(SPELLS_NOTHING, "$1")
+    .normalize("NFKC")
+    .replace(/ +/g, " ")
+    .trim();
 }
 
-/** What makes two reason names the same name: their letters, not their capitals. */
+/**
+ * What makes two reason names the same name: their letters, not their
+ * capitals and not anything in them that cannot be seen. Nothing is left
+ * where a hidden character stood: no doubled or outer space, and no accent
+ * apart from its letter.
+ */
 export function reasonNameKey(name: string): string {
-  return name.toLowerCase();
+  return name
+    .normalize("NFKC")
+    .replace(DRAWS_NOTHING, "")
+    .normalize("NFKC")
+    .toLowerCase()
+    .replace(/\s+/g, " ")
+    .trim();
 }
 
 export function isBuiltInReasonName(name: string): boolean {
