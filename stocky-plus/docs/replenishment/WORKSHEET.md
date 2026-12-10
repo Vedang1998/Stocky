@@ -60,8 +60,12 @@ Shopify cost, supplier cost, margin and markup, stock figures, net units,
 orders, net sales, units and sales per day, days of stock, lead time,
 reorder point, forecast demand, pack size and, on the Pro plan, Smart
 Forecast (see [SMART_FORECAST.md](SMART_FORECAST.md#the-worksheet-column)). Margin and markup use the
-supplier cost when there is one, otherwise the Shopify cost, and are blank
-when the price and the cost are in different currencies. Product, the suggested and order quantities, status and
+supplier cost when there is one, otherwise the Shopify cost, as on file when
+the worksheet was made. When there is no figure the cell says why: no cost,
+no price, currency unknown, or a price and cost in other currencies (the row
+detail gives the full sentence). A price of zero leaves margin blank and a
+cost of zero leaves markup blank, with no reason shown. The CSV export
+leaves the figure empty in all these cases. Product, the suggested and order quantities, status and
 the detail button are always shown. The choice is saved for the shop in
 `ReplenishmentSettings.worksheetColumns` and applies to every worksheet; the
 CSV export always has every column.

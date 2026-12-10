@@ -5,6 +5,7 @@ import { variantLabel } from "../../lib/replenishment/worksheet/labels";
 import { MAX_QUANTITY, type WarningCode } from "../../lib/replenishment/types";
 import {
   lineMargin,
+  MARGIN_GAP_CELL,
   revenuePerDay,
   STOCK_STATUS_LABELS,
   WARNING_LABELS,
@@ -146,6 +147,7 @@ type CellContext = Pick<LineDetailContext, "currencyCode" | "salesDays"> & {
 const SMART_FORECAST_STATUS_TEXT = {
   PLAN: `${lowestPlanWith("forecast.smart")?.displayName ?? "Higher"} plan`,
   METHOD: "Last X days only",
+  SETTINGS: "Make a new worksheet",
   UNAVAILABLE: "Not available now",
 } as const;
 
@@ -186,6 +188,17 @@ type ColumnSpec = {
   numeric: boolean;
   cell: (line: WorksheetLine, context: CellContext) => ReactNode;
 };
+
+/**
+ * A margin or markup figure, or the reason there is none, so a blank for a
+ * missing cost reads differently from one for a price in another currency.
+ */
+function marginCell(line: WorksheetLine, field: "margin" | "markup"): ReactNode {
+  const result = lineMargin(line);
+  const value = result[field];
+  if (value != null || result.gap == null) return percent(value);
+  return <s-text color="subdued">{MARGIN_GAP_CELL[result.gap]}</s-text>;
+}
 
 const COLUMNS: Record<WorksheetColumn, ColumnSpec> = {
   sku: {
@@ -240,13 +253,13 @@ const COLUMNS: Record<WorksheetColumn, ColumnSpec> = {
     label: "Margin",
     sortKey: null,
     numeric: true,
-    cell: (line) => percent(lineMargin(line).margin),
+    cell: (line) => marginCell(line, "margin"),
   },
   markup: {
     label: "Markup",
     sortKey: null,
     numeric: true,
-    cell: (line) => percent(lineMargin(line).markup),
+    cell: (line) => marginCell(line, "markup"),
   },
   available: {
     label: "Available",

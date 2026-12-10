@@ -58,8 +58,10 @@ export type LowStock = {
   lines: LowStockLine[];
 };
 
-/** Low and out-of-stock lines of the shop's most recently generated worksheet. */
-export async function loadLowStock(db: TenantDb): Promise<LowStock> {
+/** The shop's most recently generated worksheet, or null when it has none. */
+async function loadLatestWorksheet(
+  db: TenantDb,
+): Promise<LowStockWorksheet | null> {
   const sheet = await db.replenishmentWorksheet.findFirst({
     orderBy: [{ generatedAt: "desc" }, { id: "desc" }],
     select: {
@@ -70,17 +72,24 @@ export async function loadLowStock(db: TenantDb): Promise<LowStock> {
       settings: true,
     },
   });
-  if (!sheet) return { worksheet: null, lines: [] };
+  if (!sheet) return null;
 
   const settings = readWorksheetSettings(sheet.settings);
   const allLocations = sheet.scopeKey === SHOP_SCOPE;
-  const worksheet: LowStockWorksheet = {
+  return {
     id: sheet.id,
     generatedAt: sheet.generatedAt,
     locationName: allLocations ? null : sheet.scopeName,
     allLocations,
     selection: settings?.selection ?? null,
   };
+}
+
+/** Low and out-of-stock lines of the shop's most recently generated worksheet. */
+export async function loadLowStock(db: TenantDb): Promise<LowStock> {
+  const worksheet = await loadLatestWorksheet(db);
+  if (!worksheet) return { worksheet: null, lines: [] };
+  const sheet = worksheet;
 
   const lines: LowStockLine[] = [];
   let afterId: string | null = null;
@@ -125,4 +134,83 @@ export async function loadLowStock(db: TenantDb): Promise<LowStock> {
     if (page.length < PAGE_SIZE) return { worksheet, lines };
     afterId = page[page.length - 1]!.id;
   }
+}
+
+export type LowStockPreviewLine = {
+  variantGid: string;
+  productTitle: string;
+  variantTitle: string;
+  sku: string | null;
+  status: "LOW" | "OUT_OF_STOCK";
+  available: number | null;
+  daysOfStock: Decimal | null;
+};
+
+export type LowStockPreview = {
+  worksheet: LowStockWorksheet | null;
+  outOfStockCount: number;
+  lowCount: number;
+  /** Out-of-stock variants first (fastest sellers first), then low ones that run out soonest. */
+  lines: LowStockPreviewLine[];
+};
+
+/**
+ * A few low and out-of-stock lines of the latest worksheet, with the totals,
+ * for the Home page. Reads two counts and at most `take` lines, however many
+ * variants are low, so Home stays quick on a large catalog.
+ */
+export async function loadLowStockPreview(
+  db: TenantDb,
+  take: number,
+): Promise<LowStockPreview> {
+  const worksheet = await loadLatestWorksheet(db);
+  if (!worksheet) {
+    return { worksheet: null, outOfStockCount: 0, lowCount: 0, lines: [] };
+  }
+  const inSheet = { worksheetId: worksheet.id };
+  const [outOfStockCount, lowCount] = await Promise.all([
+    db.replenishmentWorksheetLine.count({
+      where: { ...inSheet, stockStatus: "OUT_OF_STOCK" },
+    }),
+    db.replenishmentWorksheetLine.count({
+      where: { ...inSheet, stockStatus: "LOW" },
+    }),
+  ]);
+
+  const toLine = (
+    line: Awaited<
+      ReturnType<typeof db.replenishmentWorksheetLine.findMany>
+    >[number],
+  ): LowStockPreviewLine => ({
+    variantGid: line.variantGid,
+    productTitle: line.productTitle,
+    variantTitle: line.variantTitle,
+    sku: line.sku,
+    status: line.stockStatus === "OUT_OF_STOCK" ? "OUT_OF_STOCK" : "LOW",
+    available: line.availableQuantity,
+    daysOfStock: line.daysOfStock,
+  });
+
+  const out = await db.replenishmentWorksheetLine.findMany({
+    where: { ...inSheet, stockStatus: "OUT_OF_STOCK" },
+    orderBy: [{ unitsPerDay: { sort: "desc", nulls: "last" } }, { id: "asc" }],
+    take,
+  });
+  const low =
+    out.length < take
+      ? await db.replenishmentWorksheetLine.findMany({
+          where: { ...inSheet, stockStatus: "LOW" },
+          orderBy: [
+            { daysOfStock: { sort: "asc", nulls: "last" } },
+            { id: "asc" },
+          ],
+          take: take - out.length,
+        })
+      : [];
+  return {
+    worksheet,
+    outOfStockCount,
+    lowCount,
+    lines: [...out, ...low].map(toLine),
+  };
 }
