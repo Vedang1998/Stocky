@@ -1144,8 +1144,15 @@ describe("purchase-order pages", () => {
         where: { shopifyGid: RED },
         data: { sku: "W_RED%" },
       });
-      expect((await searchVariants(dbA, "w_red%")).variants.map((v) => v.variantGid)).toEqual([RED]);
-      expect((await searchVariants(dbA, "_red")).variants.map((v) => v.variantGid)).toEqual([RED]);
+      try {
+        expect((await searchVariants(dbA, "w_red%")).variants.map((v) => v.variantGid)).toEqual([RED]);
+        expect((await searchVariants(dbA, "_red")).variants.map((v) => v.variantGid)).toEqual([RED]);
+      } finally {
+        await prisma.shopifyVariantFact.updateMany({
+          where: { shopifyGid: RED },
+          data: { sku: "W-RED" },
+        });
+      }
     });
   });
 

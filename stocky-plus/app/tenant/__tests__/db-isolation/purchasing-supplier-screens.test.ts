@@ -712,7 +712,7 @@ describe("supplier pages", () => {
       ]);
     });
 
-    it("answers a second delete of the same supplier as not found, not a server error", async () => {
+    it("treats a second delete of the same supplier as done, not a server error", async () => {
       const id = await supplier("Twice Supply");
       // The second request reads the supplier, then the first one deletes it
       // before the second deletes: a double submit.
@@ -745,12 +745,13 @@ describe("supplier pages", () => {
         },
       }) as TenantDb;
 
-      await expect(deleteSupplier(racing, BUYER, id)).rejects.toMatchObject({
-        name: "PurchasingError",
-        code: "not_found",
-      });
+      await expect(deleteSupplier(racing, BUYER, id)).resolves.toBeUndefined();
       expect(raced).toBe(true);
       expect(await prisma.supplier.count()).toBe(0);
+      // The losing request records nothing; the page then goes to the list.
+      expect(
+        await prisma.purchasingEvent.count({ where: { subjectId: id, action: "supplier.deleted" } }),
+      ).toBe(0);
     });
 
     it("refuses an intent the page does not have", async () => {
