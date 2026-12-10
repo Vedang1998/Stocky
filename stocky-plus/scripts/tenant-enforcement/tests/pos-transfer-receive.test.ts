@@ -19,6 +19,10 @@ import {
 import type { ExecuteInventoryOperationOptions } from "../../../app/services/inventory-writes/execute.server";
 import type { InventoryActor } from "../../../app/services/inventory-writes/types";
 import {
+  TRANSFER_BUSY_MESSAGE,
+  type TransferSettleOptions,
+} from "../../../app/services/transfers/transfer-core.server";
+import {
   addTransferLine,
   createTransfer,
   setTransferPickedQuantity,
@@ -413,6 +417,34 @@ describe("receiving a transfer at POS", () => {
       expect(refused.ok).toBe(false);
       expect((await lineOf(other, WHITE)).pendingReceiveQty).toBe(0);
     });
+
+    it("refuses a count whose save ran out of time behind another change, and counts nothing in", async () => {
+      const id = await shipped();
+      const red = await lineOf(id, RED);
+      // Shop A's handle, except that every transaction it opens is refused for time.
+      const outOfTime = new Proxy(dbA, {
+        get(target, property) {
+          const value: unknown = Reflect.get(target, property, target);
+          if (typeof value !== "function") return value;
+          if (property !== "$transaction") return value.bind(target);
+          return async () => {
+            throw Object.assign(new Error("Transaction API error"), { code: "P2028" });
+          };
+        },
+      });
+
+      for (const body of [
+        { intent: "scan", code: "5010001", quantity: 2 },
+        { intent: "set", lineId: red.id, quantity: 2 },
+      ]) {
+        expect(await receive(id, body, { db: outOfTime }), body.intent).toMatchObject({
+          ok: false,
+          message: TRANSFER_BUSY_MESSAGE,
+          sheet: { transfer: { id, countedInUnits: 0 } },
+        });
+      }
+      expect((await lineOf(id, RED)).pendingReceiveQty).toBe(0);
+    });
   });
 
   describe("posting the receipt", () => {
@@ -468,6 +500,38 @@ describe("receiving a transfer at POS", () => {
       expect((await lineOf(id, RED)).pendingReceiveQty).toBe(2);
       const sheet = await getTransferReceiveSheet(dbA, id, DESTINATION, { stock: switchedOff() });
       expect(sheet.receivingEnabled).toBe(false);
+    });
+
+    it("refuses a post that waited too long behind another change on the transfer, with the sheet as it stands, and adds the units once on the next post", async () => {
+      const id = await shipped();
+      await scan(id, "5010001", 4);
+      // Someone else's request holds the transfer's lock for a while.
+      let gotLock!: () => void;
+      const held = new Promise<void>((done) => (gotLock = done));
+      const released = prisma.$transaction(
+        async (tx) => {
+          await tx.$queryRaw`SELECT 1 FROM "TransferOrder" WHERE "id" = ${id} FOR UPDATE`;
+          gotLock();
+          await new Promise((done) => setTimeout(done, 1_500));
+        },
+        { timeout: 11_500 },
+      );
+      await held;
+      const impatient: TransferSettleOptions = { ...enabled(), recordLimits: { maxWait: 5_000, timeout: 500 } };
+
+      const refused = await receive(id, { intent: "post" }, { stock: impatient });
+
+      await released;
+      expect(refused).toMatchObject({
+        ok: false,
+        message: TRANSFER_BUSY_MESSAGE,
+        sheet: { transfer: { id, countedInUnits: 4, receivedUnits: 0 } },
+      });
+      expect(stockAt(101, 12)).toBe(0);
+
+      const posted = await receive(id, { intent: "post" });
+      expect(posted).toMatchObject({ ok: true, posted: { receivedUnits: 4, alreadyDone: false } });
+      expect(stockAt(101, 12)).toBe(4);
     });
   });
 

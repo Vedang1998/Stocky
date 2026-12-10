@@ -288,7 +288,8 @@ each difference to Shopify through `settleInventoryDocument`.
   `InventoryDocumentBusyError` (`recordLimits` on a document), only for the
   transaction that records an operation: a transaction refused while an
   operation is being sent stays the executor's to report, because Shopify
-  may hold the change. Transfers do not pass limits or catch that error yet.
+  may hold the change. Transfers answer it in words too; see "A transfer
+  that is busy for too long" under Transfers.
 - **Partial failure.** Lines Shopify accepted stay accepted. The count stays
   in progress, shows which lines were refused and why, and a second press
   sends only what is still outstanding.
@@ -443,6 +444,23 @@ documents above are the record of what moved.
   changes those numbers takes the same lock. An operation that is already
   recorded is resumed without the check; it passed it when it was recorded.
   Cancelling settles the empty document, which no line number enters.
+- **A transfer that is busy for too long.** Every step that changes a
+  transfer takes its lock, so a step can wait behind another request and run
+  out of time (the database client's own limits: 2 seconds to start, 5 to
+  run). Its transaction is refused and saves nothing. The step is answered
+  in words instead of an error page: "This step did not finish in time, most
+  often because the transfer was busy with another change. Reload to see
+  where the transfer stands, then try again. Nothing is sent to Shopify
+  twice." `settleTransferDocument` answers it for the transaction that
+  records an operation (`InventoryDocumentBusyError`: nothing was recorded
+  or sent). The transfer page's action and the POS receiving endpoint answer
+  it for every other step (`isTransferBusy`), POS with the sheet as the
+  transfer now stands. A step refused after its stock movement was sent, for
+  instance the one that marks the transfer shipped, leaves the transfer as
+  any interrupted step does: pressing again finishes it and sends nothing
+  twice. Any other failure is still an error. Transfers keep the default
+  limits: their lock is held for short writes, not for reads of every line
+  as a count's is. `recordLimits` on the service options exists for tests.
 - **Draft.** Items are added by scanning or typing a SKU, barcode or variant
   ID, or by pasting a list with an optional quantity per row (comma, tab or
   semicolon separated, up to 250 items, all or none, each refused row named).

@@ -31,6 +31,7 @@ import {
   setTransferReceiveQuantity,
   setTransferRejectedQuantity,
 } from "../../../app/services/transfers/transfer-receiving.server";
+import { TRANSFER_BUSY_MESSAGE } from "../../../app/services/transfers/transfer-core.server";
 import {
   addTransferItems,
   addTransferLine,
@@ -3196,6 +3197,91 @@ describe("transfer workflow", () => {
           "1 unit shipped on this transfer did not arrive.",
         ),
       });
+    });
+
+    /**
+     * Someone else's request holds the transfer's lock for `ms`. `held`
+     * settles once it has the lock, `released` once it has let go.
+     */
+    function holdTransfer(id: string, ms: number) {
+      let gotLock!: () => void;
+      const held = new Promise<void>((done) => (gotLock = done));
+      const released = prisma.$transaction(
+        async (tx) => {
+          await tx.$queryRaw`SELECT 1 FROM "TransferOrder" WHERE "id" = ${id} FOR UPDATE`;
+          gotLock();
+          await new Promise((done) => setTimeout(done, ms));
+        },
+        { timeout: ms + 10_000 },
+      );
+      return { held, released };
+    }
+    /** Short limits, so a step that waits for the lock above runs out of time. */
+    const IMPATIENT = { maxWait: 5_000, timeout: 500 };
+    const HOLD_MS = 1_500;
+    const BUSY = {
+      ok: false,
+      error: TRANSFER_BUSY_MESSAGE,
+      problems: [],
+      blocker: null,
+    };
+
+    it("tells a shipment that waited too long behind another change that the transfer was busy, and sends nothing", async () => {
+      const id = await draftTransfer();
+      const { held, released } = holdTransfer(id, HOLD_MS);
+      await held;
+
+      const shipped = await shipTransfer(dbA, null, STAFF, id, {
+        ...enabled(),
+        recordLimits: IMPATIENT,
+      });
+
+      expect(shipped).toEqual(BUSY);
+      expect(await operations("TransferShipment", id)).toEqual([]);
+      expect(shopify.requests).toHaveLength(0);
+      await released;
+      expect(await load(id)).toMatchObject({
+        status: "DRAFT",
+        shippedAt: null,
+      });
+
+      // The same press a moment later ships the transfer, once.
+      expect(await shipTransfer(dbA, null, STAFF, id, enabled())).toEqual({
+        ok: true,
+        alreadyDone: false,
+      });
+      expect(await operations("TransferShipment", id)).toHaveLength(1);
+      expect(levels()).toMatchObject({ redSource: 6, whiteSource: 14 });
+    });
+
+    it("tells a receipt that waited too long that the transfer was busy, and adds the units once when it is posted again", async () => {
+      const id = await shippedTransfer();
+      await scan(id, "RED-750", 3);
+      const sent = shopify.requests.length;
+      const { held, released } = holdTransfer(id, HOLD_MS);
+      await held;
+
+      const posted = await postTransferReceipt(dbA, null, RECEIVER, id, {
+        ...enabled(),
+        recordLimits: IMPATIENT,
+      });
+
+      expect(posted).toEqual(BUSY);
+      expect(await operations("TransferReceipt", id)).toEqual([]);
+      expect(shopify.requests).toHaveLength(sent);
+      await released;
+      // What was counted in is still counted in, and nothing is in stock yet.
+      expect(await lineOf(id, RED)).toMatchObject({
+        pendingReceiveQty: 3,
+        receivedQty: 0,
+      });
+      expect(levels()).toMatchObject({ redDestination: 0 });
+
+      expect(
+        await postTransferReceipt(dbA, null, RECEIVER, id, enabled()),
+      ).toMatchObject({ ok: true, alreadyDone: false, receivedUnits: 3 });
+      expect(await operations("TransferReceipt", id)).toHaveLength(1);
+      expect(levels()).toMatchObject({ redDestination: 3 });
     });
   });
 

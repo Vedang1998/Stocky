@@ -46,6 +46,7 @@ import {
   type TransferActionResult,
   type TransferMovementFailure,
   type TransferMovementResult,
+  type TransferSettleOptions,
   type TransferWithLines,
 } from "./transfer-core.server";
 import { parseTransferItems } from "./transfer-input";
@@ -576,7 +577,7 @@ export async function setTransferPickedQuantity(
   });
 }
 
-export interface ShipTransferOptions extends ExecuteInventoryOperationOptions {
+export interface ShipTransferOptions extends TransferSettleOptions {
   /** Ship although Shopify shows fewer units available at the source than the transfer takes. */
   allowShortSource?: boolean;
   /** Replaces the live read of Shopify's available quantities. */

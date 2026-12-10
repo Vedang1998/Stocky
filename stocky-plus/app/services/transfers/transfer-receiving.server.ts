@@ -1,6 +1,5 @@
 import type { TenantDb } from "../../tenant/tenant-db.server";
 import type { AdminGraphQLClient } from "../shopify-gql.server";
-import type { ExecuteInventoryOperationOptions } from "../inventory-writes/execute.server";
 import {
   describeLineProblems,
   describeUnsettled,
@@ -36,6 +35,7 @@ import {
   type TransferLine,
   type TransferMovementFailure,
   type TransferShortResolution,
+  type TransferSettleOptions,
   type TransferWithLines,
 } from "./transfer-core.server";
 import {
@@ -419,7 +419,7 @@ export type PostReceiptResult =
     }
   | TransferMovementFailure;
 
-export interface ReceiveTransferOptions extends ExecuteInventoryOperationOptions {
+export interface ReceiveTransferOptions extends TransferSettleOptions {
   now?: () => Date;
 }
 
