@@ -22,6 +22,7 @@ export {
   checkLimit,
   hasCapability,
   snapshotAllowsChanges,
+  snapshotHasEnded,
 } from "./entitlements";
 export type { LimitCheck, ShopEntitlements } from "./entitlements";
 
