@@ -59,6 +59,8 @@ export type PosReceivableTransfer = {
   shippedUnits: number;
   outstandingUnits: number;
   countedInUnits: number;
+  /** Units that have not left the source yet; 0 unless the transfer is sent in several shipments. */
+  toShipUnits: number;
 };
 
 export type PosTransferList = {
@@ -90,8 +92,14 @@ export type PosTransferSheet = {
     receivedUnits: number;
     countedInUnits: number;
     outstandingUnits: number;
+    /** Units that have not left the source yet; 0 unless the transfer is sent in several shipments. */
+    toShipUnits: number;
   };
-  /** Lines with units still to account for or counted in, one page. */
+  /**
+   * Lines with shipped units still to account for or units counted in, one
+   * page. A line whose units have not left the source is not listed: there is
+   * nothing of it to receive yet.
+   */
   lines: PosTransferLine[];
   hasMoreLines: boolean;
   /** Every shipped unit is received or rejected; nothing is left to do. */
@@ -258,6 +266,7 @@ export async function listReceivableTransfers(
         shippedUnits: totals.shipUnits,
         outstandingUnits: totals.outstandingUnits,
         countedInUnits: totals.countedInUnits,
+        toShipUnits: totals.toShipUnits,
       };
     }),
   };
@@ -270,7 +279,7 @@ async function buildSheet(
 ): Promise<PosTransferSheet> {
   const page = await getTransferLines(db, {
     transfer,
-    filter: "open",
+    filter: "receivable",
     page: 1,
   });
   return {
@@ -281,6 +290,7 @@ async function buildSheet(
       receivedUnits: page.totals.receivedUnits,
       countedInUnits: page.totals.countedInUnits,
       outstandingUnits: page.totals.outstandingUnits,
+      toShipUnits: page.totals.toShipUnits,
     },
     lines: page.lines.map((line) => ({
       lineId: line.id,

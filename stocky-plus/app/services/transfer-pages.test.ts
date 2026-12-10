@@ -2640,7 +2640,7 @@ describe("Transfers without an active plan", () => {
 
     expect(context.db.shopSettings.findUnique).toHaveBeenCalledWith({
       where: { shop: SHOP },
-      select: { subscriptionActive: true },
+      select: { subscriptionActive: true, subscriptionEndsAt: true },
     });
   });
 

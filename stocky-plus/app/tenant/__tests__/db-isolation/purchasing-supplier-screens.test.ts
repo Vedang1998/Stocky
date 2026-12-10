@@ -25,6 +25,7 @@ import {
   addPriceTier,
   addSupplierProducts,
   createSupplier,
+  listSuppliers,
   saveSupplierProduct,
 } from "../../../services/purchasing/suppliers.server";
 import { renderRoute, unsafeWirePaths } from "../../../test-utils/render-route";
@@ -369,6 +370,29 @@ describe("supplier pages", () => {
         'A supplier named "ACME supply" already exists.',
       );
       expect(await prisma.supplier.count()).toBe(1);
+    });
+
+    it("compares names literally, wildcards and backslashes included (SEC-28)", async () => {
+      await supplier("Sweep Supplier 1");
+      const create = (name: string) =>
+        createSupplierFromForm(shopA(), formData({ ...PROFILE_FIELDS, name }));
+
+      // "_" and "%" are ordinary characters, not wildcards.
+      expect(redirectedTo(await create("Sweep_Supplier_1"))).toMatch(/^\/app\/suppliers\//);
+      expect(redirectedTo(await create("%"))).toMatch(/^\/app\/suppliers\//);
+      // A backslash is compared too: the second is refused, not a server error.
+      expect(redirectedTo(await create("Dup\\Name\\"))).toMatch(/^\/app\/suppliers\//);
+      expect(failed(await create("dup\\name\\")).fieldErrors.name).toBe(
+        'A supplier named "dup\\name\\" already exists.',
+      );
+
+      const search = async (text: string) =>
+        (await listSuppliers(dbA, { status: "ACTIVE", search: text })).suppliers
+          .map((row) => row.name)
+          .sort();
+      expect(await search("%")).toEqual(["%"]);
+      expect(await search("_")).toEqual(["Sweep_Supplier_1"]);
+      expect(await search("\\")).toEqual(["Dup\\Name\\"]);
     });
 
     it("allows a name another shop already uses", async () => {

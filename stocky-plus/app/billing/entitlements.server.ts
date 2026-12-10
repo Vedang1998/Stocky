@@ -8,14 +8,21 @@ import type { TenantDb } from "../tenant/tenant-db.server";
 import {
   entitlementSnapshot,
   hasCapability,
+  NO_PLAN_SNAPSHOT,
+  PLAN_ENDED_MESSAGE,
   resolveEntitlements,
+  snapshotAllowsChanges,
   type EntitlementSnapshot,
   type ShopEntitlements,
 } from "./entitlements";
 import type { CapabilityKey } from "./plans";
 import { subscriptionSourceFor } from "./subscription-source.server";
 
-export { checkLimit, hasCapability } from "./entitlements";
+export {
+  checkLimit,
+  hasCapability,
+  snapshotAllowsChanges,
+} from "./entitlements";
 export type { LimitCheck, ShopEntitlements } from "./entitlements";
 
 /**
@@ -83,7 +90,7 @@ export async function refreshPlanSnapshotAfterAuth({
     attempt += 1
   ) {
     try {
-      await withTimeout(getShopEntitlements({ admin, db }), timeoutMs);
+      await readPlanWithTimeout({ admin, db, timeoutMs });
       return;
     } catch (error) {
       console.error(
@@ -95,10 +102,30 @@ export async function refreshPlanSnapshotAfterAuth({
   }
 }
 
-const NO_PLAN_SNAPSHOT: EntitlementSnapshot = {
-  subscriptionActive: false,
-  subscriptionPlan: null,
-};
+/**
+ * Reads the plan from Shopify and stores it, or rejects after `timeoutMs`.
+ * `admin` may be a promise, so getting the client counts toward the limit.
+ *
+ * A read that timed out is not cancelled and still stores when it finishes.
+ * Stores are last-write-wins, so if the plan changes within those seconds an
+ * older read can land after a newer one; the next read corrects it.
+ */
+export async function readPlanWithTimeout({
+  admin,
+  db,
+  timeoutMs,
+}: {
+  admin: AdminGraphQLClient | Promise<AdminGraphQLClient>;
+  db: TenantDb;
+  timeoutMs: number;
+}): Promise<ShopEntitlements> {
+  return withTimeout(
+    Promise.resolve(admin).then((client) =>
+      getShopEntitlements({ admin: client, db }),
+    ),
+    timeoutMs,
+  );
+}
 
 /**
  * Rejects after `ms`; the read itself is not cancelled, and if it finishes
@@ -117,7 +144,7 @@ function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
  * throws on an HTTP error (for a 401 it has already dropped the stored token,
  * and the next request exchanges again). Never the whole error.
  */
-function describeFailure(error: unknown): string {
+export function describeFailure(error: unknown): string {
   if (error instanceof Response) return `HTTP ${error.status}`;
   return error instanceof Error
     ? `${error.name}: ${error.message}`
@@ -142,7 +169,8 @@ function isWriteConflict(error: unknown): boolean {
 function sameSnapshot(a: EntitlementSnapshot, b: EntitlementSnapshot): boolean {
   return (
     a.subscriptionActive === b.subscriptionActive &&
-    a.subscriptionPlan === b.subscriptionPlan
+    a.subscriptionPlan === b.subscriptionPlan &&
+    a.subscriptionEndsAt?.getTime() === b.subscriptionEndsAt?.getTime()
   );
 }
 
@@ -152,7 +180,11 @@ async function readSnapshot(
 ): Promise<EntitlementSnapshot | null> {
   return db.shopSettings.findUnique({
     where: { shop },
-    select: { subscriptionActive: true, subscriptionPlan: true },
+    select: {
+      subscriptionActive: true,
+      subscriptionPlan: true,
+      subscriptionEndsAt: true,
+    },
   });
 }
 
@@ -219,25 +251,18 @@ function planRequired(message: string): Response {
 /**
  * Gate for routes that still use the stored snapshot rather than
  * per-capability entitlements: throws a 403 unless the last snapshot recorded
- * an active plan. Actions must call it too; hiding a form is not a gate.
+ * an active plan whose recorded end has not passed (`snapshotAllowsChanges`).
+ * Actions must call it too; hiding a form is not a gate.
  */
 export async function requireActivePlanSnapshot(db: TenantDb): Promise<void> {
   const settings = await db.shopSettings.findUnique({
     where: { shop: db.authority.myshopifyDomain },
-    select: { subscriptionActive: true },
+    select: { subscriptionActive: true, subscriptionEndsAt: true },
   });
   if (snapshotAllowsChanges(settings)) return;
-  throw planRequired(NO_ACTIVE_PLAN_MESSAGE);
-}
-
-/**
- * The one rule for "the stored snapshot allows changes", for loaders that
- * already hold the ShopSettings row (Home, Buying Table).
- */
-export function snapshotAllowsChanges(
-  settings: { subscriptionActive: boolean } | null,
-): boolean {
-  return settings?.subscriptionActive === true;
+  throw planRequired(
+    settings?.subscriptionActive ? PLAN_ENDED_MESSAGE : NO_ACTIVE_PLAN_MESSAGE,
+  );
 }
 
 /**

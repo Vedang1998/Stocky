@@ -72,7 +72,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     // Read only: the afterAuth hook creates the row (TEN-02).
     db.shopSettings.findUnique({
       where: { shop },
-      select: { subscriptionActive: true },
+      select: { subscriptionActive: true, subscriptionEndsAt: true },
     }),
     db.supplier.findMany({ where: {}, orderBy: { name: "asc" } }),
     fetchLocations(admin),
@@ -272,7 +272,11 @@ export const action = async ({ request }: ActionFunctionArgs) => {
     await db.shopSettings.upsert({
       where: { shop },
       create: { shop, subscriptionActive: true, subscriptionPlan: "dev" },
-      update: { subscriptionActive: true, subscriptionPlan: "dev" },
+      update: {
+        subscriptionActive: true,
+        subscriptionPlan: "dev",
+        subscriptionEndsAt: null,
+      },
     });
     return { ok: true };
   }

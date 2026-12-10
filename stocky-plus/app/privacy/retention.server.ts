@@ -7,7 +7,7 @@
  */
 import type { Prisma } from "@prisma/client";
 import { getControlPlanePrisma } from "../sync/control-plane-db.server";
-import { assertRetentionDays, PRIVACY_REQUEST_DUE_DAYS } from "./config.server";
+import { assertRetentionDays, privacyDueAt } from "./config.server";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const SHOPS_PER_SWEEP = 50;
@@ -63,9 +63,9 @@ export async function openRetentionErasureRequests(
       });
       if (marked.count === 0) return 0;
       // Shopify's own shop/redact may still be open for this shop: it waits
-      // while the shop is on operator hold, up to its deadline 30 days after
-      // it arrived, which is later than this shop may be kept. Now that the
-      // shop is marked, that request erases it; it is looked at again now.
+      // while the shop is on operator hold, up to its deadline, which is
+      // later than this shop may be kept. Now that the shop is marked, that
+      // request erases it; it is looked at again now.
       const waiting = await tx.privacyRequest.updateMany({
         where: { topic: "SHOP_REDACT", resolution: null, shopRecordId: shop.id },
         data: { nextAttemptAt: now },
@@ -80,9 +80,7 @@ export async function openRetentionErasureRequests(
           shopDomain: shop.myshopifyDomain,
           shopRecordId: shop.id,
           receivedAt: now,
-          dueAt: new Date(
-            uninstalledAt.getTime() + PRIVACY_REQUEST_DUE_DAYS * DAY_MS,
-          ),
+          dueAt: privacyDueAt(uninstalledAt),
           nextAttemptAt: now,
         },
       });
