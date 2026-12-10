@@ -3518,6 +3518,58 @@ describe("stocktake workflow", () => {
       });
     });
 
+    it("reads %, _ and a backslash in a search as the characters themselves", async () => {
+      const id = await startPartialCount();
+      const items = [
+        { n: 7_001, title: "Tequila 100% agave", sku: "TEQ_100" },
+        { n: 7_002, title: "Tequila 1000 agave", sku: "TEQX100" },
+        { n: 7_003, title: "Back\\slash bitters", sku: "BIT-1" },
+      ];
+      await prisma.shopifyVariantCache.createMany({
+        data: items.map((v) => ({
+          shop: SHOP_A,
+          shopId: shopAId,
+          shopifyVariantId: variant(v.n),
+          title: v.title,
+          sku: v.sku,
+        })),
+      });
+      await prisma.stocktakeLineItem.createMany({
+        data: items.map((v) => ({
+          stocktakeId: id,
+          shopId: shopAId,
+          shopifyVariantId: variant(v.n),
+          expectedQty: 1,
+        })),
+      });
+      const found = async (search: string) =>
+        (
+          await getStocktakeLines(dbA, {
+            stocktakeId: id,
+            filter: "all",
+            search,
+            page: 1,
+          })
+        ).lines
+          .map((l) => l.title)
+          .sort();
+
+      // Without escaping, "%" and "_" stand for "anything" and find every item.
+      expect(await found("%")).toEqual(["Tequila 100% agave"]);
+      expect(await found("100%")).toEqual(["Tequila 100% agave"]);
+      expect(await found("_")).toEqual(["Tequila 100% agave"]);
+      expect(await found("teq_100")).toEqual(["Tequila 100% agave"]);
+      // Without escaping, a backslash makes the next character literal, so
+      // neither of these finds the item that holds one.
+      expect(await found("back\\slash")).toEqual(["Back\\slash bitters"]);
+      expect(await found("\\")).toEqual(["Back\\slash bitters"]);
+      expect(await found("bitters\\")).toEqual([]);
+      expect(await found("tequila")).toEqual([
+        "Tequila 100% agave",
+        "Tequila 1000 agave",
+      ]);
+    });
+
     it("pages lines and keeps a page number within range", async () => {
       const id = await startPartialCount();
       const shopId = shopAId;
