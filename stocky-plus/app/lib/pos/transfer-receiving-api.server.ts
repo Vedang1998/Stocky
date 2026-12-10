@@ -8,12 +8,14 @@
 import type { TenantDb } from "../../tenant/tenant-db.server";
 import type { PosTenantContext } from "../../tenant/require-pos-tenant.server";
 import { STAFF_REQUIRED_MESSAGE } from "../../services/inventory-writes/actor.server";
-import type { ExecuteInventoryOperationOptions } from "../../services/inventory-writes/execute.server";
 import type { AdminGraphQLClient } from "../../services/shopify-gql.server";
 import {
   isSwitchedOn,
+  isTransferBusy,
   NOT_IN_TRANSIT_MESSAGE,
   SHOPIFY_MANAGED_MESSAGE,
+  TRANSFER_BUSY_MESSAGE,
+  type TransferSettleOptions,
 } from "../../services/transfers/transfer-core.server";
 import {
   getTransfer,
@@ -122,7 +124,7 @@ export type PosTransferReceiveResponse =
 
 export type TransferReceivingDeps = {
   adminFor: (shopDomain: string) => Promise<AdminGraphQLClient>;
-  stock?: ExecuteInventoryOperationOptions;
+  stock?: TransferSettleOptions;
 };
 
 const switchedOn = (deps: Pick<TransferReceivingDeps, "stock">) =>
@@ -337,13 +339,20 @@ export async function receiveTransferAtPos(
   });
   // Confirming a finished transfer sends nothing, so the switch does not matter.
   if (open.status !== "RECEIVED" && !switchedOn(deps)) return refuse(POS_TRANSFERS_OFF_MESSAGE);
+  // A step that ran out of time behind another request on the transfer is
+  // refused like any other, with the sheet as the transfer now stands.
+  const busy = (err: unknown) => {
+    if (!isTransferBusy(err)) throw err;
+    return null;
+  };
 
   if (request.intent === "scan") {
     const result = await recordTransferReceiptScan(db, {
       transferId,
       code: request.code,
       quantity: request.quantity,
-    });
+    }).catch(busy);
+    if (!result) return refuse(TRANSFER_BUSY_MESSAGE);
     if (!result.ok) return refuse(result.error);
     return {
       ok: true,
@@ -362,7 +371,8 @@ export async function receiveTransferAtPos(
       lineId: request.lineId,
       quantity: request.quantity,
       transferId,
-    });
+    }).catch(busy);
+    if (!result) return refuse(TRANSFER_BUSY_MESSAGE);
     if (!result.ok) return refuse(result.error);
     return {
       ok: true,
@@ -379,7 +389,8 @@ export async function receiveTransferAtPos(
     actor,
     transferId,
     deps.stock ?? {},
-  );
+  ).catch(busy);
+  if (!result) return refuse(TRANSFER_BUSY_MESSAGE);
   if (!result.ok) {
     const detail = result.problems.length
       ? ` ${result.problems.map((problem) => problem.message).join(" ")}`
