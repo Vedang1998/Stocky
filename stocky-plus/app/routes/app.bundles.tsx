@@ -22,7 +22,7 @@ type Component = {
 type Variant = { shopifyVariantId: string; title: string };
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
-  const { db } = await requireAdminTenant({ request });
+  const { admin, db } = await requireAdminTenant({ request });
   const [components, variants, { planActive, planEnded }] = await Promise.all([
     db.bomComponent.findMany({
       where: {},
@@ -35,7 +35,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
       take: 250,
       select: { shopifyVariantId: true, title: true },
     }) as Promise<Variant[]>,
-    readPlanAccess(db),
+    readPlanAccess(db, admin),
   ]);
   return { ...serializeDecimals({ components, variants }), planActive, planEnded };
 };
@@ -43,8 +43,8 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
 type ActionResult = { ok: true } | { ok: false; errors: BundleComponentErrors };
 
 export const action = async ({ request }: ActionFunctionArgs): Promise<ActionResult> => {
-  const { tenant, db } = await requireAdminTenant({ request });
-  await requireActivePlanSnapshot(db);
+  const { admin, tenant, db } = await requireAdminTenant({ request });
+  await requireActivePlanSnapshot(db, admin);
   const shop = tenant.myshopifyDomain;
   const form = await request.formData();
   const intent = form.get("intent");

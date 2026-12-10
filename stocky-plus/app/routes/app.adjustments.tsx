@@ -70,7 +70,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   const [locations, { planActive, planEnded }, ownReasons, entries] =
     await Promise.all([
       fetchLocations(admin),
-      readPlanAccess(db),
+      readPlanAccess(db, admin),
       listOwnAdjustmentReasons(db),
       // One more than a page, to know whether an older page exists.
       listAdjustments(db, {
@@ -126,7 +126,7 @@ const text = (value: FormDataEntryValue | null): string =>
 
 export const action = async ({ request }: ActionFunctionArgs) => {
   const { admin, db, actor } = await requireAdminTenantWithActor({ request });
-  await requireActivePlanSnapshot(db);
+  await requireActivePlanSnapshot(db, admin);
   const form = await request.formData();
   const intent = form.get("intent");
 

@@ -255,7 +255,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
   const form = await request.formData();
   const intent = form.get("intent") as string;
 
-  await requireActivePlanSnapshot(db);
+  await requireActivePlanSnapshot(db, admin);
 
   if (intent === "setLookback") {
     const target = lookbackTarget(form);
