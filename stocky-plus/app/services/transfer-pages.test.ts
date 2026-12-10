@@ -1737,6 +1737,10 @@ describe("Transfer page", () => {
     expect(html).toContain("Print pick list (PDF)");
     expect(html).toContain(`href="/app/transfers/${ID}/document"`);
     expect(html).toContain("Print transfer document (PDF)");
+    // The Labels page, filled with this transfer's items.
+    expect(html).toContain(
+      `<s-button href="/app/labels?transfer=${ID}" variant="secondary">Print labels for these items</s-button>`,
+    );
     expect(html).toMatch(
       /<s-text-field[^>]*label="Barcode or SKU"[^>]*name="code"/,
     );
@@ -1782,6 +1786,7 @@ describe("Transfer page", () => {
     // Nothing to print either.
     expect(empty).not.toContain("/document");
     expect(empty).not.toContain("/pick-list");
+    expect(empty).not.toContain("/app/labels");
   });
 
   it("offers one print button per part for a draft of more than 250 items", async () => {
@@ -2414,6 +2419,9 @@ describe("Transfer page", () => {
     expect(html).toContain("Finish putting stock back");
     expect(submitDisabled(html, "cancel")).toBe(false);
     expect([...page.formKeyHandlers.keys()]).toEqual(["cancel"]);
+    // Nothing of a cancelled transfer moves, so it has no labels to print.
+    expect(html).toContain(`href="/app/transfers/${ID}/document"`);
+    expect(html).not.toContain("/app/labels");
   });
 
   it("keeps the filter in page links and marks the view that is shown", async () => {

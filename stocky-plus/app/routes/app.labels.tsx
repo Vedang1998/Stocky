@@ -13,7 +13,10 @@ import { boundary } from "@shopify/shopify-app-react-router/server";
 import { LabelSvg } from "../components/LabelSvg";
 import { issueText } from "../lib/labels/issues";
 import { layoutLabel } from "../lib/labels/layout";
-import { MAX_BROWSER_PRINT_LABELS } from "../lib/labels/limits";
+import {
+  MAX_BROWSER_PRINT_LABELS,
+  MAX_LABELS_PER_REQUEST,
+} from "../lib/labels/limits";
 import {
   addToQueue,
   labelContent,
@@ -42,6 +45,12 @@ import {
   loadLabelProducts,
   type LabelProduct,
 } from "../services/labels/label-products.server";
+import {
+  nextTransferLabelRun,
+  transferLabelSourceText,
+  type TransferLabelSource,
+} from "../services/transfers/transfer-labels";
+import { readTransferLabelRun } from "../services/transfers/transfer-labels.server";
 import { requireAdminTenant } from "../tenant/require-admin-tenant.server";
 import type { loader as lookupLoader } from "./app.labels_.lookup";
 
@@ -50,30 +59,50 @@ const LOCATION_KEY = "propo:labels:location";
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   const { db } = await requireAdminTenant({ request });
-  const itemsParam = new URL(request.url).searchParams.get("items");
+  const query = new URL(request.url).searchParams;
+  const itemsParam = query.get("items");
+  const transferParam = query.get("transfer");
   const locations = await listLabelLocations(db);
 
   let initial: LabelQueueItem[] = [];
   let missing = 0;
   let problem: string | null = null;
+  // The items of a transfer (`?transfer=<id>`), when the link names no items itself.
+  let source: TransferLabelSource | null = null;
+  let wanted: Array<{ variantId: string; count: number }> | null = null;
   if (itemsParam) {
     const parsed = parseLabelItems(itemsParam);
     if (!parsed.ok) {
       problem = parsed.message;
     } else {
-      const loaded = await loadLabelProducts(
-        db,
-        parsed.items.map((item) => item.variantId),
-      );
-      const counts = new Map(parsed.items.map((item) => [item.variantId, item.count]));
-      initial = loaded.products.map((product) => ({
-        product,
-        count: counts.get(product.variantGid) ?? 1,
-      }));
-      missing = loaded.missing.length;
+      wanted = parsed.items;
+    }
+  } else if (transferParam !== null) {
+    const run = await readTransferLabelRun(
+      db,
+      transferParam,
+      query.get("from"),
+    );
+    if (!run.ok) {
+      problem = run.message;
+    } else {
+      wanted = run.items;
+      source = run.source;
     }
   }
-  return { locations, initial, missing, problem };
+  if (wanted) {
+    const loaded = await loadLabelProducts(
+      db,
+      wanted.map((item) => item.variantId),
+    );
+    const counts = new Map(wanted.map((item) => [item.variantId, item.count]));
+    initial = loaded.products.map((product) => ({
+      product,
+      count: counts.get(product.variantGid) ?? 1,
+    }));
+    missing = loaded.missing.length;
+  }
+  return { locations, initial, missing, problem, source };
 };
 
 function parseJson(text: string | null): unknown {
@@ -121,8 +150,18 @@ function PrintSheet({
   );
 }
 
-export default function Labels() {
-  const { locations, initial, missing, problem } = useLoaderData<typeof loader>();
+/** A link to another print run starts the page again with that run's queue. */
+export default function LabelsPage() {
+  const { source } = useLoaderData<typeof loader>();
+  return (
+    <Labels key={source ? `${source.transferId}:${source.first}` : "own"} />
+  );
+}
+
+function Labels() {
+  const { locations, initial, missing, problem, source } =
+    useLoaderData<typeof loader>();
+  const nextRun = source ? nextTransferLabelRun(source) : null;
   const lookup = useFetcher<typeof lookupLoader>();
   const hasCamera = useDeviceCamera();
   const fieldRef = useRef<ComponentRef<"s-search-field">>(null);
@@ -281,6 +320,21 @@ export default function Labels() {
           <s-paragraph>{problem} Add the products below instead.</s-paragraph>
         </s-banner>
       ) : null}
+      {source ? (
+        <s-banner tone="info" heading="Labels for a transfer">
+          <s-paragraph>
+            {transferLabelSourceText(source, MAX_LABELS_PER_REQUEST)}
+          </s-paragraph>
+          <s-stack direction="inline" gap="base">
+            {nextRun ? (
+              <s-link href={nextRun.href}>{nextRun.text}</s-link>
+            ) : null}
+            <s-link href={`/app/transfers/${source.transferId}`}>
+              Back to the transfer
+            </s-link>
+          </s-stack>
+        </s-banner>
+      ) : null}
       {missing > 0 ? (
         <s-banner tone="warning" heading="Some products were not found">
           <s-paragraph>
@@ -344,8 +398,8 @@ export default function Labels() {
       <s-section heading={total > 0 ? `Labels to print (${total})` : "Labels to print"}>
         {rows.length === 0 ? (
           <s-paragraph>
-            Nothing queued yet. Scan or search above, or open this page from a receipt to fill it
-            in for you.
+            Nothing queued yet. Scan or search above, or open this page from a
+            receipt or a transfer to fill it in for you.
           </s-paragraph>
         ) : (
           <s-stack gap="base">

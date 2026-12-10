@@ -68,6 +68,7 @@ import {
   transferStatusBadge,
   unitCount,
 } from "../services/transfers/transfer-display";
+import { transferLabelsHref } from "../services/transfers/transfer-labels";
 import {
   MAX_ADDED_TRANSFER_ITEMS,
   MAX_REJECT_NOTE_LENGTH,
@@ -790,6 +791,14 @@ export default function TransferDetail() {
               >
                 Download transfer report (CSV)
               </s-button>
+              {transfer.status !== "CANCELLED" && (
+                <s-button
+                  href={transferLabelsHref(transfer.id)}
+                  variant="secondary"
+                >
+                  Print labels for these items
+                </s-button>
+              )}
             </s-stack>
           )}
         </s-stack>
