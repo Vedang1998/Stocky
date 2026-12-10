@@ -48,6 +48,9 @@ function activeOn(handle: string): ShopEntitlements {
   };
 }
 
+/** Before every end date in the fixtures (trial 2026-11-15, period 2026-12-01). */
+const BEFORE_FIXTURE_ENDS = new Date("2026-11-10T00:00:00Z");
+
 const NONE: ShopEntitlements = {
   state: "no_subscription",
   catalogVersion: PLAN_CATALOG_VERSION,
@@ -120,6 +123,60 @@ describe("selectActiveSubscription", () => {
 describe("resolveEntitlements", () => {
   it("reports no subscription when nothing is ACTIVE", () => {
     expect(resolveEntitlements([])).toEqual(NONE);
+  });
+
+  describe("a subscription Shopify still reports ACTIVE after the end it was set to stop at (R207-4)", () => {
+    const end = new Date("2026-12-01T00:00:00Z");
+    const ending = subscription({ endsAtPeriodEnd: true });
+
+    it("is the current plan until that end", () => {
+      const result = resolveEntitlements(
+        [ending],
+        new Date(end.getTime() - 1_000),
+      );
+      expect(result.state === "active" && result.plan.handle).toBe("growth");
+    });
+
+    it("is no plan from that end on", () => {
+      expect(resolveEntitlements([ending], end)).toEqual(NONE);
+      expect(
+        resolveEntitlements([ending], new Date("2026-12-10T00:00:00Z")),
+      ).toEqual(NONE);
+    });
+
+    it("is no plan past a trial end when Shopify reports no billing period", () => {
+      const trialOnly = subscription({
+        endsAtPeriodEnd: true,
+        currentPeriodEnd: null,
+        trialEndsAt: "2026-11-15T00:00:00Z",
+      });
+      expect(
+        resolveEntitlements([trialOnly], new Date("2026-11-15T00:00:01Z")),
+      ).toEqual(NONE);
+    });
+
+    it("gives way to another ACTIVE subscription, such as a new plan", () => {
+      const renewed = subscription({
+        id: "gid://shopify/AppSubscription/1000",
+        createdAt: "2026-10-01T00:00:00Z",
+        planHandle: "pro",
+        name: "Pro",
+      });
+      const result = resolveEntitlements(
+        [{ ...ending, createdAt: "2026-11-20T00:00:00Z" }, renewed],
+        new Date("2026-12-10T00:00:00Z"),
+      );
+      expect(result.state === "active" && result.plan.handle).toBe("pro");
+    });
+
+    it("stays the plan when it renews, whatever its period end says", () => {
+      const renewing = subscription({ endsAtPeriodEnd: false });
+      const result = resolveEntitlements(
+        [renewing],
+        new Date("2026-12-10T00:00:00Z"),
+      );
+      expect(result.state).toBe("active");
+    });
   });
 
   it("maps the App Pricing plan handle to its plan", () => {
@@ -237,9 +294,10 @@ describe("entitlementSnapshot", () => {
   });
 
   it("stores the period end of a plan cancelled at the end of the cycle (R172-1)", () => {
-    const cancelling = resolveEntitlements([
-      subscription({ endsAtPeriodEnd: true }),
-    ]);
+    const cancelling = resolveEntitlements(
+      [subscription({ endsAtPeriodEnd: true })],
+      BEFORE_FIXTURE_ENDS,
+    );
     expect(entitlementSnapshot(cancelling)).toEqual({
       subscriptionActive: true,
       subscriptionPlan: "growth",
@@ -248,13 +306,16 @@ describe("entitlementSnapshot", () => {
   });
 
   it("uses the trial end when a cancelled plan reports no billing period", () => {
-    const inTrial = resolveEntitlements([
-      subscription({
-        endsAtPeriodEnd: true,
-        currentPeriodEnd: null,
-        trialEndsAt: "2026-11-15T00:00:00Z",
-      }),
-    ]);
+    const inTrial = resolveEntitlements(
+      [
+        subscription({
+          endsAtPeriodEnd: true,
+          currentPeriodEnd: null,
+          trialEndsAt: "2026-11-15T00:00:00Z",
+        }),
+      ],
+      BEFORE_FIXTURE_ENDS,
+    );
     expect(entitlementSnapshot(inTrial).subscriptionEndsAt).toEqual(
       new Date("2026-11-15T00:00:00Z"),
     );
