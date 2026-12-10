@@ -21,6 +21,7 @@ import {
   writeInBox,
   type ReactPdf,
 } from "../../lib/pdf/document.server";
+import { paperSizeForCountry, type PaperSize } from "../../lib/pdf/paper-size";
 import {
   PDF_LINES_PER_PART,
   isLastPart,
@@ -59,6 +60,8 @@ import { getStocktakeDifferenceValue } from "./stocktake-value.server";
 export interface CountSheet {
   stocktake: StocktakeHeader;
   locationName: string;
+  /** The paper of the country the count's location is in. */
+  paperSize: PaperSize;
   progress: StocktakeProgress;
   /**
    * What the differences of a completed count were worth at the unit costs
@@ -98,11 +101,13 @@ export async function readCountSheet(
       : null,
   ]);
 
+  const location = locations.find(
+    (synced) => synced.id === stocktake.locationId,
+  );
   return {
     stocktake,
-    locationName:
-      locations.find((location) => location.id === stocktake.locationId)
-        ?.name ?? UNKNOWN_LOCATION,
+    locationName: location?.name ?? UNKNOWN_LOCATION,
+    paperSize: paperSizeForCountry(location?.countryCode),
     progress,
     value,
     shown: {
@@ -378,7 +383,7 @@ export function countSheetDocument(
     { title },
     h(
       Page,
-      { size: "LETTER", style: PDF_STYLES.page },
+      { size: sheet.paperSize, style: PDF_STYLES.page },
       h(Text, { style: PDF_STYLES.title }, title),
       h(
         Text,

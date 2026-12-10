@@ -3552,6 +3552,34 @@ describe("stocktake workflow", () => {
       expect(differences.lines.every((l) => l.delta === 1)).toBe(true);
     });
 
+    it("lays the count sheet out for the country of the count's own location", async () => {
+      const id = await startPartialCount();
+      const country = (locationId: string, countryCode: string | null) =>
+        prisma.shopifyLocationFact.update({
+          where: { id: locationId },
+          data: { countryCode },
+        });
+      const paperSize = async () =>
+        (await readCountSheet(dbA, id, 1))?.paperSize;
+
+      try {
+        // No country synced: US Letter, as before.
+        expect(await paperSize()).toBe("LETTER");
+        // Another location of the shop and the other shop's location do not decide.
+        await country("12", "DE");
+        await country("21", "DE");
+        expect(await paperSize()).toBe("LETTER");
+        await country("11", "AU");
+        expect(await paperSize()).toBe("A4");
+        await country("11", "CA");
+        expect(await paperSize()).toBe("LETTER");
+      } finally {
+        await Promise.all(
+          ["11", "12", "21"].map((each) => country(each, null)),
+        );
+      }
+    });
+
     it("reads the count sheet one part at a time, in the order of the count page", async () => {
       const id = await startPartialCount();
       const lineCount = PDF_LINES_PER_PART + 5;

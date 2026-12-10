@@ -316,7 +316,8 @@ each difference to Shopify through `settleInventoryDocument`.
   counted again, and the totals of the count. A count of more than 250 items
   prints in parts of 250, one request per part (`?part=2`), and each request
   reads only the lines of its part; the page offers a button per part, or a
-  list of the parts when there are more than four. Times are on the shop's clock. Printing reads only; it
+  list of the parts when there are more than four. Times are on the shop's clock. The pages are A4 or US Letter by the
+  country of the count's location, by the rule of the transfer papers. Printing reads only; it
   needs no active plan and no write switch. Requests count against the shop's
   allowance for printed documents (see Papers under Transfers).
 - Gated by `FEATURE_STOCKTAKE_INVENTORY_WRITES`. While it is off a count can
@@ -518,7 +519,13 @@ documents above are the record of what moved.
   needs about 11 ms of processor time per row and holds the server's event
   loop while it works, so one part costs about 3 seconds and a whole
   1,000-item transfer in one request cost over 20. Printing reads only; it
-  needs no active plan and no write switch.
+  needs no active plan and no write switch. The pages are A4 or US Letter by
+  the country of the location the stock leaves from (the destination's when
+  the source has none): US Letter in the countries Unicode CLDR lists for it
+  (`app/lib/pdf/paper-size.ts`: US, Canada, Mexico, the Philippines and ten
+  more in the Americas), A4 everywhere else, and US Letter as before when
+  no country is synced for either location. Nothing is asked of Shopify for
+  it; the country is the one the location sync stores.
 - **How often papers can be asked for.** A shop may ask for 12 printed
   documents a minute (`app/lib/pdf/paper-rate-limit.server.ts`). The transfer
   document, the pick list, the count sheet and both purchase-order PDFs count

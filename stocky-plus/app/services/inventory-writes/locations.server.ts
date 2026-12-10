@@ -22,6 +22,8 @@ export interface SyncedLocation {
   id: string;
   name: string;
   isActive: boolean;
+  /** ISO country code of the location's address, when Shopify has one. */
+  countryCode: string | null;
 }
 
 /**
@@ -33,12 +35,18 @@ export async function listSyncedLocations(
 ): Promise<SyncedLocation[]> {
   const rows = (await db.shopifyLocationFact.findMany({
     where: { existenceState: "LIVE" },
-    select: { shopifyGid: true, name: true, isActive: true },
+    select: { shopifyGid: true, name: true, isActive: true, countryCode: true },
     orderBy: { name: "asc" },
-  })) as Array<{ shopifyGid: string; name: string; isActive: boolean }>;
+  })) as Array<{
+    shopifyGid: string;
+    name: string;
+    isActive: boolean;
+    countryCode: string | null;
+  }>;
   return rows.map((row) => ({
     id: row.shopifyGid,
     name: row.name,
     isActive: row.isActive,
+    countryCode: row.countryCode,
   }));
 }

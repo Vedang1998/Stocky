@@ -19,6 +19,7 @@ import {
   writeInBox,
   type ReactPdf,
 } from "../../lib/pdf/document.server";
+import { paperSizeForCountry, type PaperSize } from "../../lib/pdf/paper-size";
 import {
   isLastPart,
   partFileSuffix,
@@ -59,6 +60,8 @@ export interface TransferPaper {
   /** Every line, in the order the lines were added. */
   lines: TransferLineView[];
   totals: TransferTotals;
+  /** The paper of the country the stock leaves from. */
+  paperSize: PaperSize;
 }
 
 interface LocationRow {
@@ -120,8 +123,14 @@ export async function readTransferPaper(
       },
     }) as Promise<LocationRow[]>,
   ]);
-  const place = (locationId: string) =>
-    placeOf(locations.find((row) => row.shopifyGid === locationId));
+  const row = (locationId: string) =>
+    locations.find((location) => location.shopifyGid === locationId);
+  const place = (locationId: string) => placeOf(row(locationId));
+  // The papers are printed where the stock leaves from; a source that is no
+  // longer in Shopify leaves the destination's country to go by.
+  const country =
+    row(transfer.sourceLocationId)?.countryCode ??
+    row(transfer.destinationLocationId)?.countryCode;
   const totals = transferTotals(transfer.status, lines, transfer.shipsInParts);
 
   return {
@@ -132,6 +141,7 @@ export async function readTransferPaper(
     destination: place(transfer.destinationLocationId),
     lines,
     totals,
+    paperSize: paperSizeForCountry(country),
   };
 }
 
@@ -407,7 +417,7 @@ export function transferDocument(
     { title },
     h(
       Page,
-      { size: "LETTER", style: PDF_STYLES.page },
+      { size: paper.paperSize, style: PDF_STYLES.page },
       ...heading(pdf, paper, {
         title,
         summary: joined(
@@ -477,7 +487,7 @@ export function pickListDocument(
     { title },
     h(
       Page,
-      { size: "LETTER", style: PDF_STYLES.page },
+      { size: paper.paperSize, style: PDF_STYLES.page },
       ...heading(pdf, paper, {
         title,
         summary: joined(
