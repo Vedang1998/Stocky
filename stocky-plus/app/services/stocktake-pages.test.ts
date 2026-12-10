@@ -126,6 +126,16 @@ vi.mock("./stocktakes/stocktake-value.server", async () => {
   return { ...actual, ...values };
 });
 
+/** The vendors, product types and collections the new count form offers; none unless a test says otherwise. */
+const selection = vi.hoisted(() => ({ listCountSelectionChoices: vi.fn() }));
+vi.mock("./stocktakes/stocktake-selection.server", () => selection);
+const NO_CHOICES = {
+  vendors: [],
+  productTypes: [],
+  collections: [],
+  truncated: false,
+};
+
 /** The shop's stored time zone; null, as before its first sync, unless a test sets one. */
 const shopClock = vi.hoisted(() => ({ readShopTimeZone: vi.fn() }));
 vi.mock("./inventory-writes/shop-clock.server", () => shopClock);
@@ -318,6 +328,7 @@ function renderList(loaderData: Record<string, unknown>, actionData?: unknown) {
     locations: LOCATIONS,
     planActive: true,
     writesEnabled: true,
+    choices: NO_CHOICES,
     ...loaderData,
   };
   page.actionData = actionData;
@@ -331,6 +342,7 @@ beforeEach(() => {
   shopClock.readShopTimeZone.mockResolvedValue(null);
   values.getStocktakeDifferenceValue.mockResolvedValue(NO_DIFFERENCES);
   values.listStocktakeLineValues.mockResolvedValue(new Map());
+  selection.listCountSelectionChoices.mockResolvedValue(NO_CHOICES);
   context.db.shopSettings.findUnique.mockResolvedValue({
     subscriptionActive: true,
   });
@@ -410,6 +422,7 @@ describe("Stocktakes list", () => {
         locationId: CELLAR,
         name: "Friday count",
         scope: "PARTIAL",
+        selection: null,
         blind: true,
         actor: STAFF,
       },
@@ -451,6 +464,7 @@ describe("Stocktakes list", () => {
         name: "Friday count",
         locationId: CELLAR,
         scope: "PARTIAL",
+        tag: "",
         blind: "hide",
       },
     });
@@ -496,6 +510,148 @@ describe("Stocktakes list", () => {
       await listRoute.action(post("/app/stocktakes", { intent: "delete" })),
     ).toEqual({ error: "That action is not available." });
     expect(service.createStocktake).not.toHaveBeenCalled();
+  });
+
+  describe("a count of one vendor, product type, collection or tag", () => {
+    const SUMMER = "gid://shopify/Collection/501";
+    const CHOICES = {
+      vendors: ["Orchard", "Vineyard & Sons"],
+      productTypes: ["Wine"],
+      collections: [{ id: SUMMER, title: "Summer wines" }],
+      truncated: false,
+    };
+    const startWith = (fields: Record<string, string>) =>
+      listRoute.action(
+        post("/app/stocktakes", {
+          intent: "create",
+          locationId: CELLAR,
+          ...fields,
+        }),
+      );
+
+    beforeEach(() => {
+      service.createStocktake.mockResolvedValue({ ok: false, error: "x" });
+    });
+
+    it('offers the shop\'s vendors, product types and collections under "What to count"', async () => {
+      selection.listCountSelectionChoices.mockResolvedValue(CHOICES);
+
+      const data = await listRoute.loader(get("/app/stocktakes"));
+      const html = renderList({ choices: CHOICES });
+
+      expect(selection.listCountSelectionChoices).toHaveBeenCalledWith(
+        context.db,
+      );
+      expect(data).toMatchObject({ choices: CHOICES });
+      expect(html).toContain(
+        '<s-option-group label="One vendor"><s-option value="VENDOR:Orchard">Orchard</s-option><s-option value="VENDOR:Vineyard &amp; Sons">Vineyard &amp; Sons</s-option></s-option-group>',
+      );
+      expect(html).toContain(
+        '<s-option-group label="One product type"><s-option value="PRODUCT_TYPE:Wine">Wine</s-option></s-option-group>',
+      );
+      expect(html).toContain(
+        `<s-option-group label="One collection"><s-option value="COLLECTION:${SUMMER}">Summer wines</s-option></s-option-group>`,
+      );
+      expect(html).toContain(
+        '<s-option value="TAG">Items with the tag typed below</s-option>',
+      );
+      expect(html).toMatch(/<s-text-field[^>]*name="tag"/);
+      expect(html).not.toContain("The list shows the first");
+    });
+
+    it("shows no empty group, and says when a list is cut short", () => {
+      const html = renderList({
+        choices: { ...NO_CHOICES, vendors: ["Orchard"], truncated: true },
+      });
+
+      expect(html).toContain('<s-option-group label="One vendor">');
+      expect(html).not.toContain("One product type");
+      expect(html).not.toContain("One collection");
+      expect(html).toContain(
+        "The list shows the first 500 of each kind by name.",
+      );
+    });
+
+    it.each([
+      ["VENDOR:Vineyard & Sons", { kind: "VENDOR", value: "Vineyard & Sons" }],
+      ["PRODUCT_TYPE:Wine", { kind: "PRODUCT_TYPE", value: "Wine" }],
+      // What follows the first colon is the name, colons included.
+      ["VENDOR:Cellar: North", { kind: "VENDOR", value: "Cellar: North" }],
+      [`COLLECTION:${SUMMER}`, { kind: "COLLECTION", value: SUMMER }],
+    ])("starts a partial count for %s", async (scope, expected) => {
+      await startWith({
+        scope,
+        tag: "ignored unless the tag option is chosen",
+      });
+
+      expect(service.createStocktake).toHaveBeenCalledWith(
+        context.db,
+        context.admin,
+        expect.objectContaining({ scope: "PARTIAL", selection: expected }),
+      );
+    });
+
+    it("starts a count for the tag typed next to the tag option", async () => {
+      await startWith({ scope: "TAG", tag: "  clearance " });
+
+      expect(service.createStocktake).toHaveBeenCalledWith(
+        context.db,
+        context.admin,
+        expect.objectContaining({
+          scope: "PARTIAL",
+          selection: { kind: "TAG", value: "clearance" },
+        }),
+      );
+    });
+
+    it("asks for the tag when the tag option is chosen with none typed, and keeps what was entered", async () => {
+      const actionData = await startWith({ scope: "TAG", tag: "  " });
+
+      expect(actionData).toMatchObject({
+        error:
+          "Type the tag to count, as it is written in Shopify, in at most 255 characters.",
+        values: { scope: "TAG", tag: "  " },
+      });
+      expect(service.createStocktake).not.toHaveBeenCalled();
+      expect(renderList({}, actionData)).toMatch(
+        /<s-option value="TAG" selected="true">/,
+      );
+    });
+
+    it.each(["EVERYTHING", "VENDOR:", "TAG:clearance", "SUPPLIER:Acme"])(
+      "starts nothing for a choice the form does not offer (%s)",
+      async (scope) => {
+        const actionData = await startWith({ scope, tag: "clearance" });
+
+        expect(actionData).toMatchObject({
+          error: "Choose what to count from the list.",
+        });
+        expect(service.createStocktake).not.toHaveBeenCalled();
+      },
+    );
+
+    it("keeps the chosen vendor and the typed tag when the count could not be started", async () => {
+      service.createStocktake.mockResolvedValue({
+        ok: false,
+        error:
+          "No tracked item of the vendor Orchard is stocked at this location in Shopify, so there is nothing to count.",
+      });
+
+      const actionData = await startWith({
+        scope: "VENDOR:Orchard",
+        tag: "clearance",
+      });
+      const html = renderList({ choices: CHOICES }, actionData);
+
+      expect(html).toContain("No tracked item of the vendor Orchard");
+      expect(html).toContain(
+        '<s-option value="VENDOR:Orchard" selected="true">Orchard</s-option>',
+      );
+      expect(html).toMatch(
+        /<s-text-field[^>]*name="tag"[^>]*value="clearance"/,
+      );
+      expect(html).not.toMatch(/<s-option value="FULL" selected/);
+    });
   });
 
   it("offers only active locations and submits the form on Enter", () => {

@@ -169,6 +169,20 @@ each difference to Shopify through `settleInventoryDocument`.
   quantity is Shopify's on-hand quantity (`quantityBasis: ON_HAND`). Items
   that have no linked inventory item, or that Shopify does not stock at the
   location, are left off and reported.
+- **A count of one vendor, product type, collection or tag.** The new count
+  form also offers the shop's vendors, product types and collections (up to
+  500 of each, by name, from the synced catalog facts) and a tag typed as it
+  is written in Shopify (`stocktake-selection.server.ts`). Such a count is a
+  partial count that starts with the items of the selection that a full count
+  of the location would list, with the same live read of their on-hand
+  quantities; more items can be scanned or added, and items not on the sheet
+  are left as they are. Only products and variants still in Shopify are
+  taken. The selection itself is not stored: when no name is typed the count
+  is named after it ("Count of vendor Acme 2026-12-10"). A selection no
+  product has, or none of whose items is stocked at the location, starts no
+  count and says which of the two it was. A stocked item without a catalog
+  variant cannot be told to belong to a selection and is not reported for
+  one.
 - **Where expected quantities come from.** The synced quantities can trail
   Shopify (an inventory webhook carries only `available`; on-hand is refreshed
   by a sync), and a difference measured from a stale quantity would be sent to
