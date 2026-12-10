@@ -246,6 +246,7 @@ Web routes must not receive a general raw Prisma client for control-plane scans.
 | Lease crash | Expiry reclaim |
 | Enqueue without ack | Idempotent re-enqueue + ack |
 | Retryable processor error | Attempt row + `RETRY_WAIT` + backoff |
+| Held back by another job's open read (order webhooks) | Attempt row marked `freeRetry` + `RETRY_WAIT`; does not cost an attempt, up to a limit (see "Free retries") |
 | Non-retryable / max attempts | `DEAD_LETTERED` + exactly one `DeadLetter` |
 | Replay | New `DurableJob` + `JobReplay`; original immutable |
 | Uninstall race | RLS processing gate |
@@ -299,6 +300,29 @@ on the same `ENQUEUED → FAILED` update before `FAILED → DEAD_LETTERED`.
 Do **not** increment for runnable dispatch, queue unavailable, unknown state,
 missing `activeDispatchSequence`, another reaper’s no-op, failed transaction,
 or evidence-only observation. The increment and state transition must be atomic.
+
+## Free retries: a wait on another job (order sync follow-up to #168)
+
+`attemptCount` keeps its meaning: every claimed attempt consumes one, and
+`attemptCount >= maxAttempts` still dead-letters on every path.
+
+One kind of retry is not a failure of the job: an order webhook job that is
+held back because another job's read of the same order is still open. Such a
+retry may ask `completeAttemptRetry` for a free retry (`freeRetryLimit`):
+
+1. The attempt row is finished as `RETRYABLE_FAILURE` and marked
+   `resultMetadata.freeRetry = true`.
+2. In the same transaction the job's `maxAttempts` grows by one, so the wait
+   did not use up the job's own allowance.
+3. A job gets at most `freeRetryLimit` free retries, counted from the marked
+   attempt rows. After that the same retry costs an attempt as any other, so a
+   job cannot wait for ever: the worst case is its own allowance plus the limit.
+4. A replay starts with the original allowance: the marked attempts are
+   subtracted from the dead-lettered job's `maxAttempts`.
+
+Only the caller's retry plan opts in (order webhooks, classification
+`observation_wait`, limit `ORDER_FACTS_OBSERVATION_WAIT_FREE_RETRIES`). No other
+retry, and no stranded or expired-attempt recovery, is free.
 
 ## Readiness maintain locks (D-051)
 

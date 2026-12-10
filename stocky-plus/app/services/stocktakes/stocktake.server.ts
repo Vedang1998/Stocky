@@ -2,9 +2,12 @@ import { isInventoryWriteEnabled } from "../../lib/feature-flags.server";
 import type { TenantDb } from "../../tenant/tenant-db.server";
 import type { AdminGraphQLClient } from "../shopify-gql.server";
 import {
+  InventoryDocumentBusyError,
   InventoryDocumentClosedError,
   InventoryOperationConflictError,
   InventoryOperationValidationError,
+  isTransactionTimeout,
+  type TransactionLimits,
 } from "../inventory-writes/errors";
 import type { ExecuteInventoryOperationOptions } from "../inventory-writes/execute.server";
 import { findActiveLocationIds } from "../inventory-writes/locations.server";
@@ -96,7 +99,23 @@ export interface StocktakeSheetOptions {
 export interface CompleteStocktakeOptions extends StocktakeOptions {
   /** Lines without a count are left as they are in Shopify instead of blocking completion. */
   acceptUncounted?: boolean;
+  /** Time limits of the steps that check and close the count under its lock; `COMPLETION_LIMITS` when absent. */
+  transactionLimits?: TransactionLimits;
 }
+
+/**
+ * Completing a count reads all of its lines under the count's lock, up to
+ * three times: to save what Shopify now holds, before an operation is
+ * recorded, and before the count closes. Each of those transactions gets the
+ * limits the tenant layer gives its own, not the database client's shorter
+ * ones, and one that still runs out of time is answered in words.
+ */
+const COMPLETION_LIMITS: TransactionLimits = {
+  maxWait: 5_000,
+  timeout: 15_000,
+};
+const NOT_CHECKED_IN_TIME =
+  "This count could not be checked in time, so it was not completed and stays open.";
 
 export type StocktakeActionResult = { ok: true } | { ok: false; error: string };
 
@@ -1517,6 +1536,8 @@ async function checkAgainstShopify(
   stocktake: StocktakeRow,
   lines: readonly CountLine[],
   options: StocktakeOptions,
+  /** Time limits of the transaction that saves what was read. */
+  limits: TransactionLimits,
 ): Promise<ShopifyCheck | null> {
   const unreviewed = lines.filter(
     (line) => line.countedQty !== null && line.movementReviewedAt === null,
@@ -1666,7 +1687,7 @@ async function checkAgainstShopify(
       },
     })) as number;
     return { awaitingReview, unread, expectedChanged };
-  });
+  }, limits);
 }
 
 const itemsText = (count: number) =>
@@ -1722,6 +1743,10 @@ const sameChanges = (a: InventoryDocument, b: InventoryDocument) =>
  * not stop a request that read the lines before someone else changed them.
  * Nothing is recorded to send unless, under the count's lock, the count
  * still stands for the changes this request worked out.
+ *
+ * A step that cannot get the count's lock in time, or runs past its limit
+ * with it, saves nothing. The request is told the count was not completed
+ * and to try again, and the count stays open.
  */
 export async function completeStocktake(
   db: TenantDb,
@@ -1768,6 +1793,8 @@ export async function completeStocktake(
     );
   };
 
+  const limits = options.transactionLimits ?? COMPLETION_LIMITS;
+
   const stocktake = await findStocktake(db, stocktakeId);
   if (!stocktake) return fail(NOT_FOUND_MESSAGE);
   if (stocktake.status !== "IN_PROGRESS") return notOpen();
@@ -1803,7 +1830,23 @@ export async function completeStocktake(
     );
   }
 
-  const check = await checkAgainstShopify(db, admin, stocktake, lines, options);
+  let check;
+  try {
+    check = await checkAgainstShopify(
+      db,
+      admin,
+      stocktake,
+      lines,
+      options,
+      limits,
+    );
+  } catch (err) {
+    if (!isTransactionTimeout(err)) throw err;
+    // What Shopify now holds could not be saved; this request sent nothing.
+    return fail(
+      `${NOT_CHECKED_IN_TIME} Nothing was sent to Shopify. Try again in a moment.`,
+    );
+  }
   if (check === null) {
     return fail(
       "Shopify's current quantities could not be read, so the count was not completed. Nothing was sent to Shopify. Try again in a moment.",
@@ -1843,6 +1886,7 @@ export async function completeStocktake(
         ...document,
         actor,
         note: null,
+        recordLimits: limits,
         holdOpen: async (tx) => {
           if (!(await lockOpenStocktake(tx, stocktake.id))) return false;
           const now = await documentToComplete(
@@ -1860,6 +1904,14 @@ export async function completeStocktake(
   } catch (err) {
     if (err instanceof InventoryDocumentClosedError) {
       return outOfDate ? stayedOpen(outOfDate) : notOpen();
+    }
+    if (err instanceof InventoryDocumentBusyError) {
+      // The operation it was about to record was not recorded or sent. A
+      // count with more differences than one operation holds may have sent
+      // an earlier part, which the next attempt does not send again.
+      return fail(
+        `${NOT_CHECKED_IN_TIME} Try again in a moment; nothing is sent to Shopify twice.`,
+      );
     }
     if (err instanceof InventoryOperationConflictError) {
       return fail(
@@ -1884,7 +1936,7 @@ export async function completeStocktake(
   // the change and the count stays open; completing again repeats this step.
   await keepDifferenceCosts(db, stocktake.id);
 
-  const outcome = await db.$transaction(async (tx: TenantDb) => {
+  const closing = db.$transaction(async (tx: TenantDb) => {
     if (!(await lockOpenStocktake(tx, stocktake.id))) return "not_open";
     const now = await documentToComplete(
       tx,
@@ -1905,8 +1957,18 @@ export async function completeStocktake(
       },
     });
     return "closed";
+  }, limits);
+  const outcome = await closing.catch((err: unknown) => {
+    if (!isTransactionTimeout(err)) throw err;
+    return "not_closed_in_time" as const;
   });
 
+  if (outcome === "not_closed_in_time") {
+    // The ledger shows every difference applied; only the close is missing.
+    return fail(
+      "Shopify has the counted quantities, but the count could not be closed in time, so it stays open. Complete it again to close it; nothing is sent to Shopify twice.",
+    );
+  }
   if (outcome === "closed") return { ok: true, alreadyCompleted: false };
   if (outcome === "not_open") return notOpen();
   // Counts that were sent before the change stay in Shopify; the latest

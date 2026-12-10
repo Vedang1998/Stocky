@@ -222,6 +222,19 @@ export async function recordTransferReceiptScan(
     })) as LockedLine[];
     const open = missingUnits(lines);
     if (quantity > open) {
+      // On a transfer sent in several shipments the rest may still be coming.
+      const toShip =
+        open === 0
+          ? unitsStillToShip({
+              shipsInParts: transfer.shipsInParts,
+              lineItems: lines,
+            })
+          : 0;
+      if (toShip > 0) {
+        return refuse(
+          `No more ${variant.title} can be received yet: ${unitsText(toShip)} ${toShip === 1 ? "has" : "have"} not left the source.`,
+        );
+      }
       return refuse(
         open === 0
           ? `Every unit of ${variant.title} shipped on this transfer is already accounted for.`

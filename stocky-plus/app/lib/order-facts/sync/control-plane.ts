@@ -26,12 +26,15 @@ export async function recordOrderFactsDataIssue(input: {
   externalResourceType?: string | null;
   externalResourceId?: string | null;
   redactedEvidence?: Record<string, unknown>;
+  /** The sync run that met the problem; a later success of that run closes it. */
+  syncRunId?: string | null;
   prisma?: PrismaClient;
 }): Promise<{ id: string }> {
   const prisma = input.prisma ?? getControlPlanePrisma();
   const row = await prisma.dataIssue.create({
     data: {
       shopId: input.shopId,
+      syncRunId: input.syncRunId ?? null,
       reasonCode: input.reasonCode.slice(0, 64),
       severity: input.severity ?? "ERROR",
       externalResourceType: input.externalResourceType ?? null,
@@ -54,6 +57,23 @@ export async function resolveOrderFactsDataIssue(input: {
   const prisma = input.prisma ?? getControlPlanePrisma();
   await prisma.dataIssue.updateMany({
     where: { id: input.issueId, shopId: input.shopId, status: "OPEN" },
+    data: { status: "RESOLVED", resolvedAt: new Date() },
+  });
+}
+
+/** Closes the open records a sync run wrote about itself, once it has succeeded. */
+export async function resolveOrderFactsSyncRunIssues(input: {
+  shopId: string;
+  syncRunId: string;
+  prisma?: PrismaClient;
+}): Promise<void> {
+  const prisma = input.prisma ?? getControlPlanePrisma();
+  await prisma.dataIssue.updateMany({
+    where: {
+      shopId: input.shopId,
+      syncRunId: input.syncRunId,
+      status: "OPEN",
+    },
     data: { status: "RESOLVED", resolvedAt: new Date() },
   });
 }

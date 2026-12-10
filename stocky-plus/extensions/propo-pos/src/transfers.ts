@@ -119,12 +119,27 @@ export function mostCountedIn(line: { countedInQty: number; outstandingQty: numb
 }
 
 export function describeTransfer(transfer: ReceivableTransfer, now: number): string {
-  const units = `${transfer.outstandingUnits} of ${transfer.shippedUnits} units to receive`;
+  const toShip = transfer.toShipUnits ?? 0;
+  // Everything sent so far is in stock and more is coming: nothing to do yet.
+  const waiting = toShip > 0 && transfer.outstandingUnits === 0 && transfer.countedInUnits === 0;
+  const units = waiting
+    ? "Nothing to receive yet"
+    : `${transfer.outstandingUnits} of ${transfer.shippedUnits} units to receive`;
   const counted = transfer.countedInUnits > 0 ? ` · ${transfer.countedInUnits} counted in` : "";
-  if (!transfer.shippedAt) return `${units}${counted}`;
+  const coming = toShip > 0 ? ` · ${toShip} still to ship` : "";
+  const what = `${units}${counted}${coming}`;
+  if (!transfer.shippedAt) return what;
   const days = Math.floor(Math.max(0, now - Date.parse(transfer.shippedAt)) / 86_400_000);
   const sent = days === 0 ? "Sent today" : `Sent ${days} d ago`;
-  return `${sent} · ${units}${counted}`;
+  return `${sent} · ${what}`;
+}
+
+/** What to say about units of a transfer that have not left the other location, or null when there are none. */
+export function describeStillToShip(toShipUnits: number | undefined): string | null {
+  if (!toShipUnits || toShipUnits <= 0) return null;
+  return toShipUnits === 1
+    ? "1 more unit has not been sent yet. It appears here once it leaves the other location."
+    : `${toShipUnits} more units have not been sent yet. They appear here once they leave the other location.`;
 }
 
 /** The row heading: where it came from, or a short id when that is not known. */
