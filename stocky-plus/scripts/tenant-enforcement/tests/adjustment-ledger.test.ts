@@ -1437,6 +1437,35 @@ describe("inventory adjustments on the inventory ledger", () => {
       expect(await listOwnAdjustmentReasons(dbA)).toEqual([samples, other]);
     });
 
+    it("refuses a look-alike made with a hidden character next to a space or under an accent", async () => {
+      const samples = added(await add("Samples"));
+      const cafe = added(await add("Caf\u00e9"));
+      const reversal =
+        '"Reversal" is what the history calls an adjustment that was undone. Choose another name.';
+
+      // A joiner or selector with a space beside it (SEC189-F1).
+      expect(refusal(await add("\u200d Reversal"))).toBe(reversal);
+      expect(refusal(await add("Reversal \u200d"))).toBe(reversal);
+      expect(refusal(await add("\ufe0f Damaged"))).toBe(
+        '"Damaged" is already one of the built-in reasons. Choose another name.',
+      );
+      expect(refusal(await add("Theft \u200d or loss"))).toBe(
+        '"Theft or loss" is already one of the built-in reasons. Choose another name.',
+      );
+      expect(refusal(await add("Samples \u200c"))).toBe(
+        'You already have a reason called "Samples".',
+      );
+      // A letter and its accent with something hidden between them
+      // (SEC189-F2).
+      expect(refusal(await add("Cafe\u200b\u0301"))).toBe(
+        'You already have a reason called "Caf\u00e9".',
+      );
+      expect(refusal(await add("Cafe\u200d\u0301"))).toBe(
+        'You already have a reason called "Cafe\u200d\u0301".',
+      );
+      expect(await listOwnAdjustmentReasons(dbA)).toEqual([cafe, samples]);
+    });
+
     it("stores a pasted name without a NUL or half a character, and an emoji name as it was typed", async () => {
       // PostgreSQL refuses a NUL in text and half of a two-part character.
       const shoot = added(await add("Photo\u0000 shoot\ud83d"));

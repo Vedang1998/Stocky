@@ -366,9 +366,12 @@ source type `InventoryAdjustment`, and the ledger is its history.
   overrides, fillers) are taken out of a name before it is stored, so a name
   cannot be made to look like another one with them (SEC-27). The zero-width
   joiner and non-joiner and the two emoji selectors stay in the stored name,
-  because emoji and some scripts are spelled with them, and are left out of
-  the comparison (`nameKey`) instead. Letters of another alphabet that look
-  like Latin ones are not caught. The row keeps who added the reason and who
+  because emoji and some scripts are spelled with them, but only where they
+  follow something visible (not at the start of a name or after a space),
+  and are left out of the comparison (`nameKey`) instead. The comparison
+  also leaves no space behind where one of them stood, and reads a letter
+  and an accent that had something hidden between them as one letter.
+  Letters of another alphabet that look like Latin ones are not caught. The row keeps who added the reason and who
   changed it last (`createdByUserId`, `updatedByUserId`); a removed reason
   leaves no row, and its name stays on the adjustments recorded with it. An adjustment made with one records that code
   in `InventoryOperation.reason` and the name in
