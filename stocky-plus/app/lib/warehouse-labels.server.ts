@@ -96,6 +96,22 @@ export function zplFieldText(value: string, maxChars: number): string {
 }
 
 /**
+ * A product name that fits `maxChars` is printed whole. A longer one is cut
+ * at the last word that fits and ends in "...", so the label never shows half
+ * a word as if it were the full name. A name with no early space is cut hard.
+ */
+export function zplTitleText(value: string, maxChars: number): string {
+  const clean = Array.from(value.replace(ZPL_UNSAFE, "")).join("").trim();
+  const chars = Array.from(clean);
+  if (chars.length <= maxChars) return clean;
+  const room = chars.slice(0, maxChars - 3).join("");
+  const lastSpace = room.lastIndexOf(" ");
+  // A cut near the start would leave only a word or two; keep the hard cut then.
+  const cut = lastSpace >= Math.floor(room.length / 2) ? room.slice(0, lastSpace) : room;
+  return `${cut.trimEnd()}...`;
+}
+
+/**
  * Barcode values are printed only when they can be encoded exactly. Removing
  * characters from a barcode would print a code that scans as a different
  * value, so unprintable values fall back to a text notice instead.
@@ -108,7 +124,7 @@ export function printableBarcode(value: string): string | null {
 
 /** One 2.25" x 1.25" label at 203 dpi. */
 export function zplLabel(input: { title: string; barcode: string }): string {
-  const title = zplFieldText(input.title, LABEL_TITLE_MAX_CHARS);
+  const title = zplTitleText(input.title, LABEL_TITLE_MAX_CHARS);
   const barcode = printableBarcode(input.barcode);
   const barcodeLine =
     barcode !== null
