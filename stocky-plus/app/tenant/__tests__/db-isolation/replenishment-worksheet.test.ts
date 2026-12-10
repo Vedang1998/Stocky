@@ -1038,7 +1038,11 @@ describe("replenishment worksheets", () => {
     }
     const PACKS = { applyMinimumOrderQuantity: false, roundUpToPackSize: true };
 
-    it("orders the row from the chosen supplier, as if it had been preferred", async () => {
+    const ACTIVE = new Set(["sup_acme", "sup_backup"]);
+    const choose = (db: TenantDb, worksheetId: string, lineId: string, supplierId: string) =>
+      chooseLineSupplier(db, { worksheetId, lineId, supplierId, activeSupplierIds: ACTIVE });
+
+    it("orders the row from the chosen supplier, as if it had been preferred, and can change it", async () => {
       const { id: worksheetId } = await generateWorksheet(
         dbA(),
         undecidedSources(),
@@ -1047,12 +1051,7 @@ describe("replenishment worksheets", () => {
       const merlot = bySku(await linesOf(dbA(), worksheetId), "MER-750");
       expect(merlot).toMatchObject({ supplierId: null, supplierCount: 2 });
 
-      const chosen = await chooseLineSupplier(dbA(), {
-        worksheetId,
-        lineId: merlot.id,
-        supplierId: "sup_backup",
-      });
-      expect(chosen.ok).toBe(true);
+      expect((await choose(dbA(), worksheetId, merlot.id, "sup_backup")).ok).toBe(true);
       // The same figures as a run made for that supplier.
       expect(await getWorksheetLine(dbA(), worksheetId, merlot.id)).toMatchObject({
         supplierId: "sup_backup",
@@ -1065,31 +1064,77 @@ describe("replenishment worksheets", () => {
         orderQuantity: 18,
       });
 
-      // A second choice, or another shop's, is refused and changes nothing.
-      expect(
-        await chooseLineSupplier(dbA(), { worksheetId, lineId: merlot.id, supplierId: "sup_acme" }),
-      ).toMatchObject({ ok: false, message: expect.stringContaining("already has a supplier") });
-      expect(
-        await chooseLineSupplier(dbB(), { worksheetId, lineId: merlot.id, supplierId: "sup_acme" }),
-      ).toEqual({ ok: false, message: "That row is no longer on this worksheet." });
+      // Changed back to Acme: Acme's pack of 12 and 7-day lead time.
+      expect((await choose(dbA(), worksheetId, merlot.id, "sup_acme")).ok).toBe(true);
       expect(await getWorksheetLine(dbA(), worksheetId, merlot.id)).toMatchObject({
-        supplierId: "sup_backup",
+        supplierId: "sup_acme",
+        packSize: 12,
+        leadTimeDays: 7,
+        suggestedQuantity: 24,
+      });
+
+      // Another shop's request is refused and changes nothing.
+      expect(await choose(dbB(), worksheetId, merlot.id, "sup_backup")).toEqual({
+        ok: false,
+        message: "That row is no longer on this worksheet.",
+      });
+      expect(await getWorksheetLine(dbA(), worksheetId, merlot.id)).toMatchObject({
+        supplierId: "sup_acme",
       });
     });
 
-    it("refuses a supplier not saved with the row, and an ordered row", async () => {
+    it("keeps a run's own supplier, and refuses an archived, unknown or ordered choice", async () => {
+      const preferred = await generateWorksheet(dbA(), fakeSources(), input());
+      const fixed = bySku(await linesOf(dbA(), preferred.id), "MER-750");
+      expect(await choose(dbA(), preferred.id, fixed.id, "sup_backup")).toMatchObject({
+        ok: false,
+        message: expect.stringContaining("set when the worksheet was made"),
+      });
+
       const { id: worksheetId } = await generateWorksheet(dbA(), undecidedSources(), input());
       const merlot = bySku(await linesOf(dbA(), worksheetId), "MER-750");
       expect(
-        await chooseLineSupplier(dbA(), { worksheetId, lineId: merlot.id, supplierId: "sup_x" }),
+        await chooseLineSupplier(dbA(), {
+          worksheetId,
+          lineId: merlot.id,
+          supplierId: "sup_backup",
+          activeSupplierIds: new Set(["sup_acme"]),
+        }),
+      ).toMatchObject({ ok: false, message: expect.stringContaining("archived") });
+      expect(
+        await chooseLineSupplier(dbA(), {
+          worksheetId,
+          lineId: merlot.id,
+          supplierId: "sup_x",
+          activeSupplierIds: new Set(["sup_x"]),
+        }),
       ).toMatchObject({ ok: false, message: expect.stringContaining("not set up for this product") });
       await migrationPrisma.replenishmentWorksheetLine.update({
         where: { id: merlot.id },
         data: { purchaseOrderId: "po_9", purchaseOrderNumber: "PO-9" },
       });
+      expect(await choose(dbA(), worksheetId, merlot.id, "sup_acme")).toMatchObject({
+        ok: false,
+        message: expect.stringContaining("already on a purchase order"),
+      });
+    });
+
+    it("keeps a typed quantity through a choice, and a quantity edit follows the new suggestion", async () => {
+      const { id: worksheetId } = await generateWorksheet(
+        dbA(),
+        undecidedSources(),
+        input({ rounding: PACKS }),
+      );
+      const merlot = bySku(await linesOf(dbA(), worksheetId), "MER-750");
+      await setFinalQuantity(dbA(), { worksheetId, lineId: merlot.id, quantity: 5 });
+      expect((await choose(dbA(), worksheetId, merlot.id, "sup_backup")).ok).toBe(true);
+      expect(await getWorksheetLine(dbA(), worksheetId, merlot.id)).toMatchObject({
+        finalQuantity: 5,
+        orderQuantity: 5,
+      });
       expect(
-        await chooseLineSupplier(dbA(), { worksheetId, lineId: merlot.id, supplierId: "sup_acme" }),
-      ).toMatchObject({ ok: false, message: expect.stringContaining("already on a purchase order") });
+        await setFinalQuantity(dbA(), { worksheetId, lineId: merlot.id, quantity: null }),
+      ).toEqual({ finalQuantity: null, orderQuantity: 18 });
     });
   });
 

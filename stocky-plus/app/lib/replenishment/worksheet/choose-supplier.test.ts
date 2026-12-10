@@ -4,7 +4,7 @@
  */
 import { Prisma } from "@prisma/client";
 import { describe, expect, it } from "vitest";
-import { rowWithChosenSupplier } from "./choose-supplier";
+import { rowWithChosenSupplier, supplierChoice } from "./choose-supplier";
 import type { WorksheetSummary } from "./generate.server";
 import { buildWorksheetLine, type LineContext, type LineFacts, type WorksheetLineRecord } from "./line";
 import type { WorksheetSettings } from "./settings";
@@ -109,7 +109,10 @@ function supplierPart(row: Record<string, unknown>) {
     "leadTimeDays", "leadTimeSource", "reorderPoint", "reorderPointSource", "forecastDemand",
     "parityQuantity", "suggestedQuantity", "warningCodes", "detail",
   ];
-  return JSON.parse(JSON.stringify(Object.fromEntries(keys.map((key) => [key, row[key]]))));
+  const part = JSON.parse(JSON.stringify(Object.fromEntries(keys.map((key) => [key, row[key]]))));
+  // What the row was before the choice is bookkeeping, not a figure.
+  delete part.detail.beforeChoice;
+  return part;
 }
 
 describe("rowWithChosenSupplier", () => {
@@ -148,6 +151,41 @@ describe("rowWithChosenSupplier", () => {
     expect(bolt.fields.suggestedQuantity! % 6).toBe(0);
     expect(bolt.fields.leadTimeDays).toBe(14);
     expect(bolt.fields.leadTimeSource).toBe("SUPPLIER_MEASURED");
+  });
+
+  it("can change a chosen supplier again, to the row the other supplier would have made", () => {
+    const rule = {
+      minimumQuantity: null,
+      shelfLimitQuantity: null,
+      safetyStockQuantity: null,
+      reorderPointQuantity: null,
+      leadTimeDays: null,
+      leadTimeFromShopScope: false,
+    };
+    const none = buildWorksheetLine(context(5), facts({ rule }));
+    const first = rowWithChosenSupplier(WORKSHEET, stored(none), BOLT.supplierId);
+    if (!first.ok) throw new Error("expected the first choice");
+    const afterFirst = stored({ ...none, ...first.fields } as WorksheetLineRecord);
+    const second = rowWithChosenSupplier(WORKSHEET, afterFirst, ACME.supplierId);
+    const expected = buildWorksheetLine(context(5), facts({ rule, supplier: ACME }));
+    expect(second.ok && supplierPart(second.fields)).toEqual(supplierPart(expected));
+    // The store default lead time is still known after the first choice.
+    expect(second.ok && second.fields.detail.beforeChoice).toEqual({
+      leadTimeDays: 5,
+      leadTimeSource: "SHOP_DEFAULT",
+    });
+  });
+
+  it("offers the choice only for several suppliers with none preferred", () => {
+    const none = stored(buildWorksheetLine(context(null), facts()));
+    expect(supplierChoice(none)).toBe("AVAILABLE");
+    expect(supplierChoice({ ...none, purchaseOrderId: "po-1" })).toBe("NONE");
+    const preferred = stored(
+      buildWorksheetLine(context(null), facts({ suppliers: [{ ...ACME, isPreferred: true }, BOLT] })),
+    );
+    expect(supplierChoice(preferred)).toBe("NONE");
+    const single = stored(buildWorksheetLine(context(null), facts({ suppliers: [ACME] })));
+    expect(supplierChoice(single)).toBe("NONE");
   });
 
   it("keeps a quantity the merchant typed", () => {

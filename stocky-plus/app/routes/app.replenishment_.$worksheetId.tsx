@@ -287,7 +287,13 @@ export const action = async ({
     if (!supplierId || supplierId.length > 256) {
       return { intent, lineId, ok: false, message: "Choose a supplier for this row." };
     }
-    const chosen = await chooseLineSupplier(db, { worksheetId: worksheet.id, lineId, supplierId });
+    const active = await purchasingSources.listSuppliers(db);
+    const chosen = await chooseLineSupplier(db, {
+      worksheetId: worksheet.id,
+      lineId,
+      supplierId,
+      activeSupplierIds: new Set(active.map((supplier) => supplier.id)),
+    });
     return chosen.ok
       ? {
           intent,

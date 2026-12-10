@@ -2,9 +2,10 @@
  * Reading saved worksheets and saving the merchant's final quantities.
  *
  * Rows are sorted, filtered and paged in the database, so a view of a large
- * worksheet costs one page of rows. A final quantity is the only thing a
- * merchant can change on a row; the suggestion and its inputs stay as
- * generated.
+ * worksheet costs one page of rows. A merchant can change a row's final
+ * quantity and, on a row with several suppliers and none preferred, the
+ * supplier it is ordered from (see `chooseLineSupplier`); otherwise the
+ * suggestion and its inputs stay as generated.
  */
 import type { Prisma } from "@prisma/client";
 import type { AbcClass } from "../../analytics/abc-parity";
@@ -271,6 +272,21 @@ function readDetail(stored: unknown): WorksheetLineDetail {
       reorderPointQuantity: level("reorderPointQuantity"),
     },
     suppliers: list<WorksheetLineDetail["suppliers"][number]>(detail.suppliers),
+    ...(isRecord(detail.beforeChoice)
+      ? {
+          beforeChoice: {
+            leadTimeDays:
+              typeof detail.beforeChoice.leadTimeDays === "number"
+                ? detail.beforeChoice.leadTimeDays
+                : null,
+            leadTimeSource: (LEAD_TIME_SOURCES as readonly string[]).includes(
+              String(detail.beforeChoice.leadTimeSource),
+            )
+              ? (detail.beforeChoice.leadTimeSource as LeadTimeSource)
+              : null,
+          },
+        }
+      : {}),
   };
 }
 
@@ -493,7 +509,14 @@ export async function getWorksheetLine(
   return row ? toLine(row) : null;
 }
 
-export type WorksheetEditErrorCode = "line_not_found" | "already_ordered" | "invalid_quantity";
+export type WorksheetEditErrorCode =
+  | "line_not_found"
+  | "already_ordered"
+  | "invalid_quantity"
+  | "row_changed";
+
+const ROW_CHANGED =
+  "This row changed while you were editing it, for example a supplier was chosen. Check it and try again.";
 
 export class WorksheetEditError extends Error {
   constructor(
@@ -537,9 +560,24 @@ export async function setFinalQuantity(
     const updated: { count: number } = line.purchaseOrderId
       ? { count: 0 }
       : await tx.replenishmentWorksheetLine.updateMany({
-          where: { id: lineId, worksheetId, purchaseOrderId: null },
+          // The suggestion read is the one the order quantity falls back to;
+          // if a supplier choice changed it meanwhile, this edit is refused.
+          where: {
+            id: lineId,
+            worksheetId,
+            purchaseOrderId: null,
+            suggestedQuantity: line.suggestedQuantity,
+          },
           data: { finalQuantity: quantity, orderQuantity },
         });
+    if (updated.count === 0 && !line.purchaseOrderId) {
+      const now: { purchaseOrderId: string | null } | null =
+        await tx.replenishmentWorksheetLine.findFirst({
+          where: { id: lineId, worksheetId },
+          select: { purchaseOrderId: true },
+        });
+      if (!now?.purchaseOrderId) throw new WorksheetEditError("row_changed", ROW_CHANGED);
+    }
     if (updated.count === 0) {
       throw new WorksheetEditError(
         "already_ordered",
@@ -551,17 +589,26 @@ export async function setFinalQuantity(
 }
 
 /**
- * Orders one row with no supplier from `supplierId`, one of the suppliers
- * saved with the row, and refigures what that supplier changes (see
- * `rowWithChosenSupplier`). Refused for a row already on a purchase order
- * or that already has a supplier, including one chosen by someone else in
- * the meantime.
+ * Sets the supplier of a row with several suppliers and none preferred to
+ * `supplierId`, one of the suppliers saved with the row and not archived,
+ * and refigures what that supplier changes (see `rowWithChosenSupplier`).
+ * Refused for a row on a purchase order, and when the row changed since it
+ * was read.
  */
 export async function chooseLineSupplier(
   db: TenantDb,
-  input: { worksheetId: string; lineId: string; supplierId: string },
+  input: {
+    worksheetId: string;
+    lineId: string;
+    supplierId: string;
+    /** The shop's suppliers that are not archived, from purchasing. */
+    activeSupplierIds: ReadonlySet<string>;
+  },
 ): Promise<{ ok: true; line: WorksheetLine } | { ok: false; message: string }> {
   const { worksheetId, lineId, supplierId } = input;
+  if (!input.activeSupplierIds.has(supplierId)) {
+    return { ok: false, message: CHOOSE_SUPPLIER_REFUSALS.SUPPLIER_ARCHIVED };
+  }
   return db.$transaction(async (tx) => {
     const worksheet = await getWorksheet(tx as TenantDb, worksheetId);
     const line = worksheet ? await getWorksheetLine(tx as TenantDb, worksheetId, lineId) : null;
@@ -578,13 +625,26 @@ export async function chooseLineSupplier(
     );
     if (!result.ok) return { ok: false, message: CHOOSE_SUPPLIER_REFUSALS[result.reason] };
     const updated: { count: number } = await tx.replenishmentWorksheetLine.updateMany({
-      // Still unordered and still without a supplier: a concurrent choice or
-      // order wins, and this one is refused rather than overwriting it.
-      where: { id: lineId, worksheetId, purchaseOrderId: null, supplierId: null },
+      // Still unordered, with the supplier and typed quantity that were
+      // read: a concurrent order, choice or edit wins, and this one is
+      // refused rather than overwriting it.
+      where: {
+        id: lineId,
+        worksheetId,
+        purchaseOrderId: null,
+        supplierId: line.supplierId,
+        finalQuantity: line.finalQuantity,
+      },
       data: { ...result.fields, detail: result.fields.detail as Prisma.InputJsonValue },
     });
     if (updated.count === 0) {
-      return { ok: false, message: CHOOSE_SUPPLIER_REFUSALS.HAS_SUPPLIER };
+      const now = await getWorksheetLine(tx as TenantDb, worksheetId, lineId);
+      return {
+        ok: false,
+        message: now?.purchaseOrderId
+          ? CHOOSE_SUPPLIER_REFUSALS.ALREADY_ORDERED
+          : CHOOSE_SUPPLIER_REFUSALS.ROW_CHANGED,
+      };
     }
     const saved = await getWorksheetLine(tx as TenantDb, worksheetId, lineId);
     return saved ? { ok: true, line: saved } : { ok: false, message: "That row is no longer on this worksheet." };

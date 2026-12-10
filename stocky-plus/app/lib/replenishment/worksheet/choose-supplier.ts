@@ -1,6 +1,6 @@
 /**
- * Choosing a supplier for one saved worksheet row that has none: a variant
- * with several suppliers and no preferred one.
+ * Choosing a supplier for one saved worksheet row whose variant has several
+ * suppliers and no preferred one. The choice can be changed again.
  *
  * The row is rebuilt with `buildWorksheetLine` from its own stored figures,
  * the worksheet's saved run settings and the chosen supplier's terms as they
@@ -20,18 +20,38 @@ export type ChooseSupplierRefusal =
   | "ALREADY_ORDERED"
   | "HAS_SUPPLIER"
   | "SUPPLIER_NOT_ON_ROW"
-  | "SAVED_BEFORE_CHOICE";
+  | "SUPPLIER_ARCHIVED"
+  | "SAVED_BEFORE_CHOICE"
+  | "ROW_CHANGED";
 
 export const CHOOSE_SUPPLIER_REFUSALS: Record<ChooseSupplierRefusal, string> = {
   ALREADY_ORDERED:
     "This row is already on a purchase order. Change the supplier on the purchase order instead.",
   HAS_SUPPLIER:
-    "This row already has a supplier. To order it from another one, change the preferred supplier and make a new worksheet.",
+    "This row's supplier was set when the worksheet was made. To order it from another one, change the preferred supplier and make a new worksheet.",
   SUPPLIER_NOT_ON_ROW:
     "That supplier was not set up for this product when the worksheet was made. Refresh the page and choose again.",
+  SUPPLIER_ARCHIVED:
+    "That supplier is archived. Restore it, or choose another supplier for this row.",
   SAVED_BEFORE_CHOICE:
     "This worksheet was made before a supplier could be chosen on a row. Make a new worksheet to choose one here.",
+  ROW_CHANGED:
+    "This row changed while you were choosing, for example its quantity was edited. Check it and choose again.",
 };
+
+/**
+ * Whether the row's supplier can be chosen on the worksheet: several
+ * suppliers saved with it and none preferred. "SAVED_BEFORE_CHOICE" for such
+ * a row on a worksheet made before their lead-time sources were saved.
+ */
+export function supplierChoice(
+  line: Pick<WorksheetLine, "detail" | "purchaseOrderId">,
+): "AVAILABLE" | "SAVED_BEFORE_CHOICE" | "NONE" {
+  const { suppliers } = line.detail;
+  if (line.purchaseOrderId || suppliers.length < 2) return "NONE";
+  if (suppliers.some((terms) => terms.isPreferred)) return "NONE";
+  return suppliers.every((terms) => "leadTimeSource" in terms) ? "AVAILABLE" : "SAVED_BEFORE_CHOICE";
+}
 
 /** The row's figures that depend on its supplier, as stored. */
 export type SupplierDependentFields = Pick<
@@ -73,10 +93,16 @@ export function rowWithChosenSupplier(
   supplierId: string,
 ): ChooseSupplierResult {
   if (line.purchaseOrderId) return { ok: false, reason: "ALREADY_ORDERED" };
-  if (line.supplierId) return { ok: false, reason: "HAS_SUPPLIER" };
+  const choice = supplierChoice(line);
+  if (choice === "SAVED_BEFORE_CHOICE") return { ok: false, reason: "SAVED_BEFORE_CHOICE" };
+  // A row with a supplier from the run (preferred, the only one, or the
+  // worksheet's own supplier) keeps it; a supplier chosen here can change.
+  const before = line.detail.beforeChoice;
+  if (choice === "NONE" || (line.supplierId && !before)) {
+    return { ok: false, reason: "HAS_SUPPLIER" };
+  }
   const saved = line.detail.suppliers.find((terms) => terms.supplierId === supplierId);
   if (!saved) return { ok: false, reason: "SUPPLIER_NOT_ON_ROW" };
-  if (!("leadTimeSource" in saved)) return { ok: false, reason: "SAVED_BEFORE_CHOICE" };
 
   const supplier: SupplierTerms = {
     supplierId: saved.supplierId,
@@ -90,10 +116,16 @@ export function rowWithChosenSupplier(
     leadTimeDays: saved.leadTimeDays,
     leadTimeSource: saved.leadTimeSource ?? null,
   };
-  // With no supplier on the row, its lead time came from the variant's own
+  // Before any supplier, the row's lead time came from the variant's own
   // setting or the store default (or neither), so both are recoverable.
-  const ruleLeadTime = line.leadTimeSource === "VARIANT_RULE" ? line.leadTimeDays : null;
-  const shopLeadTime = line.leadTimeSource === "SHOP_DEFAULT" ? line.leadTimeDays : null;
+  const unchosen = before ?? {
+    leadTimeDays: line.leadTimeDays,
+    leadTimeSource: line.leadTimeSource,
+  };
+  const ruleLeadTime =
+    unchosen.leadTimeSource === "VARIANT_RULE" ? unchosen.leadTimeDays : null;
+  const shopLeadTime =
+    unchosen.leadTimeSource === "SHOP_DEFAULT" ? unchosen.leadTimeDays : null;
   const { levels } = line.detail;
 
   const rebuilt = buildWorksheetLine(
@@ -176,7 +208,7 @@ export function rowWithChosenSupplier(
       // A quantity the merchant typed stays; otherwise the new suggestion.
       orderQuantity: line.finalQuantity ?? rebuilt.suggestedQuantity ?? 0,
       warningCodes: rebuilt.warningCodes,
-      detail: rebuilt.detail,
+      detail: { ...rebuilt.detail, beforeChoice: unchosen },
     },
   };
 }

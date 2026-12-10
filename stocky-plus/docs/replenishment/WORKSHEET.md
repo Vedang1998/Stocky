@@ -120,10 +120,14 @@ several suppliers and none preferred can be given one in its detail panel
 only, and the row's minimum, pack size, lead time, reorder point and
 suggestion are refigured with that supplier's terms as saved on the
 worksheet, so the row matches what a run with that supplier preferred would
-have made. A quantity the merchant typed is kept. The choice is refused for
-a row already on a purchase order or that already has a supplier, and on a
-worksheet made before this was possible (make a new one). The page says how
-many rows still have no supplier.
+have made. A quantity the merchant typed is kept. The choice can be changed
+again until the row is on a purchase order; the row then shows "Change this
+row's supplier" and is refigured from its original figures. The choice is
+refused for a row already on a purchase order, for a supplier that has since
+been archived, for a row whose supplier came from the run itself (its
+preferred supplier), when the row changed since the page loaded (reload and
+try again), and on a worksheet made before this was possible (make a new
+one). The page says how many rows still have no supplier.
 
 Creation is safe to repeat. Each order is identified by a key made from the
 worksheet, the supplier, the destination and the exact rows and quantities,
@@ -154,7 +158,8 @@ module's own permission check.
 4. **One supplier per row.** A variant with several suppliers and no
    preferred one is not ordered until a supplier is chosen for it, either as
    its preferred supplier (then make a new worksheet) or for the row itself.
-   A row that already has a supplier is not changed on the worksheet.
+   A supplier chosen on the worksheet can be changed until the row is
+   ordered; a supplier that came from the run is not changed there.
 
 ## Not done yet
 

@@ -130,6 +130,11 @@ export type WorksheetLineDetail = {
     leadTimeSource?: SupplierLeadTimeSource | null;
     isPreferred: boolean;
   }>;
+  /**
+   * Set once a supplier is chosen for the row on the worksheet: the row's
+   * lead time before any supplier, so the choice can be changed again.
+   */
+  beforeChoice?: { leadTimeDays: number | null; leadTimeSource: LeadTimeSource | null };
 };
 
 export type WorksheetLineRecord = {
