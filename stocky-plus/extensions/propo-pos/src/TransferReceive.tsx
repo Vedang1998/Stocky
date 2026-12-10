@@ -30,7 +30,16 @@ export function TransferReceive({ onBack }: { onBack: () => void }) {
       />
     );
   }
-  return <TransferList locationId={locationId} onBack={onBack} onPick={setTransferId} />;
+  // Keyed by location: a new location starts a fresh list at the first page,
+  // never the old location's list or its "show more" size.
+  return (
+    <TransferList
+      key={locationId ?? "none"}
+      locationId={locationId}
+      onBack={onBack}
+      onPick={setTransferId}
+    />
+  );
 }
 
 type ListState =

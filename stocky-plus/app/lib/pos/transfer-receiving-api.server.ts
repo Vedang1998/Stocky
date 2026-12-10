@@ -152,6 +152,61 @@ async function openTransfer(
   return transfer;
 }
 
+/** Transfers whose lines are read together; keeps one batch of rows in memory at a time. */
+const LIST_TOTALS_BATCH = 20;
+
+/**
+ * Where the units of each listed transfer stand. The lines are read a few
+ * transfers at a time and folded into totals before the next batch, so a long
+ * list never holds every line in memory at once, and the totals still come
+ * from the one set of quantity rules the rest of the app uses.
+ */
+async function transferListTotals(
+  db: TenantDb,
+  transfers: ReadonlyArray<{ id: string; shipsInParts: boolean }>,
+): Promise<Map<string, ReturnType<typeof transferTotals>>> {
+  const totals = new Map<string, ReturnType<typeof transferTotals>>();
+  for (let start = 0; start < transfers.length; start += LIST_TOTALS_BATCH) {
+    const batch = transfers.slice(start, start + LIST_TOTALS_BATCH);
+    const lines = (await db.transferLineItem.findMany({
+      where: { transferOrderId: { in: batch.map((transfer) => transfer.id) } },
+      select: {
+        transferOrderId: true,
+        quantity: true,
+        pickedQty: true,
+        shippedQty: true,
+        receivedQty: true,
+        pendingReceiveQty: true,
+        rejectedQty: true,
+        returnedQty: true,
+      },
+    })) as Array<
+      Parameters<typeof transferTotals>[1][number] & {
+        transferOrderId: string;
+        shippedQty: number | null;
+      }
+    >;
+    const byTransfer = new Map<string, typeof lines>();
+    for (const line of lines) {
+      const own = byTransfer.get(line.transferOrderId);
+      if (own) own.push(line);
+      else byTransfer.set(line.transferOrderId, [line]);
+    }
+    for (const transfer of batch) {
+      const own = byTransfer.get(transfer.id) ?? [];
+      totals.set(
+        transfer.id,
+        transferTotals(
+          "IN_TRANSIT",
+          own,
+          transferShipsInParts({ status: "IN_TRANSIT", shipsInParts: transfer.shipsInParts }, own),
+        ),
+      );
+    }
+  }
+  return totals;
+}
+
 export async function listReceivableTransfers(
   db: TenantDb,
   locationGid: string,
@@ -170,17 +225,6 @@ export async function listReceivableTransfers(
       sourceLocationId: true,
       shippedAt: true,
       shipsInParts: true,
-      lineItems: {
-        select: {
-          quantity: true,
-          pickedQty: true,
-          shippedQty: true,
-          receivedQty: true,
-          pendingReceiveQty: true,
-          rejectedQty: true,
-          returnedQty: true,
-        },
-      },
     },
     orderBy: [{ shippedAt: "desc" }, { id: "desc" }],
     take: limit + 1,
@@ -189,11 +233,6 @@ export async function listReceivableTransfers(
     sourceLocationId: string;
     shippedAt: Date | null;
     shipsInParts: boolean;
-    lineItems: Array<
-      Parameters<typeof transferTotals>[1][number] & {
-        shippedQty: number | null;
-      }
-    >;
   }>;
   const page = rows.slice(0, limit);
   const sources = page.length
@@ -206,18 +245,12 @@ export async function listReceivableTransfers(
       })) as Array<{ shopifyGid: string; name: string }>)
     : [];
   const sourceName = new Map(sources.map((row) => [row.shopifyGid, row.name]));
+  const totalsById = await transferListTotals(db, page);
   return {
     receivingEnabled: switchedOn(deps),
     hasMore: rows.length > limit,
     transfers: page.map((row) => {
-      const totals = transferTotals(
-        "IN_TRANSIT",
-        row.lineItems,
-        transferShipsInParts(
-          { status: "IN_TRANSIT", shipsInParts: row.shipsInParts },
-          row.lineItems,
-        ),
-      );
+      const totals = totalsById.get(row.id) as ReturnType<typeof transferTotals>;
       return {
         id: row.id,
         sourceName: sourceName.get(row.sourceLocationId) ?? null,
