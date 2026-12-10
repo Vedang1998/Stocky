@@ -172,7 +172,10 @@ table, sorting, filtering, the totals and the export.
 | Gross profit | Variant | Date range | Unit events, net revenue, current unit cost (§7) |
 | ABC analysis | Catalog variant | Last 56 complete days | ABC/U (§6) |
 | Stock on hand | Variant and location | Now | Inventory level facts, catalog (§7) |
+| Stock history | Shop-local day | Date range | `DailyStockSnapshot`, `DailyStockLevel` (`DAILY_STOCK_SNAPSHOTS.md`) |
+| Stock on a past date | Variant and location | One past day: the last day of the range | `DailyStockSnapshot`, `DailyStockLevel`, catalog names |
 | Dead stock | Variant | Now, against a chosen number of days | Inventory level facts, order line facts |
+| Low stock | Variant, product or vendor | The latest replenishment worksheet | `ReplenishmentWorksheetLine` (stock status, reorder point, days of stock, suggested order) |
 | Transfers | Transfer line | Date range, by creation day | `TransferOrder`, `TransferLineItem` |
 | Stocktake variances | Stocktake line | Date range, by completion day | `Stocktake`, `StocktakeLineItem`, current unit cost |
 | Inventory adjustments | Applied ledger line | Date range, by the day the change was made | `InventoryOperation`, `InventoryOperationLine`, current unit cost |
@@ -219,6 +222,27 @@ The Orders report lists product units and product revenue only. It is not the
 order total: shipping, duties, tips and order-level adjustments are not in it.
 No customer data is read or shown.
 
+**Order history import.** The sales reports above, gross profit, ABC analysis
+and dead stock read the imported order history. While it is missing or arriving
+they show their normal figures with a warning that the figures are incomplete:
+
+- *Still being imported*: an order sync is queued or running and none has ever
+  finished for the shop. Figures include only the orders imported so far.
+- *Not imported*: no order sync is queued and none has ever finished (never
+  requested, or every attempt failed). The merchant is pointed to the home page
+  sync.
+- Once an order sync has finished since the shop was installed or last
+  reinstalled, the warning is gone, and a later re-sync does not bring it back.
+  A reinstall erases the imported orders, so a sync that finished before it does
+  not count: after a reinstall the warning shows again until a new import
+  finishes.
+- If the status cannot be read, the report is shown without the warning rather
+  than failing.
+
+Stock on hand, the stock document reports and the purchasing reports do not read
+order history and never show it. The CSV download carries no warning; the page
+does.
+
 ### 9.3 Stock on hand
 
 One row per tracked catalog variant and location with an active inventory
@@ -236,6 +260,66 @@ variant are not listed.
 Totals leave out rows whose value is blank, and the page says how many variants
 with stock have no cost. "Variants with stock" lists rows whose on-hand
 quantity is not zero, so negative quantities stay visible.
+
+**Low stock.** Variants that are low or out of stock, shown by variant, by
+product or by vendor. The report does not work out stock status itself. It reads
+the lines of the shop's most recently generated replenishment worksheet whose
+status is `LOW` or `OUT_OF_STOCK`, so it always matches what the merchant orders
+from, and `Replenishment: the worksheet` (`docs/replenishment/PARITY_ENGINE.md`)
+is where status, reorder point, days of stock, depletion date and the suggested
+quantity are defined.
+
+- The figures are a snapshot: stock, sales and supplier terms are as they were
+  when that worksheet was generated, and the page says when. There is no date
+  range. With no worksheet the report is empty and says so.
+- A worksheet that counted one location, or was limited to a vendor, product
+  type or supplier, covers only that; the page says so in a warning and does not
+  hide the gap.
+- **Lost revenue per day** is, for an out-of-stock variant only, the worksheet's
+  units sold per day × the price saved on the worksheet line when it was
+  generated, when the price is in the shop currency. It is blank without a
+  positive selling rate (a rate of zero or below, from returns, counts as none)
+  or a price. Low variants are
+  not losing sales yet and carry no figure. In the product and vendor views it is
+  the sum of the known figures of their variants.
+- **Runs out on** in the product and vendor views is the earliest day any of the
+  listed variants is expected to run out.
+- The CSV download holds the rows of the chosen view only.
+- **Home** shows the same worksheet's totals (out of stock, low) and its first
+  five variants: out-of-stock ones first, fastest sellers first, then low ones
+  that run out soonest, with variants whose days of stock are unknown last. It
+  says how long ago the worksheet was created and links to this report. With no
+  worksheet it says there is nothing to show yet and links to Replenishment; it
+  never shows a zero count for a worksheet that does not exist. The older
+  per-variant alert records are not used.
+
+### 9.3.1 Stock history and stock on a past date
+
+Shopify serves no inventory level for a past date, so these two reports read
+the app's own end-of-day copies (`docs/reports/DAILY_STOCK_SNAPSHOTS.md`). The
+day is a calendar day in the shop's time zone as it was when the day was saved.
+
+- **Stock history** has one row for every day in the range. A day with a saved
+  snapshot shows its units on hand (the sum of the saved on-hand quantities),
+  how many variant-and-location rows were saved, and how many of them had no
+  quantity from Shopify (left out of the sum, not counted as zero). A day
+  saved with no tracked stock shows 0 units. A day with no snapshot shows
+  "Not captured" and blank figures. The page counts the days not captured and
+  names the first saved day when the range starts before it. Today and later
+  days show "Not ended yet" and are not counted as missed.
+- **Stock on a past date** shows the last day of the range. Each row is a
+  saved variant and location with that day's available and on-hand quantity,
+  cost per item and price. Cost value and retail value are on hand × the
+  cost or price saved that day, only when it is in the shop currency; a
+  negative on-hand quantity is valued at zero. Rows with exactly zero on hand
+  are not listed; rows with no quantity stay, blank. Names come from today's
+  catalog; a deleted variant shows as "Deleted variant" with its ID.
+- A day without a snapshot, a day before the first saved one and a day that
+  has not ended yet show no rows and a notice that says which it is. No other
+  day is shown in its place, and nothing is shown as zero.
+- History starts the day the daily capture first ran for the shop. Earlier days
+  cannot be rebuilt. Capture is not tied to a plan, and these reports follow
+  the other stock reports: they are open on every plan.
 
 ### 9.4 Dead stock
 
@@ -410,8 +494,9 @@ spreadsheet formulas.
 - A report is computed on request and held in memory for that request. Shops
   with very large catalogs or order volumes will need persisted daily
   aggregates before the 366-day range is comfortable.
-- Stock on hand is current only. A report of stock on a past date needs daily
-  snapshots, which are not stored yet.
+- Stock on hand is current only. Stock on a past date comes from daily
+  snapshots (§9.3.1), which exist from the day capture first ran; no earlier
+  day can be shown.
 - Every cost-based figure (stock value, gross profit, variance value, value of
   an inventory change) uses the current Shopify cost per item, not the cost on
   the day of the sale, count or change.

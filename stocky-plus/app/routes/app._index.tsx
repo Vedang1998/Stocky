@@ -1,13 +1,14 @@
-/* eslint-disable @typescript-eslint/no-explicit-any -- TenantDb opaque delegates */
 import type {
   ActionFunctionArgs,
   HeadersFunction,
   LoaderFunctionArgs,
 } from "react-router";
-import { Form, useLoaderData, useNavigation } from "react-router";
+import { useLoaderData, useNavigation } from "react-router";
 import { boundary } from "@shopify/shopify-app-react-router/server";
 import { requireAdminTenant } from "../tenant/require-admin-tenant.server";
-import { getLowStockAlerts } from "../services/forecasting.server";
+import { loadLowStockPreview } from "../lib/analytics/low-stock.server";
+import { formatAge } from "../lib/stock-format";
+import { variantLabel } from "../lib/replenishment/worksheet/labels";
 import { loadSetupGuide } from "../services/setup-guide.server";
 import {
   enqueueCatalogSync,
@@ -25,11 +26,14 @@ import {
 } from "../billing/entitlements.server";
 import { PlanRequiredBanner } from "../components/PlanRequiredBanner";
 
+/** How many low-stock variants Home lists; the report has the rest. */
+const LOW_STOCK_ON_HOME = 5;
+
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   const { tenant, db } = await requireAdminTenant({ request });
   const shop = tenant.myshopifyDomain;
 
-  const [settings, alerts, openPOs, supplierCount, cachedVariants] =
+  const [settings, lowStock, openPOs, supplierCount, cachedVariants] =
     await Promise.all([
       // Read only: the afterAuth hook creates the row, and a page load must
       // not write (TEN-02).
@@ -37,7 +41,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
         where: { shop },
         select: { subscriptionActive: true, subscriptionPlan: true },
       }),
-      getLowStockAlerts(db),
+      loadLowStockPreview(db, LOW_STOCK_ON_HOME),
       // The same orders as the Open view of the purchase-order list.
       db.purchaseOrder.count({
         where: {
@@ -56,7 +60,20 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   return {
     plan: planSummary(settings),
     planActive: snapshotAllowsChanges(settings),
-    alerts: alerts.slice(0, 10),
+    lowStock: {
+      hasWorksheet: lowStock.worksheet !== null,
+      generatedAt: lowStock.worksheet?.generatedAt.toISOString() ?? null,
+      outOfStockCount: lowStock.outOfStockCount,
+      lowCount: lowStock.lowCount,
+      lines: lowStock.lines.map((line) => ({
+        variantGid: line.variantGid,
+        name: variantLabel(line),
+        sku: line.sku,
+        outOfStock: line.status === "OUT_OF_STOCK",
+        available: line.available,
+        daysOfStock: line.daysOfStock?.toFixed(1) ?? null,
+      })),
+    },
     openPOs,
     supplierCount,
     cachedVariants,
@@ -90,16 +107,6 @@ export const action = async ({ request }: ActionFunctionArgs) => {
     return { synced: true };
   }
 
-  if (intent === "ackAlert") {
-    const alertId = form.get("alertId");
-    if (typeof alertId !== "string" || alertId === "") return { ok: false };
-    await db.lowStockAlert.updateMany({
-      where: { id: alertId },
-      data: { acknowledged: true },
-    });
-    return { ok: true };
-  }
-
   return { ok: false };
 };
 
@@ -107,7 +114,7 @@ export default function Dashboard() {
   const {
     plan,
     planActive,
-    alerts,
+    lowStock,
     openPOs,
     supplierCount,
     cachedVariants,
@@ -152,47 +159,66 @@ export default function Dashboard() {
               <s-paragraph>Variants synced</s-paragraph>
             </s-box>
             <s-box padding="base" borderWidth="base" borderRadius="base">
-              <s-heading>{alerts.length}</s-heading>
-              <s-paragraph>Low stock alerts</s-paragraph>
+              <s-heading>
+                {lowStock.hasWorksheet
+                  ? lowStock.outOfStockCount + lowStock.lowCount
+                  : "-"}
+              </s-heading>
+              <s-paragraph>Low or out of stock</s-paragraph>
             </s-box>
           </s-grid>
         </s-query-container>
       </s-section>
 
-      {alerts.length > 0 && (
-        <s-section heading="Low stock alerts (Class A)">
-          <s-table>
-            <s-table-header-row>
-              <s-table-header>Variant</s-table-header>
-              <s-table-header format="numeric">Current</s-table-header>
-              <s-table-header format="numeric">Reorder point</s-table-header>
-              <s-table-header>Actions</s-table-header>
-            </s-table-header-row>
-            <s-table-body>
-              {alerts.map((alert: any) => (
-                <s-table-row key={alert.id}>
-                  <s-table-cell>{alert.shopifyVariantId}</s-table-cell>
-                  <s-table-cell>{alert.currentStock}</s-table-cell>
-                  <s-table-cell>{alert.reorderPoint}</s-table-cell>
-                  <s-table-cell>
-                    <Form method="post">
-                      <input type="hidden" name="intent" value="ackAlert" />
-                      <input type="hidden" name="alertId" value={alert.id} />
-                      <s-button
-                        type="submit"
-                        variant="tertiary"
-                        {...(planActive ? {} : { disabled: true })}
-                      >
-                        Acknowledge
-                      </s-button>
-                    </Form>
-                  </s-table-cell>
-                </s-table-row>
-              ))}
-            </s-table-body>
-          </s-table>
-        </s-section>
-      )}
+      <s-section heading="Low stock">
+        {!lowStock.hasWorksheet ? (
+          <s-paragraph>
+            Nothing to show yet. Low stock comes from the replenishment
+            worksheet, so{" "}
+            <s-link href="/app/replenishment">create a worksheet</s-link> to see
+            which variants are low or out of stock.
+          </s-paragraph>
+        ) : lowStock.lines.length === 0 ? (
+          <s-paragraph>
+            Nothing is low or out of stock on the worksheet from{" "}
+            {formatAge(lowStock.generatedAt, now) ?? "earlier"}.
+          </s-paragraph>
+        ) : (
+          <>
+            <s-paragraph>
+              {lowStock.outOfStockCount} out of stock, {lowStock.lowCount} low,
+              from the replenishment worksheet created{" "}
+              {formatAge(lowStock.generatedAt, now) ?? "earlier"}.
+            </s-paragraph>
+            <s-table>
+              <s-table-header-row>
+                <s-table-header>Variant</s-table-header>
+                <s-table-header>Status</s-table-header>
+                <s-table-header format="numeric">Available</s-table-header>
+                <s-table-header format="numeric">Days of stock</s-table-header>
+              </s-table-header-row>
+              <s-table-body>
+                {lowStock.lines.map((line) => (
+                  <s-table-row key={line.variantGid}>
+                    <s-table-cell>
+                      {line.name}
+                      {line.sku ? ` (${line.sku})` : ""}
+                    </s-table-cell>
+                    <s-table-cell>
+                      {line.outOfStock ? "Out of stock" : "Low"}
+                    </s-table-cell>
+                    <s-table-cell>{line.available ?? ""}</s-table-cell>
+                    <s-table-cell>{line.daysOfStock ?? ""}</s-table-cell>
+                  </s-table-row>
+                ))}
+              </s-table-body>
+            </s-table>
+          </>
+        )}
+        <s-link href="/app/reports/low-stock">
+          See the full low stock report
+        </s-link>
+      </s-section>
 
       <SyncStatus
         status={syncStatus}
@@ -220,9 +246,9 @@ export default function Dashboard() {
 
       <s-section slot="aside" heading="On the shop floor">
         <s-paragraph>
-          Staff can check stock from Shopify POS. In the POS app, open the
-          smart grid, tap Add tile, choose App, then ProPo inventory. Stock
-          also appears on each product’s screen in POS.
+          Staff can check stock from Shopify POS. In the POS app, open the smart
+          grid, tap Add tile, choose App, then ProPo inventory. Stock also
+          appears on each product’s screen in POS.
         </s-paragraph>
         <s-paragraph>
           On a phone, open Inventory in the Shopify app and scan with the

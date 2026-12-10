@@ -258,6 +258,21 @@ each difference to Shopify through `settleInventoryDocument`.
   send are separate requests: the change goes to `available` while the count
   is measured in on-hand, so Shopify's compare-and-swap cannot guard it, and a
   movement in the seconds between the two is not detected.
+- **A count changed while it is being completed.** A request reads the
+  lines, compares them with Shopify over the network and only then records
+  what to send. The count stays in progress all that time, so its status
+  does not stop a request whose read is out of date. Under the count's lock,
+  in the transaction that records an operation, the lines are therefore read
+  again (`documentToComplete`): if a line waits for a recount or a movement
+  review, a line has no count that was not accepted, or the changes the
+  count stands for differ from the ones this request worked out, nothing is
+  recorded or sent and the count stays open with "A count was saved while
+  this stocktake was being completed" (or the recount message, or the
+  movement message with its review). Every step
+  that changes a line takes the same lock. A change that lands after the
+  operation is recorded is caught by the closing step instead: what was sent
+  stays in Shopify, the count stays open, and completing again sends only
+  the difference to the latest counts.
 - **Partial failure.** Lines Shopify accepted stay accepted. The count stays
   in progress, shows which lines were refused and why, and a second press
   sends only what is still outstanding.
@@ -337,10 +352,30 @@ source type `InventoryAdjustment`, and the ledger is its history.
   line instead of being overwritten. An item that is not stocked at the
   location is refused, never treated as 0. Items already at the target are
   left out.
-- **Reasons** are a fixed list of codes Shopify accepts for `available`
-  (correction, recount, damaged, theft or loss, received, returned to stock,
-  promotion or donation, other), so the reason also shows in Shopify's own
-  inventory history.
+- **Reasons.** The built-in reasons are the codes Shopify accepts for
+  `available` (correction, recount, damaged, theft or loss, received, returned
+  to stock, promotion or donation, other), so the reason also shows in
+  Shopify's own inventory history.
+- **The shop's own reasons** (feature F-072, page `/app/adjustments/reasons`,
+  table `AdjustmentReason`). A shop can add up to 50 reasons of its own. Each
+  has a name, unique in the shop whatever its capitals and never the name of a
+  built-in reason or "Reversal" (the heading the history gives an undone
+  adjustment), and the built-in code it counts as, because Shopify takes
+  no reason outside its list. The row keeps who added the reason and who
+  changed it last (`createdByUserId`, `updatedByUserId`); a removed reason
+  leaves no row, and its name stays on the adjustments recorded with it. An adjustment made with one records that code
+  in `InventoryOperation.reason` and the name in
+  `InventoryOperation.reasonLabel`, both as they read at that moment.
+  `reasonLabel` is a request column: the ledger guard refuses any later
+  change to it. Renaming or removing a reason therefore changes nothing in
+  the history or the report. The name is not part of the payload digest (it
+  does not change what Shopify applies). A reason removed while a form was
+  open makes that adjustment fail before anything is recorded. Changing the
+  list needs an active plan and a named staff member; it does not depend on
+  the adjustment kill switch, since it sends nothing to Shopify. The report
+  shows the name under "Reason" and the built-in reason under "Shopify
+  reason", a column added right after "Reason": every later column of the
+  report sits one place further right than before F-072.
 - **Reversal** applies the opposite of the applied lines, once per
   adjustment, by a named staff member; a reversal cannot be reversed.
 - **Quantity after a change.** Each applied line stores the quantity Shopify
