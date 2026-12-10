@@ -5,6 +5,7 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import { PLAN_ENDED_MESSAGE } from "../billing/entitlements";
 import { PlanRequiredBanner } from "./PlanRequiredBanner";
 
 const render = (ended?: boolean) =>
@@ -17,15 +18,13 @@ describe("PlanRequiredBanner", () => {
     const html = render();
     expect(html).toContain("An active ProPo plan is needed to make changes");
     expect(html).toContain("Choose a plan");
-    expect(html).not.toContain("has ended");
+    expect(html).not.toContain(PLAN_ENDED_MESSAGE);
   });
 
   it("tells a shop whose plan ended that it ended and sends it to Billing", () => {
     const html = render(true);
-    expect(html).toContain("Your ProPo plan has ended");
-    expect(html).toContain(
-      "It was set to end with its billing period, which has passed.",
-    );
+    expect(html).toContain("Your ProPo plan&#x27;s end date has passed");
+    expect(html).toContain(PLAN_ENDED_MESSAGE);
     expect(html).toContain("Stocktakes can still be viewed and exported.");
     expect(html).toContain('href="/app/billing"');
     expect(html).toContain("Open Billing");

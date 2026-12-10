@@ -23,6 +23,7 @@ import { planSummary } from "../billing/plan-display";
 import {
   requireActivePlanSnapshot,
   snapshotAllowsChanges,
+  snapshotHasEnded,
 } from "../billing/entitlements.server";
 import { PlanRequiredBanner } from "../components/PlanRequiredBanner";
 
@@ -61,13 +62,13 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     readCatalogSyncStatus(tenant),
   ]);
 
-  const planActive = snapshotAllowsChanges(settings);
+  // One clock for the plan card, the gate and the banner.
+  const now = new Date();
 
   return {
-    plan: planSummary(settings),
-    planActive,
-    // Active when last read, but its recorded end has passed (R172-1).
-    planEnded: settings?.subscriptionActive === true && !planActive,
+    plan: planSummary(settings, now),
+    planActive: snapshotAllowsChanges(settings, now),
+    planEnded: snapshotHasEnded(settings, now),
     lowStock: {
       hasWorksheet: lowStock.worksheet !== null,
       generatedAt: lowStock.worksheet?.generatedAt.toISOString() ?? null,
@@ -92,7 +93,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
         lastSucceededAt: domain.lastSucceededAt?.toISOString() ?? null,
       })),
     ),
-    now: Date.now(),
+    now: now.getTime(),
   };
 };
 

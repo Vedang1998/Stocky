@@ -176,6 +176,20 @@ export function snapshotAllowsChanges(
   return !endsAt || endsAt.getTime() > now.getTime();
 }
 
+/**
+ * The stored plan was active when last read, but its recorded end has passed
+ * (R172-1): changes are refused until the plan is read again.
+ */
+export function snapshotHasEnded(
+  settings: Parameters<typeof snapshotAllowsChanges>[0],
+  now: Date = new Date(),
+): boolean {
+  return (
+    settings?.subscriptionActive === true &&
+    !snapshotAllowsChanges(settings, now)
+  );
+}
+
 /** Measured usage; a value is null when it cannot be established. */
 export interface PlanUsage {
   /** Active Shopify locations from synced catalog facts. */
