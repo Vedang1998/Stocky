@@ -382,6 +382,202 @@ describe("receiving a transfer at POS", () => {
     });
   });
 
+  describe("a location with many transfers on the way", () => {
+    /**
+     * Transfers sent in parts whose first unit is in stock already: more is
+     * coming, and there is nothing to receive yet. Each was sent later than
+     * the one before, and all of them after any transfer a test ships itself.
+     */
+    async function waitingTransfers(count: number, first = 0) {
+      return sentInParts("waiting", count, first, 1);
+    }
+    /** The same transfers before their first unit is received: 1 unit to receive each. */
+    async function arrivingTransfers(count: number, first = 0) {
+      return sentInParts("arriving", count, first, 0);
+    }
+    async function sentInParts(
+      name: string,
+      count: number,
+      first: number,
+      receivedQty: number,
+    ) {
+      const shop = await prisma.shop.findUniqueOrThrow({
+        where: { myshopifyDomain: SHOP_A },
+        select: { id: true },
+      });
+      const numbers = Array.from({ length: count }, (_, n) => first + n);
+      const ids = numbers.map((n) => `${name}-${String(n).padStart(3, "0")}`);
+      const hour = Date.now() + 3_600_000;
+      await prisma.transferOrder.createMany({
+        data: ids.map((id, n) => ({
+          id,
+          shop: SHOP_A,
+          shopId: shop.id,
+          sourceLocationId: SOURCE,
+          destinationLocationId: DESTINATION,
+          status: "IN_TRANSIT" as const,
+          shipsInParts: true,
+          shippedAt: new Date(hour + numbers[n] * 60_000),
+        })),
+      });
+      await prisma.transferLineItem.createMany({
+        data: ids.map((transferOrderId) => ({
+          shopId: shop.id,
+          transferOrderId,
+          shopifyVariantId: RED,
+          quantity: 4,
+          shippedQty: 1,
+          receivedQty,
+        })),
+      });
+      return ids;
+    }
+    const list = () =>
+      listReceivableTransfers(dbA, DESTINATION, { stock: enabled() });
+
+    it("lists a transfer with units to receive ahead of newer ones that wait for their next shipment", async () => {
+      const toReceive = await shipped();
+      const waiting = await waitingTransfers(20);
+
+      const { transfers, hasMore } = await list();
+
+      // 21 transfers are on the way and the list holds 20.
+      expect(transfers).toHaveLength(20);
+      expect(hasMore).toBe(true);
+      expect(transfers[0]).toMatchObject({
+        id: toReceive,
+        outstandingUnits: 10,
+      });
+      // The rest of the list is the waiting transfers, the latest sent first.
+      expect(transfers.slice(1).map((transfer) => transfer.id)).toEqual(
+        [...waiting].reverse().slice(0, 19),
+      );
+      expect(transfers[1]).toMatchObject({
+        outstandingUnits: 0,
+        countedInUnits: 0,
+        toShipUnits: 3,
+      });
+    });
+
+    it("counts units waiting to be posted as something to do, and keeps the latest sent first", async () => {
+      const older = await shipped();
+      const counted = await shipped([[ROSE, 1]]);
+      const scanned = await scan(counted, "5010003", 1);
+      expect(scanned.ok).toBe(true);
+      const [waiting] = await waitingTransfers(1);
+
+      const { transfers, hasMore } = await list();
+
+      expect(transfers.map((transfer) => transfer.id)).toEqual([
+        counted,
+        older,
+        waiting,
+      ]);
+      expect(transfers[0]).toMatchObject({
+        outstandingUnits: 0,
+        countedInUnits: 1,
+      });
+      expect(hasMore).toBe(false);
+    });
+
+    it("keeps that order when the POS asks for more rows", async () => {
+      const toReceive = await shipped();
+      const waiting = await waitingTransfers(25);
+
+      const more = await listReceivableTransfers(
+        dbA,
+        DESTINATION,
+        { stock: enabled() },
+        40,
+      );
+
+      // All 26 fit in 40 rows: the one to receive first, then the waiting
+      // transfers with the latest sent first.
+      expect(more.transfers.map((transfer) => transfer.id)).toEqual([
+        toReceive,
+        ...[...waiting].reverse(),
+      ]);
+      expect(more.hasMore).toBe(false);
+    });
+
+    /** `dbA`, noting how many transfers each read of transfer lines asks for. */
+    function watchingLineReads() {
+      const batches: number[] = [];
+      const db = new Proxy(dbA, {
+        get(target, property, receiver) {
+          if (property !== "transferLineItem") {
+            return Reflect.get(target, property, receiver);
+          }
+          return new Proxy(target.transferLineItem, {
+            get(model, method, modelReceiver) {
+              if (method !== "findMany") {
+                return Reflect.get(model, method, modelReceiver);
+              }
+              return (args: {
+                where: { transferOrderId: { in: string[] } };
+              }) => {
+                batches.push(args.where.transferOrderId.in.length);
+                return model.findMany(args);
+              };
+            },
+          });
+        },
+      }) as TenantDb;
+      return { db, batches };
+    }
+
+    it("reads the lines of the transfers it puts in order 20 transfers at a time", async () => {
+      await shipped();
+      await waitingTransfers(60);
+      const { db, batches } = watchingLineReads();
+
+      const { transfers } = await listReceivableTransfers(db, DESTINATION, {
+        stock: enabled(),
+      });
+
+      expect(transfers).toHaveLength(20);
+      // 61 transfers in transit, the only one to receive sent first of all:
+      // three batches of 20 and one of 1.
+      expect(batches).toEqual([20, 20, 20, 1]);
+    });
+
+    it("reads no further once the list is full of transfers to receive", async () => {
+      await waitingTransfers(30);
+      const arriving = await arrivingTransfers(25, 100);
+      const { db, batches } = watchingLineReads();
+
+      const { transfers, hasMore } = await listReceivableTransfers(
+        db,
+        DESTINATION,
+        { stock: enabled() },
+      );
+
+      // The 20 sent last all have a unit to receive: one batch settles it.
+      expect(batches).toEqual([20]);
+      expect(transfers.map((transfer) => transfer.id)).toEqual(
+        [...arriving].reverse().slice(0, 20),
+      );
+      expect(transfers[0]).toMatchObject({ outstandingUnits: 1 });
+      expect(hasMore).toBe(true);
+    });
+
+    it("looks at the 100 transfers sent last, and says there are more", async () => {
+      const oldest = await shipped();
+      await waitingTransfers(99);
+
+      // The 100th of 100: found, and first on the list.
+      expect((await list()).transfers[0]).toMatchObject({ id: oldest });
+
+      await waitingTransfers(1, 99);
+      const { transfers, hasMore } = await list();
+
+      // The 101st is not looked at. The list says more exist.
+      expect(transfers).toHaveLength(20);
+      expect(transfers.map((transfer) => transfer.id)).not.toContain(oldest);
+      expect(hasMore).toBe(true);
+    });
+  });
+
   describe("counting units in", () => {
     it("counts a scan in without touching Shopify and returns the updated sheet", async () => {
       const id = await shipped();

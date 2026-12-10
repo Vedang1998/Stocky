@@ -32,7 +32,11 @@ import {
 } from "../../services/transfers/transfer-quantities";
 import { PosApiError } from "./pos-api.server";
 import { requirePosPlan } from "./pos-plan.server";
-import { parseTransferReceiveBody, POS_TRANSFER_LIST_SIZE } from "./transfer-receiving-body";
+import {
+  parseTransferReceiveBody,
+  POS_TRANSFER_LIST_MAX,
+  POS_TRANSFER_LIST_SIZE,
+} from "./transfer-receiving-body";
 
 /** Shown when a transfer is received while the transfer-write kill switch is off. */
 export const POS_TRANSFERS_OFF_MESSAGE =
@@ -215,6 +219,14 @@ async function transferListTotals(
   return totals;
 }
 
+/**
+ * The most transfers in transit the list is put in order from, the latest
+ * sent first. Whether a transfer has units to receive depends on its lines,
+ * which a database filter cannot add up, so the order is made here, from
+ * totals that are folded one batch of transfers at a time.
+ */
+export const POS_TRANSFER_SCAN_SIZE = POS_TRANSFER_LIST_MAX;
+
 export async function listReceivableTransfers(
   db: TenantDb,
   locationGid: string,
@@ -222,6 +234,7 @@ export async function listReceivableTransfers(
   limit: number = POS_TRANSFER_LIST_SIZE,
 ): Promise<PosTransferList> {
   await requirePosPlan(db);
+  const scan = Math.max(limit, POS_TRANSFER_SCAN_SIZE);
   const rows = (await db.transferOrder.findMany({
     where: {
       status: "IN_TRANSIT",
@@ -235,14 +248,41 @@ export async function listReceivableTransfers(
       shipsInParts: true,
     },
     orderBy: [{ shippedAt: "desc" }, { id: "desc" }],
-    take: limit + 1,
+    // One more than is put in order, to know whether more exist.
+    take: scan + 1,
   })) as Array<{
     id: string;
     sourceLocationId: string;
     shippedAt: Date | null;
     shipsInParts: boolean;
   }>;
-  const page = rows.slice(0, limit);
+  const scanned = rows.slice(0, scan);
+  // A transfer sent in parts stays in transit between shipments with nothing
+  // to receive. Those go after the transfers someone can act on now, so they
+  // never take the place of one of them on the list. Each group keeps the
+  // latest sent first. The totals are read one batch of transfers at a time,
+  // and no further once the list is full of transfers with units to receive.
+  const totalsById = new Map<string, ReturnType<typeof transferTotals>>();
+  const withWork: typeof scanned = [];
+  const waiting: typeof scanned = [];
+  for (
+    let start = 0;
+    start < scanned.length && withWork.length < limit;
+    start += LIST_TOTALS_BATCH
+  ) {
+    const batch = scanned.slice(start, start + LIST_TOTALS_BATCH);
+    for (const [id, totals] of await transferListTotals(db, batch)) {
+      totalsById.set(id, totals);
+    }
+    for (const row of batch) {
+      const totals = totalsById.get(row.id);
+      const hasWork =
+        totals !== undefined &&
+        (totals.outstandingUnits > 0 || totals.countedInUnits > 0);
+      (hasWork ? withWork : waiting).push(row);
+    }
+  }
+  const page = [...withWork, ...waiting].slice(0, limit);
   const sources = page.length
     ? ((await db.shopifyLocationFact.findMany({
         where: {
@@ -253,7 +293,6 @@ export async function listReceivableTransfers(
       })) as Array<{ shopifyGid: string; name: string }>)
     : [];
   const sourceName = new Map(sources.map((row) => [row.shopifyGid, row.name]));
-  const totalsById = await transferListTotals(db, page);
   return {
     receivingEnabled: switchedOn(deps),
     hasMore: rows.length > limit,
