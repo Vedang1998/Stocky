@@ -2718,6 +2718,37 @@ describe("transfer workflow", () => {
       }
     });
 
+    it("lays the papers out for the country the stock leaves from, read from the shop's own locations", async () => {
+      const id = await draftTransfer();
+      const country = (locationId: string, countryCode: string | null) =>
+        prisma.shopifyLocationFact.update({
+          where: { id: locationId },
+          data: { countryCode },
+        });
+      const paperSize = async () =>
+        (await readTransferPaper(dbA, id))?.paperSize;
+
+      try {
+        // No country synced: US Letter, as before.
+        expect(await paperSize()).toBe("LETTER");
+        // The other shop's location is in Germany; that is not this shop's paper.
+        await country("21", "DE");
+        expect(await paperSize()).toBe("LETTER");
+        await country("11", "GB");
+        expect(await paperSize()).toBe("A4");
+        await country("11", "US");
+        await country("12", "FR");
+        expect(await paperSize()).toBe("LETTER");
+        // Without a country at the source, the destination's decides.
+        await country("11", null);
+        expect(await paperSize()).toBe("A4");
+      } finally {
+        await Promise.all(
+          ["11", "12", "21"].map((each) => country(each, null)),
+        );
+      }
+    });
+
     it("never prints another shop's location, even when a transfer names it", async () => {
       const id = await draftTransfer();
       // No page can save this; it stands for a row that went wrong.

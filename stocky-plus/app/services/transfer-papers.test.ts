@@ -133,6 +133,7 @@ function paper(
     destination: { name: "Shop floor", addressLines: ["80 King Street"] },
     lines,
     totals,
+    paperSize: "LETTER",
     ...extra,
   };
 }
@@ -643,6 +644,52 @@ describe("What the transfer papers read", () => {
     ]);
   });
 
+  it("lays the papers out for the paper of the country the stock leaves from", async () => {
+    const [warehouse, shopFloor] = LOCATION_ROWS;
+    const paperFor = async (rows: unknown[]) => {
+      context.db.shopifyLocationFact.findMany.mockResolvedValue(rows);
+      return (await readTransferPaper(context.db as never, ID))?.paperSize;
+    };
+
+    // A warehouse in Canada prints US Letter, whatever the destination.
+    expect(
+      await paperFor([warehouse, { ...shopFloor, countryCode: "DE" }]),
+    ).toBe("LETTER");
+    expect(
+      await paperFor([{ ...warehouse, countryCode: "DE" }, shopFloor]),
+    ).toBe("A4");
+    // The source has no country, or is gone from Shopify: the destination's decides.
+    expect(
+      await paperFor([
+        { ...warehouse, countryCode: null },
+        { ...shopFloor, countryCode: "FR" },
+      ]),
+    ).toBe("A4");
+    expect(await paperFor([{ ...shopFloor, countryCode: "AU" }])).toBe("A4");
+    // Neither is known: US Letter, as every paper was printed before.
+    expect(
+      await paperFor([{ ...warehouse, countryCode: null }, shopFloor]),
+    ).toBe("LETTER");
+    expect(await paperFor([])).toBe("LETTER");
+  });
+
+  it("gives both papers' pages the paper they were read with", () => {
+    const pageSize = (document: { props: unknown }) =>
+      (document.props as { children: { props: { size: string } } }).children
+        .props.size;
+    const a4 = paper(header(), [line()], { paperSize: "A4" });
+    const letter = paper(header(), [line()]);
+
+    expect(pageSize(transferDocument(reactPdf, a4, TORONTO))).toBe("A4");
+    expect(pageSize(pickListDocument(reactPdf, a4, TORONTO))).toBe("A4");
+    expect(pageSize(transferDocument(reactPdf, letter, TORONTO))).toBe(
+      "LETTER",
+    );
+    expect(pageSize(pickListDocument(reactPdf, letter, TORONTO))).toBe(
+      "LETTER",
+    );
+  });
+
   it("names a location Shopify no longer has without showing its ID", async () => {
     context.db.shopifyLocationFact.findMany.mockResolvedValue([
       LOCATION_ROWS[0],
@@ -679,6 +726,43 @@ describe("Transfer paper routes", () => {
     expect(new TextDecoder().decode(bytes.slice(0, 5))).toBe("%PDF-");
     expect(bytes.length).toBeGreaterThan(1_000);
   }
+
+  it("prints on A4 for a warehouse outside the US Letter countries, and on US Letter otherwise", async () => {
+    reads.getTransfer.mockResolvedValue(header(SHIPPED));
+    /** Width and height of the PDF's pages, in whole points. */
+    const pageBox = async (response: Response) => {
+      const pdf = new TextDecoder("latin1").decode(
+        await response.arrayBuffer(),
+      );
+      const boxes = [...pdf.matchAll(/\/MediaBox \[0 0 ([\d.]+) ([\d.]+)\]/g)];
+      expect(boxes.length).toBeGreaterThan(0);
+      return [
+        ...new Set(
+          boxes.map(
+            (box) =>
+              `${Math.round(Number(box[1]))} x ${Math.round(Number(box[2]))}`,
+          ),
+        ),
+      ];
+    };
+
+    // The warehouse of the fixtures is in Canada.
+    expect(
+      await pageBox(
+        await documentLoader(args(`/app/transfers/${ID}/document`)),
+      ),
+    ).toEqual(["612 x 792"]);
+
+    context.db.shopifyLocationFact.findMany.mockResolvedValue([
+      { ...LOCATION_ROWS[0], countryCode: "DE" },
+      LOCATION_ROWS[1],
+    ]);
+    expect(
+      await pageBox(
+        await documentLoader(args(`/app/transfers/${ID}/document`)),
+      ),
+    ).toEqual(["595 x 842"]);
+  });
 
   it("answers the transfer document as a PDF named after the transfer", async () => {
     reads.getTransfer.mockResolvedValue(header(SHIPPED));
