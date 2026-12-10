@@ -764,6 +764,66 @@ describe("order jobs that meet another job's open read of the same order", () =>
       expect(finished.status, JSON.stringify(finished)).toBe("SUCCEEDED");
       expect(await issueStatus()).toBe("RESOLVED");
     });
+
+    it("is not marked done while its own records cannot be closed, and the next attempt finishes both", async () => {
+      const key = "import-issue-close-refused";
+      const gid = "gid://shopify/Order/issue-close-refused";
+      const admin = createOrderFactsAdmin({
+        stores: { [gid]: standardStore(gid) },
+      });
+      const roots = [
+        bulkARoot(gid, {
+          currentSubtotalLineItemsQuantity: 0,
+          updatedAt: "2026-01-01T00:00:00Z",
+        }),
+      ];
+      await runImport({ key, admin, roots, parentTransportMaxRequests: 1 });
+      const run = await latestRun(key);
+      const own = await latestIssue();
+      expect(own?.syncRunId).toBe(run?.id);
+      const control = getControlPlanePrisma();
+      const issueStatus = async () =>
+        (await control.dataIssue.findUniqueOrThrow({ where: { id: own!.id } }))
+          .status;
+      const issueCount = () =>
+        control.dataIssue.count({ where: { shopId: shopAId } });
+      const recordsBefore = await issueCount();
+
+      // The database refuses the write that closes the run's records.
+      await prisma.$executeRawUnsafe(
+        `CREATE FUNCTION pr6d_refuse_issue_close() RETURNS trigger AS $$
+           BEGIN RAISE EXCEPTION 'record close refused for the test'; END
+         $$ LANGUAGE plpgsql`,
+      );
+      await prisma.$executeRawUnsafe(
+        `CREATE TRIGGER pr6d_refuse_issue_close BEFORE UPDATE ON "DataIssue"
+           FOR EACH ROW EXECUTE FUNCTION pr6d_refuse_issue_close()`,
+      );
+      try {
+        await expect(runImport({ key, admin, roots })).rejects.toThrow(
+          /record close refused for the test/,
+        );
+      } finally {
+        await prisma.$executeRawUnsafe(
+          `DROP TRIGGER pr6d_refuse_issue_close ON "DataIssue"`,
+        );
+        await prisma.$executeRawUnsafe(
+          `DROP FUNCTION pr6d_refuse_issue_close()`,
+        );
+      }
+
+      // Done and "its failure is still open" never stand together.
+      expect((await latestRun(key))?.status).not.toBe("SUCCEEDED");
+      expect(await issueStatus()).toBe("OPEN");
+
+      const finished = await runImport({ key, admin, roots });
+
+      expect(finished.status, JSON.stringify(finished)).toBe("SUCCEEDED");
+      expect((await latestRun(key))?.id).toBe(run?.id);
+      expect(await issueStatus()).toBe("RESOLVED");
+      // The same run finished: no second run, no new record about it.
+      expect(await issueCount()).toBe(recordsBefore);
+    });
   });
 
   describe("a reconcile sweep that meets another job's open read", () => {
