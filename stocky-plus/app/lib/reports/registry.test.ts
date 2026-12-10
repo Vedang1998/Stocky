@@ -33,6 +33,7 @@ describe("report registry", () => {
       "orders",
       "sales-statistics",
       "gross-profit",
+      "forecast-accuracy",
       "abc-analysis",
       "stock-on-hand",
       "stock-history",
