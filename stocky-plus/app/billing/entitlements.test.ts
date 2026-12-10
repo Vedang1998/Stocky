@@ -155,15 +155,15 @@ describe("resolveEntitlements", () => {
       ).toEqual(NONE);
     });
 
-    it("gives way to another ACTIVE subscription, such as a new plan", () => {
-      const renewed = subscription({
+    it("leaves an older ACTIVE subscription as the plan when the newest is past its end", () => {
+      const older = subscription({
         id: "gid://shopify/AppSubscription/1000",
         createdAt: "2026-10-01T00:00:00Z",
         planHandle: "pro",
         name: "Pro",
       });
       const result = resolveEntitlements(
-        [{ ...ending, createdAt: "2026-11-20T00:00:00Z" }, renewed],
+        [{ ...ending, createdAt: "2026-11-20T00:00:00Z" }, older],
         new Date("2026-12-10T00:00:00Z"),
       );
       expect(result.state === "active" && result.plan.handle).toBe("pro");
