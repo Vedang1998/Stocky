@@ -11,9 +11,11 @@ import { getWorksheet, getWorksheetLine } from "../lib/replenishment/worksheet/s
 import type { SmartForecast } from "../lib/smart-forecast";
 import {
   SMART_FORECAST_METHOD_MESSAGE,
+  SMART_FORECAST_SETTINGS_MESSAGE,
   SMART_FORECAST_PLAN_MESSAGE,
   smartForecastBasis,
   smartForecastsForRows,
+  unreadableSettingsStatus,
 } from "../lib/smart-forecast/worksheet.server";
 import { readShopReportingProfile } from "../tenant/bootstrap.server";
 import { requireAdminTenant } from "../tenant/require-admin-tenant.server";
@@ -38,6 +40,9 @@ export const loader = async ({
     return { ok: false, reason: "UNAVAILABLE", message: "That row is no longer on this worksheet." };
   }
 
+  if (!worksheet.settings && unreadableSettingsStatus(worksheet) === "SETTINGS") {
+    return { ok: false, reason: "SETTINGS", message: SMART_FORECAST_SETTINGS_MESSAGE };
+  }
   const basis = smartForecastBasis(worksheet);
   if (!basis) return { ok: false, reason: "METHOD", message: SMART_FORECAST_METHOD_MESSAGE };
 

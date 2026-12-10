@@ -144,14 +144,17 @@ describe("Buying Table order input", () => {
     });
   });
 
-  it("reads nothing when there is nothing to order", async () => {
+  it("asks for a quantity, and reads nothing, when none was entered", async () => {
     const result = await createOrder({
       supplierId: SUPPLIER,
       locationId: LOCATION,
       "qty-map-a": "0",
     });
 
-    expect(result).toEqual({ ok: false });
+    expect(result).toEqual({
+      intent: "createPO",
+      error: "Enter a quantity for at least one product before creating a purchase order.",
+    });
     expect(db.supplierSkuMapping.findMany).not.toHaveBeenCalled();
     expect(createPurchaseOrderDraft).not.toHaveBeenCalled();
   });
@@ -295,6 +298,23 @@ describe("Buying Table order through the purchasing service", () => {
       intent: "createPO",
       error:
         "None of these products are set up for this supplier any more. Refresh the page and try again.",
+    });
+    expect(createPurchaseOrderDraft).not.toHaveBeenCalled();
+  });
+
+  it("refuses the whole order, with a count, when some entered products are gone", async () => {
+    // map-b and map-c were removed from the supplier in another tab.
+    db.supplierSkuMapping.findMany.mockResolvedValue([
+      { id: "map-a", shopifyVariantId: "variant-map-a", vendorSku: null, moq: 1, packSize: 1 },
+    ]);
+    const fields = { supplierId: SUPPLIER, locationId: LOCATION, "qty-map-a": "3", "qty-map-b": "2" };
+    expect(await createOrder(fields)).toEqual({
+      intent: "createPO",
+      error: "1 of these products is no longer set up for this supplier. Refresh the page and try again.",
+    });
+    expect(await createOrder({ ...fields, "qty-map-c": "1" })).toEqual({
+      intent: "createPO",
+      error: "2 of these products are no longer set up for this supplier. Refresh the page and try again.",
     });
     expect(createPurchaseOrderDraft).not.toHaveBeenCalled();
   });
