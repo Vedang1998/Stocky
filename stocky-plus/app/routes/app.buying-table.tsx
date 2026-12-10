@@ -194,13 +194,21 @@ function orderLinesGone(count: number): string {
     ? "1 of these products is no longer set up for this supplier. Refresh the page and try again."
     : `${count} of these products are no longer set up for this supplier. Refresh the page and try again.`;
 }
-const ORDER_QUANTITY_NOT_WHOLE =
-  "Quantities must be whole numbers of 0 or more. Check the amounts entered and try again.";
-/** A quantity field as typed: blank is 0; otherwise only digits are accepted. */
+/** How many quantity fields were refused, so the merchant knows how many to look for. */
+function orderQuantitiesNotWhole(count: number): string {
+  const which = count === 1 ? "1 quantity is not" : `${count} quantities are not`;
+  return `${which} a whole number of 0 or more. Type plain whole numbers, like 12, and try again.`;
+}
+/**
+ * A quantity field as typed: blank is 0; digits, optionally with zero
+ * decimals ("5.0", which the number field can send), are the number.
+ * Anything else (separators, fractions, signs, exponents) is null.
+ */
 function enteredQuantity(value: FormDataEntryValue): number | null {
   const text = String(value).trim();
   if (text === "") return 0;
-  return /^\d+$/.test(text) ? Number(text) : null;
+  const match = /^(\d+)(?:\.0+)?$/.exec(text);
+  return match ? Number(match[1]) : null;
 }
 const ORDER_TOO_MANY_LINES = `A purchase order can have at most ${MAX_LINES_PER_ORDER} lines.`;
 const ORDER_QUANTITY_TOO_LARGE = `A quantity can be at most ${MAX_ORDER_QUANTITY.toLocaleString("en-US")}.`;
@@ -350,9 +358,8 @@ export const action = async ({ request }: ActionFunctionArgs) => {
     // A quantity that is not a whole number is refused, never rounded or
     // dropped: "1,000" read as 1 or "-3" skipped would change the order
     // without a word.
-    if (parsed.some(({ quantity }) => quantity === null)) {
-      return { intent, error: ORDER_QUANTITY_NOT_WHOLE };
-    }
+    const refused = parsed.filter(({ quantity }) => quantity === null).length;
+    if (refused > 0) return { intent, error: orderQuantitiesNotWhole(refused) };
     const entered = parsed.filter(
       (line): line is { mappingId: string; quantity: number } => (line.quantity ?? 0) > 0,
     );
@@ -597,6 +604,8 @@ export default function BuyingTable() {
                             name={`qty-${row.mappingId}`}
                             value={String(row.suggestedToBuy)}
                             min={0}
+                            step={1}
+                            inputMode="numeric"
                           />
                           <s-text color="subdued">
                             MOQ {row.moq} · Pack {row.packSize}

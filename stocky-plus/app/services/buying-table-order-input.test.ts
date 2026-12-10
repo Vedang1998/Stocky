@@ -308,6 +308,8 @@ describe("Buying Table order through the purchasing service", () => {
     ["trailing letters", "12abc"],
     ["a word", "abc"],
     ["a negative number", "-3"],
+    ["an exponent", "1e3"],
+    ["a non-zero decimal part", "5.5"],
   ])("refuses the order, reading nothing, for a quantity with %s", async (_case, quantity) => {
     const result = await createOrder({
       supplierId: SUPPLIER,
@@ -317,22 +319,38 @@ describe("Buying Table order through the purchasing service", () => {
     });
     expect(result).toEqual({
       intent: "createPO",
-      error: "Quantities must be whole numbers of 0 or more. Check the amounts entered and try again.",
+      error: "1 quantity is not a whole number of 0 or more. Type plain whole numbers, like 12, and try again.",
     });
     expect(db.supplierSkuMapping.findMany).not.toHaveBeenCalled();
     expect(createPurchaseOrderDraft).not.toHaveBeenCalled();
   });
 
-  it("treats a blank or padded quantity as typed, not as an error", async () => {
+  it("treats a blank, padded or zero-decimal quantity as typed, not as an error", async () => {
     await createOrder({
       supplierId: SUPPLIER,
       locationId: LOCATION,
       "qty-map-a": " 3 ",
       "qty-map-b": "",
+      "qty-map-c": "5.0",
     });
     expect(createPurchaseOrderDraft.mock.calls[0][2].lines).toEqual([
       { variantGid: "variant-map-a", quantity: 3 },
+      { variantGid: "variant-map-c", quantity: 5 },
     ]);
+  });
+
+  it("says how many quantities it refused", async () => {
+    const result = await createOrder({
+      supplierId: SUPPLIER,
+      locationId: LOCATION,
+      "qty-map-a": "2.5",
+      "qty-map-b": "1,000",
+      "qty-map-c": "4",
+    });
+    expect(result).toEqual({
+      intent: "createPO",
+      error: "2 quantities are not a whole number of 0 or more. Type plain whole numbers, like 12, and try again.",
+    });
   });
 
   it("refuses the whole order, with a count, when some entered products are gone", async () => {
