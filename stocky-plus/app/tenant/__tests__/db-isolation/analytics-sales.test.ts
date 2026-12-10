@@ -466,6 +466,28 @@ describe("reports analytics over canonical facts (RLS enforced)", () => {
     expect(paired.diagnostics).toEqual(whole.diagnostics);
   });
 
+  it("reads only orders holding the requested variants, with the same events", async () => {
+    const base = {
+      startLocalDate: "2026-09-15" as const,
+      endLocalDate: "2026-11-09" as const,
+      timeZone: TZ,
+      reportCurrency: "USD",
+      orderBatchSize: 2,
+    };
+    for (const variantGids of [[VARIANT_OLD], [VARIANT_MID], [VARIANT_NEW, VARIANT_GONE]]) {
+      const [scanAll, holding] = await Promise.all([
+        loadSalesHistory(dbA, { ...base, variantGids }),
+        loadSalesHistory(dbA, { ...base, variantGids, onlyOrdersWithVariants: true }),
+      ]);
+      expect(holding.events).toEqual(scanAll.events);
+      expect(holding.daily).toEqual(scanAll.daily);
+      // Fewer orders are read: only those holding the variants.
+      expect(holding.diagnostics.ordersEvaluated).toBeLessThan(
+        scanAll.diagnostics.ordersEvaluated,
+      );
+    }
+  });
+
   it("excludes the original units of an order processed before the range", async () => {
     const history = await loadSalesHistory(dbA, {
       startLocalDate: "2026-10-02",
@@ -476,6 +498,45 @@ describe("reports analytics over canonical facts (RLS enforced)", () => {
     expect(history.events.map((e) => [e.variantGid, e.kind, e.units])).toEqual([
       [VARIANT_MID, "ADDED", 2],
     ]);
+  });
+
+  it("finds later additions from the variants' side, without paging the shop's sales", async () => {
+    const day = {
+      startLocalDate: "2026-10-02" as const,
+      endLocalDate: "2026-10-02" as const,
+      timeZone: TZ,
+      reportCurrency: "USD",
+      onlyOrdersWithVariants: true,
+    };
+    const saleScan = vi.spyOn(dbA.shopifyOrderAgreementSaleFact, "findMany");
+    try {
+      const mid = await loadSalesHistory(dbA, { ...day, variantGids: [VARIANT_MID] });
+      expect(mid.events.map((e) => [e.variantGid, e.kind, e.units])).toEqual([
+        [VARIANT_MID, "ADDED", 2],
+      ]);
+      // An order that does not hold the variant is never a candidate.
+      const old = await loadSalesHistory(dbA, { ...day, variantGids: [VARIANT_OLD] });
+      expect(old.events).toEqual([]);
+      // Only the per-order child reads touch sale facts; no shop-wide sale scan.
+      expect(saleScan).toHaveBeenCalled();
+      for (const [args] of saleScan.mock.calls) {
+        expect((args as { where?: object } | undefined)?.where).toHaveProperty("shopifyOrderGid");
+      }
+    } finally {
+      saleScan.mockRestore();
+    }
+  });
+
+  it("refuses a variant-limited read with no variants", async () => {
+    await expect(
+      loadSalesHistory(dbA, {
+        startLocalDate: "2026-10-02",
+        endLocalDate: "2026-10-02",
+        timeZone: TZ,
+        reportCurrency: "USD",
+        onlyOrdersWithVariants: true,
+      }),
+    ).rejects.toBeInstanceOf(RangeError);
   });
 
   it("never returns another shop's facts", async () => {
@@ -1493,6 +1554,14 @@ describe("reports analytics over canonical facts (RLS enforced)", () => {
     );
     const allowed = await loadDemandHistories(dbA, { ...input, maxOrders: 20_000 });
     expect(allowed.byVariant.get(VARIANT_OLD)?.length).toBeGreaterThan(0);
+    // Only orders holding the requested variants count: VARIANT_NEW is on one
+    // order, so a cap of 1 is not exceeded however many other orders there are.
+    const narrow = await loadDemandHistories(dbA, {
+      ...input,
+      variantGids: [VARIANT_NEW],
+      maxOrders: 1,
+    });
+    expect(narrow.byVariant.get(VARIANT_NEW)?.some((day) => day.units !== 0)).toBe(true);
   });
 
   it("gives Smart Forecast every row's daily demand from one read", async () => {
