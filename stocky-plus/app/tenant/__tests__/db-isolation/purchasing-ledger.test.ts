@@ -1101,6 +1101,17 @@ describe("purchasing ledger", () => {
       expect((await listPurchaseOrders(dbA, { view: "all", search: "%" })).items).toEqual([]);
       expect((await listPurchaseOrders(dbA, { view: "all", search: "_" })).items).toEqual([]);
       expect((await listPurchaseOrders(dbA, { view: "all", search: "bolt\\" })).items).toEqual([]);
+      // ...and a real "_" or "%" in the data is still found.
+      await updatePurchaseOrderHeader(
+        dbA,
+        STAFF,
+        draftPo.id,
+        await versionOf(draftPo.id),
+        headerInput({ supplierOrderNumber: "SO_7%" }),
+      );
+      expect((await listPurchaseOrders(dbA, { view: "all", search: "o_7%" })).items.map((item) => item.id)).toEqual([
+        draftPo.id,
+      ]);
     });
   });
 

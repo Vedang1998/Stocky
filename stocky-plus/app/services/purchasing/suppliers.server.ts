@@ -529,7 +529,10 @@ export async function deleteSupplier(
         "This supplier has purchase orders and cannot be deleted. Archive it instead.",
       );
     }
-    await tx.supplier.delete({ where: { id: supplierId } });
+    // A second delete of the same supplier at the same moment (a double
+    // submit) finds it already gone: answer as for any missing supplier.
+    const deleted: { count: number } = await tx.supplier.deleteMany({ where: { id: supplierId } });
+    if (deleted.count === 0) throw notFound("Supplier");
     await recordPurchasingEvent(tx, {
       subjectType: "SUPPLIER",
       subjectId: supplierId,

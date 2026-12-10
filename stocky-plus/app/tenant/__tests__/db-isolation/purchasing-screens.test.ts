@@ -442,10 +442,9 @@ describe("purchase-order pages", () => {
 
     it("shows no margin for a line with no cost on file, and a margin once it has one", async () => {
       const po = await purchaseOrder();
-      const [line] = await prisma.pOLineItem.findMany({ where: { purchaseOrderId: po.id } });
       // A product with no supplier or Shopify cost is priced at zero.
       await prisma.pOLineItem.update({
-        where: { id: line.id },
+        where: { id: po.blueLineId },
         data: {
           unitCost: new Prisma.Decimal("0"),
           manualCostOverride: false,
@@ -457,7 +456,7 @@ describe("purchase-order pages", () => {
         marginPercent: null,
       });
       await prisma.pOLineItem.update({
-        where: { id: line.id },
+        where: { id: po.blueLineId },
         data: { unitCost: new Prisma.Decimal("5.00"), manualCostOverride: true },
       });
       expect((await getPurchaseOrderView(dbA, po.id)).lines[0]).toMatchObject({
@@ -1140,6 +1139,13 @@ describe("purchase-order pages", () => {
       expect((await searchVariants(dbA, "%")).variants).toEqual([]);
       expect((await searchVariants(dbA, "w_blue")).variants).toEqual([]);
       expect((await searchVariants(dbA, "widget\\")).variants).toEqual([]);
+      // ...and a real "_" or "%" in the data is still found.
+      await prisma.shopifyVariantFact.updateMany({
+        where: { shopifyGid: RED },
+        data: { sku: "W_RED%" },
+      });
+      expect((await searchVariants(dbA, "w_red%")).variants.map((v) => v.variantGid)).toEqual([RED]);
+      expect((await searchVariants(dbA, "_red")).variants.map((v) => v.variantGid)).toEqual([RED]);
     });
   });
 
@@ -1228,6 +1234,36 @@ describe("purchase-order pages", () => {
         /<form method="post"[^>]*encType="multipart\/form-data"[^>]*><input type="hidden" name="intent" value="importLines"\/>.*?name="linesFile"/s,
       );
       expect(html).not.toMatch(/NaN|\[object Object\]|undefined/);
+    });
+
+    it('shows "No cost" in the margin column for a line with no cost, then the margin once costed', async () => {
+      const po = await purchaseOrder();
+      const route = await import("../../../routes/app.purchase-orders_.$id");
+      const render = async () =>
+        renderRoute(
+          route.default,
+          await route.loader(loaderArgs(`/app/purchase-orders/${po.id}`, { id: po.id })),
+        );
+      await prisma.pOLineItem.update({
+        where: { id: po.blueLineId },
+        data: {
+          unitCost: new Prisma.Decimal("0"),
+          manualCostOverride: false,
+          retailPrice: new Prisma.Decimal("20.00"),
+        },
+      });
+      const uncosted = await render();
+      expect(uncosted).toContain("No cost on file");
+      expect(uncosted).toMatch(/>No cost</);
+      expect(uncosted).not.toMatch(/>100%</);
+
+      await prisma.pOLineItem.update({
+        where: { id: po.blueLineId },
+        data: { unitCost: new Prisma.Decimal("5.00"), manualCostOverride: true },
+      });
+      const costed = await render();
+      expect(costed).toContain("<s-table-cell>75%</s-table-cell>");
+      expect(costed).not.toMatch(/>No cost</);
     });
 
     it("asks before cancelling, and shows a refused action in a critical banner", async () => {
