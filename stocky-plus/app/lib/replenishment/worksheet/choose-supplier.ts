@@ -45,11 +45,14 @@ export const CHOOSE_SUPPLIER_REFUSALS: Record<ChooseSupplierRefusal, string> = {
  * a row on a worksheet made before their lead-time sources were saved.
  */
 export function supplierChoice(
-  line: Pick<WorksheetLine, "detail" | "purchaseOrderId">,
+  line: Pick<WorksheetLine, "detail" | "purchaseOrderId" | "supplierId">,
 ): "AVAILABLE" | "SAVED_BEFORE_CHOICE" | "NONE" {
-  const { suppliers } = line.detail;
+  const { suppliers, beforeChoice } = line.detail;
   if (line.purchaseOrderId || suppliers.length < 2) return "NONE";
   if (suppliers.some((terms) => terms.isPreferred)) return "NONE";
+  // A supplier set by the run itself (for example a worksheet made for one
+  // supplier) is kept; only a supplier chosen here can change.
+  if (line.supplierId && !beforeChoice) return "NONE";
   return suppliers.every((terms) => "leadTimeSource" in terms) ? "AVAILABLE" : "SAVED_BEFORE_CHOICE";
 }
 
@@ -97,10 +100,8 @@ export function rowWithChosenSupplier(
   if (choice === "SAVED_BEFORE_CHOICE") return { ok: false, reason: "SAVED_BEFORE_CHOICE" };
   // A row with a supplier from the run (preferred, the only one, or the
   // worksheet's own supplier) keeps it; a supplier chosen here can change.
+  if (choice === "NONE") return { ok: false, reason: "HAS_SUPPLIER" };
   const before = line.detail.beforeChoice;
-  if (choice === "NONE" || (line.supplierId && !before)) {
-    return { ok: false, reason: "HAS_SUPPLIER" };
-  }
   const saved = line.detail.suppliers.find((terms) => terms.supplierId === supplierId);
   if (!saved) return { ok: false, reason: "SUPPLIER_NOT_ON_ROW" };
 

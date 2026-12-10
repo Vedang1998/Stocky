@@ -1119,6 +1119,80 @@ describe("replenishment worksheets", () => {
       });
     });
 
+    /**
+     * `db` whose next worksheet-row update first lets `meanwhile` change the
+     * row from another connection, as a second request would between this
+     * request's read and its write.
+     */
+    function interleaved(db: TenantDb, meanwhile: () => Promise<unknown>): TenantDb {
+      let pending = true;
+      const wrapRows = (rows: TenantDb["replenishmentWorksheetLine"]) =>
+        new Proxy(rows, {
+          get(target, key, receiver) {
+            const value = Reflect.get(target, key, receiver);
+            if (key !== "updateMany" || typeof value !== "function") return value;
+            return async (args: unknown) => {
+              if (pending) {
+                pending = false;
+                await meanwhile();
+              }
+              return value.call(target, args);
+            };
+          },
+        });
+      const wrapTx = (tx: TenantDb) =>
+        new Proxy(tx, {
+          get: (target, key, receiver) =>
+            key === "replenishmentWorksheetLine"
+              ? wrapRows(target.replenishmentWorksheetLine)
+              : Reflect.get(target, key, receiver),
+        });
+      return new Proxy(db, {
+        get(target, key, receiver) {
+          if (key !== "$transaction") return Reflect.get(target, key, receiver);
+          return (fn: (tx: TenantDb) => Promise<unknown>) =>
+            target.$transaction((tx) => fn(wrapTx(tx as TenantDb)));
+        },
+      }) as TenantDb;
+    }
+
+    it("refuses a choice when the row changed after it was read, instead of overwriting it", async () => {
+      const { id: worksheetId } = await generateWorksheet(dbA(), undecidedSources(), input());
+      const merlot = bySku(await linesOf(dbA(), worksheetId), "MER-750");
+      const typedMeanwhile = interleaved(dbA(), () =>
+        migrationPrisma.replenishmentWorksheetLine.update({
+          where: { id: merlot.id },
+          data: { finalQuantity: 9, orderQuantity: 9 },
+        }),
+      );
+      expect(await choose(typedMeanwhile, worksheetId, merlot.id, "sup_backup")).toMatchObject({
+        ok: false,
+        message: expect.stringContaining("changed"),
+      });
+      expect(await getWorksheetLine(dbA(), worksheetId, merlot.id)).toMatchObject({
+        supplierId: null,
+        finalQuantity: 9,
+      });
+    });
+
+    it("refuses a quantity edit when a supplier was chosen after the row was read", async () => {
+      const { id: worksheetId } = await generateWorksheet(
+        dbA(),
+        undecidedSources(),
+        input({ rounding: PACKS }),
+      );
+      const merlot = bySku(await linesOf(dbA(), worksheetId), "MER-750");
+      const chosenMeanwhile = interleaved(dbA(), () => choose(dbA(), worksheetId, merlot.id, "sup_backup"));
+      await expect(
+        setFinalQuantity(chosenMeanwhile, { worksheetId, lineId: merlot.id, quantity: 4 }),
+      ).rejects.toMatchObject({ code: "row_changed" });
+      expect(await getWorksheetLine(dbA(), worksheetId, merlot.id)).toMatchObject({
+        supplierId: "sup_backup",
+        finalQuantity: null,
+        orderQuantity: 18,
+      });
+    });
+
     it("keeps a typed quantity through a choice, and a quantity edit follows the new suggestion", async () => {
       const { id: worksheetId } = await generateWorksheet(
         dbA(),
@@ -1383,6 +1457,26 @@ describe("replenishment worksheets", () => {
       const lines = await linesOf(dbA(), worksheet.id);
       expect(bySku(lines, "MER-1500").purchaseOrderId).toBe("po_1");
       expect(bySku(lines, "MER-750")).toMatchObject({ purchaseOrderId: null, orderQuantity: 30 });
+    });
+
+    it("leaves a row open when its supplier changed while the order was being created", async () => {
+      const worksheet = await worksheetToOrder();
+      const before = await linesOf(dbA(), worksheet.id);
+      const { port } = recordingPort({
+        afterCreate: async () => {
+          // Same quantity, another supplier: not what went on this order.
+          await migrationPrisma.replenishmentWorksheetLine.update({
+            where: { id: bySku(before, "MER-750").id },
+            data: { supplierId: "sup_backup" },
+          });
+        },
+      });
+
+      const created = await createDraftOrders(dbA(), port, acmeOrder(worksheet, WAREHOUSE));
+      expect(created).toMatchObject([{ lines: 1, changedLines: 1 }]);
+      const lines = await linesOf(dbA(), worksheet.id);
+      expect(bySku(lines, "MER-1500").purchaseOrderId).toBe("po_1");
+      expect(bySku(lines, "MER-750")).toMatchObject({ purchaseOrderId: null, supplierId: "sup_backup" });
     });
 
     it("delivers a shop-wide worksheet only to an active location the merchant chose", async () => {

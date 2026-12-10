@@ -186,6 +186,8 @@ describe("rowWithChosenSupplier", () => {
     expect(supplierChoice(preferred)).toBe("NONE");
     const single = stored(buildWorksheetLine(context(null), facts({ suppliers: [ACME] })));
     expect(supplierChoice(single)).toBe("NONE");
+    // A worksheet made for one supplier sets it from the run: no form.
+    expect(supplierChoice({ ...none, supplierId: ACME.supplierId })).toBe("NONE");
   });
 
   it("keeps a quantity the merchant typed", () => {
