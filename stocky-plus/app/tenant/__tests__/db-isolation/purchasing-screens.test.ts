@@ -1136,6 +1136,10 @@ describe("purchase-order pages", () => {
         hasMore: false,
       });
       expect((await searchVariants(dbA, "100%")).variants).toEqual([]);
+      // Typed text matches literally (SEC-28): no wildcards, no server error.
+      expect((await searchVariants(dbA, "%")).variants).toEqual([]);
+      expect((await searchVariants(dbA, "w_blue")).variants).toEqual([]);
+      expect((await searchVariants(dbA, "widget\\")).variants).toEqual([]);
     });
   });
 
