@@ -36,6 +36,17 @@ import {
 import { createStocktake } from "../services/stocktakes/stocktake.server";
 import { MAX_STOCKTAKE_NAME_LENGTH } from "../services/stocktakes/stocktake-limits";
 import {
+  MAX_SELECTION_CHOICES,
+  MAX_SELECTION_VALUE_LENGTH,
+  TAG_SCOPE,
+  readCountScopeChoice,
+  selectionOptionValue,
+} from "../services/stocktakes/stocktake-selection";
+import {
+  listCountSelectionChoices,
+  type CountSelectionChoices,
+} from "../services/stocktakes/stocktake-selection.server";
+import {
   STOCKTAKE_SCOPE_LABEL,
   STOCKTAKE_STATUS_BADGE,
 } from "../services/stocktakes/stocktake-display";
@@ -47,12 +58,13 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   const view = readListView(params.get("view"));
   const page = readPageNumber(params.get("page"));
 
-  const [{ stocktakes, hasMore }, locations, planActive, timeZone] =
+  const [{ stocktakes, hasMore }, locations, planActive, timeZone, choices] =
     await Promise.all([
       listStocktakes(db, { view, page }),
       listSyncedLocations(db),
       planAllowsChanges(db),
       readShopTimeZone(tenant),
+      listCountSelectionChoices(db),
     ]);
   return {
     stocktakes,
@@ -62,6 +74,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     locations,
     planActive,
     timeZone,
+    choices,
     writesEnabled: isInventoryWriteEnabled("stocktakeInventoryWrites"),
   };
 };
@@ -70,11 +83,15 @@ interface CreateValues {
   name: string;
   locationId: string;
   scope: string;
+  tag: string;
   blind: string;
 }
 
 const text = (value: FormDataEntryValue | null): string =>
   typeof value === "string" ? value : "";
+
+/** The longest value a "What to count" option has: a kind, a colon and what it names. */
+const MAX_SCOPE_VALUE_LENGTH = MAX_SELECTION_VALUE_LENGTH + 16;
 
 export const action = async ({ request }: ActionFunctionArgs) => {
   const { admin, tenant, db, actor } = await requireAdminTenantWithActor({
@@ -89,16 +106,28 @@ export const action = async ({ request }: ActionFunctionArgs) => {
   const values: CreateValues = {
     name: text(form.get("name")).slice(0, MAX_STOCKTAKE_NAME_LENGTH + 1),
     locationId: text(form.get("locationId")),
-    scope: text(form.get("scope")),
+    scope: text(form.get("scope")).slice(0, MAX_SCOPE_VALUE_LENGTH),
+    tag: text(form.get("tag")).slice(0, MAX_SELECTION_VALUE_LENGTH + 1),
     blind: text(form.get("blind")),
   };
   // Refused with what was entered, so the form is not emptied.
   if (!actor) return { error: STAFF_REQUIRED_MESSAGE, values };
+  const choice = readCountScopeChoice(values.scope, values.tag);
+  if (!choice) {
+    return {
+      error:
+        values.scope === TAG_SCOPE
+          ? `Type the tag to count, as it is written in Shopify, in at most ${MAX_SELECTION_VALUE_LENGTH} characters.`
+          : "Choose what to count from the list.",
+      values,
+    };
+  }
   const result = await createStocktake(db, admin, {
     shop: tenant.myshopifyDomain,
     locationId: readFormId(values.locationId),
     name: values.name,
-    scope: values.scope || "FULL",
+    scope: choice.scope,
+    selection: choice.selection,
     blind: values.blind === "hide",
     actor,
   });
@@ -114,6 +143,36 @@ function listHref(view: StocktakeListView, page: number): string {
   return `/app/stocktakes${query ? `?${query}` : ""}`;
 }
 
+/** The vendors, product types and collections a count can start from, as groups of options. */
+function selectionGroups(choices: CountSelectionChoices) {
+  return [
+    {
+      label: "One vendor",
+      options: choices.vendors.map((name) => ({
+        name,
+        value: selectionOptionValue({ kind: "VENDOR", value: name }),
+      })),
+    },
+    {
+      label: "One product type",
+      options: choices.productTypes.map((name) => ({
+        name,
+        value: selectionOptionValue({ kind: "PRODUCT_TYPE", value: name }),
+      })),
+    },
+    {
+      label: "One collection",
+      options: choices.collections.map((collection) => ({
+        name: collection.title,
+        value: selectionOptionValue({
+          kind: "COLLECTION",
+          value: collection.id,
+        }),
+      })),
+    },
+  ].filter((group) => group.options.length > 0);
+}
+
 export default function Stocktakes() {
   const {
     stocktakes,
@@ -123,6 +182,7 @@ export default function Stocktakes() {
     locations,
     planActive,
     timeZone,
+    choices,
     writesEnabled,
   } = useLoaderData<typeof loader>();
   const actionData = useActionData<typeof action>();
@@ -190,7 +250,7 @@ export default function Stocktakes() {
                 <s-select label="What to count" name="scope">
                   <s-option
                     value="FULL"
-                    {...chosen(values.scope !== "PARTIAL")}
+                    {...chosen(!values.scope || values.scope === "FULL")}
                   >
                     Everything stocked at the location
                   </s-option>
@@ -200,7 +260,32 @@ export default function Stocktakes() {
                   >
                     Only the items scanned or added
                   </s-option>
+                  <s-option
+                    value={TAG_SCOPE}
+                    {...chosen(values.scope === TAG_SCOPE)}
+                  >
+                    Items with the tag typed below
+                  </s-option>
+                  {selectionGroups(choices).map((group) => (
+                    <s-option-group key={group.label} label={group.label}>
+                      {group.options.map((option) => (
+                        <s-option
+                          key={option.value}
+                          value={option.value}
+                          {...chosen(values.scope === option.value)}
+                        >
+                          {option.name}
+                        </s-option>
+                      ))}
+                    </s-option-group>
+                  ))}
                 </s-select>
+                <s-text-field
+                  label="Tag (only for a count by tag)"
+                  name="tag"
+                  maxLength={MAX_SELECTION_VALUE_LENGTH}
+                  value={values.tag ?? ""}
+                />
                 <s-select label="Expected quantities" name="blind">
                   <s-option value="show" {...chosen(values.blind !== "hide")}>
                     Show while counting
@@ -223,6 +308,13 @@ export default function Stocktakes() {
                   stock at the location when the count starts.
                 </s-text>
               </s-stack>
+              <s-text color="subdued">
+                A count of one vendor, product type, collection or tag starts
+                with the items of it that are stocked at the location.
+                {choices.truncated
+                  ? ` The list shows the first ${MAX_SELECTION_CHOICES} of each kind by name.`
+                  : ""}
+              </s-text>
             </s-stack>
           </Form>
         )}

@@ -38,6 +38,8 @@ import {
   MAX_ITEM_LIST_LENGTH,
   MAX_STOCKTAKE_NAME_LENGTH,
 } from "./stocktake-limits";
+import type { CountSelection } from "./stocktake-selection";
+import { findSelectedItems } from "./stocktake-selection.server";
 import { keepDifferenceCosts } from "./stocktake-value.server";
 import { SYNC_CATALOG_HINT, inactiveLocationMessage } from "../../lib/sync-copy";
 
@@ -390,6 +392,8 @@ export async function createStocktake(
     locationId: string | null;
     name: string | null;
     scope?: unknown;
+    /** Start a partial count with the stocked items of one vendor, product type, collection or tag. */
+    selection?: CountSelection | null;
     blind?: boolean;
     actor?: InventoryActor | null;
   },
@@ -401,6 +405,14 @@ export async function createStocktake(
   const scope = input.scope ?? "FULL";
   if (scope !== "FULL" && scope !== "PARTIAL") {
     return { ok: false, error: "Choose a full or a partial count." };
+  }
+  const selection = input.selection ?? null;
+  if (selection && scope !== "PARTIAL") {
+    return {
+      ok: false,
+      error:
+        "A count of one vendor, product type, collection or tag is a partial count.",
+    };
   }
   const name = input.name?.trim() ?? "";
   if (name.length > MAX_STOCKTAKE_NAME_LENGTH) {
@@ -418,12 +430,26 @@ export async function createStocktake(
   let skippedUnsynced = 0;
   let skippedUnlinked = 0;
   let expectedSource: StocktakeExpectedSource = "LIVE";
-  if (scope === "FULL") {
+  // A selection narrows the sheet of a full count to the items it covers.
+  const selected = selection ? await findSelectedItems(db, selection) : null;
+  if (selected?.variantIds.size === 0) {
+    return {
+      ok: false,
+      error: `No product in the synced catalog has the ${selected.label}. ${SYNC_CATALOG_HINT} if it was added in Shopify recently, then start the count again.`,
+    };
+  }
+  if (scope === "FULL" || selected) {
     const levels = await readStockedLevels(db, input.locationId);
     const tracked = await findTrackedInventoryItemIds(db, [...levels.keys()]);
     const variants = await findVariantsByInventoryItem(db, [...tracked]);
-    const countable = [...tracked].filter((itemId) => variants.has(itemId));
-    skippedUnlinked = tracked.size - countable.length;
+    const linked = [...tracked].filter((itemId) => variants.has(itemId));
+    const countable = selected
+      ? linked.filter((itemId) =>
+          selected.variantIds.has(variants.get(itemId)!.shopifyVariantId),
+        )
+      : linked;
+    // An item without a catalog variant cannot be told to be of the selection or not.
+    skippedUnlinked = selected ? 0 : tracked.size - linked.length;
 
     const readLive = liveReader(admin, "ON_HAND", options);
     let onHand: Map<string, number | null>;
@@ -460,7 +486,9 @@ export async function createStocktake(
         error:
           skippedUnsynced + skippedUnlinked > 0
             ? `Shopify has no on-hand quantity for the items synced at this location. ${SYNC_CATALOG_HINT}, then start the count again.`
-            : "No tracked items are stocked at this location in Shopify, so there is nothing to count. To count specific items, start a partial count.",
+            : selected
+              ? `No tracked item of the ${selected.label} is stocked at this location in Shopify, so there is nothing to count.`
+              : "No tracked items are stocked at this location in Shopify, so there is nothing to count. To count specific items, start a partial count.",
       };
     }
     lines.sort((a, b) => a.shopifyVariantId.localeCompare(b.shopifyVariantId));
@@ -476,7 +504,7 @@ export async function createStocktake(
       data: {
         shop: input.shop,
         locationId: input.locationId,
-        name: name || `Count ${startedAt.toISOString().slice(0, 10)}`,
+        name: name || defaultCountName(selected?.label ?? null, startedAt),
         status: "IN_PROGRESS",
         scope,
         quantityBasis: "ON_HAND",
@@ -513,6 +541,18 @@ export async function createStocktake(
 type NewLine =
   | { ok: true; expectedQty: number; readLive: boolean }
   | { ok: false; error: string };
+
+/** "Count 2026-12-10", or "Count of vendor Acme 2026-12-10" for a count of a selection. */
+function defaultCountName(selectionLabel: string | null, startedAt: Date) {
+  const day = startedAt.toISOString().slice(0, 10);
+  if (selectionLabel === null) return `Count ${day}`;
+  const room = MAX_STOCKTAKE_NAME_LENGTH - `Count of  ${day}`.length;
+  const label =
+    selectionLabel.length > room
+      ? `${selectionLabel.slice(0, room - 1)}…`
+      : selectionLabel;
+  return `Count of ${label} ${day}`;
+}
 
 /**
  * Whether each variant can be put on a count at the stocktake's location, and

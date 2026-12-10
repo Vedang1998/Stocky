@@ -58,6 +58,7 @@ import {
   completeProductData,
   completeVariantData,
 } from "./pr5-f3-test-helpers";
+import { listCountSelectionChoices } from "../../../app/services/stocktakes/stocktake-selection.server";
 
 const SHOP_A = "stocktake-workflow-a.myshopify.com";
 const SHOP_B = "stocktake-workflow-b.myshopify.com";
@@ -539,6 +540,308 @@ describe("stocktake workflow", () => {
           "Shopify has no on-hand quantity for the items synced at this location. Choose Sync catalog on the Home page, then start the count again.",
       });
       expect(await prisma.stocktake.count()).toBe(0);
+    });
+  });
+
+  describe("a count of one vendor, product type, collection or tag", () => {
+    let shopBId: string;
+    const SUMMER = "gid://shopify/Collection/501";
+    const OTHER_SHOPS_COLLECTION = "gid://shopify/Collection/601";
+
+    const selected = (
+      kind: "VENDOR" | "PRODUCT_TYPE" | "COLLECTION" | "TAG",
+      value: string,
+      locationId = CELLAR,
+      db: TenantDb = dbA,
+    ) =>
+      start(
+        db,
+        {
+          shop: db === dbA ? SHOP_A : SHOP_B,
+          locationId,
+          name: null,
+          scope: "PARTIAL",
+          selection: { kind, value },
+          actor: STAFF,
+        },
+        fixedClock,
+      );
+
+    /** The items on the sheet of a count that started, with their expected quantities. */
+    async function sheet(created: Awaited<ReturnType<typeof selected>>) {
+      if (!created.ok) throw new Error(created.error);
+      const lines = await prisma.stocktakeLineItem.findMany({
+        where: { stocktakeId: created.stocktakeId },
+        orderBy: { shopifyVariantId: "asc" },
+      });
+      return lines.map((l) => [l.shopifyVariantId, l.expectedQty]);
+    }
+
+    beforeAll(async () => {
+      shopBId = (
+        await prisma.shop.findUniqueOrThrow({
+          where: { myshopifyDomain: SHOP_B },
+        })
+      ).id;
+      const product = (
+        id: string,
+        shopId: string,
+        vendor: string,
+        productType: string,
+        tags: string[],
+      ) => ({
+        ...completeProductData({ id, shopId }),
+        vendor,
+        productType,
+        tags,
+      });
+      await prisma.shopifyProductFact.createMany({
+        data: [
+          product("8001", shopAId, "Vineyard One", "Wine", ["red", "cellar"]),
+          product("8002", shopAId, "Vineyard One", "Wine", ["white"]),
+          product("8003", shopAId, "Vineyard Two", "Wine", ["cellar"]),
+          product("8004", shopAId, "Orchard", "Cider", []),
+          product("8005", shopAId, "Vineyard Two", "Fortified", []),
+          // No longer in Shopify.
+          {
+            ...product("8006", shopAId, "Closed Winery", "Mead", ["cellar"]),
+            existenceState: "ABSENT" as const,
+            existenceKind: "ABSENT_CONFIRMED_QUERY" as const,
+            deletedAt: NOW,
+            deletionSource: "CONFIRMED_QUERY" as const,
+          },
+          // The other shop buys from a vendor of the same name.
+          product("8101", shopBId, "Vineyard One", "Whisky", ["cellar"]),
+        ],
+      });
+      const variantOf = (
+        variantId: string,
+        shopId: string,
+        productId: string,
+      ) => ({
+        ...completeVariantData({
+          id: `sel-${variantId.split("/").pop()}`,
+          shopId,
+          productId,
+        }),
+        shopifyGid: variantId,
+      });
+      await prisma.shopifyVariantFact.createMany({
+        data: [
+          variantOf(RED, shopAId, "8001"),
+          variantOf(WHITE, shopAId, "8002"),
+          variantOf(ROSE, shopAId, "8003"),
+          variantOf(CIDER, shopAId, "8004"),
+          variantOf(PORT, shopAId, "8005"),
+          variantOf(GIN, shopAId, "8006"),
+          variantOf(OTHER_SHOPS, shopBId, "8101"),
+        ],
+      });
+      const member = (
+        shopId: string,
+        productId: string,
+        shopifyCollectionGid: string,
+        collectionTitleSnapshot: string,
+      ) => ({
+        shopId,
+        shopifyProductGid: productGid(Number(productId)),
+        shopifyCollectionGid,
+        collectionTitleSnapshot,
+      });
+      await prisma.shopifyProductCollectionMembership.createMany({
+        data: [
+          member(shopAId, "8001", SUMMER, "Summer wines"),
+          member(shopAId, "8003", SUMMER, "Summer wines"),
+          member(shopAId, "8006", SUMMER, "Summer wines"),
+          member(shopBId, "8101", OTHER_SHOPS_COLLECTION, "Whisky shelf"),
+        ],
+      });
+    });
+
+    afterAll(async () => {
+      const products = [8001, 8002, 8003, 8004, 8005, 8006, 8101].map(
+        productGid,
+      );
+      await prisma.shopifyProductCollectionMembership.deleteMany({
+        where: { shopifyProductGid: { in: products } },
+      });
+      await prisma.shopifyVariantFact.deleteMany({
+        where: { shopifyProductGid: { in: products } },
+      });
+      await prisma.shopifyProductFact.deleteMany({
+        where: { shopifyGid: { in: products } },
+      });
+    });
+
+    it("starts with the vendor's items that are stocked at the location, read from Shopify", async () => {
+      const created = await selected("VENDOR", "Vineyard One");
+
+      expect(created).toMatchObject({
+        ok: true,
+        lineCount: 2,
+        expectedSource: "LIVE",
+        skippedUnsynced: 0,
+        skippedUnlinked: 0,
+      });
+      expect(await sheet(created)).toEqual([
+        [RED, 10],
+        [WHITE, 20],
+      ]);
+      if (!created.ok) throw new Error(created.error);
+      expect(
+        await prisma.stocktake.findUniqueOrThrow({
+          where: { id: created.stocktakeId },
+        }),
+      ).toMatchObject({
+        name: "Count of vendor Vineyard One 2026-11-12",
+        // A partial count: items not on its sheet are left as they are.
+        scope: "PARTIAL",
+        quantityBasis: "ON_HAND",
+        expectedSource: "LIVE",
+        startedByUserId: "42",
+      });
+    });
+
+    it("keeps the name the staff member typed", async () => {
+      const created = await start(dbA, {
+        shop: SHOP_A,
+        locationId: CELLAR,
+        name: "Vineyard One, aisle 3",
+        scope: "PARTIAL",
+        selection: { kind: "VENDOR", value: "Vineyard One" },
+        actor: STAFF,
+      });
+      if (!created.ok) throw new Error(created.error);
+
+      expect(
+        (
+          await prisma.stocktake.findUniqueOrThrow({
+            where: { id: created.stocktakeId },
+          })
+        ).name,
+      ).toBe("Vineyard One, aisle 3");
+    });
+
+    it("starts with the items of a product type, and reports the ones Shopify gave no quantity for", async () => {
+      // Red, white and rosé are wine; Shopify no longer stocks the rosé in the cellar.
+      const created = await selected("PRODUCT_TYPE", "Wine");
+
+      expect(created).toMatchObject({ lineCount: 2, skippedUnsynced: 1 });
+      expect(await sheet(created)).toEqual([
+        [RED, 10],
+        [WHITE, 20],
+      ]);
+    });
+
+    it("starts with the items that carry a tag, written as in Shopify", async () => {
+      stockedInShopify.add(103);
+
+      expect(await sheet(await selected("TAG", "cellar"))).toEqual([
+        [RED, 10],
+        [ROSE, 5],
+      ]);
+      expect(await selected("TAG", "Cellar")).toEqual({
+        ok: false,
+        error:
+          "No product in the synced catalog has the tag Cellar. Choose Sync catalog on the Home page if it was added in Shopify recently, then start the count again.",
+      });
+    });
+
+    it("starts with the items of a collection and names the count after it", async () => {
+      const created = await selected("COLLECTION", SUMMER);
+
+      expect(await sheet(created)).toEqual([[RED, 10]]);
+      if (!created.ok) throw new Error(created.error);
+      expect(
+        (
+          await prisma.stocktake.findUniqueOrThrow({
+            where: { id: created.stocktakeId },
+          })
+        ).name,
+      ).toBe("Count of collection Summer wines 2026-11-12");
+    });
+
+    it("counts the items where they are stocked, and says so where none is", async () => {
+      // Port is the only fortified wine and is stocked at the shopfront only.
+      expect(await selected("PRODUCT_TYPE", "Fortified")).toEqual({
+        ok: false,
+        error:
+          "No tracked item of the product type Fortified is stocked at this location in Shopify, so there is nothing to count.",
+      });
+      expect(
+        await sheet(await selected("PRODUCT_TYPE", "Fortified", SHOPFRONT)),
+      ).toEqual([[PORT, 7]]);
+      // Cider is not tracked for inventory.
+      expect(await selected("VENDOR", "Orchard")).toMatchObject({
+        ok: false,
+        error: expect.stringContaining(
+          "No tracked item of the vendor Orchard is stocked at this location",
+        ),
+      });
+      expect(await prisma.stocktake.count()).toBe(1);
+    });
+
+    it("starts nothing for a vendor no product has, or whose products are gone from Shopify", async () => {
+      for (const vendor of ["Nobody", "Closed Winery", "vineyard one"]) {
+        expect(await selected("VENDOR", vendor), vendor).toEqual({
+          ok: false,
+          error: `No product in the synced catalog has the vendor ${vendor}. Choose Sync catalog on the Home page if it was added in Shopify recently, then start the count again.`,
+        });
+      }
+      expect(await prisma.stocktake.count()).toBe(0);
+    });
+
+    it("is a partial count: asking for it as a full count is refused", async () => {
+      expect(
+        await start(dbA, {
+          shop: SHOP_A,
+          locationId: CELLAR,
+          name: null,
+          scope: "FULL",
+          selection: { kind: "VENDOR", value: "Vineyard One" },
+          actor: STAFF,
+        }),
+      ).toEqual({
+        ok: false,
+        error:
+          "A count of one vendor, product type, collection or tag is a partial count.",
+      });
+      expect(await prisma.stocktake.count()).toBe(0);
+    });
+
+    it("never puts another shop's items on the sheet, and never counts by another shop's collection", async () => {
+      // Both shops have a vendor called Vineyard One.
+      expect(await sheet(await selected("VENDOR", "Vineyard One"))).toEqual([
+        [RED, 10],
+        [WHITE, 20],
+      ]);
+      expect(
+        await sheet(
+          await selected("VENDOR", "Vineyard One", OTHER_SHOPS_LOCATION, dbB),
+        ),
+      ).toEqual([[OTHER_SHOPS, 50]]);
+      expect(await selected("COLLECTION", OTHER_SHOPS_COLLECTION)).toEqual({
+        ok: false,
+        error: `No product in the synced catalog has the collection ${OTHER_SHOPS_COLLECTION}. Choose Sync catalog on the Home page if it was added in Shopify recently, then start the count again.`,
+      });
+      expect(
+        await selected("COLLECTION", SUMMER, OTHER_SHOPS_LOCATION, dbB),
+      ).toMatchObject({ ok: false });
+    });
+
+    it("offers the shop's own vendors, product types and collections of products still in Shopify", async () => {
+      expect(await listCountSelectionChoices(dbA)).toEqual({
+        vendors: ["Orchard", "Vineyard One", "Vineyard Two"],
+        productTypes: ["Cider", "Fortified", "Wine"],
+        collections: [{ id: SUMMER, title: "Summer wines" }],
+        truncated: false,
+      });
+      expect(await listCountSelectionChoices(dbB)).toEqual({
+        vendors: ["Vineyard One"],
+        productTypes: ["Whisky"],
+        collections: [{ id: OTHER_SHOPS_COLLECTION, title: "Whisky shelf" }],
+        truncated: false,
+      });
     });
   });
 
