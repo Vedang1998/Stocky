@@ -8,6 +8,7 @@ import { getControlPlanePrisma } from "./control-plane-db.server";
 import { DURABLE_JOB_AUTHORITY_VERSION } from "./intake.server";
 import { executionStrategyForJobType } from "./execution-strategy.server";
 import { SyncControlPlaneError } from "./errors";
+import { countFreeRetries } from "./lifecycle.server";
 
 export type ReplayDeadLetterResult = {
   deadLetter: DeadLetter;
@@ -105,7 +106,10 @@ export async function replayDeadLetter(input: {
           originalJob.executionStrategy ??
           executionStrategyForJobType(originalJob.jobType),
         state: "PENDING",
-        maxAttempts: originalJob.maxAttempts,
+        // The allowance the original started with, without the attempts its
+        // free retries added.
+        maxAttempts:
+          originalJob.maxAttempts - (await countFreeRetries(tx, originalJob)),
         nextEligibleAt: new Date(),
         // Preserve webhook delivery link so application key stays stable.
         webhookDeliveryId: originalJob.webhookDeliveryId,

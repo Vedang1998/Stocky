@@ -100,11 +100,22 @@ describe("Buying Table plan gate", () => {
     expect(db.forecastOverride.deleteMany).toHaveBeenCalledTimes(1);
   });
 
-  it("keeps the development activation reachable without a plan", async () => {
-    db.shopSettings.findUnique.mockResolvedValue(null);
-    const result = await post({ intent: "devActivate" });
-    expect(result).toEqual({ error: "This action isn't available." });
-    expect(db.shopSettings.findUnique).not.toHaveBeenCalled();
-    expect(db.shopSettings.upsert).not.toHaveBeenCalled();
+  it("has no way to give a shop a plan: the retired development activation is refused and writes nothing", async () => {
+    vi.stubEnv("ALLOW_DEV_SUBSCRIPTION_ACTIVATE", "true");
+    vi.stubEnv("NODE_ENV", "development");
+    try {
+      db.shopSettings.findUnique.mockResolvedValue(null);
+      const refused = await post({ intent: "devActivate" });
+      expect(refused).toBeInstanceOf(Response);
+      expect((refused as Response).status).toBe(403);
+
+      db.shopSettings.findUnique.mockResolvedValue({
+        subscriptionActive: true,
+      });
+      expect(await post({ intent: "devActivate" })).toEqual({ ok: false });
+      expect(db.shopSettings.upsert).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });

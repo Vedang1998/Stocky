@@ -72,7 +72,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     // Read only: the afterAuth hook creates the row (TEN-02).
     db.shopSettings.findUnique({
       where: { shop },
-      select: { subscriptionActive: true },
+      select: { subscriptionActive: true, subscriptionEndsAt: true },
     }),
     db.supplier.findMany({ where: {}, orderBy: { name: "asc" } }),
     fetchLocations(admin),
@@ -174,9 +174,6 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     gated: !subscriptionActive,
     // The page's part of the key that lets a second press of Create open the same draft.
     creationKey: crypto.randomUUID(),
-    allowDevActivate:
-      process.env.NODE_ENV !== "production" &&
-      process.env.ALLOW_DEV_SUBSCRIPTION_ACTIVATE === "true",
   };
 };
 
@@ -186,6 +183,14 @@ const ORDER_TARGET_MISSING =
   "Choose a supplier and a location before creating a purchase order.";
 const ORDER_NOTHING_TO_ORDER =
   "None of these products are set up for this supplier any more. Refresh the page and try again.";
+const ORDER_NO_QUANTITIES =
+  "Enter a quantity for at least one product before creating a purchase order.";
+/** Some entered products lost their supplier setup since the page loaded. */
+function orderLinesGone(count: number): string {
+  return count === 1
+    ? "1 of these products is no longer set up for this supplier. Refresh the page and try again."
+    : `${count} of these products are no longer set up for this supplier. Refresh the page and try again.`;
+}
 const ORDER_TOO_MANY_LINES = `A purchase order can have at most ${MAX_LINES_PER_ORDER} lines.`;
 const ORDER_QUANTITY_TOO_LARGE = `A quantity can be at most ${MAX_ORDER_QUANTITY.toLocaleString("en-US")}.`;
 const MAX_ID_LENGTH = 256;
@@ -249,25 +254,6 @@ export const action = async ({ request }: ActionFunctionArgs) => {
   const shop = tenant.myshopifyDomain;
   const form = await request.formData();
   const intent = form.get("intent") as string;
-
-  if (intent === "devActivate") {
-    // Premature Boolean gate + unprotected bypass is not a commercial entitlement
-    // system (see docs/product/11_PRICING_AND_PACKAGING_STRATEGY.md).
-    const allow =
-      process.env.ALLOW_DEV_SUBSCRIPTION_ACTIVATE === "true" &&
-      process.env.NODE_ENV !== "production";
-    if (!allow) {
-      return {
-        error: "This action isn't available.",
-      };
-    }
-    await db.shopSettings.upsert({
-      where: { shop },
-      create: { shop, subscriptionActive: true, subscriptionPlan: "dev" },
-      update: { subscriptionActive: true, subscriptionPlan: "dev" },
-    });
-    return { ok: true };
-  }
 
   await requireActivePlanSnapshot(db);
 
@@ -333,7 +319,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
         quantity: parseInt(String(value), 10),
       }))
       .filter(({ quantity }) => quantity > 0);
-    if (entered.length === 0) return { ok: false };
+    if (entered.length === 0) return { intent, error: ORDER_NO_QUANTITIES };
 
     const found: SupplierSkuMapping[] = await db.supplierSkuMapping.findMany({
       where: {
@@ -342,11 +328,15 @@ export const action = async ({ request }: ActionFunctionArgs) => {
       },
     });
     const mappings = new Map(found.map((mapping) => [mapping.id, mapping]));
+    if (mappings.size === 0) return { intent, error: ORDER_NOTHING_TO_ORDER };
+    // An order missing some of what the merchant entered is refused whole:
+    // creating it without them would drop lines without a word.
+    const gone = entered.filter(({ mappingId }) => !mappings.has(mappingId));
+    if (gone.length > 0) return { intent, error: orderLinesGone(gone.length) };
 
     const lines: Array<{ variantGid: string; quantity: number }> = [];
     for (const { mappingId, quantity: requested } of entered) {
-      const mapping = mappings.get(mappingId);
-      if (!mapping) continue;
+      const mapping = mappings.get(mappingId)!;
       const { quantity } = applySupplierRules(
         requested,
         { minimumOrderQuantity: mapping.moq, packSize: mapping.packSize },
@@ -357,7 +347,6 @@ export const action = async ({ request }: ActionFunctionArgs) => {
       }
       lines.push({ variantGid: mapping.shopifyVariantId, quantity });
     }
-    if (lines.length === 0) return { intent, error: ORDER_NOTHING_TO_ORDER };
 
     try {
       // The shop's date only sets the expected date from the supplier's lead
@@ -410,7 +399,6 @@ export default function BuyingTable() {
     rows,
     gated,
     creationKey,
-    allowDevActivate,
   } = useLoaderData<typeof loader>();
   const actionData = useActionData<typeof action>();
   const navigation = useNavigation();
@@ -430,14 +418,6 @@ export default function BuyingTable() {
             <s-button href="/app/billing" variant="primary">
               View plans
             </s-button>
-            {allowDevActivate && (
-              <Form method="post">
-                <input type="hidden" name="intent" value="devActivate" />
-                <s-button type="submit" variant="tertiary">
-                  Activate (dev only)
-                </s-button>
-              </Form>
-            )}
           </s-stack>
         </s-section>
       </s-page>

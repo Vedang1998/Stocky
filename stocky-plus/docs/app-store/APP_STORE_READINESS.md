@@ -2,7 +2,7 @@
 
 What stands between the current code and a ProPo listing Shopify would accept. One list, three states: done, in progress, blocked on the owner. Kept by the App Store readiness lane; update it in the same pull request that changes an item.
 
-Last updated: 2026-12-02.
+Last updated: 2026-12-09.
 
 ## Done
 
@@ -32,9 +32,9 @@ Last updated: 2026-12-02.
 
 | Item | State |
 |---|---|
-| Plan limits are not enforced on feature routes | Changes are refused without an active plan on every write route (#134, SEC-18). The routes read the plan stored on `ShopSettings`, which is refreshed only by Billing, Replenishment and the sign-in step after an install or reinstall (#159), so a cancellation is noticed only when one of them runs (security pass BIL-02). Of the limits the Billing page shows, only purchase orders per billing month is enforced, and only when orders are created from a replenishment worksheet: not from New purchase order, not on annual plans, and not while Shopify reports no billing period (for example during a trial). Locations, active variants, users and reporting history are shown but not enforced. Wiring waits for the plan decision below. |
+| Plan limits are not enforced on feature routes | Changes are refused without an active plan on every write route (#134, SEC-18). The routes read the plan stored on `ShopSettings`. It is refreshed by Billing, Replenishment, the sign-in step after an install or reinstall (#159) and, once the app configuration is deployed, every change Shopify reports to the subscription (`app_subscriptions/update`, R-207). Shopify sends nothing when a cancellation that waits for the end of the billing cycle takes effect, which is the usual merchant cancellation, so the stored plan keeps the period end and write routes refuse changes once it has passed, until Billing or Replenishment reads the plan again (R172-1). Only the Partner API source reports that end; with the Admin API fallback a scheduled cancellation reads as "no plan" at once, refusing a merchant who has paid to the end of the cycle (R-195, R-207). Until the deploy a cancellation is noticed only when one of the others runs (security pass BIL-02). Of the limits the Billing page shows, only purchase orders per billing month is enforced, and only when orders are created from a replenishment worksheet: not from New purchase order, not on annual plans, and not while Shopify reports no billing period (for example during a trial). Locations, active variants, users and reporting history are shown but not enforced. Wiring waits for the plan decision below. |
 | Database and Redis connections not required to use TLS (R-191) | Depends on the host; set `sslmode=require` in the database URLs and a `rediss://` Redis URL once it is chosen. |
-| Subscription status has not been observed against a real subscription, from either source | Needs the plans below and a dev-store test with the $0 private test plan. |
+| Subscription status has not been observed against a real subscription, from either source, and no `app_subscriptions/update` delivery has been observed | Needs the plans below, the app configuration deployed, and a dev-store test with the $0 private test plan. |
 | In-app links to the privacy policy and terms | Not started; needs the published URLs. |
 | Embedded-app checks on the dev store: load time, navigation, App Bridge behaviour, error pages | Not started. Needs the feature pull requests merged and the dev-store thread's time. |
 
@@ -63,7 +63,7 @@ Steps only the owner can take:
 | Answer the nine protected customer data questions | `PROTECTED_CUSTOMER_DATA_ANSWERS.md` has an answer for each with the code behind it. Answers 1, 3, 5, 6 and 7 change if a feature starts storing customer fields. |
 | Publish the privacy policy and terms; have counsel read them | `PRIVACY_POLICY_DRAFT.md` is an outline, not legal text. |
 | Choose the production host and give it a domain | The released app version still points at `example.com`, so install can only be tested through `shopify app dev`. |
-| Deploy the app configuration (`shopify app deploy`) | Not done by any lane. The compliance and catalog webhook subscriptions take effect only then. |
+| Deploy the app configuration (`shopify app deploy`) | Not done by any lane. The compliance, catalog and `app_subscriptions/update` webhook subscriptions take effect only then. They are declared in `shopify.app.toml`; if the deploy uses another linked configuration file (for example `shopify.app.propo.toml` on the owner's computer, not in this repository), add the same subscriptions there first. |
 | Submit the listing | After everything above. |
 
 ## Deployment requirements

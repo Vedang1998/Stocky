@@ -25,6 +25,7 @@ import { WORKSHEETS_KEPT } from "./limits";
 import type { WorksheetLineDetail } from "./line";
 import { readWorksheetSettings, type WorksheetSettings } from "./settings";
 import type { WorksheetSortKey, WorksheetView } from "./view";
+import { likeLiteral } from "../../like-literal";
 
 export type WorksheetHeader = {
   id: string;
@@ -375,7 +376,7 @@ function lineWhere(
   if (view.query) {
     // Prisma passes % and _ through to ILIKE as wildcards; search for them literally.
     const contains = {
-      contains: view.query.replace(/[\\%_]/g, "\\$&"),
+      contains: likeLiteral(view.query),
       mode: "insensitive",
     };
     where.OR = [
