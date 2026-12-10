@@ -83,7 +83,7 @@ export async function refreshPlanSnapshotAfterAuth({
     attempt += 1
   ) {
     try {
-      await withTimeout(getShopEntitlements({ admin, db }), timeoutMs);
+      await readPlanWithTimeout({ admin, db, timeoutMs });
       return;
     } catch (error) {
       console.error(
@@ -93,6 +93,31 @@ export async function refreshPlanSnapshotAfterAuth({
       );
     }
   }
+}
+
+/**
+ * Reads the plan from Shopify and stores it, or rejects after `timeoutMs`.
+ * `admin` may be a promise, so getting the client counts toward the limit.
+ *
+ * A read that timed out is not cancelled and still stores when it finishes.
+ * Stores are last-write-wins, so if the plan changes within those seconds an
+ * older read can land after a newer one; the next read corrects it.
+ */
+export async function readPlanWithTimeout({
+  admin,
+  db,
+  timeoutMs,
+}: {
+  admin: AdminGraphQLClient | Promise<AdminGraphQLClient>;
+  db: TenantDb;
+  timeoutMs: number;
+}): Promise<ShopEntitlements> {
+  return withTimeout(
+    Promise.resolve(admin).then((client) =>
+      getShopEntitlements({ admin: client, db }),
+    ),
+    timeoutMs,
+  );
 }
 
 const NO_PLAN_SNAPSHOT: EntitlementSnapshot = {
@@ -117,7 +142,7 @@ function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
  * throws on an HTTP error (for a 401 it has already dropped the stored token,
  * and the next request exchanges again). Never the whole error.
  */
-function describeFailure(error: unknown): string {
+export function describeFailure(error: unknown): string {
   if (error instanceof Response) return `HTTP ${error.status}`;
   return error instanceof Error
     ? `${error.name}: ${error.message}`

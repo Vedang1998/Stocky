@@ -93,9 +93,12 @@ const noSessionStorage: SessionStorage = {
  * and, with expiring offline tokens, refreshes it when it is close to expiry
  * before the route runs. Shopify rejects that refresh once the app is
  * uninstalled, which turned app/uninstalled and the compliance topics into
- * HTTP 500 so they were never processed (#83). No webhook route calls the
- * Admin API, so deliveries are verified against an app instance that has no
- * sessions; `session` and `admin` are always undefined in the result.
+ * HTTP 500 so they were never processed (#83). Deliveries are therefore
+ * verified against an app instance that has no sessions; `session` and
+ * `admin` are always undefined in the result. The one route that calls the
+ * Admin API (app_subscriptions/update) gets the offline session itself with
+ * `unauthenticated.admin`; after an uninstall that read fails and the route
+ * answers 500 until app/uninstalled is processed, then skips the shop.
  */
 const webhookVerifier = shopifyApp({
   ...appConfig,
