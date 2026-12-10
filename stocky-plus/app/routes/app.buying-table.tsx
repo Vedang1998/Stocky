@@ -174,9 +174,6 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     gated: !subscriptionActive,
     // The page's part of the key that lets a second press of Create open the same draft.
     creationKey: crypto.randomUUID(),
-    allowDevActivate:
-      process.env.NODE_ENV !== "production" &&
-      process.env.ALLOW_DEV_SUBSCRIPTION_ACTIVATE === "true",
   };
 };
 
@@ -257,29 +254,6 @@ export const action = async ({ request }: ActionFunctionArgs) => {
   const shop = tenant.myshopifyDomain;
   const form = await request.formData();
   const intent = form.get("intent") as string;
-
-  if (intent === "devActivate") {
-    // Premature Boolean gate + unprotected bypass is not a commercial entitlement
-    // system (see docs/product/11_PRICING_AND_PACKAGING_STRATEGY.md).
-    const allow =
-      process.env.ALLOW_DEV_SUBSCRIPTION_ACTIVATE === "true" &&
-      process.env.NODE_ENV !== "production";
-    if (!allow) {
-      return {
-        error: "This action isn't available.",
-      };
-    }
-    await db.shopSettings.upsert({
-      where: { shop },
-      create: { shop, subscriptionActive: true, subscriptionPlan: "dev" },
-      update: {
-        subscriptionActive: true,
-        subscriptionPlan: "dev",
-        subscriptionEndsAt: null,
-      },
-    });
-    return { ok: true };
-  }
 
   await requireActivePlanSnapshot(db);
 
@@ -425,7 +399,6 @@ export default function BuyingTable() {
     rows,
     gated,
     creationKey,
-    allowDevActivate,
   } = useLoaderData<typeof loader>();
   const actionData = useActionData<typeof action>();
   const navigation = useNavigation();
@@ -445,14 +418,6 @@ export default function BuyingTable() {
             <s-button href="/app/billing" variant="primary">
               View plans
             </s-button>
-            {allowDevActivate && (
-              <Form method="post">
-                <input type="hidden" name="intent" value="devActivate" />
-                <s-button type="submit" variant="tertiary">
-                  Activate (dev only)
-                </s-button>
-              </Form>
-            )}
           </s-stack>
         </s-section>
       </s-page>
