@@ -32,9 +32,7 @@ import {
 } from "../../services/transfers/transfer-quantities";
 import { PosApiError } from "./pos-api.server";
 import { requirePosPlan } from "./pos-plan.server";
-import { parseTransferReceiveBody } from "./transfer-receiving-body";
-
-export const POS_TRANSFER_LIST_SIZE = 20;
+import { parseTransferReceiveBody, POS_TRANSFER_LIST_SIZE } from "./transfer-receiving-body";
 
 /** Shown when a transfer is received while the transfer-write kill switch is off. */
 export const POS_TRANSFERS_OFF_MESSAGE =
@@ -158,6 +156,7 @@ export async function listReceivableTransfers(
   db: TenantDb,
   locationGid: string,
   deps: Pick<TransferReceivingDeps, "stock"> = {},
+  limit: number = POS_TRANSFER_LIST_SIZE,
 ): Promise<PosTransferList> {
   await requirePosPlan(db);
   const rows = (await db.transferOrder.findMany({
@@ -184,7 +183,7 @@ export async function listReceivableTransfers(
       },
     },
     orderBy: [{ shippedAt: "desc" }, { id: "desc" }],
-    take: POS_TRANSFER_LIST_SIZE + 1,
+    take: limit + 1,
   })) as Array<{
     id: string;
     sourceLocationId: string;
@@ -196,7 +195,7 @@ export async function listReceivableTransfers(
       }
     >;
   }>;
-  const page = rows.slice(0, POS_TRANSFER_LIST_SIZE);
+  const page = rows.slice(0, limit);
   const sources = page.length
     ? ((await db.shopifyLocationFact.findMany({
         where: {
@@ -209,7 +208,7 @@ export async function listReceivableTransfers(
   const sourceName = new Map(sources.map((row) => [row.shopifyGid, row.name]));
   return {
     receivingEnabled: switchedOn(deps),
-    hasMore: rows.length > POS_TRANSFER_LIST_SIZE,
+    hasMore: rows.length > limit,
     transfers: page.map((row) => {
       const totals = transferTotals(
         "IN_TRANSIT",

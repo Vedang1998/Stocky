@@ -9,6 +9,8 @@ import {
   loadTransferSheet,
   loadTransfers,
   mostCountedIn,
+  nextTransferLimit,
+  TRANSFER_LIST_FIRST,
   postTransferReceipt,
   transferHeading,
   sendTransferCount,
@@ -47,13 +49,15 @@ function TransferList({
 }) {
   const [state, setState] = useState<ListState>({ kind: "loading" });
   const [attempt, setAttempt] = useState(0);
+  const [limit, setLimit] = useState(TRANSFER_LIST_FIRST);
   const [now, setNow] = useState(0);
 
   useEffect(() => {
     const controller = typeof AbortController === "function" ? new AbortController() : null;
-    setState({ kind: "loading" });
+    // Showing more keeps the list on screen while the longer one loads.
+    setState((current) => (current.kind === "ready" ? current : { kind: "loading" }));
     setNow(Date.now());
-    void loadTransfers(fetch, locationId, controller?.signal).then((result) => {
+    void loadTransfers(fetch, locationId, controller?.signal, limit).then((result) => {
       if (result === null) return;
       setState(
         result.ok
@@ -62,7 +66,8 @@ function TransferList({
       );
     });
     return () => controller?.abort();
-  }, [locationId, attempt]);
+  }, [locationId, attempt, limit]);
+  const moreLimit = nextTransferLimit(limit);
 
   return (
     <s-page heading="Receive a transfer">
@@ -106,7 +111,10 @@ function TransferList({
                       </s-box>
                     </s-clickable>
                   ))}
-                  {state.hasMore && (
+                  {state.hasMore && moreLimit !== null && (
+                    <s-button onClick={() => setLimit(moreLimit)}>Show more transfers</s-button>
+                  )}
+                  {state.hasMore && moreLimit === null && (
                     <s-text color="subdued">
                       More transfers are on their way. Receive some, then they appear here.
                     </s-text>

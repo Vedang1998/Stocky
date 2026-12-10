@@ -323,6 +323,19 @@ describe("receiving a transfer at POS", () => {
       ]);
     });
 
+    it("returns as many transfers as asked for and says when there are more", async () => {
+      const first = await shipped();
+      const second = await shipped();
+
+      const one = await listReceivableTransfers(dbA, DESTINATION, { stock: enabled() }, 1);
+      expect(one.transfers).toHaveLength(1);
+      expect(one.hasMore).toBe(true);
+
+      const both = await listReceivableTransfers(dbA, DESTINATION, { stock: enabled() }, 2);
+      expect(both.transfers.map((entry) => entry.id).sort()).toEqual([first, second].sort());
+      expect(both.hasMore).toBe(false);
+    });
+
     it("shows a transfer's open lines and never another shop's transfer", async () => {
       const id = await shipped();
 
