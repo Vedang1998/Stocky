@@ -1386,6 +1386,84 @@ describe("inventory adjustments on the inventory ledger", () => {
       expect(await listOwnAdjustmentReasons(dbA)).toEqual([reason]);
     });
 
+    it("refuses a name that only looks different from one the shop has, a built-in reason or the history's own heading", async () => {
+      const samples = added(await add("Samples"));
+      const edit = (id: string, name: string) =>
+        updateOwnAdjustmentReason(dbA, STAFF, id, {
+          name,
+          shopifyReason: "other",
+        });
+
+      // A zero-width joiner or an emoji selector is kept in a name, so it is
+      // the comparison that has to see through it.
+      expect(refusal(await add("Sam\u200dples"))).toBe(
+        'You already have a reason called "Sam\u200dples".',
+      );
+      expect(refusal(await add("Samples\ufe0f"))).toBe(
+        'You already have a reason called "Samples\ufe0f".',
+      );
+      // Zero-width space, soft hyphen, right-to-left override, NUL: taken out
+      // of the name before it is compared.
+      expect(refusal(await add("Sam\u200bples"))).toBe(
+        'You already have a reason called "Samples".',
+      );
+      expect(refusal(await add("Rever\u200bsal"))).toBe(
+        '"Reversal" is what the history calls an adjustment that was undone. Choose another name.',
+      );
+      expect(refusal(await add("\u202eReversal\u0000"))).toBe(
+        '"Reversal" is what the history calls an adjustment that was undone. Choose another name.',
+      );
+      expect(refusal(await add("Rever\u200dsal"))).toBe(
+        '"Rever\u200dsal" is what the history calls an adjustment that was undone. Choose another name.',
+      );
+      expect(refusal(await add("Dam\u00adaged"))).toBe(
+        '"Damaged" is already one of the built-in reasons. Choose another name.',
+      );
+      expect(refusal(await add("Theft\u200c or loss"))).toBe(
+        '"Theft\u200c or loss" is already one of the built-in reasons. Choose another name.',
+      );
+      expect(refusal(await add("\u200d \ufe0f\u200b"))).toBe(
+        "Enter a name for the reason.",
+      );
+
+      // Renaming goes through the same door.
+      const other = added(await add("Staff purchase"));
+      expect(refusal(await edit(other.id, "Sam\u200dples"))).toBe(
+        'You already have a reason called "Sam\u200dples".',
+      );
+      expect(refusal(await edit(other.id, "Reversal\ufe0f"))).toBe(
+        '"Reversal\ufe0f" is what the history calls an adjustment that was undone. Choose another name.',
+      );
+      expect(await listOwnAdjustmentReasons(dbA)).toEqual([samples, other]);
+    });
+
+    it("stores a pasted name without a NUL or half a character, and an emoji name as it was typed", async () => {
+      // PostgreSQL refuses a NUL in text and half of a two-part character.
+      const shoot = added(await add("Photo\u0000 shoot\ud83d"));
+      const warning = added(await add("\u26a0\ufe0f Damaged in store"));
+      const repair = added(await add("\u{1f469}\u200d\u{1f527} Repair"));
+
+      expect(shoot.name).toBe("Photo shoot");
+      expect(warning.name).toBe("\u26a0\ufe0f Damaged in store");
+      expect(repair.name).toBe("\u{1f469}\u200d\u{1f527} Repair");
+      expect(
+        await prisma.adjustmentReason.findMany({
+          select: { name: true, nameKey: true },
+          orderBy: { nameKey: "asc" },
+        }),
+      ).toEqual([
+        { name: "Photo shoot", nameKey: "photo shoot" },
+        {
+          name: "\u26a0\ufe0f Damaged in store",
+          nameKey: "\u26a0 damaged in store",
+        },
+        {
+          name: "\u{1f469}\u200d\u{1f527} Repair",
+          nameKey: "\u{1f469}\u{1f527} repair",
+        },
+      ]);
+    });
+
     it("removes a reason once, and says so when it is already gone", async () => {
       const reason = added(await add("Staff purchase"));
 

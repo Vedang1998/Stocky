@@ -361,7 +361,14 @@ source type `InventoryAdjustment`, and the ledger is its history.
   has a name, unique in the shop whatever its capitals and never the name of a
   built-in reason or "Reversal" (the heading the history gives an undone
   adjustment), and the built-in code it counts as, because Shopify takes
-  no reason outside its list. The row keeps who added the reason and who
+  no reason outside its list. Characters that draw nothing (control
+  characters, zero-width spaces, the soft hyphen, direction marks and
+  overrides, fillers) are taken out of a name before it is stored, so a name
+  cannot be made to look like another one with them (SEC-27). The zero-width
+  joiner and non-joiner and the two emoji selectors stay in the stored name,
+  because emoji and some scripts are spelled with them, and are left out of
+  the comparison (`nameKey`) instead. Letters of another alphabet that look
+  like Latin ones are not caught. The row keeps who added the reason and who
   changed it last (`createdByUserId`, `updatedByUserId`); a removed reason
   leaves no row, and its name stays on the adjustments recorded with it. An adjustment made with one records that code
   in `InventoryOperation.reason` and the name in
@@ -393,8 +400,7 @@ source type `InventoryAdjustment`, and the ledger is its history.
   period of more than 2,000 adjustments rather than returning part of it.
 - Gated by `FEATURE_ADJUSTMENT_WRITES`. While it is off nothing is recorded.
 
-Not built yet: merchant-defined reasons, attachments, and approval before an
-adjustment is applied.
+Not built yet: attachments, and approval before an adjustment is applied.
 
 ## Transfers
 
