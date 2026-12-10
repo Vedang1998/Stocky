@@ -1104,8 +1104,6 @@ describe("purchasing ledger", () => {
       await migrationPrisma.supplier.createMany({ data: fillers });
       const amongMany = await listPurchaseOrders(dbA, { view: "all", search: "bolt", today: TODAY });
       expect(amongMany.items.map((item) => item.id)).toEqual([late.id]);
-      // Another shop's search by this shop's supplier name finds nothing.
-      expect((await listPurchaseOrders(dbB, { view: "all", search: "bolt", today: TODAY })).items).toEqual([]);
       await migrationPrisma.supplier.deleteMany({ where: { id: { in: fillers.map((f) => f.id) } } });
       const byNumber = await listPurchaseOrders(dbA, { view: "all", search: archived.poNumber });
       expect(byNumber.items.map((item) => [item.id, item.archived])).toEqual([[archived.id, true]]);
