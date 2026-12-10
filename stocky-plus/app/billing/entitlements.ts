@@ -54,6 +54,12 @@ export type ShopEntitlements =
 export interface EntitlementSnapshot {
   subscriptionActive: boolean;
   subscriptionPlan: string | null;
+  /**
+   * When the active subscription will not renew, the end of its billing
+   * period (security review R172-1, R-207): Shopify sends no webhook when a
+   * cancellation at the end of the cycle takes effect. Null otherwise.
+   */
+  subscriptionEndsAt: Date | null;
 }
 
 function timestamp(iso: string | null): number {
@@ -122,8 +128,66 @@ export function entitlementSnapshot(
   entitlements: ShopEntitlements,
 ): EntitlementSnapshot {
   return entitlements.state === "active"
-    ? { subscriptionActive: true, subscriptionPlan: entitlements.plan.handle }
-    : { subscriptionActive: false, subscriptionPlan: null };
+    ? {
+        subscriptionActive: true,
+        subscriptionPlan: entitlements.plan.handle,
+        subscriptionEndsAt: scheduledEnd(entitlements.subscription),
+      }
+    : { ...NO_PLAN_SNAPSHOT };
+}
+
+export const NO_PLAN_SNAPSHOT: Readonly<EntitlementSnapshot> = {
+  subscriptionActive: false,
+  subscriptionPlan: null,
+  subscriptionEndsAt: null,
+};
+
+/** Shown when the stored plan was set to end and that end has passed. */
+export const PLAN_ENDED_MESSAGE =
+  "Your ProPo plan was set to end with its billing period, which has passed. Open Billing to check your plan.";
+
+/**
+ * When a subscription set to stop at the end of its cycle stops: the end of
+ * the billing period, or of the trial when Shopify reports no period yet.
+ * Null when it renews, or when Shopify gives neither time.
+ */
+function scheduledEnd(subscription: SubscriptionRecord): Date | null {
+  if (!subscription.endsAtPeriodEnd) return null;
+  const endMs = timestamp(
+    subscription.currentPeriodEnd ?? subscription.trialEndsAt,
+  );
+  return Number.isFinite(endMs) ? new Date(endMs) : null;
+}
+
+/**
+ * The one rule for "the stored snapshot allows changes": an active plan whose
+ * recorded end, if any, has not passed. Past that end the plan must be read
+ * again (Billing or Replenishment) before changes are allowed.
+ */
+export function snapshotAllowsChanges(
+  settings: {
+    subscriptionActive: boolean;
+    subscriptionEndsAt: Date | null;
+  } | null,
+  now: Date = new Date(),
+): boolean {
+  if (settings?.subscriptionActive !== true) return false;
+  const endsAt = settings.subscriptionEndsAt;
+  return !endsAt || endsAt.getTime() > now.getTime();
+}
+
+/**
+ * The stored plan was active when last read, but its recorded end has passed
+ * (R172-1): changes are refused until the plan is read again.
+ */
+export function snapshotHasEnded(
+  settings: Parameters<typeof snapshotAllowsChanges>[0],
+  now: Date = new Date(),
+): boolean {
+  return (
+    settings?.subscriptionActive === true &&
+    !snapshotAllowsChanges(settings, now)
+  );
 }
 
 /** Measured usage; a value is null when it cannot be established. */

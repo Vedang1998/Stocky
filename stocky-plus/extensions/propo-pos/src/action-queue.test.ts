@@ -65,6 +65,27 @@ describe("action queue", () => {
     }
   });
 
+  it("treats an action that throws as unsure: drops what is behind it and goes idle", async () => {
+    const log: string[] = [];
+    const idle = vi.fn();
+    const { make } = actions(log);
+    const queue = createActionQueue({ onIdle: idle });
+    queue.push(make("A"));
+    queue.push(async () => {
+      log.push("B");
+      throw new Error("boom");
+    });
+    queue.push(make("C"));
+    queue.push(make("D"));
+    await vi.waitFor(() => expect(idle).toHaveBeenCalled());
+    expect(log).toEqual(["A", "B"]);
+    expect(idle).toHaveBeenCalledWith(2);
+    // Nothing is left behind to run on the next push.
+    queue.push(make("E"));
+    await vi.waitFor(() => expect(idle).toHaveBeenCalledTimes(2));
+    expect(log).toEqual(["A", "B", "E"]);
+  });
+
   it("accepts new actions after going idle", async () => {
     const log: string[] = [];
     const idle = vi.fn();

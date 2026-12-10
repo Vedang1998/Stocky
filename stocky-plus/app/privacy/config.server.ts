@@ -1,6 +1,13 @@
 /** Shopify requires a compliance request to be completed within 30 days. */
 export const PRIVACY_REQUEST_DUE_DAYS = 30;
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** When a compliance request counted from `from` must be completed. */
+export function privacyDueAt(from: Date): Date {
+  return new Date(from.getTime() + PRIVACY_REQUEST_DUE_DAYS * DAY_MS);
+}
+
 /**
  * Shopify's API Terms (section 6.2.3) require all copies of a merchant's data
  * to be deleted within 30 days of uninstall. The window stops two days short

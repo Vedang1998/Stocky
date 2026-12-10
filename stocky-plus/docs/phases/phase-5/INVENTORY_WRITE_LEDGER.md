@@ -273,6 +273,22 @@ each difference to Shopify through `settleInventoryDocument`.
   operation is recorded is caught by the closing step instead: what was sent
   stays in Shopify, the count stays open, and completing again sends only
   the difference to the latest counts.
+- **A count that is busy for too long.** Completing reads all of a count's
+  lines under its lock up to three times: to save what Shopify now holds,
+  before an operation is recorded, and before the count closes. Each of
+  those transactions has explicit limits (5 seconds to start, 15 to run:
+  `COMPLETION_LIMITS`, the limits the tenant layer gives its own
+  transactions; the database client's own are 2 and 5). One that still runs
+  out of time, for instance behind another request that holds the lock,
+  saves nothing, and the request is answered in words instead of an error
+  page: "This count could not be checked in time, so it was not completed
+  and stays open" before anything of that step is sent, or "Shopify has the
+  counted quantities, but the count could not be closed in time" when only
+  the close is missing. The ledger reports the middle case as
+  `InventoryDocumentBusyError` (`recordLimits` on a document), only for the
+  transaction that records an operation: a transaction refused while an
+  operation is being sent stays the executor's to report, because Shopify
+  may hold the change. Transfers do not pass limits or catch that error yet.
 - **Partial failure.** Lines Shopify accepted stay accepted. The count stays
   in progress, shows which lines were refused and why, and a second press
   sends only what is still outstanding.
@@ -325,8 +341,7 @@ each difference to Shopify through `settleInventoryDocument`.
   (`AVAILABLE`), so their expected quantities and differences still mean what
   they did.
 
-Not built yet: counting from Shopify POS (the POS scan endpoint follows the POS
-extension work), assigning sections of a count to staff, and approval of a
+Not built yet: assigning sections of a count to staff, and approval of a
 count by a second person.
 
 ## Adjustments
@@ -410,6 +425,24 @@ documents above are the record of what moved.
   the receipt being posted. Each step rebuilds its document from the current
   lines and settles it, so a second press, two presses at once and a retry
   after a partial failure send only what Shopify has not confirmed.
+- **A request with an out-of-date read moves nothing.** A request reads the
+  transfer, builds its document and only then records an operation. The
+  transfer's status alone does not stop a request whose read is out of date:
+  a draft stays a draft while its lines are edited, and a transfer stays in
+  transit across receipts and shipments. Settling an older document would
+  move stock towards numbers the transfer no longer has, in either direction
+  (a close returning units that were received meanwhile, a shipment sending
+  a quantity that was lowered). So every step that settles a document built
+  from line quantities (ship, next shipment, post receipt, close) passes
+  `asRead` to `settleTransferDocument`: in the transaction that records an
+  operation, under the transfer's lock, the lines must still have the
+  numbers the document was built from (`SHIPMENT_NUMBERS`, `RECEIPT_NUMBERS`,
+  or all of them for a close) and the transfer the same way of shipping.
+  Otherwise nothing is recorded or sent and the request answers "This
+  transfer was changed while its stock was being moved". Every step that
+  changes those numbers takes the same lock. An operation that is already
+  recorded is resumed without the check; it passed it when it was recorded.
+  Cancelling settles the empty document, which no line number enters.
 - **Draft.** Items are added by scanning or typing a SKU, barcode or variant
   ID, or by pasting a list with an optional quantity per row (comma, tab or
   semicolon separated, up to 250 items, all or none, each refused row named).
@@ -437,12 +470,7 @@ documents above are the record of what moved.
   the same `TransferShipment:<id>` document, now built from the shipped units
   plus the units picked for the shipment being sent, so a second press, two
   presses at once and a retry send only what Shopify has not confirmed, and
-  the source is checked only for the units of that shipment. A transfer stays
-  in transit from one shipment to the next, so its status cannot stop a
-  request that read it before another one changed the picks or sent a
-  shipment; a next shipment therefore records an operation only if, under the
-  transfer's lock, every line still has the shipped, picked and returned
-  units the request read. A late request records and sends nothing. The lines move
+  the source is checked only for the units of that shipment. The lines move
   on (`shippedQty` grows, `pickedQty` returns to 0) only when the ledger
   shows the whole shipment out. When the last unit has shipped, or the
   transfer is closed, `shipsInParts` is cleared and `pickedQty` holds the
@@ -562,8 +590,21 @@ documents above are the record of what moved.
   with nothing left to move can be finished or written off; nothing that
   changes stock in Shopify is sent.
 
+Receiving from Shopify POS (`app/lib/pos/transfer-receiving-api.server.ts`)
+uses the same receiving steps. Its sheet lists only what the destination can
+act on now: lines with shipped units nobody has accounted for, or units
+counted in (the "receivable" selection of `getTransferLines`; the admin
+page's "open" selection also keeps lines with units still to ship, which the
+source acts on). On a transfer sent in several shipments the list and the
+sheet say how many units have not left the source (`toShipUnits`), and a
+scan of an item whose remaining units have not shipped is refused with "No
+more … can be received yet: N units have not left the source". A transfer
+whose shipped units are all received stays on the POS list while more is to
+ship.
+
 Not built yet: approval before a transfer ships, labels, transfers suggested
-from replenishment or balancing, and a paper size other than US Letter. In-transit units are not shown as incoming at the destination
+from replenishment or balancing, and a paper size other than US Letter.
+In-transit units are not shown as incoming at the destination
 in Shopify, because no Shopify transfer object exists.
 
 ## Times on the shop's clock
