@@ -3,6 +3,8 @@
  * Pure helpers safe for client and server bundles.
  */
 import {
+  PLAN_ENDED_MESSAGE,
+  snapshotAllowsChanges,
   trialEndsAt,
   type PlanUsage,
   type SubscriptionRecord,
@@ -33,10 +35,15 @@ export function planSummary(
   settings: {
     subscriptionActive: boolean;
     subscriptionPlan: string | null;
+    subscriptionEndsAt: Date | null;
   } | null,
+  now: Date = new Date(),
 ): string {
   if (!settings?.subscriptionActive) {
     return "No active plan. An active plan is needed to make changes.";
+  }
+  if (!snapshotAllowsChanges(settings, now)) {
+    return PLAN_ENDED_MESSAGE;
   }
   const plan = findSelfServePlan(settings.subscriptionPlan);
   return plan ? `${plan.displayName} plan` : "Your plan is active.";

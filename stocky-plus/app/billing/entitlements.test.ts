@@ -6,6 +6,7 @@ import {
   hasCapability,
   resolveEntitlements,
   selectActiveSubscription,
+  snapshotAllowsChanges,
   trialEndsAt,
   type ShopEntitlements,
   type SubscriptionRecord,
@@ -167,6 +168,7 @@ describe("resolveEntitlements", () => {
     expect(entitlementSnapshot(result)).toEqual({
       subscriptionActive: false,
       subscriptionPlan: null,
+      subscriptionEndsAt: null,
     });
   });
 
@@ -222,6 +224,7 @@ describe("entitlementSnapshot", () => {
     expect(entitlementSnapshot(activeOn("growth"))).toEqual({
       subscriptionActive: true,
       subscriptionPlan: "growth",
+      subscriptionEndsAt: null,
     });
   });
 
@@ -229,7 +232,66 @@ describe("entitlementSnapshot", () => {
     expect(entitlementSnapshot(NONE)).toEqual({
       subscriptionActive: false,
       subscriptionPlan: null,
+      subscriptionEndsAt: null,
     });
+  });
+
+  it("stores the period end of a plan cancelled at the end of the cycle (R172-1)", () => {
+    const cancelling = resolveEntitlements([
+      subscription({ endsAtPeriodEnd: true }),
+    ]);
+    expect(entitlementSnapshot(cancelling)).toEqual({
+      subscriptionActive: true,
+      subscriptionPlan: "growth",
+      subscriptionEndsAt: new Date("2026-12-01T00:00:00Z"),
+    });
+  });
+
+  it("uses the trial end when a cancelled plan reports no billing period", () => {
+    const inTrial = resolveEntitlements([
+      subscription({
+        endsAtPeriodEnd: true,
+        currentPeriodEnd: null,
+        trialEndsAt: "2026-11-15T00:00:00Z",
+      }),
+    ]);
+    expect(entitlementSnapshot(inTrial).subscriptionEndsAt).toEqual(
+      new Date("2026-11-15T00:00:00Z"),
+    );
+    const noTimes = resolveEntitlements([
+      subscription({ endsAtPeriodEnd: true, currentPeriodEnd: null }),
+    ]);
+    expect(entitlementSnapshot(noTimes).subscriptionEndsAt).toBeNull();
+  });
+});
+
+describe("snapshotAllowsChanges", () => {
+  const end = new Date("2026-12-01T00:00:00Z");
+  const justBefore = new Date("2026-11-30T23:59:59Z");
+
+  it("allows an active plan that renews", () => {
+    expect(
+      snapshotAllowsChanges({
+        subscriptionActive: true,
+        subscriptionEndsAt: null,
+      }),
+    ).toBe(true);
+  });
+
+  it("allows a plan set to end until its end, then refuses", () => {
+    const settings = { subscriptionActive: true, subscriptionEndsAt: end };
+    expect(snapshotAllowsChanges(settings, justBefore)).toBe(true);
+    expect(snapshotAllowsChanges(settings, end)).toBe(false);
+  });
+
+  it("refuses without an active plan or a settings row", () => {
+    expect(
+      snapshotAllowsChanges(
+        { subscriptionActive: false, subscriptionEndsAt: null },
+        justBefore,
+      ),
+    ).toBe(false);
+    expect(snapshotAllowsChanges(null, justBefore)).toBe(false);
   });
 });
 
