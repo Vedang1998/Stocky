@@ -3,7 +3,7 @@
  * server, not only by hiding the forms.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { ActionFunctionArgs } from "react-router";
+import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
 
 const { db } = vi.hoisted(() => ({
   db: {
@@ -12,7 +12,7 @@ const { db } = vi.hoisted(() => ({
       myshopifyDomain: "no-plan.myshopify.com",
     },
     shopSettings: { findUnique: vi.fn(), upsert: vi.fn() },
-    supplier: { findFirst: vi.fn() },
+    supplier: { findFirst: vi.fn(), findMany: vi.fn(async () => []) },
     supplierSkuMapping: { findFirst: vi.fn() },
     purchaseOrder: { create: vi.fn() },
     forecastOverride: { upsert: vi.fn(), deleteMany: vi.fn() },
@@ -28,7 +28,7 @@ vi.mock("../tenant/require-admin-tenant.server", () => ({
 vi.mock("./landed-cost.server", () => ({ resolveTieredUnitCost: vi.fn() }));
 vi.mock("./shopify-gql.server", () => ({
   fetchInventoryLevels: vi.fn(),
-  fetchLocations: vi.fn(),
+  fetchLocations: vi.fn(async () => []),
 }));
 vi.mock("./forecasting.server", () => ({ computeForecast: vi.fn() }));
 
@@ -118,4 +118,30 @@ describe("Buying Table plan gate", () => {
       vi.unstubAllEnvs();
     }
   });
+
+  it.each([
+    ["no plan", null, false],
+    [
+      "a plan whose stored end has passed",
+      {
+        subscriptionActive: true,
+        subscriptionEndsAt: new Date(Date.now() - 1_000),
+      },
+      true,
+    ],
+  ])(
+    "locks the page for %s and says which (R211-1)",
+    async (_label, settings, planEnded) => {
+      db.shopSettings.findUnique.mockResolvedValue(settings);
+      const { loader } = await import("../routes/app.buying-table");
+
+      const data = await loader({
+        request: new Request("https://app.example/app/buying-table"),
+        params: {},
+        context: {},
+      } as unknown as LoaderFunctionArgs);
+
+      expect(data).toMatchObject({ gated: true, planEnded });
+    },
+  );
 });

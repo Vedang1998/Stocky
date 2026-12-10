@@ -623,7 +623,7 @@ reads the form, so a shop without an active plan gets a 403 and nothing is
 recorded or sent. That covers creating, editing, counting, shipping,
 receiving, completing, reversing, cancelling and finishing an unfinished
 step. The pages and their CSV reports stay readable: the loaders ask
-`planAllowsChanges` (`plan-access.server.ts`), show a banner that links to
+`readPlanAccess` (`plan-access.server.ts`), show a banner that links to
 Billing, disable every button that changes something and stop Enter from
 submitting. The ledger itself does not check the plan; the routes do.
 
