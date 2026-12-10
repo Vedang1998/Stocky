@@ -43,7 +43,6 @@ export const PURCHASE_ORDER_VIEW_LABELS: Record<PurchaseOrderView, string> = {
 
 export const PURCHASE_ORDER_PAGE_SIZE = 50;
 const MAX_SEARCH_LENGTH = 100;
-const SUPPLIER_MATCH_LIMIT = 200;
 
 export type PurchaseOrderListItem = {
   id: string;
@@ -112,25 +111,14 @@ function viewWhere(
   }
 }
 
-async function searchWhere(
-  db: TenantDb,
-  search: string,
-): Promise<Prisma.PurchaseOrderWhereInput> {
-  const pattern = likeLiteral(search);
-  const suppliers: Array<{ id: string }> = await db.supplier.findMany({
-    where: { name: { contains: pattern, mode: "insensitive" } },
-    select: { id: true },
-    orderBy: { id: "asc" },
-    take: SUPPLIER_MATCH_LIMIT,
-  });
+function searchWhere(search: string): Prisma.PurchaseOrderWhereInput {
+  const contains = { contains: likeLiteral(search), mode: "insensitive" as const };
   return {
     OR: [
-      { poNumber: { contains: pattern, mode: "insensitive" } },
-      { supplierOrderNumber: { contains: pattern, mode: "insensitive" } },
-      { invoiceNumber: { contains: pattern, mode: "insensitive" } },
-      ...(suppliers.length > 0
-        ? [{ supplierId: { in: suppliers.map((supplier) => supplier.id) } }]
-        : []),
+      { poNumber: contains },
+      { supplierOrderNumber: contains },
+      { invoiceNumber: contains },
+      { supplier: { name: contains } },
     ],
   };
 }
@@ -220,7 +208,7 @@ export async function listPurchaseOrders(
   const filters: Prisma.PurchaseOrderWhereInput[] = [viewWhere(view, today)];
   if (options.supplierId) filters.push({ supplierId: options.supplierId });
   if (options.locationGid) filters.push({ locationId: options.locationGid });
-  if (search) filters.push(await searchWhere(db, search));
+  if (search) filters.push(searchWhere(search));
 
   const [rows, counts]: [PurchaseOrderRecord[], Record<PurchaseOrderView, number>] =
     await Promise.all([
@@ -286,7 +274,7 @@ export async function exportPurchaseOrders(
   const search = options.search?.trim().slice(0, MAX_SEARCH_LENGTH) ?? "";
 
   const filters: Prisma.PurchaseOrderWhereInput[] = [viewWhere(view, today)];
-  if (search) filters.push(await searchWhere(db, search));
+  if (search) filters.push(searchWhere(search));
 
   const items: PurchaseOrderListItem[] = [];
   let cursor: string | null = null;

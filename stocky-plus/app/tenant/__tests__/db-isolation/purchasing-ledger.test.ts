@@ -1094,6 +1094,19 @@ describe("purchasing ledger", () => {
       expect((await listPurchaseOrders(dbA, { view: "overdue" })).items).toEqual([]);
       const bySupplier = await listPurchaseOrders(dbA, { view: "all", search: "bolt", today: TODAY });
       expect(bySupplier.items.map((item) => item.id)).toEqual([late.id]);
+      // Many other suppliers matching the text do not hide the order's own.
+      const fillers = Array.from({ length: 205 }, (_, i) => ({
+        id: `0-bolt-filler-${String(i).padStart(3, "0")}`,
+        shop: SHOP_A_DOMAIN,
+        shopId: shopAId,
+        name: `Bolt Filler ${i}`,
+      }));
+      await migrationPrisma.supplier.createMany({ data: fillers });
+      const amongMany = await listPurchaseOrders(dbA, { view: "all", search: "bolt", today: TODAY });
+      expect(amongMany.items.map((item) => item.id)).toEqual([late.id]);
+      // Another shop's search by this shop's supplier name finds nothing.
+      expect((await listPurchaseOrders(dbB, { view: "all", search: "bolt", today: TODAY })).items).toEqual([]);
+      await migrationPrisma.supplier.deleteMany({ where: { id: { in: fillers.map((f) => f.id) } } });
       const byNumber = await listPurchaseOrders(dbA, { view: "all", search: archived.poNumber });
       expect(byNumber.items.map((item) => [item.id, item.archived])).toEqual([[archived.id, true]]);
       expect((await listPurchaseOrders(dbB, { view: "all", today: TODAY })).items).toEqual([]);
