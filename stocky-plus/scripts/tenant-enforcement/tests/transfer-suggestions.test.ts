@@ -11,14 +11,18 @@ import type { InventoryActor } from "../../../app/services/inventory-writes/type
 import {
   NOTHING_SUGGESTED_MESSAGE,
   UNKNOWN_DESTINATION_MESSAGE,
+  UNKNOWN_SOURCE_MESSAGE,
   readTransferSuggestions,
   startSuggestedTransfer,
+  tooManySourcesMessage,
   type TransferSuggestionsRead,
 } from "../../../app/services/transfers/transfer-suggestions.server";
 import { groupSuggestionsBySource } from "../../../app/services/transfers/transfer-suggestions";
 import {
+  addTransferItems,
   addTransferLine,
   createTransfer,
+  createTransferWithItems,
 } from "../../../app/services/transfers/transfer.server";
 import { resolveAuthorityAfterVerifiedAuth } from "../../../app/tenant/bootstrap.server";
 import {
@@ -44,6 +48,8 @@ const GIFT_CARD = variant(4);
 const UNLINKED = variant(5);
 const TEA = variant(6);
 const GONE = variant(7);
+/** Another item, whose SKU is the red wine's variant ID. */
+const DECOY = variant(8);
 
 const WAREHOUSE = location(11);
 const SHOP_FLOOR = location(12);
@@ -103,11 +109,36 @@ describe("suggested transfers", () => {
 
   async function read(
     destination: string | null = SHOP_FLOOR,
-    limits?: Parameters<typeof readTransferSuggestions>[2],
+    options?: Parameters<typeof readTransferSuggestions>[2],
   ): Promise<Read> {
-    const result = await readTransferSuggestions(dbA, destination, limits);
+    const result = await readTransferSuggestions(dbA, destination, options);
     if (!result.ok) throw new Error(result.message);
     return result;
+  }
+
+  /**
+   * This shop's database handle, with every `findMany` on one table written
+   * down before it runs: what was asked of the database, not what came back.
+   */
+  function watching(model: "shopifyInventoryLevelFact" | "transferLineItem") {
+    interface Asked {
+      take?: number;
+      where?: { inventoryItemGid?: { in: string[] } };
+    }
+    const calls: Asked[] = [];
+    const db = new Proxy(dbA, {
+      get(target, key, receiver) {
+        const real = Reflect.get(target, key, receiver);
+        if (key !== model) return real;
+        return {
+          findMany: (args: Asked) => {
+            calls.push(args);
+            return (real as { findMany: (a: Asked) => unknown }).findMany(args);
+          },
+        };
+      },
+    }) as TenantDb;
+    return { db, calls };
   }
 
   /** `title: quantity from source`, or `title: nobody` when no location can spare any. */
@@ -269,6 +300,7 @@ describe("suggested transfers", () => {
           inventoryItemId: null,
         },
         { id: TEA, title: "Tea", sku: null, inventoryItemId: item(106) },
+        { id: DECOY, title: "Decoy", sku: RED, inventoryItemId: null },
       ].map((v) => ({
         shop: SHOP_A,
         shopId: shopA.id,
@@ -407,7 +439,7 @@ describe("suggested transfers", () => {
     it("works through only so many items and says there are more", async () => {
       await shortShopFloor();
 
-      const result = await read(SHOP_FLOOR, { items: 2, openTransfers: 2_000 });
+      const result = await read(SHOP_FLOOR, { limits: { items: 2 } });
 
       expect(result.capped).toBe(true);
       expect(result.itemsChecked).toBe(2);
@@ -427,6 +459,91 @@ describe("suggested transfers", () => {
         refused,
       );
       expect(await readTransferSuggestions(dbA, null)).toEqual(refused);
+    });
+  });
+
+  describe("where the units may come from", () => {
+    it("lists everything one named location can give, also where another has more", async () => {
+      await shortShopFloor();
+
+      const backRoom = await read(SHOP_FLOOR, { sourceLocationId: BACK_ROOM });
+
+      expect(backRoom.onlySource).toEqual({ id: BACK_ROOM, name: "Back room" });
+      // For any location the warehouse is the source of the red: here the
+      // back room gives its 9.
+      expect(summary(backRoom)).toEqual([
+        "Red wine: 9 of 20 from Back room",
+        "Rosé: 2 of 5 from Back room",
+      ]);
+      // The warehouse keeps its own 3 rosé.
+      expect(
+        summary(await read(SHOP_FLOOR, { sourceLocationId: WAREHOUSE })),
+      ).toEqual(["Red wine: 20 of 20 from Warehouse", "Rosé: 5 from nobody"]);
+      expect((await read()).onlySource).toBeNull();
+    });
+
+    it("refuses a source that is closed, unknown, another shop's, or the location itself", async () => {
+      await shortShopFloor();
+      const refused = { ok: false, message: UNKNOWN_SOURCE_MESSAGE };
+
+      for (const source of [
+        CLOSED_STORE,
+        location(999),
+        OTHER_SHOPS_LOCATION,
+        SHOP_FLOOR,
+      ]) {
+        expect(
+          await readTransferSuggestions(dbA, SHOP_FLOOR, {
+            sourceLocationId: source,
+          }),
+        ).toEqual(refused);
+      }
+    });
+
+    it("asks for one location to take from when the shop has more other locations than it looks at at once", async () => {
+      await shortShopFloor();
+
+      // The warehouse and the back room are two other active locations.
+      expect(
+        await readTransferSuggestions(dbA, SHOP_FLOOR, {
+          limits: { sourceLocations: 1 },
+        }),
+      ).toEqual({ ok: false, message: tooManySourcesMessage(1) });
+      expect(
+        summary(await read(SHOP_FLOOR, { limits: { sourceLocations: 2 } })),
+      ).toEqual([
+        "Red wine: 20 of 20 from Warehouse",
+        "Rosé: 2 of 5 from Back room",
+      ]);
+      // With the one location named, the limit is not in the way.
+      expect(
+        summary(
+          await read(SHOP_FLOOR, {
+            sourceLocationId: WAREHOUSE,
+            limits: { sourceLocations: 1 },
+          }),
+        ),
+      ).toEqual(["Red wine: 20 of 20 from Warehouse", "Rosé: 5 from nobody"]);
+    });
+
+    it("reads stock at the other locations for the short items only", async () => {
+      await shortShopFloor();
+      // White is at its minimum at the shop floor, so its stock elsewhere
+      // is of no interest and is not asked for.
+      const { db, calls } = watching("shopifyInventoryLevelFact");
+
+      const result = await readTransferSuggestions(db, SHOP_FLOOR);
+
+      expect(result.ok).toBe(true);
+      // First the three items with a minimum here, then the two short ones.
+      expect(
+        calls.map((args) =>
+          [...(args.where?.inventoryItemGid?.in ?? [])].sort(),
+        ),
+      ).toEqual([
+        [item(101), item(102), item(103)],
+        [item(101), item(103)],
+      ]);
     });
   });
 
@@ -525,13 +642,83 @@ describe("suggested transfers", () => {
       ).toMatchObject({ coming: 0, needed: 20, source: { spare: 50 } });
     });
 
+    it("reads only so many lines of open transfers, newest transfers first, and says that some were left unread", async () => {
+      await stock([
+        [101, 12, 4],
+        [101, 11, 5_000],
+      ]);
+      await levels([[RED, SHOP_FLOOR, 500]]);
+      // 101 drafts of one red each: more than one round of a hundred.
+      const numbers = Array.from({ length: 101 }, (_, index) => index);
+      await prisma.transferOrder.createMany({
+        data: numbers.map((n) => ({
+          id: `open-${String(n).padStart(3, "0")}`,
+          shop: SHOP_A,
+          shopId: shopAId,
+          sourceLocationId: WAREHOUSE,
+          destinationLocationId: SHOP_FLOOR,
+          status: "DRAFT",
+          createdAt: new Date(Date.UTC(2026, 0, 1, 0, n)),
+        })),
+      });
+      await prisma.transferLineItem.createMany({
+        data: numbers.map((n) => ({
+          shopId: shopAId,
+          transferOrderId: `open-${String(n).padStart(3, "0")}`,
+          shopifyVariantId: RED,
+          // The oldest draft is the one that is told apart.
+          quantity: n === 0 ? 7 : 1,
+        })),
+      });
+      const red = async (openLines?: number) => {
+        const result = await read(
+          SHOP_FLOOR,
+          openLines == null ? undefined : { limits: { openLines } },
+        );
+        return {
+          coming: result.suggestions[0]?.coming,
+          spare: result.suggestions[0]?.source?.spare,
+          capped: result.openTransfersCapped,
+        };
+      };
+
+      // Everything: 100 ones and the oldest draft's 7.
+      expect(await red()).toEqual({ coming: 107, spare: 4_893, capped: false });
+      expect(await red(101)).toEqual({
+        coming: 107,
+        spare: 4_893,
+        capped: false,
+      });
+      // A hundred lines: the newest hundred drafts, not the oldest.
+      expect(await red(100)).toEqual({
+        coming: 100,
+        spare: 4_900,
+        capped: true,
+      });
+      // Three lines of the newest hundred, and no more.
+      expect(await red(3)).toEqual({ coming: 3, spare: 4_997, capped: true });
+
+      // The database is never asked for more lines than are left to read,
+      // plus the one that says there are more.
+      const asked = async (openLines: number) => {
+        const { db, calls } = watching("transferLineItem");
+        await readTransferSuggestions(db, SHOP_FLOOR, {
+          limits: { openLines },
+        });
+        return calls.map((args) => args.take);
+      };
+      expect(await asked(3)).toEqual([4]);
+      expect(await asked(100)).toEqual([101, 1]);
+      expect(await asked(20_000)).toEqual([20_001, 19_901]);
+    });
+
     it("says so when more transfers are open than it reads", async () => {
       await shortShopFloor();
       await draft(WAREHOUSE, SHOP_FLOOR, [[RED, 1]]);
       await draft(WAREHOUSE, SHOP_FLOOR, [[RED, 1]]);
 
       expect(
-        (await read(SHOP_FLOOR, { items: 2_000, openTransfers: 1 }))
+        (await read(SHOP_FLOOR, { limits: { openTransfers: 1 } }))
           .openTransfersCapped,
       ).toBe(true);
       expect((await read()).openTransfersCapped).toBe(false);
@@ -689,6 +876,89 @@ describe("suggested transfers", () => {
       ).toEqual([[ROSE, 2]]);
     });
 
+    it("starts a draft with everything one source can give when the list was shown for that source", async () => {
+      await shortShopFloor();
+
+      const started = await startSuggestedTransfer(dbA, {
+        shop: SHOP_A,
+        destinationLocationId: SHOP_FLOOR,
+        sourceLocationId: BACK_ROOM,
+        onlyThisSource: true,
+        actor: STAFF,
+      });
+
+      if (!started.ok) throw new Error(started.error);
+      const lines = await prisma.transferLineItem.findMany({
+        where: { transferOrderId: started.transferId },
+        orderBy: { shopifyVariantId: "asc" },
+      });
+      expect(
+        lines.map((line) => [line.shopifyVariantId, line.quantity]),
+      ).toEqual([
+        [RED, 9],
+        [ROSE, 2],
+      ]);
+      // A closed source, or the location itself, starts nothing.
+      for (const source of [CLOSED_STORE, SHOP_FLOOR]) {
+        expect(
+          await startSuggestedTransfer(dbA, {
+            shop: SHOP_A,
+            destinationLocationId: SHOP_FLOOR,
+            sourceLocationId: source,
+            onlyThisSource: true,
+            actor: STAFF,
+          }),
+        ).toEqual({ ok: false, error: UNKNOWN_SOURCE_MESSAGE });
+      }
+      expect(await prisma.transferOrder.count()).toBe(1);
+    });
+
+    it("adds the items by variant, so another item whose SKU is that variant's ID is not in the way", async () => {
+      await shortShopFloor();
+      // Pasted as a code, the red wine's variant ID names two items: the
+      // wine by its ID, the decoy by its SKU. A pasted list is refused.
+      const pasted = await draft(BACK_ROOM, WAREHOUSE, []);
+      const refused = await addTransferItems(dbA, {
+        transferId: pasted,
+        itemsText: `${RED}\t20`,
+      });
+      expect(refused.ok).toBe(false);
+      await prisma.transferOrder.delete({ where: { id: pasted } });
+
+      const started = await start(WAREHOUSE);
+
+      if (!started.ok) throw new Error(started.error);
+      const transfers = await prisma.transferOrder.findMany({
+        include: { lineItems: true },
+      });
+      expect(transfers).toHaveLength(1);
+      expect(
+        transfers[0].lineItems.map((line) => [
+          line.shopifyVariantId,
+          line.quantity,
+        ]),
+      ).toEqual([[RED, 20]]);
+    });
+
+    it("holds a line to 1,000,000 units when more are missing", async () => {
+      await stock([
+        [101, 12, -1_500_000],
+        [101, 11, 5_000_000],
+      ]);
+      await levels([[RED, SHOP_FLOOR, 10]]);
+
+      expect(summary(await read())).toEqual([
+        "Red wine: 1000000 of 1500010 from Warehouse",
+      ]);
+      const started = await start(WAREHOUSE);
+
+      if (!started.ok) throw new Error(started.error);
+      const lines = await prisma.transferLineItem.findMany({
+        where: { transferOrderId: started.transferId },
+      });
+      expect(lines.map((line) => line.quantity)).toEqual([1_000_000]);
+    });
+
     it("starts nothing from a source with nothing to give, a closed or unknown one, the location itself, or none", async () => {
       await shortShopFloor();
       const nothing = { ok: false, error: NOTHING_SUGGESTED_MESSAGE };
@@ -708,6 +978,110 @@ describe("suggested transfers", () => {
         error: UNKNOWN_DESTINATION_MESSAGE,
       });
       expect(await prisma.transferOrder.count()).toBe(0);
+    });
+  });
+
+  describe("a draft created together with its items", () => {
+    const create = (
+      items: Array<{ shopifyVariantId: string; quantity: number }>,
+      overrides: { sourceLocationId?: string } = {},
+    ) =>
+      createTransferWithItems(dbA, {
+        shop: SHOP_A,
+        sourceLocationId: WAREHOUSE,
+        destinationLocationId: SHOP_FLOOR,
+        notes: null,
+        actor: STAFF,
+        items,
+        ...overrides,
+      });
+
+    it("creates the draft and every line at once", async () => {
+      const created = await create([
+        { shopifyVariantId: RED, quantity: 20 },
+        { shopifyVariantId: WHITE, quantity: 1_000_000 },
+      ]);
+
+      if (!created.ok) throw new Error(created.error);
+      const transfer = await prisma.transferOrder.findUniqueOrThrow({
+        where: { id: created.transferId },
+        include: { lineItems: { orderBy: { shopifyVariantId: "asc" } } },
+      });
+      expect(transfer).toMatchObject({
+        shopId: shopAId,
+        status: "DRAFT",
+        sourceLocationId: WAREHOUSE,
+        destinationLocationId: SHOP_FLOOR,
+        createdByUserId: "42",
+      });
+      expect(
+        transfer.lineItems.map((line) => [
+          line.shopId,
+          line.shopifyVariantId,
+          line.quantity,
+        ]),
+      ).toEqual([
+        [shopAId, RED, 20],
+        [shopAId, WHITE, 1_000_000],
+      ]);
+    });
+
+    it("creates no draft at all when an item or a quantity cannot go on a transfer", async () => {
+      const red = { shopifyVariantId: RED, quantity: 5 };
+      const refusals = [
+        // No item.
+        await create([]),
+        // The same item twice.
+        await create([red, { shopifyVariantId: RED, quantity: 1 }]),
+        // Quantities a line cannot hold.
+        await create([{ shopifyVariantId: RED, quantity: 0 }]),
+        await create([{ shopifyVariantId: RED, quantity: 1.5 }]),
+        await create([{ shopifyVariantId: RED, quantity: 1_000_001 }]),
+        // Gone from the catalog, not tracked, without an inventory item,
+        // and another shop's item.
+        await create([red, { shopifyVariantId: GONE, quantity: 1 }]),
+        await create([red, { shopifyVariantId: GIFT_CARD, quantity: 1 }]),
+        await create([red, { shopifyVariantId: UNLINKED, quantity: 1 }]),
+        await create([red, { shopifyVariantId: variant(9), quantity: 1 }]),
+        // More items than a transfer holds.
+        await create(
+          Array.from({ length: 1_001 }, (_, index) => ({
+            shopifyVariantId: variant(1_000 + index),
+            quantity: 1,
+          })),
+        ),
+        // The same rules as any new transfer: two different active locations.
+        await create([red], { sourceLocationId: SHOP_FLOOR }),
+        await create([red], { sourceLocationId: CLOSED_STORE }),
+        await create([red], { sourceLocationId: OTHER_SHOPS_LOCATION }),
+      ];
+
+      expect(refusals.map((result) => result.ok)).toEqual(
+        refusals.map(() => false),
+      );
+      expect(await prisma.transferOrder.count()).toBe(0);
+      expect(await prisma.transferLineItem.count()).toBe(0);
+    });
+
+    it("leaves no draft behind when a line cannot be stored", async () => {
+      // A rule only this test has: no line of 777 units can be stored.
+      await prisma.$executeRawUnsafe(
+        `ALTER TABLE "TransferLineItem" ADD CONSTRAINT "test_no_777" CHECK (quantity <> 777)`,
+      );
+      try {
+        await expect(
+          create([
+            { shopifyVariantId: RED, quantity: 5 },
+            { shopifyVariantId: WHITE, quantity: 777 },
+          ]),
+        ).rejects.toThrow();
+        expect(await prisma.transferOrder.count()).toBe(0);
+        expect(await prisma.transferLineItem.count()).toBe(0);
+      } finally {
+        await prisma.$executeRawUnsafe(
+          `ALTER TABLE "TransferLineItem" DROP CONSTRAINT "test_no_777"`,
+        );
+      }
     });
   });
 });

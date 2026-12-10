@@ -74,16 +74,32 @@ const isLineQuantity = (value: unknown): value is number =>
 export type CreateTransferResult =
   { ok: true; transferId: string } | { ok: false; error: string };
 
-export async function createTransfer(
+interface NewTransferInput {
+  shop: string;
+  sourceLocationId: string;
+  destinationLocationId: string;
+  notes: string | null;
+  actor?: InventoryActor | null;
+}
+
+/** What a new draft is stored with, or why it cannot be created. */
+async function checkNewTransfer(
   db: TenantDb,
-  input: {
-    shop: string;
-    sourceLocationId: string;
-    destinationLocationId: string;
-    notes: string | null;
-    actor?: InventoryActor | null;
-  },
-): Promise<CreateTransferResult> {
+  input: NewTransferInput,
+): Promise<
+  | {
+      ok: true;
+      data: {
+        shop: string;
+        sourceLocationId: string;
+        destinationLocationId: string;
+        notes: string | null;
+        status: "DRAFT";
+        createdByUserId: string | null;
+      };
+    }
+  | { ok: false; error: string }
+> {
   if (!input.sourceLocationId || !input.destinationLocationId) {
     return { ok: false, error: "Choose a source and a destination location." };
   }
@@ -112,8 +128,8 @@ export async function createTransfer(
       error: `Notes can be at most ${MAX_TRANSFER_NOTES_LENGTH} characters.`,
     };
   }
-
-  const created = (await db.transferOrder.create({
+  return {
+    ok: true,
     data: {
       shop: input.shop,
       sourceLocationId: input.sourceLocationId,
@@ -122,9 +138,95 @@ export async function createTransfer(
       status: "DRAFT",
       createdByUserId: input.actor?.shopifyUserId ?? null,
     },
+  };
+}
+
+export async function createTransfer(
+  db: TenantDb,
+  input: NewTransferInput,
+): Promise<CreateTransferResult> {
+  const checked = await checkNewTransfer(db, input);
+  if (!checked.ok) return checked;
+  const created = (await db.transferOrder.create({
+    data: checked.data,
     select: { id: true },
   })) as { id: string };
   return { ok: true, transferId: created.id };
+}
+
+/**
+ * Create a draft that already holds items, named by variant ID, in one
+ * transaction: either the draft exists with every line, or nothing does.
+ * Every item must be in the shop's catalog and tracked in Shopify, once, with
+ * a quantity a line can hold.
+ */
+export async function createTransferWithItems(
+  db: TenantDb,
+  input: NewTransferInput & {
+    items: ReadonlyArray<{ shopifyVariantId: string; quantity: number }>;
+  },
+): Promise<CreateTransferResult> {
+  const { items } = input;
+  if (items.length === 0) {
+    return { ok: false, error: "There is no item to put on the transfer." };
+  }
+  if (items.length > MAX_TRANSFER_LINES) {
+    return {
+      ok: false,
+      error: `A transfer can hold at most ${MAX_TRANSFER_LINES.toLocaleString("en-US")} items. Put the rest on another transfer.`,
+    };
+  }
+  const variantIds = items.map((item) => item.shopifyVariantId);
+  if (
+    new Set(variantIds).size !== items.length ||
+    !items.every((item) => isLineQuantity(item.quantity))
+  ) {
+    return {
+      ok: false,
+      error: `Each item goes on a transfer once, with a whole number of units from 1 to ${LINE_LIMIT_TEXT}.`,
+    };
+  }
+  const checked = await checkNewTransfer(db, input);
+  if (!checked.ok) return checked;
+
+  const known = await findVariantInventoryItems(db, variantIds);
+  const itemIds = [...known.values()].flatMap((variant) =>
+    variant.inventoryItemId ? [variant.inventoryItemId] : [],
+  );
+  const tracked = await findTrackedInventoryItemIds(db, itemIds);
+  const transferable = (variantId: string) => {
+    const itemId = known.get(variantId)?.inventoryItemId;
+    return itemId != null && tracked.has(itemId);
+  };
+  if (!variantIds.every(transferable)) {
+    return {
+      ok: false,
+      error: `One of the items is no longer in this shop's catalog or is not tracked for inventory in Shopify, so no transfer was created. ${SYNC_CATALOG_HINT}.`,
+    };
+  }
+
+  const transferId = await db.$transaction(async (tx: TenantDb) => {
+    const created = (await tx.transferOrder.create({
+      data: checked.data,
+      select: { id: true },
+    })) as { id: string };
+    await tx.transferOrder.update({
+      where: { id: created.id },
+      data: {
+        lineItems: {
+          createMany: {
+            data: items.map((item) => ({
+              shopifyVariantId: item.shopifyVariantId,
+              quantity: item.quantity,
+            })),
+          },
+        },
+      },
+      select: { id: true },
+    });
+    return created.id;
+  });
+  return { ok: true, transferId };
 }
 
 /** Add units of a variant to a draft transfer; a variant already on it gets the units added to its line. */

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   comingUnits,
   groupSuggestionsBySource,
+  isBelowMinimum,
   suggestTransfer,
   type SuggestionSource,
 } from "./transfers/transfer-suggestions";
@@ -127,6 +128,28 @@ describe("A suggested transfer for one item", () => {
     ).toMatchObject({ source: { locationId: "b", name: "Back room" } });
   });
 
+  it("never suggests more units than one transfer line can hold", () => {
+    // 1,500,000 below zero here and 5,000,000 there: 1,500,010 are missing.
+    expect(
+      suggestTransfer(
+        item({
+          available: -1_500_000,
+          sources: [source("warehouse", "Warehouse", 5_000_000)],
+        }),
+      ),
+    ).toMatchObject({ needed: 1_500_010, quantity: 1_000_000 });
+    // Exactly a full line is still a full line.
+    expect(
+      suggestTransfer(
+        item({
+          available: 0,
+          minimum: 1_000_000,
+          sources: [source("warehouse", "Warehouse", 5_000_000)],
+        }),
+      ),
+    ).toMatchObject({ needed: 1_000_000, quantity: 1_000_000 });
+  });
+
   it("lists an item no location can spare, with nothing to move", () => {
     const none = {
       needed: 6,
@@ -150,6 +173,16 @@ describe("A suggested transfer for one item", () => {
         }),
       ),
     ).toMatchObject(none);
+  });
+});
+
+describe("Whether an item is below its minimum", () => {
+  it("is below only while stock plus what is coming is under the minimum", () => {
+    expect(isBelowMinimum(10, 9, 0)).toBe(true);
+    expect(isBelowMinimum(10, 4, 5)).toBe(true);
+    expect(isBelowMinimum(10, 4, 6)).toBe(false);
+    expect(isBelowMinimum(10, 10, 0)).toBe(false);
+    expect(isBelowMinimum(0, -1, 0)).toBe(true);
   });
 });
 

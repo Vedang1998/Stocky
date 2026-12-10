@@ -435,16 +435,27 @@ documents above are the record of what moved.
   minus what drafts and unshipped parts already take from it. One source per
   item; a source that cannot cover the need gives what it can spare, and an
   item no location can spare is listed apart as a candidate for a purchase
-  order. "Start a draft transfer" works the list out again on the server and
-  creates an ordinary draft from that source with up to 250 items (what one
-  paste may add); nothing the browser sends decides a quantity. The draft
-  counts as coming from then on, so the same units are not suggested twice.
-  The page reads only: no stock changes and nothing is asked of Shopify. It
-  works through 2,000 items with a Minimum at the location and 2,000 open
-  transfers, and says so when there are more. Items that cannot be judged
-  (gone from the catalog, not tracked, no stock figure synced for the
-  location) are counted and left out. Starting a draft needs an active plan
-  and a named staff member, like creating any transfer.
+  order. The merchant can also name the one location to take stock from; the
+  list is then everything that location can give, also for items another
+  location has more of. "Start a draft transfer" works the list out again on
+  the server and creates an ordinary draft from that source with up to 250
+  items; nothing the browser sends decides a quantity, and a line never asks
+  for more than the 1,000,000 units a line holds. The draft and its lines are
+  created by variant ID in one transaction (`createTransferWithItems`), so a
+  draft either exists with every line or not at all, and an item whose SKU
+  or barcode happens to equal another item's variant ID is not in the way.
+  The draft counts as coming from then on, so the same units are not
+  suggested twice. The page reads only: no stock changes and nothing is asked
+  of Shopify. Every read is held to a fixed number of rows, whatever the size
+  of the shop: 1,000 items with a Minimum at the location; the newest 2,000
+  open transfers and 20,000 of their lines for those items, read a hundred
+  transfers at a time until that budget is spent; and stock and Minimums at
+  up to 20 other locations, for the short items only. The page says so when
+  items or open transfers were left unread, and a shop with more than 20
+  other active locations names the one location to take from. Items that
+  cannot be judged (gone from the catalog, not tracked, no stock figure
+  synced for the location) are counted and left out. Starting a draft needs
+  an active plan and a named staff member, like creating any transfer.
 - **Shipping** needs a named staff member. Shopify's live `available` is read
   first at both locations. An item Shopify does not stock at the source or at
   the destination stops the shipment. A source with fewer units than the

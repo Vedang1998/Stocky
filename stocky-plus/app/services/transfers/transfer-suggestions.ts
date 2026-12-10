@@ -1,5 +1,6 @@
 import {
   MAX_ADDED_TRANSFER_ITEMS,
+  MAX_TRANSFER_LINE_QUANTITY,
   transferShipQuantity,
   transferUnshippedQuantity,
   type TransferLineQuantities,
@@ -13,11 +14,20 @@ import {
  */
 
 /** Items with a Minimum at the location that one page works through. */
-export const MAX_SUGGESTION_ITEMS = 2_000;
+export const MAX_SUGGESTION_ITEMS = 1_000;
 /** A draft is started with at most as many items as one paste may add to it. */
 export const MAX_SUGGESTED_LINES = MAX_ADDED_TRANSFER_ITEMS;
 /** Open transfers whose units are counted as coming or promised. */
 export const MAX_OPEN_TRANSFERS_READ = 2_000;
+/** Lines of those transfers read at most, newest transfers first. */
+export const MAX_OPEN_LINES_READ = 20_000;
+/**
+ * Other locations looked at as sources at once. A shop with more names the
+ * one location to take from.
+ */
+export const MAX_SOURCE_LOCATIONS = 20;
+/** The form value for "any location" as the source. */
+export const ANY_SOURCE = "any";
 
 export const SUGGESTIONS_PATH = "/app/transfers/suggestions";
 
@@ -25,6 +35,18 @@ export function suggestionsHref(destinationLocationId?: string): string {
   return destinationLocationId
     ? `${SUGGESTIONS_PATH}?${new URLSearchParams({ to: destinationLocationId })}`
     : SUGGESTIONS_PATH;
+}
+
+/**
+ * Whether an item is below its Minimum at a location once the units already
+ * coming are counted.
+ */
+export function isBelowMinimum(
+  minimum: number,
+  available: number,
+  coming: number,
+): boolean {
+  return available + coming < minimum;
 }
 
 /** Another location's stock of one item, as a place to take units from. */
@@ -65,7 +87,10 @@ export interface TransferSuggestion {
   needed: number;
   /** Where to take them from; null when no location can spare any. */
   source: { locationId: string; name: string; spare: number } | null;
-  /** Units to move: what is needed, or what the source can spare if less. */
+  /**
+   * Units to move: what is needed, or what the source can spare if less, and
+   * never more than one transfer line can hold.
+   */
   quantity: number;
 }
 
@@ -85,8 +110,10 @@ function spareUnits(source: SuggestionSource): number {
 export function suggestTransfer(
   input: SuggestionInput,
 ): TransferSuggestion | null {
+  if (!isBelowMinimum(input.minimum, input.available, input.coming)) {
+    return null;
+  }
   const expected = input.available + input.coming;
-  if (expected >= input.minimum) return null;
 
   const fillTo =
     input.shelfLimit != null && input.shelfLimit > input.minimum
@@ -117,7 +144,10 @@ export function suggestTransfer(
     coming: input.coming,
     needed,
     source: best,
-    quantity: best ? Math.min(needed, best.spare) : 0,
+    // Never more than one transfer line can hold.
+    quantity: best
+      ? Math.min(needed, best.spare, MAX_TRANSFER_LINE_QUANTITY)
+      : 0,
   };
 }
 

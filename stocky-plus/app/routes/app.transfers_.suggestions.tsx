@@ -26,6 +26,8 @@ import { listSyncedLocations } from "../services/inventory-writes/locations.serv
 import { planAllowsChanges } from "../services/inventory-writes/plan-access.server";
 import { unitCount } from "../services/transfers/transfer-display";
 import {
+  ANY_SOURCE,
+  MAX_OPEN_LINES_READ,
   MAX_OPEN_TRANSFERS_READ,
   MAX_SUGGESTED_LINES,
   MAX_SUGGESTION_ITEMS,
@@ -40,14 +42,21 @@ import {
 } from "../services/transfers/transfer-suggestions.server";
 
 const LEVELS_PATH = "/app/replenishment/levels";
+/** The draft form's word for "the list was shown for one source". */
+const ONE_SOURCE = "one";
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   const { db } = await requireAdminTenant({ request });
-  const to = readFormId(new URL(request.url).searchParams.get("to"));
+  const query = new URL(request.url).searchParams;
+  const to = readFormId(query.get("to"));
+  // "Any location" travels as a word of its own: an option with an empty
+  // value submits its label.
+  const named = readFormId(query.get("from"));
+  const from = named === ANY_SOURCE ? null : named;
   const [locations, planActive, read] = await Promise.all([
     listSyncedLocations(db),
     planAllowsChanges(db),
-    to ? readTransferSuggestions(db, to) : null,
+    to ? readTransferSuggestions(db, to, { sourceLocationId: from }) : null,
   ]);
   return {
     locations: locations
@@ -55,6 +64,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
       .map((location) => ({ id: location.id, name: location.name })),
     planActive,
     to,
+    from,
     read,
   };
 };
@@ -72,11 +82,11 @@ export const action = async ({ request }: ActionFunctionArgs) => {
     shop: tenant.myshopifyDomain,
     destinationLocationId: readFormId(form.get("to")),
     sourceLocationId: readFormId(form.get("from")),
+    // The list was shown for this one source: the draft takes all it can give.
+    onlyThisSource: form.get("sources") === ONE_SOURCE,
     actor,
   });
-  if (!result.ok) {
-    return { error: result.error, transferId: result.transferId ?? null };
-  }
+  if (!result.ok) return { error: result.error };
   return redirect(`/app/transfers/${result.transferId}`);
 };
 
@@ -139,10 +149,12 @@ function SuggestionRows({
 function SourceGroup({
   group,
   to,
+  onlyThisSource,
   locked,
 }: {
   group: SuggestionGroup;
   to: string;
+  onlyThisSource: boolean;
   locked: boolean;
 }) {
   return (
@@ -159,6 +171,9 @@ function SourceGroup({
           <input type="hidden" name="intent" value="draft" />
           <input type="hidden" name="to" value={to} />
           <input type="hidden" name="from" value={group.locationId} />
+          {onlyThisSource && (
+            <input type="hidden" name="sources" value={ONE_SOURCE} />
+          )}
           <s-button
             type="submit"
             variant="primary"
@@ -173,13 +188,13 @@ function SourceGroup({
 }
 
 export default function TransferSuggestions() {
-  const { locations, planActive, to, read } = useLoaderData<typeof loader>();
+  const { locations, planActive, to, from, read } =
+    useLoaderData<typeof loader>();
   const actionData = useActionData<typeof action>();
   // Nothing is submitted twice, and nothing at all without an active plan.
   const locked = useNavigation().state !== "idle" || !planActive;
-  const failedDraftId =
-    actionData && "transferId" in actionData ? actionData.transferId : null;
   const grouped = read?.ok ? groupSuggestionsBySource(read.suggestions) : null;
+  const only = read?.ok ? read.onlySource : null;
 
   return (
     <s-page heading="Suggested transfers">
@@ -188,13 +203,6 @@ export default function TransferSuggestions() {
       </s-link>
       {!planActive && <PlanRequiredBanner records="Transfers" />}
       <ActionFeedback data={actionData} errorHeading="Transfer issue" />
-      {failedDraftId && (
-        <s-banner tone="warning" heading="A draft was started without items">
-          <s-link href={`/app/transfers/${failedDraftId}`}>
-            Open the draft
-          </s-link>
-        </s-banner>
-      )}
 
       <s-section heading="Which location needs stock?">
         {locations.length < 2 ? (
@@ -206,8 +214,10 @@ export default function TransferSuggestions() {
           <s-stack direction="block" gap="base">
             <s-paragraph>
               Choose a location to see the items that are below the Minimum set
-              for them there, and which other location can spare the units.
-              Minimums and shelf limits per location are set on the{" "}
+              for them there, and which other location can spare the units. With
+              one location to take stock from, the list is everything that
+              location can give. Minimums and shelf limits per location are set
+              on the{" "}
               <s-link href={LEVELS_PATH}>replenishment levels page</s-link>.
             </s-paragraph>
             <Form method="get">
@@ -223,6 +233,20 @@ export default function TransferSuggestions() {
                     </s-option>
                   ))}
                 </s-select>
+                <s-select label="Take stock from" name="from">
+                  <s-option value={ANY_SOURCE} {...chosen(!from)}>
+                    Any location
+                  </s-option>
+                  {locations.map((location) => (
+                    <s-option
+                      key={location.id}
+                      value={location.id}
+                      {...chosen(from === location.id)}
+                    >
+                      {location.name}
+                    </s-option>
+                  ))}
+                </s-select>
                 <s-button type="submit">Show suggestions</s-button>
               </s-stack>
             </Form>
@@ -231,7 +255,7 @@ export default function TransferSuggestions() {
       </s-section>
 
       {read && !read.ok && (
-        <s-banner tone="warning" heading="Location not found">
+        <s-banner tone="warning" heading="Choose the locations again">
           <s-paragraph>{read.message}</s-paragraph>
         </s-banner>
       )}
@@ -261,8 +285,10 @@ export default function TransferSuggestions() {
                   {read.suggestions.length === 1 ? "is" : "are"} below it,
                   counting units already on their way.{" "}
                   {grouped.noSource.length === read.suggestions.length
-                    ? "No other location can spare any of them."
-                    : `${items(read.suggestions.length - grouped.noSource.length)} can come from another location.`}
+                    ? only
+                      ? `${only.name} cannot spare any of them.`
+                      : "No other location can spare any of them."
+                    : `${items(read.suggestions.length - grouped.noSource.length)} can come from ${only ? only.name : "another location"}.`}
                 </s-paragraph>
               )}
               <s-text color="subdued">
@@ -270,8 +296,10 @@ export default function TransferSuggestions() {
                 Shopify. Units already coming are those on draft transfers to
                 this location and those in transit to it. A location never gives
                 up units below its own Minimum or units it has promised to
-                another transfer. A draft changes no stock: you can edit it
-                before it ships.
+                another transfer. Just after a shipment or a receipt the synced
+                figures can be behind for a moment, so look a draft over before
+                it ships; shipping checks the stock Shopify has at that moment.
+                A draft changes no stock: you can edit it before it ships.
               </s-text>
               {read.capped && (
                 <s-banner tone="info" heading="Only part of the items shown">
@@ -288,9 +316,12 @@ export default function TransferSuggestions() {
                   heading="Units on older transfers are not counted"
                 >
                   <s-paragraph>
-                    More than {count(MAX_OPEN_TRANSFERS_READ)} transfers are
-                    open. Units on the oldest ones are not counted as coming or
-                    promised, so check a draft before it ships.
+                    This shop has more open transfers, or more items on them,
+                    than one page reads: the newest{" "}
+                    {count(MAX_OPEN_TRANSFERS_READ)} transfers and{" "}
+                    {count(MAX_OPEN_LINES_READ)} of their lines. Units on the
+                    oldest ones are not counted as coming or promised, so check
+                    a draft before it ships.
                   </s-paragraph>
                 </s-banner>
               )}
@@ -310,17 +341,25 @@ export default function TransferSuggestions() {
               key={group.locationId}
               group={group}
               to={read.destination.id}
+              onlyThisSource={only != null}
               locked={locked}
             />
           ))}
 
           {grouped.noSource.length > 0 && (
-            <s-section heading="No location can spare these">
+            <s-section
+              heading={
+                only
+                  ? `${only.name} cannot spare these`
+                  : "No location can spare these"
+              }
+            >
               <s-stack direction="block" gap="base">
                 <s-paragraph>
                   {items(grouped.noSource.length)} below{" "}
                   {grouped.noSource.length === 1 ? "its" : "their"} Minimum here
-                  cannot come from another location. They are candidates for a
+                  cannot come from {only ? only.name : "another location"}. They
+                  are candidates for{only ? " another source or" : ""} a
                   purchase order:{" "}
                   <s-link href="/app/replenishment">
                     open the replenishment worksheet

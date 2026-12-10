@@ -2,7 +2,7 @@
  * The Suggested transfers page: what its loader reads, what its action hands
  * to the service, and what the page shows. The arithmetic is covered in
  * transfer-suggestions.test.ts and the reads against PostgreSQL in
- * scripts/tenant-enforcement/tests/transfer-workflow.test.ts.
+ * scripts/tenant-enforcement/tests/transfer-suggestions.test.ts.
  */
 import { createElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -132,6 +132,7 @@ const read = (
 ): TransferSuggestionsRead => ({
   ok: true,
   destination: { id: SHOP_FLOOR, name: "Shop floor" },
+  onlySource: null,
   suggestions: [],
   itemsChecked: 0,
   capped: false,
@@ -150,6 +151,7 @@ function render(
     locations: typeof LOCATIONS;
     planActive: boolean;
     to: string | null;
+    from: string | null;
     read: TransferSuggestionsRead | null;
   }> = {},
   actionData?: unknown,
@@ -158,6 +160,7 @@ function render(
     locations: LOCATIONS,
     planActive: true,
     to: null,
+    from: null,
     read: null,
     ...data,
   };
@@ -187,6 +190,7 @@ describe("Suggested transfers: what the page reads", () => {
       locations: LOCATIONS,
       planActive: true,
       to: null,
+      from: null,
       read: null,
     });
     expect(service.readTransferSuggestions).not.toHaveBeenCalled();
@@ -200,8 +204,37 @@ describe("Suggested transfers: what the page reads", () => {
     expect(service.readTransferSuggestions).toHaveBeenCalledWith(
       context.db,
       SHOP_FLOOR,
+      { sourceLocationId: null },
     );
-    expect(data).toMatchObject({ to: SHOP_FLOOR, read: read() });
+    expect(data).toMatchObject({ to: SHOP_FLOOR, from: null, read: read() });
+  });
+
+  it("reads for any source when the address says any location", async () => {
+    const data = await route.loader(
+      get(`?to=${encodeURIComponent(SHOP_FLOOR)}&from=any`),
+    );
+
+    expect(service.readTransferSuggestions).toHaveBeenCalledWith(
+      context.db,
+      SHOP_FLOOR,
+      { sourceLocationId: null },
+    );
+    expect(data).toMatchObject({ from: null });
+  });
+
+  it("reads for the one source named in the address", async () => {
+    const data = await route.loader(
+      get(
+        `?to=${encodeURIComponent(SHOP_FLOOR)}&from=${encodeURIComponent(WAREHOUSE)}`,
+      ),
+    );
+
+    expect(service.readTransferSuggestions).toHaveBeenCalledWith(
+      context.db,
+      SHOP_FLOOR,
+      { sourceLocationId: WAREHOUSE },
+    );
+    expect(data).toMatchObject({ to: SHOP_FLOOR, from: WAREHOUSE });
   });
 });
 
@@ -221,6 +254,7 @@ describe("Suggested transfers: starting a draft", () => {
       shop: SHOP,
       destinationLocationId: SHOP_FLOOR,
       sourceLocationId: WAREHOUSE,
+      onlyThisSource: false,
       actor: STAFF,
     });
     expect(response.status).toBe(302);
@@ -240,7 +274,30 @@ describe("Suggested transfers: starting a draft", () => {
 
     expect(
       Object.keys(service.startSuggestedTransfer.mock.calls[0][1]),
-    ).toEqual(["shop", "destinationLocationId", "sourceLocationId", "actor"]);
+    ).toEqual([
+      "shop",
+      "destinationLocationId",
+      "sourceLocationId",
+      "onlyThisSource",
+      "actor",
+    ]);
+  });
+
+  it("tells the service when the list was shown for that one source", async () => {
+    service.startSuggestedTransfer.mockResolvedValue({
+      ok: true,
+      transferId: "clxdraft1",
+      items: 2,
+    });
+
+    await route.action(post({ ...draft, sources: "one" }));
+    await route.action(post({ ...draft, sources: "all" }));
+
+    expect(
+      service.startSuggestedTransfer.mock.calls.map(
+        (call) => call[1].onlyThisSource,
+      ),
+    ).toEqual([true, false]);
   });
 
   it("starts nothing without an active plan", async () => {
@@ -270,32 +327,20 @@ describe("Suggested transfers: starting a draft", () => {
     expect(service.startSuggestedTransfer).not.toHaveBeenCalled();
   });
 
-  it("says why when nothing is suggested any more, and points at a draft that was left without items", async () => {
+  it("says why when no draft was started, and points at no draft", async () => {
     service.startSuggestedTransfer.mockResolvedValueOnce({
       ok: false,
       error: "Nothing is suggested from that location any more.",
-    });
-    expect(await route.action(post(draft))).toEqual({
-      error: "Nothing is suggested from that location any more.",
-      transferId: null,
     });
 
-    service.startSuggestedTransfer.mockResolvedValueOnce({
-      ok: false,
-      error: "A draft was started, but its items could not be added.",
-      transferId: "clxdraft2",
-    });
     const failed = await route.action(post(draft));
-    expect(failed).toEqual({
-      error: "A draft was started, but its items could not be added.",
-      transferId: "clxdraft2",
-    });
 
+    expect(failed).toEqual({
+      error: "Nothing is suggested from that location any more.",
+    });
     const html = render({ to: SHOP_FLOOR, read: read() }, failed);
-    expect(html).toContain(
-      "A draft was started, but its items could not be added.",
-    );
-    expect(html).toContain('href="/app/transfers/clxdraft2"');
+    expect(html).toContain("Nothing is suggested from that location any more.");
+    expect(html).not.toContain("Open the draft");
   });
 });
 
@@ -330,6 +375,9 @@ describe("Suggested transfers: what the page shows", () => {
 
     expect(html).toContain("Which location needs stock?");
     expect(html).toContain('name="to"');
+    // Any location is the source unless one is chosen.
+    expect(html).toContain('label="Take stock from" name="from"');
+    expect(html).toMatch(/<s-option value="any" selected="[^"]*">Any location/);
     expect(html).toContain(">Warehouse<");
     expect(html).toContain(">Shop floor<");
     expect(html).toContain('href="/app/replenishment/levels"');
@@ -345,6 +393,45 @@ describe("Suggested transfers: what the page shows", () => {
     expect(html).not.toMatch(
       /<s-option value="gid:\/\/shopify\/Location\/1" selected/,
     );
+  });
+
+  it("keeps the chosen source chosen, and the draft says the list was for that source", () => {
+    const html = render({
+      to: SHOP_FLOOR,
+      from: WAREHOUSE,
+      read: read({
+        onlySource: { id: WAREHOUSE, name: "Warehouse" },
+        itemsChecked: 3,
+        suggestions: [
+          suggestion("Teapot"),
+          suggestion("Saucer", { sources: [] }),
+        ],
+      }),
+    });
+
+    expect(html).toMatch(
+      /<s-option value="gid:\/\/shopify\/Location\/1" selected="[^"]*">Warehouse/,
+    );
+    expect(html).not.toMatch(/<s-option value="any" selected/);
+    expect(html).toContain("1 item can come from Warehouse.");
+    expect(html).toContain('<input type="hidden" name="sources" value="one"/>');
+    expect(html).toContain("Warehouse cannot spare these");
+    expect(html).not.toContain("No location can spare these");
+  });
+
+  it("says that one source cannot spare anything when that is so", () => {
+    const html = render({
+      to: SHOP_FLOOR,
+      from: WAREHOUSE,
+      read: read({
+        onlySource: { id: WAREHOUSE, name: "Warehouse" },
+        itemsChecked: 1,
+        suggestions: [suggestion("Saucer", { sources: [] })],
+      }),
+    });
+
+    expect(html).toContain("Warehouse cannot spare any of them.");
+    expect(html).not.toContain("Start a draft transfer");
   });
 
   it("says so when fewer than two active locations are synced", () => {
@@ -392,6 +479,10 @@ describe("Suggested transfers: what the page shows", () => {
     });
 
     expect(html).toContain("What Shop floor is short of");
+    // The figures are synced ones; the page says they can lag.
+    expect(html).toContain(
+      "Just after a shipment or a receipt the synced figures can be behind",
+    );
     expect(html).toContain(
       "2 items of the 40 with a Minimum here are below it",
     );
@@ -417,8 +508,9 @@ describe("Suggested transfers: what the page shows", () => {
     expect(html).toContain(
       `<input type="hidden" name="to" value="${SHOP_FLOOR}"/>`,
     );
-    // No quantity travels with the form.
+    // No quantity travels with the form, and nothing says one source.
     expect(html).not.toContain('name="quantity"');
+    expect(html).not.toContain('name="sources"');
   });
 
   it("keeps the items no location can spare apart, with no button, and points at purchasing", () => {
@@ -457,7 +549,7 @@ describe("Suggested transfers: what the page shows", () => {
     const html = render({
       to: SHOP_FLOOR,
       read: read({
-        itemsChecked: 2000,
+        itemsChecked: 1000,
         capped: true,
         leftOut: 3,
         openTransfersCapped: true,
@@ -465,9 +557,11 @@ describe("Suggested transfers: what the page shows", () => {
       }),
     });
 
-    expect(html).toContain("More than 2,000 items have a Minimum");
+    expect(html).toContain("More than 1,000 items have a Minimum");
     expect(html).toContain("3 items with a Minimum here could not be judged");
-    expect(html).toContain("More than 2,000 transfers are open");
+    expect(html).toContain(
+      "the newest 2,000 transfers and 20,000 of their lines",
+    );
   });
 
   it("says that a draft takes only so many items when a source has more", () => {
@@ -485,7 +579,7 @@ describe("Suggested transfers: what the page shows", () => {
     expect(html).not.toContain("Item 250<");
   });
 
-  it("says so when the location in the address is not one of the shop's active locations", () => {
+  it("says so when the list cannot be shown for the locations in the address", () => {
     const html = render({
       to: "gid://shopify/Location/999",
       read: {
@@ -494,6 +588,7 @@ describe("Suggested transfers: what the page shows", () => {
       },
     });
 
+    expect(html).toContain("Choose the locations again");
     expect(html).toContain("Choose one of the shop&#x27;s active locations.");
     expect(html).not.toContain("is short of");
   });
