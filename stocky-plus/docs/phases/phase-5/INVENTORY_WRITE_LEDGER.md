@@ -602,8 +602,11 @@ scan of an item whose remaining units have not shipped is refused with "No
 more … can be received yet: N units have not left the source". A transfer
 whose shipped units are all received stays on the POS list while more is to
 ship. It is listed after the transfers with units to receive or counted in,
-so it never takes the place of one of them on the list of 20. The list is
-put in order from the 100 transfers sent last (`POS_TRANSFER_SCAN_SIZE`).
+so it never takes the place of one of them on the list, on the first 20 rows
+or after "Show more transfers". The list is put in order from the 100
+transfers sent last (`POS_TRANSFER_SCAN_SIZE`); their line quantities are
+read 20 transfers at a time and folded into totals (`transferListTotals`),
+and no further once the list is full of transfers with units to receive.
 
 Not built yet: approval before a transfer ships, labels, transfers suggested
 from replenishment or balancing, and a paper size other than US Letter.
