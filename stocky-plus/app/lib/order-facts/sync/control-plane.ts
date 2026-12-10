@@ -61,23 +61,6 @@ export async function resolveOrderFactsDataIssue(input: {
   });
 }
 
-/** Closes the open records a sync run wrote about itself, once it has succeeded. */
-export async function resolveOrderFactsSyncRunIssues(input: {
-  shopId: string;
-  syncRunId: string;
-  prisma?: PrismaClient;
-}): Promise<void> {
-  const prisma = input.prisma ?? getControlPlanePrisma();
-  await prisma.dataIssue.updateMany({
-    where: {
-      shopId: input.shopId,
-      syncRunId: input.syncRunId,
-      status: "OPEN",
-    },
-    data: { status: "RESOLVED", resolvedAt: new Date() },
-  });
-}
-
 export async function countOpenOrderFactsIssues(
   shopId: string,
   prisma: PrismaClient = getControlPlanePrisma(),
