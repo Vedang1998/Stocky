@@ -70,7 +70,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   const [{ planActive: subscriptionActive, planEnded }, suppliers, locations] =
     await Promise.all([
       // Read only: the afterAuth hook creates the row (TEN-02).
-      readPlanAccess(db),
+      readPlanAccess(db, admin),
       db.supplier.findMany({ where: {}, orderBy: { name: "asc" } }),
       fetchLocations(admin),
     ]);
