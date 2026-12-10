@@ -43,6 +43,7 @@ describe("report registry", () => {
       "inventory-adjustments",
       "purchase-orders",
       "purchase-order-items",
+      "receiving",
       "low-stock",
       "suppliers",
     ]);
