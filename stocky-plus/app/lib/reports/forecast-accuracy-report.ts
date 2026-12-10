@@ -119,11 +119,15 @@ export function buildForecastAccuracyReport(
   if (coverage.historyStartLocalDate == null) {
     notices.push(NO_ORDERS_NOTICE);
   } else if (coverage.startsBeforeCoverage) {
+    const rangeAlso = input.rangeStart < coverage.historyStartLocalDate;
     notices.push({
       tone: "warning",
-      heading:
-        "Part of the sample period is before your imported order history",
-      body: `Order history starts on ${coverage.historyStartLocalDate}. Days before it are missing, not zero, so forecasts are too low for the affected variants.`,
+      heading: rangeAlso
+        ? "Part of the range and its sample period are before your imported order history"
+        : "Part of the sample period is before your imported order history",
+      body: rangeAlso
+        ? `Order history starts on ${coverage.historyStartLocalDate}. Days before it are missing, not zero, from both the forecast and the actual sales, so the errors here do not mean much.`
+        : `Order history starts on ${coverage.historyStartLocalDate}. Days before it are missing, not zero, so forecasts are too low for the affected variants.`,
     });
   }
   notices.push(...diagnosticNotices(input.history.diagnostics));

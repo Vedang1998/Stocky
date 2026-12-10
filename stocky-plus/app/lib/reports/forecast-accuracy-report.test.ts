@@ -150,4 +150,16 @@ describe("buildForecastAccuracyReport", () => {
       "Part of the sample period is before your imported order history",
     );
   });
+
+  it("names both sides when the range itself starts before the history", () => {
+    const headings = build({
+      coverage: {
+        startsBeforeCoverage: true,
+        historyStartLocalDate: "2026-11-15",
+      },
+    }).notices.map((n) => n.heading);
+    expect(headings).toContain(
+      "Part of the range and its sample period are before your imported order history",
+    );
+  });
 });
