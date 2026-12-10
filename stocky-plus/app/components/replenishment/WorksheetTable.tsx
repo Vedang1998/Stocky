@@ -37,18 +37,24 @@ function SortableHeader({
   view,
   path,
   numeric = false,
+  listSlot,
 }: {
   label: string;
   sortKey: WorksheetSortKey;
   view: WorksheetView;
   path: string;
   numeric?: boolean;
+  /** "primary" makes this column the row's heading in the narrow list layout. */
+  listSlot?: "primary";
 }) {
   const active = view.sort.key === sortKey;
   const ascending = view.sort.direction === "asc";
   const search = worksheetViewSearch(view, { sortKey }).toString();
   return (
-    <s-table-header {...(numeric ? { format: "numeric" as const } : {})}>
+    <s-table-header
+      {...(numeric ? { format: "numeric" as const } : {})}
+      {...(listSlot ? { listSlot } : {})}
+    >
       <s-link
         href={search ? `${path}?${search}` : path}
         accessibilityLabel={
@@ -391,7 +397,7 @@ export function WorksheetTable({
   return (
     <s-table>
       <s-table-header-row>
-        <SortableHeader label="Product" sortKey="product" {...header} />
+        <SortableHeader label="Product" sortKey="product" listSlot="primary" {...header} />
         {columns.map((column) => {
           const spec = COLUMNS[column];
           return spec.sortKey ? (
