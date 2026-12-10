@@ -17,6 +17,7 @@ import {
   ABC_CLASS_DESCRIPTIONS,
   formatLocalDate,
   lineMargin,
+  MARGIN_GAP_SENTENCE,
   revenuePerDay,
   STOCK_STATUS_LABELS,
 } from "../../lib/replenishment/worksheet/describe";
@@ -311,7 +312,7 @@ function LineDetail({
   previewDefaults: PreviewFormValues | null;
 }) {
   const { detail } = line;
-  const { margin, markup, currenciesDiffer } = lineMargin(line);
+  const { margin, markup, gap } = lineMargin(line);
 
   return (
     <s-stack direction="block" gap="large">
@@ -421,12 +422,7 @@ function LineDetail({
           <Fact label="Margin">{percent(margin)}</Fact>
           <Fact label="Markup">{percent(markup)}</Fact>
         </Facts>
-        {currenciesDiffer && (
-          <s-text color="subdued">
-            Margin and markup are not shown because the price and the cost are in different
-            currencies.
-          </s-text>
-        )}
+        {gap && <s-text color="subdued">{MARGIN_GAP_SENTENCE[gap]}</s-text>}
       </s-stack>
 
       <s-stack direction="block" gap="base">

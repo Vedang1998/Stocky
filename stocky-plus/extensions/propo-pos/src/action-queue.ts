@@ -30,7 +30,8 @@ export function createActionQueue(options: { onIdle: (dropped: number) => void }
     try {
       while (pending.length > 0) {
         const action = pending.shift() as () => Promise<ActionOutcome>;
-        const outcome = await action();
+        // An action that throws did not finish, so it is unsure like a lost answer.
+        const outcome = await action().catch((): ActionOutcome => "unsure");
         if (outcome === "unsure" || outcome === "halt") {
           dropped += pending.length;
           pending.length = 0;
