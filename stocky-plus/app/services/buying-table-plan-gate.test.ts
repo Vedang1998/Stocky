@@ -2,8 +2,10 @@
  * The Buying Table's actions refuse a shop without an active plan on the
  * server, not only by hiding the forms.
  */
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { ActionFunctionArgs } from "react-router";
+import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
 
 const { db } = vi.hoisted(() => ({
   db: {
@@ -12,12 +14,25 @@ const { db } = vi.hoisted(() => ({
       myshopifyDomain: "no-plan.myshopify.com",
     },
     shopSettings: { findUnique: vi.fn(), upsert: vi.fn() },
-    supplier: { findFirst: vi.fn() },
+    supplier: { findFirst: vi.fn(), findMany: vi.fn(async () => []) },
     supplierSkuMapping: { findFirst: vi.fn() },
     purchaseOrder: { create: vi.fn() },
     forecastOverride: { upsert: vi.fn(), deleteMany: vi.fn() },
   },
 }));
+
+const page = vi.hoisted(() => ({ loaderData: undefined as unknown }));
+
+vi.mock("react-router", async () => {
+  const actual =
+    await vi.importActual<typeof import("react-router")>("react-router");
+  return {
+    ...actual,
+    useLoaderData: () => page.loaderData,
+    useActionData: () => undefined,
+    useNavigation: () => ({ state: "idle" }),
+  };
+});
 
 vi.mock("../tenant/require-admin-tenant.server", () => ({
   requireAdminTenant: vi.fn(async () => ({
@@ -28,7 +43,7 @@ vi.mock("../tenant/require-admin-tenant.server", () => ({
 vi.mock("./landed-cost.server", () => ({ resolveTieredUnitCost: vi.fn() }));
 vi.mock("./shopify-gql.server", () => ({
   fetchInventoryLevels: vi.fn(),
-  fetchLocations: vi.fn(),
+  fetchLocations: vi.fn(async () => []),
 }));
 vi.mock("./forecasting.server", () => ({ computeForecast: vi.fn() }));
 
@@ -118,4 +133,50 @@ describe("Buying Table plan gate", () => {
       vi.unstubAllEnvs();
     }
   });
+
+  it.each([
+    ["no plan", null, false],
+    [
+      "a plan whose stored end has passed",
+      {
+        subscriptionActive: true,
+        subscriptionEndsAt: new Date(Date.now() - 1_000),
+      },
+      true,
+    ],
+  ])(
+    "locks the page for %s and says which (R211-1)",
+    async (_label, settings, planEnded) => {
+      db.shopSettings.findUnique.mockResolvedValue(settings);
+      const { loader } = await import("../routes/app.buying-table");
+
+      const data = await loader({
+        request: new Request("https://app.example/app/buying-table"),
+        params: {},
+        context: {},
+      } as unknown as LoaderFunctionArgs);
+
+      expect(data).toMatchObject({ gated: true, planEnded });
+
+      // The locked page says which (R211-5).
+      page.loaderData = data;
+      const { default: BuyingTable } =
+        await import("../routes/app.buying-table");
+      const html = renderToStaticMarkup(createElement(BuyingTable));
+      expect(html).toContain('href="/app/billing"');
+      if (planEnded) {
+        expect(html).toContain(
+          'heading="Your ProPo plan&#x27;s end date has passed"',
+        );
+        expect(html).toContain("Open Billing");
+        expect(html).not.toContain("needs an active plan");
+      } else {
+        expect(html).toContain(
+          'heading="The Buying Table needs an active plan"',
+        );
+        expect(html).toContain("View plans");
+        expect(html).not.toContain("end date has passed");
+      }
+    },
+  );
 });
