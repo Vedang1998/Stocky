@@ -67,6 +67,11 @@ import {
   buildPurchaseOrderItemsReport,
   buildPurchaseOrdersReport,
 } from "./purchase-order-reports";
+import {
+  DEFAULT_FORECAST_SAMPLE_DAYS,
+  FORECAST_SAMPLE_DAYS,
+  buildForecastAccuracyReport,
+} from "./forecast-accuracy-report";
 import { buildReceiptsReport } from "./receipt-reports";
 import { buildSellThroughReport } from "./sell-through-report";
 import { buildSuppliersReport } from "./supplier-reports";
@@ -190,6 +195,16 @@ function requestedUtcRange(context: ReportContext, request: ReportRequest) {
     context.timeZone,
   );
 }
+
+const FORECAST_SAMPLE_OPTION: ReportOption = {
+  key: "sample",
+  label: "Forecast from the previous",
+  choices: FORECAST_SAMPLE_DAYS.map((days) => ({
+    value: String(days),
+    label: `${days} days`,
+  })),
+  defaultValue: String(DEFAULT_FORECAST_SAMPLE_DAYS),
+};
 
 const LOW_STOCK_VIEW_OPTION: ReportOption = {
   key: "view",
@@ -482,6 +497,40 @@ const REPORTS: readonly RegisteredReport[] = [
     options: [],
     load: async (context, request) =>
       buildProfitReport(await loadSales(context, request, "sold")),
+  }),
+  register({
+    id: "forecast-accuracy",
+    title: "Forecast accuracy",
+    description:
+      "How close the Last X days forecast would have been to what each variant really sold in the range, with error and bias.",
+    group: "Sales",
+    usesDateRange: true,
+    usesOrderHistory: true,
+    options: [FORECAST_SAMPLE_OPTION],
+    load: async (context, request) => {
+      const sampleDays = Number(request.options[FORECAST_SAMPLE_OPTION.key]);
+      const sales = await loadSales(
+        context,
+        {
+          ...request,
+          range: {
+            ...request.range,
+            startLocalDate: addLocalDays(
+              request.range.startLocalDate,
+              -sampleDays,
+            ),
+          },
+        },
+        "sold",
+      );
+      return buildForecastAccuracyReport({
+        ...sales,
+        rangeStart: request.range.startLocalDate,
+        rangeEnd: request.range.endLocalDate,
+        sampleDays,
+        today: context.today,
+      });
+    },
   }),
   register({
     id: "abc-analysis",

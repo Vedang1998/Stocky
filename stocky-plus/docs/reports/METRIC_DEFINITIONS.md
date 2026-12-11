@@ -380,6 +380,33 @@ margin                  = estimated gross profit ÷ net revenue
 - Nothing but the cost of goods is subtracted. Where prices include tax, net
   revenue (§4) includes that tax and so does the profit.
 
+### 9.5.1 Forecast accuracy
+
+Tests the Stocky Parity "Last X days" forecast against what really sold. The
+date range is the period being predicted; the forecast sample is the X days
+immediately before it (7, 14, 30, 60 or 90; default 30).
+
+| Figure | Definition |
+| --- | --- |
+| Units in sample | Net units (section 2) in the X days before the range. Below zero counts as zero. |
+| Forecast | Units in sample ÷ X × the days in the range, rounded half up to whole units. |
+| Actual | Net units in the range. Below zero counts as zero. |
+| Error | Forecast − actual. Above zero the forecast was too high. |
+| Absolute % error | \|Error\| ÷ actual. Blank when nothing sold. |
+
+- One row per variant that sold in the sample or in the range.
+- **Weighted error** (tile) is the sum of the absolute errors ÷ the sum of actual
+  units. **Bias** is the sum of the errors ÷ the sum of actual units: above
+  zero, forecasts ran high. Both follow the filters and search, and are blank
+  when no units sold.
+- It scores the parity method only. Smart Forecast models are not tested here
+  and no forecast is stored: both sides are worked out from the order history
+  each time the page opens.
+- A range that has not ended yet warns that forecasts look too high. A sample
+  that starts before the imported order history warns that forecasts are too
+  low for the affected variants.
+- Open on every plan. No schema, job or write path.
+
 ### 9.6 Transfers
 
 One row per line of every transfer created in the range, whatever its status.
