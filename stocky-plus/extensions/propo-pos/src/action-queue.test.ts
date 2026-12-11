@@ -117,13 +117,13 @@ describe("stoppedDetail", () => {
 
   it("names a thrown action, the dropped ones, or both", () => {
     expect(stoppedDetail(0, true)).toBe(
-      "The last action didn’t finish. Check the counts shown, then try again.",
+      "One action didn’t finish. Check the counts shown, then try again.",
     );
     expect(stoppedDetail(1, false)).toBe(
       "1 later action was not sent. Check the counts shown, then try again.",
     );
     expect(stoppedDetail(3, true)).toBe(
-      "The last action didn’t finish. 3 later actions were not sent. Check the counts shown, then try again.",
+      "One action didn’t finish. 3 later actions were not sent. Check the counts shown, then try again.",
     );
   });
 });

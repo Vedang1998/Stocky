@@ -105,9 +105,12 @@ export function zplTitleText(value: string, maxChars: number): string {
   const chars = Array.from(clean);
   if (chars.length <= maxChars) return clean;
   const room = chars.slice(0, maxChars - 3).join("");
+  // When a space follows the room, the last word fits whole and stays.
+  const endsOnWord = chars[maxChars - 3] === " ";
   const lastSpace = room.lastIndexOf(" ");
   // A cut near the start would leave only a word or two; keep the hard cut then.
-  const cut = lastSpace >= Math.floor(room.length / 2) ? room.slice(0, lastSpace) : room;
+  const cut =
+    endsOnWord || lastSpace < Math.floor(room.length / 2) ? room : room.slice(0, lastSpace);
   return `${cut.trimEnd()}...`;
 }
 
