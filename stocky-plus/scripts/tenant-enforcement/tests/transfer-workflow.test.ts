@@ -32,6 +32,11 @@ import {
   setTransferRejectedQuantity,
 } from "../../../app/services/transfers/transfer-receiving.server";
 import {
+  getShopInTransitValue,
+  getTransferInTransitValue,
+  listTransferLineValues,
+} from "../../../app/services/transfers/transfer-value.server";
+import {
   addTransferItems,
   addTransferLine,
   cancelTransfer,
@@ -53,6 +58,8 @@ import { resetSchemaAndApplyEnforcement } from "./helpers";
 import {
   completeInventoryItemData,
   completeLocationData,
+  completeProductData,
+  completeVariantData,
 } from "./pr5-f3-test-helpers";
 
 const SHOP_A = "transfer-workflow-a.myshopify.com";
@@ -1956,10 +1963,11 @@ describe("transfer workflow", () => {
         error:
           "Only 1 unit of Red wine is still to be received on this transfer.",
       });
+      // No white has left the source yet, and the refusal says so.
       expect(await scan(id, "WHT-750")).toEqual({
         ok: false,
         error:
-          "Every unit of White wine shipped on this transfer is already accounted for.",
+          "No more White wine can be received yet: 6 units have not left the source.",
       });
 
       const first = await receiveTransfer(dbA, null, RECEIVER, id, enabled());
@@ -2875,6 +2883,372 @@ describe("transfer workflow", () => {
     });
   });
 
+  describe("what stock in transit is worth", () => {
+    let shopAId: string;
+    let shopBId: string;
+
+    /** Shopify's unit cost of an item, as a catalog sync would leave it. */
+    async function setCost(
+      itemNumber: number,
+      amount: string | null,
+      access: "PRESENT" | "NULL" | "OMITTED_NO_PERMISSION" = amount === null
+        ? "NULL"
+        : "PRESENT",
+    ) {
+      await prisma.shopifyInventoryItemFact.update({
+        where: {
+          shopId_shopifyGid: { shopId: shopAId, shopifyGid: item(itemNumber) },
+        },
+        data: {
+          unitCostAmount: amount,
+          unitCostCurrencyCode: amount === null ? null : "USD",
+          unitCostAccess: access,
+        },
+      });
+    }
+
+    const valueOf = async (id: string, db: TenantDb = dbA) =>
+      getTransferInTransitValue(db, (await getTransfer(dbA, id))!);
+    const usd = (amount: string) => [{ currencyCode: "USD", amount }];
+
+    /** The other shop has 5 of its own item in transit, under Red wine's variant ID. */
+    const otherShopsTransfer = () =>
+      prisma.transferOrder.create({
+        data: {
+          shop: SHOP_B,
+          shopId: shopBId,
+          sourceLocationId: OTHER_SHOPS_LOCATION,
+          destinationLocationId: location(22),
+          status: "IN_TRANSIT",
+          lineItems: {
+            create: [
+              {
+                shopId: shopBId,
+                shopifyVariantId: RED,
+                quantity: 5,
+                shippedQty: 5,
+              },
+            ],
+          },
+        },
+      });
+
+    beforeAll(async () => {
+      [shopAId, shopBId] = await Promise.all(
+        [SHOP_A, SHOP_B].map(
+          async (myshopifyDomain) =>
+            (
+              await prisma.shop.findUniqueOrThrow({
+                where: { myshopifyDomain },
+              })
+            ).id,
+        ),
+      );
+      await prisma.shopifyProductFact.createMany({
+        data: [
+          completeProductData({ id: "9001", shopId: shopAId }),
+          completeProductData({ id: "9002", shopId: shopBId }),
+        ],
+      });
+      await prisma.shopifyVariantFact.createMany({
+        data: [
+          ...["1", "2", "3"].map((id) =>
+            completeVariantData({ id, shopId: shopAId, productId: "9001" }),
+          ),
+          // The other shop has a variant with Red wine's ID and its own cost.
+          {
+            ...completeVariantData({
+              id: "b-red",
+              shopId: shopBId,
+              productId: "9002",
+            }),
+            shopifyGid: RED,
+          },
+        ],
+      });
+      for (const [itemNumber, variantGid] of [
+        [101, RED],
+        [102, WHITE],
+        [103, ROSE],
+      ] as const) {
+        await prisma.shopifyInventoryItemFact.update({
+          where: {
+            shopId_shopifyGid: {
+              shopId: shopAId,
+              shopifyGid: item(itemNumber),
+            },
+          },
+          data: { shopifyVariantGid: variantGid },
+        });
+      }
+      await prisma.shopifyInventoryItemFact.update({
+        where: {
+          shopId_shopifyGid: { shopId: shopBId, shopifyGid: item(201) },
+        },
+        data: {
+          shopifyVariantGid: RED,
+          unitCostAmount: "999.000000",
+          unitCostCurrencyCode: "USD",
+          unitCostAccess: "PRESENT",
+        },
+      });
+    });
+
+    beforeEach(async () => {
+      await setCost(101, "4.250000");
+      await setCost(102, "12.500000");
+      await setCost(103, null);
+    });
+
+    afterAll(async () => {
+      await prisma.shopifyInventoryItemFact.updateMany({
+        where: { shopId: { in: [shopAId, shopBId] } },
+        data: {
+          shopifyVariantGid: null,
+          unitCostAmount: null,
+          unitCostCurrencyCode: null,
+          unitCostAccess: "NULL",
+        },
+      });
+      await prisma.shopifyVariantFact.deleteMany({
+        where: {
+          shopifyProductGid: {
+            in: ["gid://shopify/Product/9001", "gid://shopify/Product/9002"],
+          },
+        },
+      });
+      await prisma.shopifyProductFact.deleteMany({
+        where: { id: { in: ["9001", "9002"] } },
+      });
+    });
+
+    it("values what has left the source at Shopify's unit cost, until it is in stock at the destination", async () => {
+      const id = await shippedTransfer();
+
+      // 4 red at 4.25 and 6 white at 12.50.
+      expect(await valueOf(id)).toEqual({
+        units: 10,
+        totals: usd("92"),
+        uncostedUnits: 0,
+      });
+
+      // Counted in at the destination, not posted: Shopify does not have it in stock yet.
+      await scan(id, "RED-750", 3);
+      expect(await valueOf(id)).toMatchObject({ units: 10, totals: usd("92") });
+
+      await postTransferReceipt(dbA, null, RECEIVER, id, enabled());
+      expect(await valueOf(id)).toEqual({
+        units: 7,
+        totals: usd("79.25"),
+        uncostedUnits: 0,
+      });
+
+      // A rejected unit arrived and is not on its way any more.
+      const white = await lineOf(id, WHITE);
+      await setTransferRejectedQuantity(dbA, {
+        lineId: white.id,
+        rejectedQty: 1,
+        note: "Leaking",
+      });
+      expect(await valueOf(id)).toMatchObject({
+        units: 6,
+        totals: usd("66.75"),
+      });
+
+      // Closed short: the missing units are back at the source, nothing is on its way.
+      const closed = await closeTransfer(
+        dbA,
+        null,
+        RECEIVER,
+        id,
+        { resolution: "RETURNED" },
+        enabled(),
+      );
+      expect(closed).toMatchObject({ ok: true });
+      expect((await load(id)).status).toBe("RECEIVED");
+      expect(await valueOf(id)).toBeNull();
+    });
+
+    it("follows the cost Shopify has now, not the cost when the transfer shipped", async () => {
+      const id = await shippedTransfer([[RED, 4]]);
+      expect(await valueOf(id)).toMatchObject({ totals: usd("17") });
+
+      await setCost(101, "5.000000");
+
+      expect(await valueOf(id)).toMatchObject({ totals: usd("20") });
+    });
+
+    it("leaves out the units of an item without a readable unit cost and counts them", async () => {
+      const id = await shippedTransfer([
+        [RED, 4],
+        [ROSE, 2],
+      ]);
+
+      expect(await valueOf(id)).toEqual({
+        units: 6,
+        totals: usd("17"),
+        uncostedUnits: 2,
+      });
+
+      // A cost the app was not allowed to read is no cost, whatever is stored.
+      await setCost(101, "4.250000", "OMITTED_NO_PERMISSION");
+      expect(await valueOf(id)).toEqual({
+        units: 6,
+        totals: [],
+        uncostedUnits: 6,
+      });
+    });
+
+    it("counts only the units that have shipped of a transfer that ships in parts", async () => {
+      const id = await draftTransfer();
+      await setTransferShipsInParts(dbA, {
+        transferId: id,
+        shipsInParts: true,
+      });
+      const red = await lineOf(id, RED);
+      await setTransferPickedQuantity(dbA, { lineId: red.id, pickedQty: 1 });
+      await shipTransfer(dbA, null, STAFF, id, enabled());
+
+      expect(await valueOf(id)).toEqual({
+        units: 1,
+        totals: usd("4.25"),
+        uncostedUnits: 0,
+      });
+
+      // Picked for the next shipment, still at the source.
+      const white = await lineOf(id, WHITE);
+      await setTransferPickedQuantity(dbA, { lineId: white.id, pickedQty: 2 });
+      expect(await valueOf(id)).toMatchObject({ units: 1 });
+
+      await shipNextTransferShipment(dbA, null, STAFF, id, enabled());
+      expect(await valueOf(id)).toMatchObject({
+        units: 3,
+        totals: usd("29.25"),
+      });
+    });
+
+    it("has no figure for a draft, a cancelled transfer or a transfer Shopify moves itself", async () => {
+      const draft = await draftTransfer();
+      expect(await valueOf(draft)).toBeNull();
+
+      await cancelTransfer(dbA, null, STAFF, draft, enabled());
+      expect(await valueOf(draft)).toBeNull();
+
+      const managed = await shippedTransfer();
+      await prisma.transferOrder.update({
+        where: { id: managed },
+        data: { shopifyTransferId: "gid://shopify/InventoryTransfer/1" },
+      });
+      expect(await valueOf(managed)).toBeNull();
+      expect(await getShopInTransitValue(dbA)).toBeNull();
+    });
+
+    it("gives the transfer report each line's units, cost and exact value, adding up to the page's figure", async () => {
+      await setCost(101, "4.255000");
+      const id = await shippedTransfer([
+        [RED, 3],
+        [WHITE, 6],
+        [ROSE, 2],
+      ]);
+      await scan(id, "WHT-750", 6);
+      await postTransferReceipt(dbA, null, RECEIVER, id, enabled());
+      const header = (await getTransfer(dbA, id))!;
+      const lines = await listTransferLinesForExport(dbA, header);
+
+      const values = await listTransferLineValues(dbA, header, lines);
+
+      const byVariant = new Map(
+        lines.map((line) => [line.shopifyVariantId, values.get(line.id)]),
+      );
+      expect(byVariant.get(RED)).toMatchObject({ units: 3, value: "12.765" });
+      expect(byVariant.get(RED)!.unitCost!.amount.toFixed()).toBe("4.255");
+      // All of the white is in stock at the destination.
+      expect(byVariant.get(WHITE)).toBeUndefined();
+      expect(byVariant.get(ROSE)).toEqual({
+        units: 2,
+        unitCost: null,
+        value: null,
+      });
+      expect(await valueOf(id)).toEqual({
+        units: 5,
+        totals: usd("12.765"),
+        uncostedUnits: 2,
+      });
+    });
+
+    it("adds up every transfer in transit for the list, and no draft, finished or cancelled one", async () => {
+      expect(await getShopInTransitValue(dbA)).toBeNull();
+
+      await shippedTransfer();
+      const partly = await shippedTransfer([[RED, 2]]);
+      await scan(partly, "RED-750", 1);
+      await postTransferReceipt(dbA, null, RECEIVER, partly, enabled());
+      await draftTransfer([[WHITE, 5]]);
+      const cancelled = await draftTransfer([[RED, 1]]);
+      await cancelTransfer(dbA, null, STAFF, cancelled, enabled());
+      const arrived = await shippedTransfer([[ROSE, 2]]);
+      await receiveTransfer(dbA, null, RECEIVER, arrived, enabled());
+      expect((await load(arrived)).status).toBe("RECEIVED");
+
+      // 4 red and 6 white on the first, 1 red still on its way on the second.
+      expect(await getShopInTransitValue(dbA)).toEqual({
+        transferCount: 2,
+        units: 11,
+        totals: usd("96.25"),
+        uncostedUnits: 0,
+      });
+      // Three lines are in transit; a limit below that gives no figure.
+      expect(await getShopInTransitValue(dbA, { lineLimit: 2 })).toBe(
+        "TOO_MANY_LINES",
+      );
+      expect(await getShopInTransitValue(dbA, { lineLimit: 3 })).toMatchObject({
+        units: 11,
+      });
+    });
+
+    it("never counts another shop's transfers, and never uses another shop's cost", async () => {
+      const theirs = await otherShopsTransfer();
+      const ours = await shippedTransfer([[RED, 4]]);
+
+      // Shop B's 5 units at its own 999.00; shop A's 4 at its own 4.25.
+      expect(await getShopInTransitValue(dbB)).toEqual({
+        transferCount: 1,
+        units: 5,
+        totals: usd("4995"),
+        uncostedUnits: 0,
+      });
+      expect(await getShopInTransitValue(dbA)).toEqual({
+        transferCount: 1,
+        units: 4,
+        totals: usd("17"),
+        uncostedUnits: 0,
+      });
+
+      // Asked for by ID, the other shop's transfer has no lines to value.
+      const asked = {
+        id: theirs.id,
+        status: "IN_TRANSIT",
+        shopifyTransferId: null,
+      };
+      expect(await getTransferInTransitValue(dbA, asked)).toEqual({
+        units: 0,
+        totals: [],
+        uncostedUnits: 0,
+      });
+      expect(await getTransferInTransitValue(dbB, asked)).toMatchObject({
+        units: 5,
+        totals: usd("4995"),
+      });
+      expect(
+        await getTransferInTransitValue(dbB, {
+          id: ours,
+          status: "IN_TRANSIT",
+          shopifyTransferId: null,
+        }),
+      ).toMatchObject({ units: 0 });
+    });
+  });
+
   describe("two people on one transfer at the same moment", () => {
     /**
      * Shop A's database handle, except that `before` runs once, just ahead of
@@ -2940,6 +3314,151 @@ describe("transfer workflow", () => {
         pickedQty: 5,
       });
       expect(levels()).toMatchObject({ redSource: 5, whiteSource: 14 });
+    });
+
+    const CHANGED_MEANWHILE = {
+      ok: false,
+      error:
+        "This transfer was changed while its stock was being moved. Reload the page to see where it stands, then try again.",
+      problems: [],
+      blocker: null,
+    };
+
+    it("sends nothing for a shipment whose quantity was changed after it read the draft", async () => {
+      const id = await draftTransfer();
+      const red = await lineOf(id, RED);
+
+      const shipped = await shipTransfer(
+        beforeFirstTransaction(async () => {
+          await setTransferLineQuantity(dbA, { lineId: red.id, quantity: 2 });
+        }),
+        null,
+        STAFF,
+        id,
+        enabled(),
+      );
+
+      // Read with 4 red: sending them would have left 2 too many out.
+      expect(shipped).toEqual(CHANGED_MEANWHILE);
+      expect(shopify.requests).toHaveLength(0);
+      expect(await operations("TransferShipment", id)).toEqual([]);
+      expect(levels()).toMatchObject({ redSource: 10, whiteSource: 20 });
+      expect((await load(id)).status).toBe("DRAFT");
+
+      expect(await shipTransfer(dbA, null, STAFF, id, enabled())).toEqual({
+        ok: true,
+        alreadyDone: false,
+      });
+      expect(levels()).toMatchObject({ redSource: 8, whiteSource: 14 });
+    });
+
+    it("sends nothing for a shipment of a draft that was switched to several shipments after it was read", async () => {
+      const id = await draftTransfer();
+
+      const shipped = await shipTransfer(
+        beforeFirstTransaction(async () => {
+          expect(
+            await setTransferShipsInParts(dbA, {
+              transferId: id,
+              shipsInParts: true,
+            }),
+          ).toEqual({ ok: true });
+        }),
+        null,
+        STAFF,
+        id,
+        enabled(),
+      );
+
+      // Read as one shipment of everything; in parts, nothing is picked yet.
+      expect(shipped).toEqual(CHANGED_MEANWHILE);
+      expect(shopify.requests).toHaveLength(0);
+      expect(levels()).toMatchObject({ redSource: 10, whiteSource: 20 });
+      expect(await load(id)).toMatchObject({
+        status: "DRAFT",
+        shipsInParts: true,
+      });
+    });
+
+    it("adds nothing at the destination for a receipt whose count was changed after it was read", async () => {
+      const id = await shippedTransfer();
+      const red = await lineOf(id, RED);
+      await scan(id, "RED-750", 3);
+      const sent = shopify.requests.length;
+
+      const posted = await postTransferReceipt(
+        beforeFirstTransaction(async () => {
+          await setTransferReceiveQuantity(dbA, {
+            lineId: red.id,
+            quantity: 1,
+          });
+        }),
+        null,
+        RECEIVER,
+        id,
+        enabled(),
+      );
+
+      // Read with 3 counted in: posting them would have added 2 too many.
+      expect(posted).toEqual(CHANGED_MEANWHILE);
+      expect(shopify.requests).toHaveLength(sent);
+      expect(await operations("TransferReceipt", id)).toEqual([]);
+      expect(levels().redDestination).toBe(0);
+
+      expect(
+        await postTransferReceipt(dbA, null, RECEIVER, id, enabled()),
+      ).toMatchObject({ ok: true, receivedUnits: 1 });
+      expect(levels().redDestination).toBe(1);
+    });
+
+    it("puts nothing back at the source for a close that read the transfer before the missing units were received", async () => {
+      const id = await shippedTransfer();
+      await scan(id, "RED-750", 3);
+      await postTransferReceipt(dbA, null, RECEIVER, id, enabled());
+      const sent = shopify.requests.length;
+      const shipments = (await operations("TransferShipment", id)).length;
+
+      // Read with 1 red and 6 white missing. Before the return is recorded,
+      // the white units arrive and are received.
+      const closed = await closeTransfer(
+        beforeFirstTransaction(async () => {
+          await scan(id, "WHT-750", 6);
+          expect(
+            await postTransferReceipt(dbA, null, RECEIVER, id, enabled()),
+          ).toMatchObject({ ok: true, receivedUnits: 6 });
+        }),
+        null,
+        RECEIVER,
+        id,
+        { resolution: "RETURNED" },
+        enabled(),
+      );
+
+      // Returning what it read as missing would have put 6 white units into
+      // stock at the source that are in stock at the destination.
+      expect(closed).toEqual(CHANGED_MEANWHILE);
+      expect(shopify.requests).toHaveLength(sent + 1);
+      expect(await operations("TransferShipment", id)).toHaveLength(shipments);
+      expect(levels()).toMatchObject({
+        redSource: 6,
+        whiteSource: 14,
+        whiteDestination: 6,
+      });
+      expect((await load(id)).status).toBe("IN_TRANSIT");
+
+      // Closing again returns the one unit that is still missing.
+      expect(
+        await closeTransfer(
+          dbA,
+          null,
+          RECEIVER,
+          id,
+          { resolution: "RETURNED" },
+          enabled(),
+        ),
+      ).toMatchObject({ ok: true, missingUnits: 1, resolution: "RETURNED" });
+      expect(levels()).toMatchObject({ redSource: 7, whiteSource: 14 });
+      expect((await load(id)).status).toBe("RECEIVED");
     });
 
     it("does not cancel a draft whose shipment is on its way to Shopify", async () => {

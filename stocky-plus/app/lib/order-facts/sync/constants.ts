@@ -110,6 +110,26 @@ export const ORDER_FACTS_OBSERVATION_WAIT_WEBHOOK_RETRY_MS =
   ORDER_FACTS_DIRECT_LEASE_MS + ORDER_FACTS_OBSERVATION_WAIT_RETRY_MS;
 export const ORDER_FACTS_OBSERVATION_WAIT_REASON =
   "order_observation_in_flight" as const;
+/**
+ * A reconcile sweep that is left with only held-back orders comes back the
+ * way a webhook job does: once no read that held it back can still be open.
+ */
+export const ORDER_FACTS_OBSERVATION_WAIT_RECONCILE_RETRY_MS =
+  ORDER_FACTS_OBSERVATION_WAIT_WEBHOOK_RETRY_MS;
+/**
+ * A webhook job held back by another job's open read gets its attempt back,
+ * this many times per job. After that a wait costs an attempt like any other
+ * retry, so a job cannot wait for ever.
+ */
+export const ORDER_FACTS_OBSERVATION_WAIT_FREE_RETRIES = 10;
+/**
+ * How an import ends when it is still waiting for an order on its job's last
+ * attempt: a recorded failure, not a job that stops with its run left open.
+ */
+export const ORDER_FACTS_OBSERVATION_WAIT_EXHAUSTED_CODE =
+  "ORDER_FACTS_OBSERVATION_WAIT_EXHAUSTED" as const;
+export const ORDER_FACTS_OBSERVATION_WAIT_EXHAUSTED_REASON =
+  "order_observation_wait_exhausted" as const;
 export const ORDER_FACTS_BULK_POLL_WALL_CLOCK_MAX_MS = 600_000;
 export const ORDER_FACTS_WINDOW_PAGE_SIZE = 50;
 export const ORDER_FACTS_MAX_WINDOW_PAGES = 200;

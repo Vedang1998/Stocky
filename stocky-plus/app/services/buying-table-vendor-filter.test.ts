@@ -8,6 +8,10 @@ import type { LoaderFunctionArgs } from "react-router";
 
 const { db } = vi.hoisted(() => ({
   db: {
+    authority: {
+      shopId: "shop-vendor-filter",
+      myshopifyDomain: "vendor-filter.myshopify.com",
+    },
     shopSettings: { findUnique: vi.fn() },
     supplier: { findMany: vi.fn() },
     supplierSkuMapping: { findMany: vi.fn() },

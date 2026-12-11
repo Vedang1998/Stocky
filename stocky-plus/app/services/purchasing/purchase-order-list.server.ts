@@ -15,6 +15,7 @@ import {
   totalsFor,
   type PurchaseOrderRecord,
 } from "./purchase-order-records.server";
+import { likeLiteral } from "../../lib/like-literal";
 
 export const PURCHASE_ORDER_VIEWS = [
   "open",
@@ -115,17 +116,18 @@ async function searchWhere(
   db: TenantDb,
   search: string,
 ): Promise<Prisma.PurchaseOrderWhereInput> {
+  const pattern = likeLiteral(search);
   const suppliers: Array<{ id: string }> = await db.supplier.findMany({
-    where: { name: { contains: search, mode: "insensitive" } },
+    where: { name: { contains: pattern, mode: "insensitive" } },
     select: { id: true },
     orderBy: { id: "asc" },
     take: SUPPLIER_MATCH_LIMIT,
   });
   return {
     OR: [
-      { poNumber: { contains: search, mode: "insensitive" } },
-      { supplierOrderNumber: { contains: search, mode: "insensitive" } },
-      { invoiceNumber: { contains: search, mode: "insensitive" } },
+      { poNumber: { contains: pattern, mode: "insensitive" } },
+      { supplierOrderNumber: { contains: pattern, mode: "insensitive" } },
+      { invoiceNumber: { contains: pattern, mode: "insensitive" } },
       ...(suppliers.length > 0
         ? [{ supplierId: { in: suppliers.map((supplier) => supplier.id) } }]
         : []),

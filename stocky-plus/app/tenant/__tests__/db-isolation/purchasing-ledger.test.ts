@@ -1097,6 +1097,10 @@ describe("purchasing ledger", () => {
       const byNumber = await listPurchaseOrders(dbA, { view: "all", search: archived.poNumber });
       expect(byNumber.items.map((item) => [item.id, item.archived])).toEqual([[archived.id, true]]);
       expect((await listPurchaseOrders(dbB, { view: "all", today: TODAY })).items).toEqual([]);
+      // Typed text matches literally (SEC-28): no wildcards, no server error.
+      expect((await listPurchaseOrders(dbA, { view: "all", search: "%" })).items).toEqual([]);
+      expect((await listPurchaseOrders(dbA, { view: "all", search: "_" })).items).toEqual([]);
+      expect((await listPurchaseOrders(dbA, { view: "all", search: "bolt\\" })).items).toEqual([]);
     });
   });
 

@@ -1851,6 +1851,23 @@ describe("Stocktakes without an active plan", () => {
     expect(page.formKeyHandlers.get("create")).toBeUndefined();
   });
 
+  it("says the plan's end date has passed, rather than asking for a plan, once the stored end has passed (R172-1)", async () => {
+    context.db.shopSettings.findUnique.mockResolvedValue({
+      subscriptionActive: true,
+      subscriptionEndsAt: new Date(Date.now() - 1_000),
+    });
+
+    const data = await listRoute.loader(get("/app/stocktakes"));
+    expect(data).toMatchObject({ planActive: false, planEnded: true });
+
+    const html = renderList(data);
+    expect(html).toContain(
+      'heading="Your ProPo plan&#x27;s end date has passed"',
+    );
+    expect(html).not.toContain(PLAN_BANNER);
+    expect(submitButtons(html).changes[0]).toContain('disabled="true"');
+  });
+
   it("shows no plan banner on the list while the plan is active", async () => {
     const data = await listRoute.loader(get("/app/stocktakes"));
     expect(data).toMatchObject({ planActive: true });

@@ -6,6 +6,7 @@ import {
   stripControlCharacters,
   type ScanNormalizationFailure,
 } from "../lib/scanning/barcode";
+import { likeLiteral } from "../lib/like-literal";
 
 /** Upper bound on candidates returned for one ambiguous scan. */
 export const MAX_SCAN_CANDIDATES = 10;
@@ -173,11 +174,6 @@ export type VariantSearchResult = {
   variants: ResolvedVariant[];
   truncated: boolean;
 };
-
-/** Prisma passes LIKE wildcards through, so escape them to match input literally. */
-function likeLiteral(text: string): string {
-  return text.replace(/[\\%_]/g, "\\$&");
-}
 
 /**
  * Find live variants whose name, SKU or barcode contains the typed text.

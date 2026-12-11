@@ -1,5 +1,6 @@
 /**
  * Verified reinstall reactivation — only when disabled reason was UNINSTALLED.
+ * A shop on operator hold stays off, but the reinstall is recorded.
  */
 import type { Shop } from "@prisma/client";
 import { normalizeShopDomain } from "../tenant/shop-domain";
@@ -20,7 +21,9 @@ export type ReactivateShopResult = {
 
 /**
  * After verified afterAuth reinstall: re-enable processing only if the shop
- * was disabled for UNINSTALLED (not REDACTED / MANUAL).
+ * was disabled for UNINSTALLED (not REDACTED / MANUAL). For MANUAL the call
+ * still fails with `reinstall_denied`; before it does, an uninstall on the
+ * row is replaced by the time of this reinstall.
  */
 export async function reactivateShopAfterVerifiedReinstall(input: {
   verifiedDomain: string;
@@ -75,6 +78,19 @@ export async function reactivateShopAfterVerifiedReinstall(input: {
   }
 
   if (shop.processingDisabledReason === "MANUAL") {
+    // The hold stays: an operator lifts it, not a reinstall. But the app is
+    // installed again, so an uninstall on the row no longer describes the
+    // shop. Left there, it would make the retention sweep erase the data of
+    // an installed shop once that old uninstall is past the retention period.
+    await prisma.shop.updateMany({
+      where: {
+        id: shop.id,
+        processingEnabled: false,
+        processingDisabledReason: "MANUAL",
+        uninstalledAt: { not: null },
+      },
+      data: { uninstalledAt: null, reinstalledAt: new Date() },
+    });
     throw new SyncControlPlaneError(
       "reinstall_denied",
       "Cannot auto-reactivate a manually disabled shop",
