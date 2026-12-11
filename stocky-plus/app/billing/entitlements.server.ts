@@ -22,6 +22,7 @@ export {
   checkLimit,
   hasCapability,
   snapshotAllowsChanges,
+  snapshotHasEnded,
 } from "./entitlements";
 export type { LimitCheck, ShopEntitlements } from "./entitlements";
 
@@ -248,6 +249,14 @@ function planRequired(message: string): Response {
   });
 }
 
+/** The stored plan the snapshot gate and the plan banners decide on. */
+export function readPlanSnapshot(db: TenantDb) {
+  return db.shopSettings.findUnique({
+    where: { shop: db.authority.myshopifyDomain },
+    select: { subscriptionActive: true, subscriptionEndsAt: true },
+  });
+}
+
 /**
  * Gate for routes that still use the stored snapshot rather than
  * per-capability entitlements: throws a 403 unless the last snapshot recorded
@@ -255,10 +264,7 @@ function planRequired(message: string): Response {
  * Actions must call it too; hiding a form is not a gate.
  */
 export async function requireActivePlanSnapshot(db: TenantDb): Promise<void> {
-  const settings = await db.shopSettings.findUnique({
-    where: { shop: db.authority.myshopifyDomain },
-    select: { subscriptionActive: true, subscriptionEndsAt: true },
-  });
+  const settings = await readPlanSnapshot(db);
   if (snapshotAllowsChanges(settings)) return;
   throw planRequired(
     settings?.subscriptionActive ? PLAN_ENDED_MESSAGE : NO_ACTIVE_PLAN_MESSAGE,

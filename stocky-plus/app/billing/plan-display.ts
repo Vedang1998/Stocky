@@ -4,7 +4,7 @@
  */
 import {
   PLAN_ENDED_MESSAGE,
-  snapshotAllowsChanges,
+  snapshotHasEnded,
   trialEndsAt,
   type PlanUsage,
   type SubscriptionRecord,
@@ -42,7 +42,7 @@ export function planSummary(
   if (!settings?.subscriptionActive) {
     return "No active plan. An active plan is needed to make changes.";
   }
-  if (!snapshotAllowsChanges(settings, now)) {
+  if (snapshotHasEnded(settings, now)) {
     return PLAN_ENDED_MESSAGE;
   }
   const plan = findSelfServePlan(settings.subscriptionPlan);

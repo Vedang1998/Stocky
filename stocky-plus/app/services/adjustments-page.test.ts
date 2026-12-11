@@ -962,6 +962,26 @@ describe("Adjustments without an active plan", () => {
     expect(periodFilter[0]).not.toContain("disabled");
   });
 
+  it("says the plan's end date has passed once the stored end has passed, from the loader to the page (R211-2)", async () => {
+    context.db.shopSettings.findUnique.mockResolvedValue({
+      subscriptionActive: true,
+      subscriptionEndsAt: new Date(Date.now() - 1_000),
+    });
+    service.listAdjustments.mockResolvedValue([]);
+
+    const data = await route.loader(get("/app/adjustments"));
+    expect(data).toMatchObject({ planActive: false, planEnded: true });
+
+    page.loaderData = data;
+    page.actionData = undefined;
+    const html = renderToStaticMarkup(createElement(route.default));
+
+    expect(html).toContain(
+      'heading="Your ProPo plan&#x27;s end date has passed"',
+    );
+    expect(html).not.toContain(PLAN_BANNER);
+  });
+
   it("shows no plan banner and leaves the forms open while the plan is active", async () => {
     service.listAdjustments.mockResolvedValue([
       entry({ status: "RETRY_PENDING", canResume: true, canReverse: false }),

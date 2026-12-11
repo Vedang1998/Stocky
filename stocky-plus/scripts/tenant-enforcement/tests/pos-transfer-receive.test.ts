@@ -325,6 +325,31 @@ describe("receiving a transfer at POS", () => {
       ]);
     });
 
+    it("returns as many transfers as asked for and says when there are more", async () => {
+      const first = await shipped();
+      const second = await shipped();
+
+      const one = await listReceivableTransfers(dbA, DESTINATION, { stock: enabled() }, 1);
+      expect(one.transfers).toHaveLength(1);
+      expect(one.hasMore).toBe(true);
+
+      const both = await listReceivableTransfers(dbA, DESTINATION, { stock: enabled() }, 2);
+      expect(both.transfers.map((entry) => entry.id).sort()).toEqual([first, second].sort());
+      expect(both.hasMore).toBe(false);
+    });
+
+    it("adds up each listed transfer's own lines, however many are listed", async () => {
+      const small = await shipped([[RED, 2]]);
+      const large = await shipped([[RED, 5], [WHITE, 1]]);
+      await scan(large, "5010001", 3);
+
+      const list = await listReceivableTransfers(dbA, DESTINATION, { stock: enabled() }, 100);
+      const byId = new Map(list.transfers.map((entry) => [entry.id, entry]));
+
+      expect(byId.get(small)).toMatchObject({ shippedUnits: 2, outstandingUnits: 2, countedInUnits: 0 });
+      expect(byId.get(large)).toMatchObject({ shippedUnits: 6, outstandingUnits: 3, countedInUnits: 3 });
+    });
+
     it("shows a transfer's open lines and never another shop's transfer", async () => {
       const id = await shipped();
 

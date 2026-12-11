@@ -7,6 +7,11 @@ import {
   partnerSubscriptionRecord,
   type PartnerActiveSubscription,
 } from "./partner-subscription-source.server";
+import {
+  entitlementSnapshot,
+  NO_PLAN_SNAPSHOT,
+  resolveEntitlements,
+} from "./entitlements";
 import { subscriptionSourceFor } from "./subscription-source.server";
 
 const SHOP_GID = "gid://shopify/Shop/5678";
@@ -391,5 +396,28 @@ describe("subscriptionSourceFor", () => {
     subscriptionSourceFor(admin, { NODE_ENV: "production" });
     expect(error).toHaveBeenCalledTimes(1);
     expect(error.mock.calls[0][0]).toContain("Partner API credentials");
+  });
+});
+
+describe("a Partner API subscription still listed after its scheduled end (R207-4)", () => {
+  it("resolves to no plan and stores no plan once the cycle has ended", async () => {
+    const { source } = sourceReturning(() =>
+      jsonResponse({
+        data: {
+          activeSubscription: activeSubscription({ cancelAtEndOfCycle: true }),
+        },
+      }),
+    );
+    const records = await source.listSubscriptions();
+
+    const before = resolveEntitlements(records, new Date("2026-11-30T23:59:59Z"));
+    expect(before.state === "active" && before.plan.handle).toBe("growth");
+    expect(entitlementSnapshot(before).subscriptionEndsAt).toEqual(
+      new Date("2026-12-01T00:00:00Z"),
+    );
+
+    const after = resolveEntitlements(records, new Date("2026-12-01T00:00:00Z"));
+    expect(after.state).toBe("no_subscription");
+    expect(entitlementSnapshot(after)).toEqual(NO_PLAN_SNAPSHOT);
   });
 });
