@@ -2,7 +2,7 @@
 
 What stands between the current code and a ProPo listing Shopify would accept. One list, three states: done, in progress, blocked on the owner. Kept by the App Store readiness lane; update it in the same pull request that changes an item.
 
-Last updated: 2026-12-10.
+Last updated: 2026-12-11.
 
 ## Done
 
@@ -44,8 +44,8 @@ Decisions:
 
 | Decision | Why it blocks |
 |---|---|
-| Scopes. `write_products` is requested and unused. `write_inventory_transfers` is not requested and transfer shipping needs it. `read_all_orders` is granted and no code reads beyond 60 days yet. | Reviewers reject scopes the app does not use. A scope change makes installed shops re-approve. |
-| Which inventory write switches are on in the build sent for review | All are off. With them off a reviewer cannot receive a purchase order, complete a stocktake or ship a transfer into Shopify inventory. |
+| Scopes. `write_products` is requested and unused. Transfers need no extra scope: they are managed by the app, and shipping and receiving move stock with `inventoryAdjustQuantities` under `write_inventory` (`app/services/transfers/`), not with Shopify's transfer mutations. `read_all_orders` is granted and no code reads beyond 60 days yet. | Reviewers reject scopes the app does not use. A scope change makes installed shops re-approve. |
+| Inventory write switches in the review and production builds | Decided 2026-12-11: the launch version and listing include receiving, stocktakes and transfers, so `FEATURE_RECEIPT_WRITES`, `FEATURE_STOCKTAKE_INVENTORY_WRITES` and `FEATURE_TRANSFER_WRITES` go on in both builds. They are off by default (`app/lib/feature-flags.server.ts`), so the owner sets them in each build's environment when deploying; with them off a reviewer cannot receive a purchase order, complete a stocktake or ship a transfer. |
 | Plans and prices: what each plan includes, and which limits are enforced | Several Growth and Pro extras in the pricing document are not built. The Billing page shows location, variant, user and reporting-history limits that nothing enforces (see In progress). Either enforce them or stop showing them; the listing has to match what the app does. |
 | What a shop with no plan may see after install | Nothing sends an unsubscribed merchant to plan selection yet (App Store requirement 1.2.2). The redirect is small once the rule is known. |
 | Days an uninstalled shop's data is kept: confirm 28 days or shorter, with counsel | Shopify's API Terms (section 6.2.3) cap it below 30 days, and #154 makes 28 the default and the maximum. The value inside the cap and the privacy policy wording are the owner's and counsel's (`OPEN_QUESTIONS.md` Q-008). |
