@@ -440,6 +440,32 @@ describe("purchase-order pages", () => {
       expect(line!.unitCost.toFixed(2)).toBe("2.50");
     });
 
+    it("shows no margin for a line with no cost on file, and a margin once it has one", async () => {
+      const po = await purchaseOrder();
+      const [line] = await prisma.pOLineItem.findMany({ where: { purchaseOrderId: po.id } });
+      // A product with no supplier or Shopify cost is priced at zero.
+      await prisma.pOLineItem.update({
+        where: { id: line.id },
+        data: {
+          unitCost: new Prisma.Decimal("0"),
+          manualCostOverride: false,
+          retailPrice: new Prisma.Decimal("20.00"),
+        },
+      });
+      expect((await getPurchaseOrderView(dbA, po.id)).lines[0]).toMatchObject({
+        missingCost: true,
+        marginPercent: null,
+      });
+      await prisma.pOLineItem.update({
+        where: { id: line.id },
+        data: { unitCost: new Prisma.Decimal("5.00"), manualCostOverride: true },
+      });
+      expect((await getPurchaseOrderView(dbA, po.id)).lines[0]).toMatchObject({
+        missingCost: false,
+        marginPercent: "75.0",
+      });
+    });
+
     it("does not save charges with a negative or malformed amount", async () => {
       const po = await purchaseOrder();
       const charge = (amount: string) => ({
@@ -1110,6 +1136,10 @@ describe("purchase-order pages", () => {
         hasMore: false,
       });
       expect((await searchVariants(dbA, "100%")).variants).toEqual([]);
+      // Typed text matches literally (SEC-28): no wildcards, no server error.
+      expect((await searchVariants(dbA, "%")).variants).toEqual([]);
+      expect((await searchVariants(dbA, "w_blue")).variants).toEqual([]);
+      expect((await searchVariants(dbA, "widget\\")).variants).toEqual([]);
     });
   });
 

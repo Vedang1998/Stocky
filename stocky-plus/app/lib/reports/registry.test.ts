@@ -39,11 +39,13 @@ describe("report registry", () => {
       "stock-history",
       "stock-on-date",
       "dead-stock",
+      "sell-through",
       "transfers",
       "stocktake-variances",
       "inventory-adjustments",
       "purchase-orders",
       "purchase-order-items",
+      "receiving",
       "low-stock",
       "suppliers",
     ]);

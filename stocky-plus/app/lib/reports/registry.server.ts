@@ -28,6 +28,7 @@ import {
 import {
   loadAppliedInventoryChanges,
   loadCompletedStocktakeLines,
+  loadReceiptLines,
   loadTransferLines,
 } from "../analytics/stock-documents.server";
 import {
@@ -71,6 +72,8 @@ import {
   FORECAST_SAMPLE_DAYS,
   buildForecastAccuracyReport,
 } from "./forecast-accuracy-report";
+import { buildReceiptsReport } from "./receipt-reports";
+import { buildSellThroughReport } from "./sell-through-report";
 import { buildSuppliersReport } from "./supplier-reports";
 import {
   SELLER_VIEWS,
@@ -668,6 +671,23 @@ const REPORTS: readonly RegisteredReport[] = [
     },
   }),
   register({
+    id: "sell-through",
+    title: "Sell-through",
+    description:
+      "How much of the stock you had was sold: units sold in the range against units on hand now.",
+    group: "Inventory",
+    usesDateRange: true,
+    usesOrderHistory: true,
+    options: [],
+    load: async (context, request) => {
+      const [sales, levels] = await Promise.all([
+        loadSales(context, request, "all"),
+        loadStockLevels(context.db),
+      ]);
+      return buildSellThroughReport({ ...sales, levels, today: context.today });
+    },
+  }),
+  register({
     id: "transfers",
     title: "Transfers",
     description:
@@ -801,6 +821,32 @@ const REPORTS: readonly RegisteredReport[] = [
         timeZone: context.timeZone,
         currencyCode: context.currencyCode,
         today: context.today,
+      });
+    },
+  }),
+  register({
+    id: "receiving",
+    title: "Receiving and rejections",
+    description:
+      "Every delivery received against a purchase order in the period: what was accepted, what was refused at the door and why, and what Shopify confirmed.",
+    group: "Inventory",
+    usesDateRange: true,
+    defaultRangePreset: "month_to_date",
+    options: [],
+    load: async (context, request) => {
+      const [lines, locations] = await Promise.all([
+        loadReceiptLines(context.db, requestedUtcRange(context, request)),
+        loadStockLocations(context.db),
+      ]);
+      const { directory } = await loadVariantNames(
+        context,
+        lines.map((line) => line.variantGid),
+      );
+      return buildReceiptsReport({
+        lines,
+        directory,
+        locations,
+        timeZone: context.timeZone,
       });
     },
   }),

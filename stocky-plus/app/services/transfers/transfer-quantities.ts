@@ -106,6 +106,26 @@ export function transferWrittenOffQuantity(
     : 0;
 }
 
+/**
+ * Units of a line that are on their way: they left the source and are not in
+ * stock at the destination yet, were not rejected there and were not put back
+ * at the source. Units counted in for the next receipt are still on their way
+ * until that receipt is posted. None unless the transfer is in transit.
+ */
+export function transferInTransitQuantity(
+  status: string,
+  line: TransferLineQuantities,
+): number {
+  if (status !== "IN_TRANSIT") return 0;
+  return Math.max(
+    0,
+    transferShipQuantity(line) -
+      line.receivedQty -
+      line.rejectedQty -
+      line.returnedQty,
+  );
+}
+
 export interface TransferTotals {
   lineCount: number;
   /** Units the transfer asks for. */

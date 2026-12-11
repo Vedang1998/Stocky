@@ -1,6 +1,22 @@
 import { MAX_TRANSFER_LINE_QUANTITY } from "../../services/transfers/transfer-quantities";
 import { PosApiError } from "./pos-api.server";
 
+export const POS_TRANSFER_LIST_SIZE = 20;
+/** The most transfers one list request returns, however many are asked for. */
+export const POS_TRANSFER_LIST_MAX = 100;
+
+/**
+ * How many transfers a list request asks for. A missing, non-numeric or
+ * out-of-range value falls back to the default page, never to an error, so a
+ * stale device still gets a list.
+ */
+export function parseTransferListLimit(raw: string | null): number {
+  if (raw === null || !/^\d{1,4}$/.test(raw)) return POS_TRANSFER_LIST_SIZE;
+  const value = Number(raw);
+  if (value < POS_TRANSFER_LIST_SIZE) return POS_TRANSFER_LIST_SIZE;
+  return Math.min(value, POS_TRANSFER_LIST_MAX);
+}
+
 const MAX_CODE_LENGTH = 191;
 const MAX_ID_LENGTH = 64;
 

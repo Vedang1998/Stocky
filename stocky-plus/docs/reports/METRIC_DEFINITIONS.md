@@ -335,6 +335,27 @@ ordered. N is 30, 60, 90 (default), 180 or 365.
 - When the stored order history starts less than N days ago, the page warns
   that a variant may have sold inside the period before the history begins.
 
+### 9.4.1 Sell-through
+
+One row per variant with inventory tracking turned on that either sold in the
+range or has units on hand now. A variant with neither is left out.
+
+| Figure | Definition |
+| --- | --- |
+| Net units sold | Net units in the range, as in section 2. A variant whose returns outweigh its orders counts as zero. |
+| On hand now | Units on hand across all locations, as Shopify reports them in the last sync. Negative on-hand counts as zero. |
+| Sell-through | Net units sold ÷ (net units sold + on hand now), shown as a percentage. Blank when both are zero. |
+
+- The total tile uses the same formula on the rows shown, so it follows the
+  filters and search.
+- On hand is current stock, not stock at the end of the range. When the range
+  ends before today the page warns that earlier ranges read too low for
+  variants restocked since; Stock on a past date shows earlier stock.
+- It is a measure of what was sold out of what was available, not a forecast
+  and not inventory turns. Turns need average stock over time, which is only
+  available from daily snapshots.
+- Open on every plan. No schema, job or write path.
+
 ### 9.5 Gross profit
 
 Shopify stores one cost per inventory item and no history of it. Gross profit
@@ -479,6 +500,39 @@ saved on the line when it was added.
   the order's landed cost method allocates them; tax is not included.
   **Line amount** is net of the line discount and before tax.
 - Currency conversion and blanks follow 9.9.
+
+### 9.10.1 Receiving and rejections
+
+One row per line of every delivery received against a purchase order, listed by
+the day the receipt was recorded (shop-local), whatever the receipt's status.
+These are the app's own receipts, read as recorded: nothing is worked out again
+and nothing is changed.
+
+| Figure | Definition |
+| --- | --- |
+| Ordered | Units on the order line, less units cancelled. |
+| Accepted | Units the receiver accepted into stock on this delivery. |
+| Rejected | Units refused at the door. They are never stocked and are still owed by the supplier. The reject reason is the one typed at receiving. |
+| Counted in stock | Accepted units Shopify confirmed, less units since taken back. It is lower than Accepted while Shopify has not confirmed the receipt. |
+| Packing slip | The packing slip or delivery note number on the receipt. |
+
+- **Status** is the receipt's state: waiting for Shopify, in stock, partly in
+  stock, failed, being taken back, taken back, partly taken back, or take-back
+  failed. A warning counts the receipts that are not fully in stock or fully
+  taken back, so a merchant can filter to them.
+- **Rejection rate** is rejected units divided by accepted plus rejected units
+  on the lines shown, and follows the filters and search. With nothing
+  delivered there is no rate. The rate is not a supplier score: the supplier
+  performance report (9.11) is where fill rate and lead time are defined.
+- Accepted units and the rejection rate include receipts that were later taken
+  back. Filter by status to leave them out; Counted in stock shows what
+  remains after a take-back.
+- Names are today's catalog names; an item no longer in the catalog keeps the
+  title saved on the order line.
+- Open on every plan, like the other purchasing reports. No schema, job or
+  write path: the report reads `PurchaseOrderReceipt`,
+  `PurchaseOrderReceiptLine`, the purchase order and its supplier through the
+  tenant database.
 
 ### 9.11 Supplier performance
 
