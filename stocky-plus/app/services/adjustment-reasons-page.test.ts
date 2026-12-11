@@ -285,7 +285,11 @@ describe("Adjustment reasons without an active plan", () => {
     service.listOwnAdjustmentReasons.mockResolvedValue([STUDIO]);
 
     const data = await route.loader(get());
-    expect(data).toEqual({ planActive: false, reasons: [STUDIO] });
+    expect(data).toEqual({
+      planActive: false,
+      planEnded: false,
+      reasons: [STUDIO],
+    });
 
     const html = render(data);
     expect(html).toContain(PLAN_BANNER);
@@ -310,6 +314,7 @@ describe("Adjustment reasons page", () => {
 
     expect(await route.loader(get())).toEqual({
       planActive: true,
+      planEnded: false,
       reasons: [STUDIO, PURCHASE],
     });
     expect(service.listOwnAdjustmentReasons).toHaveBeenCalledWith(context.db);

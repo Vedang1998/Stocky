@@ -25,6 +25,8 @@ import {
   addPriceTier,
   addSupplierProducts,
   createSupplier,
+  deleteSupplier,
+  listSuppliers,
   saveSupplierProduct,
 } from "../../../services/purchasing/suppliers.server";
 import { renderRoute, unsafeWirePaths } from "../../../test-utils/render-route";
@@ -371,6 +373,29 @@ describe("supplier pages", () => {
       expect(await prisma.supplier.count()).toBe(1);
     });
 
+    it("compares names literally, wildcards and backslashes included (SEC-28)", async () => {
+      await supplier("Sweep Supplier 1");
+      const create = (name: string) =>
+        createSupplierFromForm(shopA(), formData({ ...PROFILE_FIELDS, name }));
+
+      // "_" and "%" are ordinary characters, not wildcards.
+      expect(redirectedTo(await create("Sweep_Supplier_1"))).toMatch(/^\/app\/suppliers\//);
+      expect(redirectedTo(await create("%"))).toMatch(/^\/app\/suppliers\//);
+      // A backslash is compared too: the second is refused, not a server error.
+      expect(redirectedTo(await create("Dup\\Name\\"))).toMatch(/^\/app\/suppliers\//);
+      expect(failed(await create("dup\\name\\")).fieldErrors.name).toBe(
+        'A supplier named "dup\\name\\" already exists.',
+      );
+
+      const search = async (text: string) =>
+        (await listSuppliers(dbA, { status: "ACTIVE", search: text })).suppliers
+          .map((row) => row.name)
+          .sort();
+      expect(await search("%")).toEqual(["%"]);
+      expect(await search("_")).toEqual(["Sweep_Supplier_1"]);
+      expect(await search("\\")).toEqual(["Dup\\Name\\"]);
+    });
+
     it("allows a name another shop already uses", async () => {
       await createSupplier(dbB, BUYER, profileInput("Acme Supply"));
 
@@ -685,6 +710,48 @@ describe("supplier pages", () => {
       expect((await prisma.supplier.findMany()).map((s) => s.name)).toEqual([
         "Used Supply",
       ]);
+    });
+
+    it("treats a second delete of the same supplier as done, not a server error", async () => {
+      const id = await supplier("Twice Supply");
+      // The second request reads the supplier, then the first one deletes it
+      // before the second deletes: a double submit.
+      let raced = false;
+      const racing = new Proxy(dbA, {
+        get(target, key, receiver) {
+          if (key !== "$transaction") return Reflect.get(target, key, receiver);
+          return (fn: (tx: TenantDb) => Promise<unknown>) =>
+            target.$transaction((tx) =>
+              fn(
+                new Proxy(tx as TenantDb, {
+                  get(txTarget, txKey, txReceiver) {
+                    const value = Reflect.get(txTarget, txKey, txReceiver);
+                    if (txKey !== "supplier" || raced) return value;
+                    return new Proxy(value as object, {
+                      get(rows, rowKey, rowsReceiver) {
+                        const method = Reflect.get(rows, rowKey, rowsReceiver);
+                        if (rowKey !== "deleteMany" || raced) return method;
+                        return async (args: unknown) => {
+                          raced = true;
+                          await prisma.supplier.delete({ where: { id } });
+                          return (method as (a: unknown) => Promise<unknown>).call(rows, args);
+                        };
+                      },
+                    });
+                  },
+                }),
+              ),
+            );
+        },
+      }) as TenantDb;
+
+      await expect(deleteSupplier(racing, BUYER, id)).resolves.toBeUndefined();
+      expect(raced).toBe(true);
+      expect(await prisma.supplier.count()).toBe(0);
+      // The losing request records nothing; the page then goes to the list.
+      expect(
+        await prisma.purchasingEvent.count({ where: { subjectId: id, action: "supplier.deleted" } }),
+      ).toBe(0);
     });
 
     it("refuses an intent the page does not have", async () => {

@@ -20,6 +20,7 @@ import {
   resolveVariants,
   type VariantSnapshot,
 } from "./variants.server";
+import { likeLiteral } from "../../lib/like-literal";
 
 export const SUPPLIER_CONTACT_METHODS = ["EMAIL", "PHONE", "PORTAL", "OTHER"] as const;
 export type SupplierContactMethod = (typeof SUPPLIER_CONTACT_METHODS)[number];
@@ -244,7 +245,7 @@ async function assertNameAvailable(
 ): Promise<void> {
   const clash = await db.supplier.findFirst({
     where: {
-      name: { equals: name, mode: "insensitive" },
+      name: { equals: likeLiteral(name), mode: "insensitive" },
       status: "ACTIVE",
       ...(exceptSupplierId ? { id: { not: exceptSupplierId } } : {}),
     },
@@ -293,10 +294,10 @@ export async function listSuppliers(
       ...(search
         ? {
             OR: [
-              { name: { contains: search, mode: "insensitive" } },
-              { accountNumber: { contains: search, mode: "insensitive" } },
-              { contactName: { contains: search, mode: "insensitive" } },
-              { contactEmail: { contains: search, mode: "insensitive" } },
+              { name: { contains: likeLiteral(search), mode: "insensitive" } },
+              { accountNumber: { contains: likeLiteral(search), mode: "insensitive" } },
+              { contactName: { contains: likeLiteral(search), mode: "insensitive" } },
+              { contactEmail: { contains: likeLiteral(search), mode: "insensitive" } },
             ],
           }
         : {}),
@@ -528,7 +529,11 @@ export async function deleteSupplier(
         "This supplier has purchase orders and cannot be deleted. Archive it instead.",
       );
     }
-    await tx.supplier.delete({ where: { id: supplierId } });
+    // A second delete of the same supplier at the same moment (a double
+    // submit) finds it already gone. The merchant asked for it to be gone,
+    // so that is done: the request that deleted it recorded the event.
+    const deleted: { count: number } = await tx.supplier.deleteMany({ where: { id: supplierId } });
+    if (deleted.count === 0) return;
     await recordPurchasingEvent(tx, {
       subjectType: "SUPPLIER",
       subjectId: supplierId,
