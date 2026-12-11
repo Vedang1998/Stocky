@@ -20,18 +20,25 @@ export function failureOutcome(failure: { status?: number; message: string }): A
  * were asked for, so a receipt is never built from a partly counted transfer.
  * When one ends "unsure" or "halt" the ones behind it are dropped and counted.
  */
-export function createActionQueue(options: { onIdle: (dropped: number) => void }) {
+export function createActionQueue(options: {
+  /** `threw` is true when an action threw, so its outcome is not known. */
+  onIdle: (dropped: number, threw: boolean) => void;
+}) {
   const pending: Array<() => Promise<ActionOutcome>> = [];
   let draining = false;
 
   async function drain() {
     draining = true;
     let dropped = 0;
+    let threw = false;
     try {
       while (pending.length > 0) {
         const action = pending.shift() as () => Promise<ActionOutcome>;
         // An action that throws did not finish, so it is unsure like a lost answer.
-        const outcome = await action().catch((): ActionOutcome => "unsure");
+        const outcome = await action().catch((): ActionOutcome => {
+          threw = true;
+          return "unsure";
+        });
         if (outcome === "unsure" || outcome === "halt") {
           dropped += pending.length;
           pending.length = 0;
@@ -39,7 +46,7 @@ export function createActionQueue(options: { onIdle: (dropped: number) => void }
       }
     } finally {
       draining = false;
-      options.onIdle(dropped);
+      options.onIdle(dropped, threw);
     }
   }
 
@@ -49,4 +56,19 @@ export function createActionQueue(options: { onIdle: (dropped: number) => void }
       if (!draining) void drain();
     },
   };
+}
+
+
+/**
+ * What to tell staff once the queue goes idle after stopping, or null when it
+ * ran to the end. An action that threw has no answer on screen, so say so even
+ * when nothing was queued behind it.
+ */
+export function stoppedDetail(dropped: number, threw: boolean): string | null {
+  const parts: string[] = [];
+  if (threw) parts.push("The last action didn’t finish.");
+  if (dropped > 0) {
+    parts.push(`${dropped} later ${dropped === 1 ? "action was" : "actions were"} not sent.`);
+  }
+  return parts.length > 0 ? `${parts.join(" ")} Check the counts shown, then try again.` : null;
 }

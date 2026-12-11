@@ -341,3 +341,180 @@ export async function loadAppliedInventoryChanges(
     };
   });
 }
+
+export type ReceiptStatus =
+  | "PENDING"
+  | "POSTED"
+  | "PARTIALLY_POSTED"
+  | "FAILED"
+  | "REVERSING"
+  | "REVERSED"
+  | "PARTIALLY_REVERSED"
+  | "REVERSAL_FAILED";
+
+/** One line of a delivery received against a purchase order. */
+export type ReceiptLine = {
+  lineId: string;
+  receiptId: string;
+  /** 1, 2, 3 within the purchase order. */
+  receiptNumber: number;
+  status: ReceiptStatus;
+  /** When the receipt was recorded. */
+  createdAt: Date;
+  locationGid: string;
+  actorChannel: string;
+  /** The packing slip or delivery note number written on the receipt. */
+  supplierReference: string | null;
+  purchaseOrderId: string;
+  poNumber: string;
+  supplierName: string;
+  variantGid: string;
+  /** What the order line called the item when it was added. */
+  productTitle: string | null;
+  variantTitle: string | null;
+  sku: string | null;
+  /** Units on the order line, less those cancelled. */
+  orderedQty: number;
+  /** Units put into stock by this delivery. */
+  acceptedQty: number;
+  /** Units refused at the door: never stocked, still owed by the supplier. */
+  rejectedQty: number;
+  rejectReason: string | null;
+  /** Accepted units Shopify confirmed, less those taken back out. */
+  countedQty: number;
+};
+
+type ReceiptRow = {
+  id: string;
+  purchaseOrderId: string;
+  receiptNumber: number;
+  status: ReceiptStatus;
+  createdAt: Date;
+  locationGid: string;
+  actorChannel: string;
+  supplierReference: string | null;
+};
+
+type ReceiptLineRow = {
+  id: string;
+  receiptId: string;
+  lineItemId: string;
+  shopifyVariantId: string;
+  acceptedQty: number;
+  rejectedQty: number;
+  rejectReason: string | null;
+  postedQty: number;
+  reversedQty: number;
+};
+
+type ReceiptOrderRow = {
+  id: string;
+  poNumber: string | null;
+  supplierId: string;
+};
+type ReceiptOrderLineRow = {
+  id: string;
+  productTitle: string | null;
+  variantTitle: string | null;
+  sku: string | null;
+  orderedQty: number;
+  cancelledQty: number;
+};
+
+/** Lines of the purchase-order receipts recorded inside `range`, whatever their status. */
+export async function loadReceiptLines(
+  db: TenantDb,
+  range: UtcRange,
+): Promise<ReceiptLine[]> {
+  const receipts = await readAll<ReceiptRow>(
+    db.purchaseOrderReceipt,
+    { createdAt: { gte: range.startUtc, lt: range.endUtcExclusive } },
+    {
+      id: true,
+      purchaseOrderId: true,
+      receiptNumber: true,
+      status: true,
+      createdAt: true,
+      locationGid: true,
+      actorChannel: true,
+      supplierReference: true,
+    },
+  );
+  if (receipts.length === 0) return [];
+  const receiptById = new Map(receipts.map((receipt) => [receipt.id, receipt]));
+  const lines = await readChildren<ReceiptLineRow>(
+    db.purchaseOrderReceiptLine,
+    "receiptId",
+    [...receiptById.keys()],
+    {
+      id: true,
+      receiptId: true,
+      lineItemId: true,
+      shopifyVariantId: true,
+      acceptedQty: true,
+      rejectedQty: true,
+      rejectReason: true,
+      postedQty: true,
+      reversedQty: true,
+    },
+  );
+
+  const orderIds = [...new Set(receipts.map((r) => r.purchaseOrderId))];
+  const orders = await readChildren<ReceiptOrderRow>(
+    db.purchaseOrder,
+    "id",
+    orderIds,
+    { id: true, poNumber: true, supplierId: true },
+  );
+  const orderById = new Map(orders.map((order) => [order.id, order]));
+  const suppliers = await readChildren<{ id: string; name: string }>(
+    db.supplier,
+    "id",
+    [...new Set(orders.map((order) => order.supplierId))],
+    { id: true, name: true },
+  );
+  const supplierName = new Map(suppliers.map((s) => [s.id, s.name]));
+  const orderLines = await readChildren<ReceiptOrderLineRow>(
+    db.pOLineItem,
+    "id",
+    [...new Set(lines.map((line) => line.lineItemId))],
+    {
+      id: true,
+      productTitle: true,
+      variantTitle: true,
+      sku: true,
+      orderedQty: true,
+      cancelledQty: true,
+    },
+  );
+  const orderLineById = new Map(orderLines.map((line) => [line.id, line]));
+
+  return lines.flatMap((line) => {
+    const receipt = receiptById.get(line.receiptId);
+    const order = receipt ? orderById.get(receipt.purchaseOrderId) : undefined;
+    const orderLine = orderLineById.get(line.lineItemId);
+    if (!receipt || !order || !orderLine) return [];
+    return {
+      lineId: line.id,
+      receiptId: receipt.id,
+      receiptNumber: receipt.receiptNumber,
+      status: receipt.status,
+      createdAt: receipt.createdAt,
+      locationGid: receipt.locationGid,
+      actorChannel: receipt.actorChannel,
+      supplierReference: receipt.supplierReference,
+      purchaseOrderId: order.id,
+      poNumber: order.poNumber ?? order.id,
+      supplierName: supplierName.get(order.supplierId) ?? "Unknown supplier",
+      variantGid: line.shopifyVariantId,
+      productTitle: orderLine.productTitle,
+      variantTitle: orderLine.variantTitle,
+      sku: orderLine.sku,
+      orderedQty: Math.max(0, orderLine.orderedQty - orderLine.cancelledQty),
+      acceptedQty: line.acceptedQty,
+      rejectedQty: line.rejectedQty,
+      rejectReason: line.rejectReason,
+      countedQty: Math.max(0, line.postedQty - line.reversedQty),
+    };
+  });
+}

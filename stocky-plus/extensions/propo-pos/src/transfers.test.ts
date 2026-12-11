@@ -1,10 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+  describeStillToShip,
   describeTransfer,
   transferHeading,
   loadTransferSheet,
   loadTransfers,
   mostCountedIn,
+  nextTransferLimit,
   postTransferReceipt,
   sendTransferCount,
   sendTransferScan,
@@ -126,6 +128,57 @@ describe("describeTransfer", () => {
       describeTransfer({ id: "t", sourceName: null, shippedAt: null, shippedUnits: 4, outstandingUnits: 4, countedInUnits: 0 }, now),
     ).toBe("4 of 4 units to receive");
   });
+
+  it("says how many units are still to ship on a transfer sent in several shipments", () => {
+    expect(
+      describeTransfer(
+        {
+          id: "t",
+          sourceName: null,
+          shippedAt: "2026-11-25T08:00:00Z",
+          shippedUnits: 10,
+          outstandingUnits: 7,
+          countedInUnits: 0,
+          toShipUnits: 5,
+        },
+        now,
+      ),
+    ).toBe("Sent today · 7 of 10 units to receive · 5 still to ship");
+    // Everything sent so far is in stock, and more is coming.
+    expect(
+      describeTransfer(
+        {
+          id: "t",
+          sourceName: null,
+          shippedAt: "2026-11-22T08:00:00Z",
+          shippedUnits: 1,
+          outstandingUnits: 0,
+          countedInUnits: 0,
+          toShipUnits: 1,
+        },
+        now,
+      ),
+    ).toBe("Sent 3 d ago · Nothing to receive yet · 1 still to ship");
+  });
+
+  it("reads an answer from an app version that does not say what is still to ship", () => {
+    expect(
+      describeTransfer({ id: "t", sourceName: null, shippedAt: null, shippedUnits: 4, outstandingUnits: 0, countedInUnits: 4 }, now),
+    ).toBe("0 of 4 units to receive · 4 counted in");
+  });
+});
+
+describe("describeStillToShip", () => {
+  it("is empty unless units are still at the other location", () => {
+    expect(describeStillToShip(0)).toBeNull();
+    expect(describeStillToShip(undefined)).toBeNull();
+    expect(describeStillToShip(1)).toBe(
+      "1 more unit has not been sent yet. It appears here once it leaves the other location.",
+    );
+    expect(describeStillToShip(9)).toBe(
+      "9 more units have not been sent yet. They appear here once they leave the other location.",
+    );
+  });
 });
 
 describe("unreadable answers", () => {
@@ -167,5 +220,23 @@ describe("a 404 with no reason", () => {
     expect(
       await loadTransferSheet(respond(404, { error: { message: "Gone." } }), 11, "tr-1"),
     ).toMatchObject({ ok: false, message: "Gone." });
+  });
+});
+
+describe("a longer transfer list", () => {
+  it("asks for more in steps up to the cap, then stops", () => {
+    expect(nextTransferLimit(20)).toBe(40);
+    expect(nextTransferLimit(80)).toBe(100);
+    expect(nextTransferLimit(100)).toBeNull();
+  });
+
+  it("sends the size only when it is more than the first page", async () => {
+    const first = respond(200, { transfers: [], hasMore: false });
+    await loadTransfers(first, 11);
+    expect(first.mock.calls[0][0]).toBe("/api/pos/transfers?location=11");
+
+    const more = respond(200, { transfers: [], hasMore: false });
+    await loadTransfers(more, 11, undefined, 40);
+    expect(more.mock.calls[0][0]).toBe("/api/pos/transfers?limit=40&location=11");
   });
 });

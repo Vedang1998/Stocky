@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "preact/hooks";
 import type { CountableStocktake, CountSheet } from "./api-types";
-import { createActionQueue, failureOutcome, type ActionOutcome } from "./action-queue";
+import { createActionQueue, stoppedDetail, failureOutcome, type ActionOutcome } from "./action-queue";
 import {
   loadCountSheet,
   loadStocktakes,
@@ -179,10 +179,10 @@ function CountSheetScreen({
   // the order it was asked for.
   const [queue] = useState(() =>
     createActionQueue({
-      onIdle: (dropped) => {
+      onIdle: (dropped, threw) => {
         setBusy(false);
-        if (dropped > 0) {
-          const more = `${dropped} later ${dropped === 1 ? "action was" : "actions were"} not sent. Check the counts shown, then try again.`;
+        const more = stoppedDetail(dropped, threw);
+        if (more) {
           setNotice((current) =>
             current
               ? { ...current, detail: current.detail ? `${current.detail} ${more}` : more }

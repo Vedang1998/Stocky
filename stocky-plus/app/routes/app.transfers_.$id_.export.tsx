@@ -18,6 +18,7 @@ import {
   transferStatusBadge,
 } from "../services/transfers/transfer-display";
 import { transferTotals } from "../services/transfers/transfer-quantities";
+import { listTransferLineValues } from "../services/transfers/transfer-value.server";
 
 /** The times are on the shop's clock when its time zone is known; the headings say which clock. */
 const headers = (timeZone: string | null) => [
@@ -40,13 +41,23 @@ const headers = (timeZone: string | null) => [
   "Returned to source",
   "Written off",
   "Still to account for",
-  // Added last, so the columns before it keep their places.
+  // Each column added later comes last, so the columns before it keep their places.
   "Not shipped yet",
+  "In transit",
+  "Unit cost",
+  "Value in transit",
+  "Cost currency",
 ];
 
 /**
  * The transfer report: one row per item on the transfer, with where each of
  * its units stands.
+ *
+ * A line with units in transit carries Shopify's unit cost as last synced and
+ * those units at that cost. The value is exact, not rounded to the currency,
+ * so the column adds up to the figure on the page. The units in transit are
+ * left empty for a transfer Shopify moves itself: ProPo does not know how
+ * much of it has arrived.
  */
 export const loader = async ({ request, params }: LoaderFunctionArgs) => {
   const { db, tenant } = await requireAdminTenant({ request, params });
@@ -68,6 +79,7 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
     listSyncedLocations(db),
     readShopTimeZone(tenant),
   ]);
+  const values = await listTransferLineValues(db, transfer, lines);
   const locationName = (id: string) =>
     locations.find((location) => location.id === id)?.name ?? id;
   const reference = transferReference(transfer.id);
@@ -77,6 +89,16 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
     transfer.status,
     transferTotals(transfer.status, lines, transfer.shipsInParts),
   ).label;
+
+  const valueCells = (lineId: string): CsvCell[] => {
+    const valued = values.get(lineId);
+    return [
+      transfer.shopifyTransferId ? null : (valued?.units ?? 0),
+      valued?.unitCost?.amount.toFixed(),
+      valued?.value,
+      valued?.unitCost?.currencyCode,
+    ];
+  };
 
   const rows: CsvCell[][] = lines.map((line) => [
     reference,
@@ -99,6 +121,7 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
     line.writtenOffQty,
     line.outstandingQty,
     line.toShipQty,
+    ...valueCells(line.id),
   ]);
 
   const day = shopDay(transfer.createdAt, timeZone);

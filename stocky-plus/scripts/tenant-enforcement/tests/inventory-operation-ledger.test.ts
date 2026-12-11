@@ -213,14 +213,20 @@ describe("inventory operation ledger and Shopify write executor", () => {
           });
           expect(rls.rows[0].owner).not.toBe(runtimeRole);
 
-          for (const privilege of ["SELECT", "INSERT", "UPDATE", "DELETE"]) {
+          for (const privilege of ["SELECT", "INSERT", "UPDATE"]) {
             const granted = await client.query<{ has: boolean }>(
               `SELECT has_table_privilege($1, $2, $3) AS has`,
               [runtimeRole, `public."${table}"`, privilege],
             );
             expect(granted.rows[0].has, `${table} ${privilege}`).toBe(true);
           }
-          for (const privilege of ["TRUNCATE", "REFERENCES", "TRIGGER"]) {
+          // The ledger is write-once: the app has no DELETE on it.
+          for (const privilege of [
+            "DELETE",
+            "TRUNCATE",
+            "REFERENCES",
+            "TRIGGER",
+          ]) {
             const granted = await client.query<{ has: boolean }>(
               `SELECT has_table_privilege($1, $2, $3) AS has`,
               [runtimeRole, `public."${table}"`, privilege],
@@ -271,11 +277,16 @@ describe("inventory operation ledger and Shopify write executor", () => {
           [operation.id],
         );
         expect(updated.rowCount).toBe(0);
-        const deleted = await asB.query(
-          `DELETE FROM "InventoryOperationLine" WHERE "operationId" = $1`,
-          [operation.id],
-        );
-        expect(deleted.rowCount).toBe(0);
+        // No shop can delete from the ledger, its own rows included. The
+        // savepoint keeps the transaction usable after the refusal.
+        await asB.query("SAVEPOINT refused_delete");
+        await expect(
+          asB.query(
+            `DELETE FROM "InventoryOperationLine" WHERE "operationId" = $1`,
+            [operation.id],
+          ),
+        ).rejects.toMatchObject({ code: "42501" });
+        await asB.query("ROLLBACK TO SAVEPOINT refused_delete");
 
         await expect(
           asB.query(

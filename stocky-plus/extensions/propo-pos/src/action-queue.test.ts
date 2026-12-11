@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { createActionQueue, failureOutcome, type ActionOutcome } from "./action-queue";
+import { createActionQueue, failureOutcome, stoppedDetail, type ActionOutcome } from "./action-queue";
 
 describe("failureOutcome", () => {
   it("keeps going after a plain refusal, stops on anything else", () => {
@@ -38,7 +38,7 @@ describe("action queue", () => {
     await vi.waitFor(() => expect(idle).toHaveBeenCalled());
     expect(log).toEqual(["scan A", "scan A", "set", "post", "scan B"]);
     expect(maxInFlight()).toBe(1);
-    expect(idle).toHaveBeenCalledWith(0);
+    expect(idle).toHaveBeenCalledWith(0, false);
   });
 
   it("goes on after a refusal", async () => {
@@ -49,7 +49,7 @@ describe("action queue", () => {
     for (const name of ["A", "B", "C"]) queue.push(make(name));
     await vi.waitFor(() => expect(idle).toHaveBeenCalled());
     expect(log).toEqual(["A", "B", "C"]);
-    expect(idle).toHaveBeenCalledWith(0);
+    expect(idle).toHaveBeenCalledWith(0, false);
   });
 
   it("drops what is behind an unsure or halting action and says how many", async () => {
@@ -61,7 +61,7 @@ describe("action queue", () => {
       for (const name of ["A", "B", "C", "D"]) queue.push(make(name));
       await vi.waitFor(() => expect(idle).toHaveBeenCalled());
       expect(log).toEqual(["A", "B"]);
-      expect(idle).toHaveBeenCalledWith(2);
+      expect(idle).toHaveBeenCalledWith(2, false);
     }
   });
 
@@ -79,7 +79,7 @@ describe("action queue", () => {
     queue.push(make("D"));
     await vi.waitFor(() => expect(idle).toHaveBeenCalled());
     expect(log).toEqual(["A", "B"]);
-    expect(idle).toHaveBeenCalledWith(2);
+    expect(idle).toHaveBeenCalledWith(2, true);
     // Nothing is left behind to run on the next push.
     queue.push(make("E"));
     await vi.waitFor(() => expect(idle).toHaveBeenCalledTimes(2));
@@ -96,5 +96,34 @@ describe("action queue", () => {
     queue.push(make("B"));
     await vi.waitFor(() => expect(idle).toHaveBeenCalledTimes(2));
     expect(log).toEqual(["A", "B"]);
+  });
+});
+
+describe("a last action that throws", () => {
+  it("still tells the screen, with nothing dropped", async () => {
+    const idle = vi.fn();
+    const queue = createActionQueue({ onIdle: idle });
+    queue.push(async () => {
+      throw new Error("boom");
+    });
+    await vi.waitFor(() => expect(idle).toHaveBeenCalledWith(0, true));
+  });
+});
+
+describe("stoppedDetail", () => {
+  it("is null when the queue ran to the end", () => {
+    expect(stoppedDetail(0, false)).toBeNull();
+  });
+
+  it("names a thrown action, the dropped ones, or both", () => {
+    expect(stoppedDetail(0, true)).toBe(
+      "The last action didn’t finish. Check the counts shown, then try again.",
+    );
+    expect(stoppedDetail(1, false)).toBe(
+      "1 later action was not sent. Check the counts shown, then try again.",
+    );
+    expect(stoppedDetail(3, true)).toBe(
+      "The last action didn’t finish. 3 later actions were not sent. Check the counts shown, then try again.",
+    );
   });
 });
