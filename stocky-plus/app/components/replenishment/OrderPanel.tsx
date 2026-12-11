@@ -179,8 +179,9 @@ export function OrderPanel({
         {linesWithoutSupplier > 0 && (
           <s-text color="subdued">
             {plural(linesWithoutSupplier, "row has", "rows have")} a quantity to order but no
-            supplier, or more than one supplier with none chosen. Add the variant to a supplier,
-            or generate a worksheet for one supplier, to order{" "}
+            supplier, or more than one supplier with none chosen. For a row with several
+            suppliers, choose one in the row&apos;s details. Otherwise add the variant to a
+            supplier, or generate a worksheet for one supplier, to order{" "}
             {linesWithoutSupplier === 1 ? "it" : "them"} here.
           </s-text>
         )}
