@@ -99,6 +99,20 @@ describe("ZPL field safety", () => {
     expect(long.startsWith(cut.slice(0, -3))).toBe(true);
   });
 
+  it("keeps a last word that fits exactly before a space", () => {
+    // The room is 36 characters; "Organic Olive Oil Cold Pressed Extra" is exactly 36, then a space.
+    const name = "Organic Olive Oil Cold Pressed Extra Virgin Bottle";
+    expect(zplTitleText(name, 39)).toBe("Organic Olive Oil Cold Pressed Extra...");
+  });
+
+  it("does not end a cut name on a dash or other separator", () => {
+    const name = "The Collection Snowboard \u2013 Hydrogen Powered Edition Large";
+    const cut = zplTitleText(name, 31);
+    expect(cut).toBe("The Collection Snowboard...");
+    expect(zplTitleText("Alpha Widget - Blue Large Bottle Extra", 20)).toBe("Alpha Widget...");
+    expect(zplTitleText("Alpha, Beta: Gamma / Delta & Epsilon Long", 18)).toBe("Alpha, Beta...");
+  });
+
   it("cuts a long name with no early space hard, and keeps the ZPL safety", () => {
     const cut = zplTitleText("A".repeat(60), 40);
     expect(cut).toBe(`${"A".repeat(37)}...`);

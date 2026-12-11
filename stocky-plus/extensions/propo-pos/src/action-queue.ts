@@ -58,7 +58,6 @@ export function createActionQueue(options: {
   };
 }
 
-
 /**
  * What to tell staff once the queue goes idle after stopping, or null when it
  * ran to the end. An action that threw has no answer on screen, so say so even
@@ -66,7 +65,7 @@ export function createActionQueue(options: {
  */
 export function stoppedDetail(dropped: number, threw: boolean): string | null {
   const parts: string[] = [];
-  if (threw) parts.push("The last action didn’t finish.");
+  if (threw) parts.push("One action didn’t finish.");
   if (dropped > 0) {
     parts.push(`${dropped} later ${dropped === 1 ? "action was" : "actions were"} not sent.`);
   }
