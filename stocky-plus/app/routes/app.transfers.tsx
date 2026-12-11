@@ -23,7 +23,7 @@ import {
 } from "../services/inventory-writes/actor.server";
 import { readFormId } from "../services/inventory-writes/form-values";
 import { listSyncedLocations } from "../services/inventory-writes/locations.server";
-import { planAllowsChanges } from "../services/inventory-writes/plan-access.server";
+import { readPlanAccess } from "../services/inventory-writes/plan-access.server";
 import { readShopTimeZone } from "../services/inventory-writes/shop-clock.server";
 import { formatShopTime } from "../services/inventory-writes/shop-time";
 import { readPageNumber } from "../services/stocktakes/stocktake-read.server";
@@ -50,21 +50,26 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   const view = readTransferListView(params.get("view"));
   const page = readPageNumber(params.get("page"));
 
-  const [{ transfers, hasMore }, locations, planActive, timeZone, inTransit] =
-    await Promise.all([
-      listTransfers(db, { view, page }),
-      listSyncedLocations(db),
-      planAllowsChanges(db),
-      readShopTimeZone(tenant),
-      // Over every transfer in transit, not only the ones on this page. One
-      // sentence must not keep the list from opening (SEC182-N1).
-      view === "open"
-        ? getShopInTransitValue(db).catch((error: unknown) => {
-            console.error("Transfers list: value in transit not read", error);
-            return "UNAVAILABLE" as const;
-          })
-        : null,
-    ]);
+  const [
+    { transfers, hasMore },
+    locations,
+    { planActive, planEnded },
+    timeZone,
+    inTransit,
+  ] = await Promise.all([
+    listTransfers(db, { view, page }),
+    listSyncedLocations(db),
+    readPlanAccess(db),
+    readShopTimeZone(tenant),
+    // Over every transfer in transit, not only the ones on this page. One
+    // sentence must not keep the list from opening (SEC182-N1).
+    view === "open"
+      ? getShopInTransitValue(db).catch((error: unknown) => {
+          console.error("Transfers list: value in transit not read", error);
+          return "UNAVAILABLE" as const;
+        })
+      : null,
+  ]);
   return {
     transfers,
     hasMore,
@@ -72,6 +77,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     page,
     locations,
     planActive,
+    planEnded,
     timeZone,
     inTransit,
     writesEnabled: isInventoryWriteEnabled("transferWrites"),
@@ -159,6 +165,7 @@ export default function Transfers() {
     page,
     locations,
     planActive,
+    planEnded,
     timeZone,
     inTransit,
     writesEnabled,
@@ -177,7 +184,9 @@ export default function Transfers() {
 
   return (
     <s-page heading="Transfers">
-      {!planActive && <PlanRequiredBanner records="Transfers" />}
+      {!planActive && (
+        <PlanRequiredBanner records="Transfers" ended={planEnded} />
+      )}
       {!writesEnabled && (
         <s-banner
           tone="warning"

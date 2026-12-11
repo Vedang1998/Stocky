@@ -270,7 +270,7 @@ The actions of the supplier, purchase-order and receiving pages call
 after they resolve the tenant and before they read the form. A shop without
 an active plan gets a 403 and nothing is recorded. The pages, the documents
 and the exports stay readable; the pages that hold a form read
-`planAllowsChanges` and show a notice that links to Billing. The replenishment
+`readPlanAccess` and show a notice that links to Billing. The replenishment
 worksheet and the Buying Table carry their own plan checks.
 
 ## Tenant isolation
