@@ -90,6 +90,9 @@ export function parseLabelItems(param: string): ParseLabelItemsResult {
 const ZPL_UNSAFE = /[\^~\u0000-\u001F\u007F-\u009F]/g;
 const CODE128_PRINTABLE = /^[ -~]+$/;
 
+/** Spaces and separators a cut title should not end on. */
+const TITLE_TRAILING_SEPARATORS = /[\s\-\u2010-\u2015,:;/&+|]+$/u;
+
 /** Text safe to place inside a ^FD...^FS field. */
 export function zplFieldText(value: string, maxChars: number): string {
   return Array.from(value.replace(ZPL_UNSAFE, "")).slice(0, maxChars).join("");
@@ -111,7 +114,8 @@ export function zplTitleText(value: string, maxChars: number): string {
   // A cut near the start would leave only a word or two; keep the hard cut then.
   const cut =
     endsOnWord || lastSpace < Math.floor(room.length / 2) ? room : room.slice(0, lastSpace);
-  return `${cut.trimEnd()}...`;
+  // A cut often lands after a separator ("Name - Variant"); end on the word, not the dash.
+  return `${cut.replace(TITLE_TRAILING_SEPARATORS, "")}...`;
 }
 
 /**
