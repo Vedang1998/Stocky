@@ -2,6 +2,8 @@
  * The Buying Table's actions refuse a shop without an active plan on the
  * server, not only by hiding the forms.
  */
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
 
@@ -18,6 +20,19 @@ const { db } = vi.hoisted(() => ({
     forecastOverride: { upsert: vi.fn(), deleteMany: vi.fn() },
   },
 }));
+
+const page = vi.hoisted(() => ({ loaderData: undefined as unknown }));
+
+vi.mock("react-router", async () => {
+  const actual =
+    await vi.importActual<typeof import("react-router")>("react-router");
+  return {
+    ...actual,
+    useLoaderData: () => page.loaderData,
+    useActionData: () => undefined,
+    useNavigation: () => ({ state: "idle" }),
+  };
+});
 
 vi.mock("../tenant/require-admin-tenant.server", () => ({
   requireAdminTenant: vi.fn(async () => ({
@@ -142,6 +157,26 @@ describe("Buying Table plan gate", () => {
       } as unknown as LoaderFunctionArgs);
 
       expect(data).toMatchObject({ gated: true, planEnded });
+
+      // The locked page says which (R211-5).
+      page.loaderData = data;
+      const { default: BuyingTable } =
+        await import("../routes/app.buying-table");
+      const html = renderToStaticMarkup(createElement(BuyingTable));
+      expect(html).toContain('href="/app/billing"');
+      if (planEnded) {
+        expect(html).toContain(
+          'heading="Your ProPo plan&#x27;s end date has passed"',
+        );
+        expect(html).toContain("Open Billing");
+        expect(html).not.toContain("needs an active plan");
+      } else {
+        expect(html).toContain(
+          'heading="The Buying Table needs an active plan"',
+        );
+        expect(html).toContain("View plans");
+        expect(html).not.toContain("end date has passed");
+      }
     },
   );
 });

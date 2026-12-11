@@ -37,11 +37,13 @@ import {
   bulkARoot,
   countActiveOrderObservations,
   countForShop,
+  countSyncApplicationReceipts,
   createOrderFactsAdmin,
   endOrderObservation,
   inWindowHeader,
   jsonlLines,
   openOrderObservation,
+  queryForShop,
   setupPr6DDatabase,
   standardStore,
   webhookWork,
@@ -764,6 +766,66 @@ describe("order jobs that meet another job's open read of the same order", () =>
       expect(finished.status, JSON.stringify(finished)).toBe("SUCCEEDED");
       expect(await issueStatus()).toBe("RESOLVED");
     });
+
+    it("is not marked done while its own records cannot be closed, and the next attempt finishes both", async () => {
+      const key = "import-issue-close-refused";
+      const gid = "gid://shopify/Order/issue-close-refused";
+      const admin = createOrderFactsAdmin({
+        stores: { [gid]: standardStore(gid) },
+      });
+      const roots = [
+        bulkARoot(gid, {
+          currentSubtotalLineItemsQuantity: 0,
+          updatedAt: "2026-01-01T00:00:00Z",
+        }),
+      ];
+      await runImport({ key, admin, roots, parentTransportMaxRequests: 1 });
+      const run = await latestRun(key);
+      const own = await latestIssue();
+      expect(own?.syncRunId).toBe(run?.id);
+      const control = getControlPlanePrisma();
+      const issueStatus = async () =>
+        (await control.dataIssue.findUniqueOrThrow({ where: { id: own!.id } }))
+          .status;
+      const issueCount = () =>
+        control.dataIssue.count({ where: { shopId: shopAId } });
+      const recordsBefore = await issueCount();
+
+      // The database refuses the write that closes the run's records.
+      await prisma.$executeRawUnsafe(
+        `CREATE FUNCTION pr6d_refuse_issue_close() RETURNS trigger AS $$
+           BEGIN RAISE EXCEPTION 'record close refused for the test'; END
+         $$ LANGUAGE plpgsql`,
+      );
+      await prisma.$executeRawUnsafe(
+        `CREATE TRIGGER pr6d_refuse_issue_close BEFORE UPDATE ON "DataIssue"
+           FOR EACH ROW EXECUTE FUNCTION pr6d_refuse_issue_close()`,
+      );
+      try {
+        await expect(runImport({ key, admin, roots })).rejects.toThrow(
+          /record close refused for the test/,
+        );
+      } finally {
+        await prisma.$executeRawUnsafe(
+          `DROP TRIGGER pr6d_refuse_issue_close ON "DataIssue"`,
+        );
+        await prisma.$executeRawUnsafe(
+          `DROP FUNCTION pr6d_refuse_issue_close()`,
+        );
+      }
+
+      // Done and "its failure is still open" never stand together.
+      expect((await latestRun(key))?.status).not.toBe("SUCCEEDED");
+      expect(await issueStatus()).toBe("OPEN");
+
+      const finished = await runImport({ key, admin, roots });
+
+      expect(finished.status, JSON.stringify(finished)).toBe("SUCCEEDED");
+      expect((await latestRun(key))?.id).toBe(run?.id);
+      expect(await issueStatus()).toBe("RESOLVED");
+      // The same run finished: no second run, no new record about it.
+      expect(await issueCount()).toBe(recordsBefore);
+    });
   });
 
   describe("a reconcile sweep that meets another job's open read", () => {
@@ -794,6 +856,10 @@ describe("order jobs that meet another job's open read of the same order", () =>
         }),
       );
     }
+
+    /** Writes of one order by one sweep job, over all of its passes. */
+    const receiptCount = (key: string, gid: string) =>
+      countSyncApplicationReceipts(shopAId, `${key}:${gid}`);
 
     function sweepCursor() {
       return getControlPlanePrisma().syncCursor.findUnique({
@@ -859,6 +925,76 @@ describe("order jobs that meet another job's open read of the same order", () =>
       expect(finished.coverage.watermarkPersisted).toBe(true);
       expect(await factCount(busyGid)).toBe(1);
       expect(await factCount(quietGid)).toBe(1);
+      // The quiet order did not change between the passes: written once.
+      expect(await receiptCount(key, quietGid)).toBe(1);
+    });
+
+    it("writes an order that changed between two passes of the same sweep", async () => {
+      const key = "reconcile-wait-changed-order";
+      const busyGid = "gid://shopify/Order/reconcile-changed-busy";
+      const quietGid = "gid://shopify/Order/reconcile-changed-quiet";
+      const changedIso = "2026-01-19T00:00:00Z";
+      const quietFact = async () =>
+        (
+          await queryForShop<{
+            displayFulfillmentStatus: string | null;
+            shopifyUpdatedAt: Date | null;
+          }>(
+            shopAId,
+            `SELECT "displayFulfillmentStatus", "shopifyUpdatedAt"
+               FROM "ShopifyOrderFact" WHERE "shopifyGid" = $1`,
+            [quietGid],
+          )
+        )[0];
+      const webhook = await openWebhookObservation(busyGid);
+
+      const waiting = await runSweep({
+        key,
+        admin: sweepAdmin([busyGid, quietGid]),
+      });
+
+      expect(waiting.status, JSON.stringify(waiting)).toBe("CONTINUE");
+      expect(await quietFact()).toMatchObject({
+        displayFulfillmentStatus: "UNFULFILLED",
+        shopifyUpdatedAt: new Date(AHEAD_UPDATED_ISO),
+      });
+
+      // The quiet order is fulfilled in Shopify while the sweep waits for the
+      // busy one. The sweep is then the only reader that sees the change.
+      const quietStore = standardStore(quietGid);
+      const changed = createOrderFactsAdmin({
+        stores: {
+          [busyGid]: standardStore(busyGid),
+          [quietGid]: {
+            ...quietStore,
+            header: {
+              ...quietStore.header,
+              updatedAt: changedIso,
+              displayFulfillmentStatus: "FULFILLED",
+            },
+          },
+        },
+        listed: [
+          listedOrder(busyGid),
+          { ...listedOrder(quietGid), updatedAt: changedIso },
+        ],
+      });
+      await endWebhookObservation(webhook);
+      const finished = await runSweep({ key, admin: changed });
+
+      expect(finished.status, JSON.stringify(finished)).toBe("SUCCEEDED");
+      // The sweep's bookmark moves past the change, so no later sweep in
+      // "changed since" mode reads this order again.
+      expect((await sweepCursor())?.cursorValue).toBe(changedIso);
+      expect(await quietFact()).toMatchObject({
+        displayFulfillmentStatus: "FULFILLED",
+        shopifyUpdatedAt: new Date(changedIso),
+      });
+      expect(await factCount(quietGid)).toBe(1);
+      expect(await factCount(busyGid)).toBe(1);
+      // One write for each state of the quiet order, one for the busy order.
+      expect(await receiptCount(key, quietGid)).toBe(2);
+      expect(await receiptCount(key, busyGid)).toBe(1);
     });
 
     it("finishes in the same pass when the other read ends before the sweep does", async () => {

@@ -40,6 +40,8 @@ import {
   unitCount,
 } from "../services/transfers/transfer-display";
 import { MAX_TRANSFER_NOTES_LENGTH } from "../services/transfers/transfer-quantities";
+import { shopInTransitLine } from "../services/transfers/transfer-value";
+import { getShopInTransitValue } from "../services/transfers/transfer-value.server";
 import { SYNC_CATALOG_HINT } from "../lib/sync-copy";
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
@@ -53,11 +55,20 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     locations,
     { planActive, planEnded },
     timeZone,
+    inTransit,
   ] = await Promise.all([
     listTransfers(db, { view, page }),
     listSyncedLocations(db),
     readPlanAccess(db, admin),
     readShopTimeZone(tenant),
+    // Over every transfer in transit, not only the ones on this page. One
+    // sentence must not keep the list from opening (SEC182-N1).
+    view === "open"
+      ? getShopInTransitValue(db).catch((error: unknown) => {
+          console.error("Transfers list: value in transit not read", error);
+          return "UNAVAILABLE" as const;
+        })
+      : null,
   ]);
   return {
     transfers,
@@ -68,6 +79,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     planActive,
     planEnded,
     timeZone,
+    inTransit,
     writesEnabled: isInventoryWriteEnabled("transferWrites"),
   };
 };
@@ -157,11 +169,13 @@ export default function Transfers() {
     planActive,
     planEnded,
     timeZone,
+    inTransit,
     writesEnabled,
   } = useLoaderData<typeof loader>();
   const actionData = useActionData<typeof action>();
   // Nothing is submitted twice, and nothing at all without an active plan.
   const locked = useNavigation().state !== "idle" || !planActive;
+  const inTransitLine = shopInTransitLine(inTransit);
 
   const values: Partial<CreateValues> =
     actionData && "values" in actionData ? (actionData.values ?? {}) : {};
@@ -263,6 +277,7 @@ export default function Transfers() {
         heading={view === "open" ? "Open transfers" : "Closed transfers"}
       >
         <s-stack direction="block" gap="base">
+          {inTransitLine && <s-text>{inTransitLine}</s-text>}
           <s-stack direction="inline" gap="base">
             {view === "open" ? (
               <s-link href={listHref("closed", 1)}>

@@ -8,6 +8,7 @@
  */
 import { createElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { Prisma } from "@prisma/client";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
 import { submitOnEnter } from "../lib/submit-on-enter";
@@ -29,6 +30,7 @@ const {
   drafts,
   receiving,
   reads,
+  values,
   context,
   listSyncedLocations,
   isInventoryWriteEnabled,
@@ -60,6 +62,11 @@ const {
     getTransferLines: vi.fn(),
     getTransferHistory: vi.fn(),
     listTransferLinesForExport: vi.fn(),
+  },
+  values: {
+    getTransferInTransitValue: vi.fn(),
+    getShopInTransitValue: vi.fn(),
+    listTransferLineValues: vi.fn(),
   },
   context: {
     actor: null as unknown,
@@ -100,6 +107,8 @@ vi.mock("./transfers/transfer-read.server", async () => {
   >("./transfers/transfer-read.server");
   return { ...actual, ...reads };
 });
+
+vi.mock("./transfers/transfer-value.server", () => values);
 
 vi.mock("./inventory-writes/locations.server", () => ({ listSyncedLocations }));
 
@@ -425,6 +434,10 @@ beforeEach(() => {
   isInventoryWriteEnabled.mockReturnValue(true);
   listSyncedLocations.mockResolvedValue(LOCATIONS);
   reads.listTransfers.mockResolvedValue({ transfers: [], hasMore: false });
+  // Nothing in transit, unless a test says what is.
+  values.getTransferInTransitValue.mockResolvedValue(null);
+  values.getShopInTransitValue.mockResolvedValue(null);
+  values.listTransferLineValues.mockResolvedValue(new Map());
   given({}, [line()]);
 });
 
@@ -641,6 +654,61 @@ describe("Transfers list", () => {
     expect(closed).not.toContain("Older transfers");
     expect(closed).toContain("No more transfers.");
   });
+
+  describe("what is in transit across the shop", () => {
+    const WORTH = {
+      transferCount: 3,
+      units: 62,
+      totals: [{ currencyCode: "USD", amount: "1240" }],
+      uncostedUnits: 3,
+    };
+
+    it("adds up every transfer in transit for the list of open transfers", async () => {
+      values.getShopInTransitValue.mockResolvedValue(WORTH);
+
+      const data = await listRoute.loader(get("/app/transfers?page=2"));
+
+      expect(values.getShopInTransitValue).toHaveBeenCalledWith(context.db);
+      expect(data).toMatchObject({ inTransit: WORTH });
+    });
+
+    it("still opens the list when the figure cannot be read, and says so", async () => {
+      const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+      values.getShopInTransitValue.mockRejectedValue(
+        new Error("statement timeout"),
+      );
+
+      const data = await listRoute.loader(get("/app/transfers"));
+
+      expect(data).toMatchObject({ inTransit: "UNAVAILABLE" });
+      expect(data.transfers).toBeDefined();
+      expect(logged).toHaveBeenCalledTimes(1);
+      logged.mockRestore();
+      expect(renderList({ inTransit: "UNAVAILABLE" })).toContain(
+        "<s-text>In transit: the value could not be added up just now. Each transfer in transit shows its own.</s-text>",
+      );
+    });
+
+    it("adds nothing up for the list of closed transfers", async () => {
+      const data = await listRoute.loader(get("/app/transfers?view=closed"));
+
+      expect(values.getShopInTransitValue).not.toHaveBeenCalled();
+      expect(data).toMatchObject({ inTransit: null });
+    });
+
+    it("says above the list what is in transit, what it is worth and what the figure leaves out", () => {
+      expect(renderList({ inTransit: WORTH })).toContain(
+        "<s-text>In transit: 62 units on 3 transfers. 59 of them are worth $1,240.00 at Shopify&#x27;s unit cost as last synced; 3 units have no unit cost in Shopify and are not in this figure.</s-text>",
+      );
+    });
+
+    it("says nothing when nothing is in transit, and says so when there is too much to add up", () => {
+      expect(renderList({ inTransit: null })).not.toContain("In transit:");
+      expect(renderList({ inTransit: "TOO_MANY_LINES" })).toContain(
+        "In transit: too many items are in transit to add up their value here.",
+      );
+    });
+  });
 });
 
 describe("Transfer page loader", () => {
@@ -800,6 +868,37 @@ describe("Transfer page loader", () => {
     });
 
     expect((await loadDetail()).attention).toBeNull();
+  });
+
+  describe("the value of its stock in transit", () => {
+    const WORTH = {
+      units: 7,
+      totals: [{ currencyCode: "USD", amount: "62.5" }],
+      uncostedUnits: 0,
+    };
+
+    it("is read for the transfer on the page and shown under its units", async () => {
+      inTransit([shippedLine({ receivedQty: 3, pendingReceiveQty: 2 })]);
+      values.getTransferInTransitValue.mockResolvedValue(WORTH);
+
+      const html = await renderDetail();
+
+      expect(values.getTransferInTransitValue).toHaveBeenCalledWith(
+        context.db,
+        expect.objectContaining({
+          id: ID,
+          status: "IN_TRANSIT",
+          shopifyTransferId: null,
+        }),
+      );
+      expect(html).toContain(
+        "<s-text>Value in transit: $62.50 for 7 units not yet in stock at the destination, at Shopify&#x27;s unit cost as last synced.</s-text>",
+      );
+    });
+
+    it("is not shown on a transfer with nothing in transit", async () => {
+      expect(await renderDetail()).not.toContain("Value in transit");
+    });
   });
 });
 
@@ -2532,15 +2631,15 @@ describe("Transfer report export", () => {
     expect(response.headers.get("Cache-Control")).toBe("private, no-store");
     expect(response.headers.get("X-Content-Type-Options")).toBe("nosniff");
     expect(head).toBe(
-      'Transfer,From,To,Status,Created at (UTC),Shipped at (UTC),Received or closed at (UTC),Item,SKU,Barcode,Requested,Shipped,Received,"Counted in, not posted",Rejected,Reject reason,Returned to source,Written off,Still to account for,Not shipped yet',
+      'Transfer,From,To,Status,Created at (UTC),Shipped at (UTC),Received or closed at (UTC),Item,SKU,Barcode,Requested,Shipped,Received,"Counted in, not posted",Rejected,Reject reason,Returned to source,Written off,Still to account for,Not shipped yet,In transit,Unit cost,Value in transit,Cost currency',
     );
     expect(rows).toEqual([
-      "T-ABC123,Warehouse,Shop floor,Partly received,2026-11-12T09:00:00.000Z,2026-11-12T10:00:00.000Z,,Red wine,RED-750,1111,10,10,3,2,0,,0,0,5,0",
-      'T-ABC123,Warehouse,Shop floor,Partly received,2026-11-12T09:00:00.000Z,2026-11-12T10:00:00.000Z,,White wine,,,10,10,0,0,1,"Broken, wet",0,0,9,0',
+      "T-ABC123,Warehouse,Shop floor,Partly received,2026-11-12T09:00:00.000Z,2026-11-12T10:00:00.000Z,,Red wine,RED-750,1111,10,10,3,2,0,,0,0,5,0,0,,,",
+      'T-ABC123,Warehouse,Shop floor,Partly received,2026-11-12T09:00:00.000Z,2026-11-12T10:00:00.000Z,,White wine,,,10,10,0,0,1,"Broken, wet",0,0,9,0,0,,,',
     ]);
   });
 
-  it("says in the last column how many units of an item have not shipped yet", async () => {
+  it("says in a column of its own how many units of an item have not shipped yet", async () => {
     inTransit(
       [partShippedLine({ shippedQty: 4, pickedQty: 0, receivedQty: 1 })],
       undefined,
@@ -2551,10 +2650,68 @@ describe("Transfer report export", () => {
       .trimEnd()
       .split("\r\n");
 
-    expect(head.endsWith(",Still to account for,Not shipped yet")).toBe(true);
+    expect(head).toContain(",Still to account for,Not shipped yet,In transit,");
     expect(row).toBe(
-      "T-ABC123,Warehouse,Shop floor,Partly received,2026-11-12T09:00:00.000Z,2026-11-12T10:00:00.000Z,,Red wine,RED-750,1111,10,4,1,0,0,,0,0,3,6",
+      "T-ABC123,Warehouse,Shop floor,Partly received,2026-11-12T09:00:00.000Z,2026-11-12T10:00:00.000Z,,Red wine,RED-750,1111,10,4,1,0,0,,0,0,3,6,0,,,",
     );
+  });
+
+  it("gives each item's units in transit with Shopify's unit cost and their exact value, in the last columns", async () => {
+    const lines = [
+      shippedLine({ receivedQty: 3, pendingReceiveQty: 2 }),
+      shippedLine({ id: "line-2", title: "White wine", rejectedQty: 1 }),
+      shippedLine({ id: "line-3", title: "Rosé", receivedQty: 10 }),
+    ];
+    inTransit(lines);
+    values.listTransferLineValues.mockResolvedValue(
+      new Map([
+        [
+          "line-1",
+          {
+            units: 7,
+            unitCost: {
+              amount: new Prisma.Decimal("4.255000"),
+              currencyCode: "USD",
+            },
+            value: "29.785",
+          },
+        ],
+        ["line-2", { units: 9, unitCost: null, value: null }],
+      ]),
+    );
+
+    const [head, ...rows] = (await (await exportTransfer()).text())
+      .trimEnd()
+      .split("\r\n");
+
+    expect(values.listTransferLineValues).toHaveBeenCalledWith(
+      context.db,
+      expect.objectContaining({ id: ID, status: "IN_TRANSIT" }),
+      lines,
+    );
+    expect(
+      head.endsWith(",In transit,Unit cost,Value in transit,Cost currency"),
+    ).toBe(true);
+    expect(rows.map((row) => row.split(",").slice(-4))).toEqual([
+      // Not rounded to cents, so the column adds up to the figure on the page.
+      ["7", "4.255", "29.785", "USD"],
+      // No unit cost in Shopify: the units are given, the value is left empty.
+      ["9", "", "", ""],
+      // Everything of this item has arrived.
+      ["0", "", "", ""],
+    ]);
+  });
+
+  it("leaves the units in transit empty for a transfer Shopify moves itself", async () => {
+    inTransit([shippedLine()], [], {
+      shopifyTransferId: "gid://shopify/InventoryTransfer/1",
+    });
+
+    const [, row] = (await (await exportTransfer()).text())
+      .trimEnd()
+      .split("\r\n");
+
+    expect(row.split(",").slice(-5)).toEqual(["0", "", "", "", ""]);
   });
 
   it("neutralises spreadsheet formulas in names and reasons", async () => {
@@ -2855,7 +3012,7 @@ describe("Transfer times on the shop's clock", () => {
     );
     expect(head).not.toContain("UTC");
     expect(row).toBe(
-      "T-ABC123,Warehouse,Shop floor,In transit,2026-11-12 21:30,2026-11-13 10:05,,Red wine,RED-750,1111,10,10,0,0,0,,0,0,10,0",
+      "T-ABC123,Warehouse,Shop floor,In transit,2026-11-12 21:30,2026-11-13 10:05,,Red wine,RED-750,1111,10,10,0,0,0,,0,0,10,0,0,,,",
     );
   });
 
