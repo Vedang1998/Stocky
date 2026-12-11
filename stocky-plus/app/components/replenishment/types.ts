@@ -15,6 +15,8 @@ export type WorksheetActionResult =
       orderQuantity: number;
     }
   | { intent: "setQuantity"; lineId: string; ok: false; message: string }
+  | { intent: "chooseSupplier"; lineId: string; ok: true; supplierName: string | null; orderQuantity: number }
+  | { intent: "chooseSupplier"; lineId: string; ok: false; message: string }
   | { intent: "preview"; lineId: string; ok: true; suggestion: SuggestionResult }
   | { intent: "preview"; lineId: string; ok: false; errors: FieldErrors; message?: string }
   | { intent: "createOrders"; ok: true; orders: CreatedOrder[] }

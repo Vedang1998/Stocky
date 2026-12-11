@@ -1,3 +1,4 @@
+import { likeLiteral } from "../../lib/like-literal";
 import type { TenantDb } from "../../tenant/tenant-db.server";
 import {
   TERMINAL_OPERATION_STATUSES,
@@ -301,20 +302,21 @@ async function describeLines(
 }
 
 /**
- * The variants a search term names, by title, SKU or barcode. `tooBroad` is
- * set when more variants match than a search looks at.
+ * The variants a search term names, by title, SKU or barcode. The term is
+ * matched as typed: `%`, `_` and a backslash stand for themselves. `tooBroad`
+ * is set when more variants match than a search looks at.
  */
 async function searchVariantIds(
   db: TenantDb,
   search: string,
 ): Promise<{ variantIds: string[]; tooBroad: boolean }> {
+  const contains = {
+    contains: likeLiteral(search),
+    mode: "insensitive",
+  } as const;
   const rows = (await db.shopifyVariantCache.findMany({
     where: {
-      OR: [
-        { title: { contains: search, mode: "insensitive" } },
-        { sku: { contains: search, mode: "insensitive" } },
-        { barcode: { contains: search, mode: "insensitive" } },
-      ],
+      OR: [{ title: contains }, { sku: contains }, { barcode: contains }],
     },
     select: { shopifyVariantId: true },
     orderBy: { shopifyVariantId: "asc" },

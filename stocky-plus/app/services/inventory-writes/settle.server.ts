@@ -1,8 +1,11 @@
 import type { TenantDb } from "../../tenant/tenant-db.server";
 import type { AdminGraphQLClient } from "../shopify-gql.server";
 import {
+  InventoryDocumentBusyError,
   InventoryDocumentClosedError,
   InventoryOperationValidationError,
+  isTransactionTimeout,
+  type TransactionLimits,
 } from "./errors";
 import {
   executeInventoryOperation,
@@ -46,6 +49,12 @@ export interface SettleInventoryDocumentInput extends InventoryDocument {
    * the document cannot close between the check and the record.
    */
   holdOpen: (tx: TenantDb) => Promise<boolean>;
+  /**
+   * Time limits of the transaction `holdOpen` runs in, for a document whose
+   * check reads many rows. When that transaction runs out of time the call
+   * fails with InventoryDocumentBusyError and that operation is not recorded.
+   */
+  recordLimits?: TransactionLimits;
 }
 
 export interface DocumentLedgerState {
@@ -189,7 +198,8 @@ export async function readDocumentLedgerState(
  * racing on the same state record the same operation and only one of them
  * sends it. If the document changed between two racing requests the second
  * one fails with InventoryOperationConflictError and nothing extra is sent.
- * A document that closed first fails with InventoryDocumentClosedError.
+ * A document that closed first fails with InventoryDocumentClosedError, and
+ * one whose check ran out of time with InventoryDocumentBusyError.
  */
 export async function settleInventoryDocument(
   db: TenantDb,
@@ -224,8 +234,15 @@ export async function settleInventoryDocument(
               throw new InventoryDocumentClosedError(input.source);
             }
           },
+          limits: input.recordLimits,
         },
-      );
+      ).catch((err: unknown) => {
+        // Only this step: a transaction refused while an operation is being
+        // sent is the executor's to report, because Shopify may hold it.
+        throw isTransactionTimeout(err)
+          ? new InventoryDocumentBusyError(input.source, { cause: err })
+          : err;
+      });
       operationId = operation.id;
     }
     executed = await executeInventoryOperation(db, admin, operationId, options);
