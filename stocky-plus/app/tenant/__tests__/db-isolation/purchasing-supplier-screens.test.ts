@@ -25,6 +25,7 @@ import {
   addPriceTier,
   addSupplierProducts,
   createSupplier,
+  deleteSupplier,
   listSuppliers,
   saveSupplierProduct,
 } from "../../../services/purchasing/suppliers.server";
@@ -709,6 +710,48 @@ describe("supplier pages", () => {
       expect((await prisma.supplier.findMany()).map((s) => s.name)).toEqual([
         "Used Supply",
       ]);
+    });
+
+    it("treats a second delete of the same supplier as done, not a server error", async () => {
+      const id = await supplier("Twice Supply");
+      // The second request reads the supplier, then the first one deletes it
+      // before the second deletes: a double submit.
+      let raced = false;
+      const racing = new Proxy(dbA, {
+        get(target, key, receiver) {
+          if (key !== "$transaction") return Reflect.get(target, key, receiver);
+          return (fn: (tx: TenantDb) => Promise<unknown>) =>
+            target.$transaction((tx) =>
+              fn(
+                new Proxy(tx as TenantDb, {
+                  get(txTarget, txKey, txReceiver) {
+                    const value = Reflect.get(txTarget, txKey, txReceiver);
+                    if (txKey !== "supplier" || raced) return value;
+                    return new Proxy(value as object, {
+                      get(rows, rowKey, rowsReceiver) {
+                        const method = Reflect.get(rows, rowKey, rowsReceiver);
+                        if (rowKey !== "deleteMany" || raced) return method;
+                        return async (args: unknown) => {
+                          raced = true;
+                          await prisma.supplier.delete({ where: { id } });
+                          return (method as (a: unknown) => Promise<unknown>).call(rows, args);
+                        };
+                      },
+                    });
+                  },
+                }),
+              ),
+            );
+        },
+      }) as TenantDb;
+
+      await expect(deleteSupplier(racing, BUYER, id)).resolves.toBeUndefined();
+      expect(raced).toBe(true);
+      expect(await prisma.supplier.count()).toBe(0);
+      // The losing request records nothing; the page then goes to the list.
+      expect(
+        await prisma.purchasingEvent.count({ where: { subjectId: id, action: "supplier.deleted" } }),
+      ).toBe(0);
     });
 
     it("refuses an intent the page does not have", async () => {
