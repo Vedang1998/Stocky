@@ -73,7 +73,7 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
   const find = (url.searchParams.get("find") ?? "").trim().slice(0, 100);
   const [{ planActive, planEnded }, receipts, events, matches] =
     await Promise.all([
-      readPlanAccess(db),
+      readPlanAccess(db, admin),
       listPurchaseOrderReceipts(db, order.id),
       listPurchasingEvents(
         db,
@@ -133,7 +133,7 @@ const MAX_FORM_BYTES = 2_000_000;
 
 export const action = async ({ request, params }: ActionFunctionArgs) => {
   const context = await requirePurchasingContext({ request, params });
-  await requireActivePlanSnapshot(context.db);
+  await requireActivePlanSnapshot(context.db, context.admin);
   if (Number(request.headers.get("Content-Length") ?? 0) > MAX_FORM_BYTES) {
     return actionFailure("importLines", "The file is larger than 1 MB.");
   }

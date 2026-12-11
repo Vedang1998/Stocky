@@ -1,3 +1,5 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { TenantDb } from "../../tenant/tenant-db.server";
 
@@ -52,7 +54,11 @@ describe("readPlanAccess", () => {
       expect(await readPlanAccess(db)).toEqual({ planActive, planEnded });
       expect(findUnique).toHaveBeenCalledWith({
         where: { shop: "shop-a.myshopify.com" },
-        select: { subscriptionActive: true, subscriptionEndsAt: true },
+        select: {
+          subscriptionActive: true,
+          subscriptionPlan: true,
+          subscriptionEndsAt: true,
+        },
       });
     },
   );
@@ -85,4 +91,28 @@ describe("readPlanAccess", () => {
 
     await expect(readPlanAccess(db)).rejects.toThrow("connection lost");
   });
+});
+
+describe("pages and actions that check the stored plan", () => {
+  const routesDir = join(__dirname, "..", "..", "routes");
+  const calls = readdirSync(routesDir)
+    .filter((file) => file.endsWith(".tsx") || file.endsWith(".ts"))
+    .flatMap((file) =>
+      (
+        readFileSync(join(routesDir, file), "utf8").match(
+          /\b(?:requireActivePlanSnapshot|readPlanAccess)\([^)]*\)/g,
+        ) ?? []
+      ).map((call) => [file, call]),
+    );
+
+  it("are found", () => {
+    expect(calls.length).toBeGreaterThan(20);
+  });
+
+  it.each(calls)(
+    "%s passes its Admin API client, so an ended plan is read again (R180-5): %s",
+    (_file, call) => {
+      expect(call).toMatch(/,\s*[\w.]*admin\)$/);
+    },
+  );
 });

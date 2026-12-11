@@ -209,6 +209,40 @@ describe("app_subscriptions/update refreshes the stored plan", () => {
     expect(await gateStatus(tenant)).toBe(200);
   });
 
+  it("reads a plan whose stored end has passed again at the gate, so a renewal goes through and a lapse stores no plan (R180-5)", async () => {
+    const tenant = await shopOnGrowth();
+    const endStored = async () =>
+      prisma.shopSettings.update({
+        where: { shop: SHOP },
+        data: { subscriptionEndsAt: new Date(Date.now() - 1_000) },
+      });
+    const stored = () =>
+      prisma.shopSettings.findUniqueOrThrow({
+        where: { shop: SHOP },
+        select: {
+          subscriptionActive: true,
+          subscriptionPlan: true,
+          subscriptionEndsAt: true,
+        },
+      });
+
+    await endStored();
+    expect(await gateStatus(tenant, adminWithGrowth())).toBe(200);
+    expect(await stored()).toEqual({
+      subscriptionActive: true,
+      subscriptionPlan: "growth",
+      subscriptionEndsAt: null,
+    });
+
+    await endStored();
+    expect(await gateStatus(tenant, adminWithNoSubscription())).toBe(403);
+    expect(await stored()).toEqual({
+      subscriptionActive: false,
+      subscriptionPlan: null,
+      subscriptionEndsAt: null,
+    });
+  });
+
   it("leaves an uninstalled shop alone and does not ask Shopify", async () => {
     await shopOnGrowth(false);
     const adminFor = vi.fn(async () => adminWithNoSubscription());

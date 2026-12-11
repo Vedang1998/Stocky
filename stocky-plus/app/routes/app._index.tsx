@@ -21,6 +21,7 @@ import { useRevalidateWhile } from "../lib/use-revalidate-while";
 import { readCatalogSyncStatus } from "../sync/sync-status.server";
 import { planSummary } from "../billing/plan-display";
 import {
+  readPlanSnapshot,
   requireActivePlanSnapshot,
   snapshotAllowsChanges,
   snapshotHasEnded,
@@ -31,21 +32,14 @@ import { PlanRequiredBanner } from "../components/PlanRequiredBanner";
 const LOW_STOCK_ON_HOME = 5;
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
-  const { tenant, db } = await requireAdminTenant({ request });
-  const shop = tenant.myshopifyDomain;
+  const { admin, tenant, db } = await requireAdminTenant({ request });
 
   const [settings, lowStock, openPOs, supplierCount, cachedVariants] =
     await Promise.all([
-      // Read only: the afterAuth hook creates the row, and a page load must
-      // not write (TEN-02).
-      db.shopSettings.findUnique({
-        where: { shop },
-        select: {
-          subscriptionActive: true,
-          subscriptionPlan: true,
-          subscriptionEndsAt: true,
-        },
-      }),
+      // Never creates the row (the afterAuth hook does, TEN-02). It stores a
+      // plan only when one whose recorded end has passed is read from
+      // Shopify again (R180-5).
+      readPlanSnapshot(db, admin),
       loadLowStockPreview(db, LOW_STOCK_ON_HOME),
       // The same orders as the Open view of the purchase-order list.
       db.purchaseOrder.count({
@@ -100,9 +94,9 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
 const SYNC_REFRESH = { intervalMs: 5000, maxMs: 15 * 60 * 1000 };
 
 export const action = async ({ request }: ActionFunctionArgs) => {
-  const { tenant, db } = await requireAdminTenant({ request });
+  const { admin, tenant, db } = await requireAdminTenant({ request });
   // Every action here starts work or changes a record (SEC-18).
-  await requireActivePlanSnapshot(db);
+  await requireActivePlanSnapshot(db, admin);
   const form = await request.formData();
   const intent = form.get("intent") as string;
 

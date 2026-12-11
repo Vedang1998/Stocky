@@ -59,9 +59,10 @@ export function adminThatFails(): AdminGraphQLClient {
 /** HTTP status the stored-plan gate gives the shop: 200, or the refusal's. */
 export async function gateStatus(
   tenant: Parameters<typeof createTenantDb>[0],
+  admin?: AdminGraphQLClient,
 ): Promise<number> {
   try {
-    await requireActivePlanSnapshot(createTenantDb(tenant));
+    await requireActivePlanSnapshot(createTenantDb(tenant), admin);
     return 200;
   } catch (error) {
     if (error instanceof Response) return error.status;

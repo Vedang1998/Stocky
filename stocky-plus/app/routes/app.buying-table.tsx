@@ -70,7 +70,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   const [{ planActive: subscriptionActive, planEnded }, suppliers, locations] =
     await Promise.all([
       // Read only: the afterAuth hook creates the row (TEN-02).
-      readPlanAccess(db),
+      readPlanAccess(db, admin),
       db.supplier.findMany({ where: {}, orderBy: { name: "asc" } }),
       fetchLocations(admin),
     ]);
@@ -268,7 +268,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
   const form = await request.formData();
   const intent = form.get("intent") as string;
 
-  await requireActivePlanSnapshot(db);
+  await requireActivePlanSnapshot(db, admin);
 
   if (intent === "setLookback") {
     const target = lookbackTarget(form);
