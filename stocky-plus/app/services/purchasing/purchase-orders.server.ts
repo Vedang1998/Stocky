@@ -843,9 +843,16 @@ export async function updatePurchaseOrderLine(
     if ((line.note ?? null) !== input.note) data.note = input.note;
 
     // A posted cost equal to the current automatic cost is not an override, so
-    // a line the merchant never priced keeps following supplier pricing.
+    // a line the merchant never priced keeps following supplier pricing. The
+    // one exception is a 0 typed on a line that has no cost: the automatic
+    // figure there means "unknown", so the typed 0 records a free item. The
+    // cost box is blank on such a line until stock is received (then it is
+    // read-only and posts the figure back), so only a typed 0 reaches here.
+    const confirmsZeroCost =
+      input.unitCost !== null && input.unitCost.isZero() && line.receivedQty === 0 && isMissingCost(line);
     const followsSupplierPricing =
       !line.manualCostOverride &&
+      !confirmsZeroCost &&
       (input.unitCost === null || input.unitCost.equals(line.unitCost));
     const manualCost = followsSupplierPricing ? null : input.unitCost;
     if (manualCost !== null) {
