@@ -15,6 +15,7 @@ import {
   totalsFor,
   type PurchaseOrderRecord,
 } from "./purchase-order-records.server";
+import { likeLiteral } from "../../lib/like-literal";
 
 export const PURCHASE_ORDER_VIEWS = [
   "open",
@@ -42,7 +43,6 @@ export const PURCHASE_ORDER_VIEW_LABELS: Record<PurchaseOrderView, string> = {
 
 export const PURCHASE_ORDER_PAGE_SIZE = 50;
 const MAX_SEARCH_LENGTH = 100;
-const SUPPLIER_MATCH_LIMIT = 200;
 
 export type PurchaseOrderListItem = {
   id: string;
@@ -115,17 +115,18 @@ async function searchWhere(
   db: TenantDb,
   search: string,
 ): Promise<Prisma.PurchaseOrderWhereInput> {
+  const contains = { contains: likeLiteral(search), mode: "insensitive" as const };
+  // Every matching supplier of this shop, read through the tenant client
+  // (no cap: a cap would silently drop orders from the results).
   const suppliers: Array<{ id: string }> = await db.supplier.findMany({
-    where: { name: { contains: search, mode: "insensitive" } },
+    where: { name: contains },
     select: { id: true },
-    orderBy: { id: "asc" },
-    take: SUPPLIER_MATCH_LIMIT,
   });
   return {
     OR: [
-      { poNumber: { contains: search, mode: "insensitive" } },
-      { supplierOrderNumber: { contains: search, mode: "insensitive" } },
-      { invoiceNumber: { contains: search, mode: "insensitive" } },
+      { poNumber: contains },
+      { supplierOrderNumber: contains },
+      { invoiceNumber: contains },
       ...(suppliers.length > 0
         ? [{ supplierId: { in: suppliers.map((supplier) => supplier.id) } }]
         : []),

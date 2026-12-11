@@ -23,6 +23,7 @@ import { planSummary } from "../billing/plan-display";
 import {
   requireActivePlanSnapshot,
   snapshotAllowsChanges,
+  snapshotHasEnded,
 } from "../billing/entitlements.server";
 import { PlanRequiredBanner } from "../components/PlanRequiredBanner";
 
@@ -39,7 +40,11 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
       // not write (TEN-02).
       db.shopSettings.findUnique({
         where: { shop },
-        select: { subscriptionActive: true, subscriptionPlan: true },
+        select: {
+          subscriptionActive: true,
+          subscriptionPlan: true,
+          subscriptionEndsAt: true,
+        },
       }),
       loadLowStockPreview(db, LOW_STOCK_ON_HOME),
       // The same orders as the Open view of the purchase-order list.
@@ -57,9 +62,13 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     readCatalogSyncStatus(tenant),
   ]);
 
+  // One clock for the plan card, the gate and the banner.
+  const now = new Date();
+
   return {
-    plan: planSummary(settings),
-    planActive: snapshotAllowsChanges(settings),
+    plan: planSummary(settings, now),
+    planActive: snapshotAllowsChanges(settings, now),
+    planEnded: snapshotHasEnded(settings, now),
     lowStock: {
       hasWorksheet: lowStock.worksheet !== null,
       generatedAt: lowStock.worksheet?.generatedAt.toISOString() ?? null,
@@ -84,7 +93,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
         lastSucceededAt: domain.lastSucceededAt?.toISOString() ?? null,
       })),
     ),
-    now: Date.now(),
+    now: now.getTime(),
   };
 };
 
@@ -114,6 +123,7 @@ export default function Dashboard() {
   const {
     plan,
     planActive,
+    planEnded,
     lowStock,
     openPOs,
     supplierCount,
@@ -132,7 +142,9 @@ export default function Dashboard() {
 
   return (
     <s-page heading="Home">
-      {!planActive && <PlanRequiredBanner records="Your ProPo records" />}
+      {!planActive && (
+        <PlanRequiredBanner records="Your ProPo records" ended={planEnded} />
+      )}
       {syncStatus.attention && (
         <SyncAttentionBanner attention={syncStatus.attention} />
       )}

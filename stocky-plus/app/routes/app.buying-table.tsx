@@ -17,10 +17,9 @@ import { boundary } from "@shopify/shopify-app-react-router/server";
 import type { AbcMetric, SupplierSkuMapping } from "@prisma/client";
 import { ActionFeedback } from "../components/ActionFeedback";
 import { requireAdminTenant } from "../tenant/require-admin-tenant.server";
-import {
-  requireActivePlanSnapshot,
-  snapshotAllowsChanges,
-} from "../billing/entitlements.server";
+import { PLAN_ENDED_MESSAGE } from "../billing/entitlements";
+import { requireActivePlanSnapshot } from "../billing/entitlements.server";
+import { readPlanAccess } from "../services/inventory-writes/plan-access.server";
 import {
   fetchInventoryLevels,
   fetchLocations,
@@ -68,16 +67,13 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   const metric: AbcMetric =
     url.searchParams.get("metric") === "VOLUME" ? "VOLUME" : "REVENUE";
 
-  const [settings, suppliers, locations] = await Promise.all([
-    // Read only: the afterAuth hook creates the row (TEN-02).
-    db.shopSettings.findUnique({
-      where: { shop },
-      select: { subscriptionActive: true },
-    }),
-    db.supplier.findMany({ where: {}, orderBy: { name: "asc" } }),
-    fetchLocations(admin),
-  ]);
-  const subscriptionActive = snapshotAllowsChanges(settings);
+  const [{ planActive: subscriptionActive, planEnded }, suppliers, locations] =
+    await Promise.all([
+      // Read only: the afterAuth hook creates the row (TEN-02).
+      readPlanAccess(db),
+      db.supplier.findMany({ where: {}, orderBy: { name: "asc" } }),
+      fetchLocations(admin),
+    ]);
   const locationId =
     url.searchParams.get("locationId") || locations[0]?.id || "all";
 
@@ -172,11 +168,9 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     metric,
     rows,
     gated: !subscriptionActive,
+    planEnded,
     // The page's part of the key that lets a second press of Create open the same draft.
     creationKey: crypto.randomUUID(),
-    allowDevActivate:
-      process.env.NODE_ENV !== "production" &&
-      process.env.ALLOW_DEV_SUBSCRIPTION_ACTIVATE === "true",
   };
 };
 
@@ -193,6 +187,22 @@ function orderLinesGone(count: number): string {
   return count === 1
     ? "1 of these products is no longer set up for this supplier. Refresh the page and try again."
     : `${count} of these products are no longer set up for this supplier. Refresh the page and try again.`;
+}
+/** How many quantity fields were refused, so the merchant knows how many to look for. */
+function orderQuantitiesNotWhole(count: number): string {
+  const which = count === 1 ? "1 quantity is not" : `${count} quantities are not`;
+  return `${which} a whole number of 0 or more. Type plain whole numbers, like 12, and try again.`;
+}
+/**
+ * A quantity field as typed: blank is 0; digits, optionally with zero
+ * decimals ("5.0", which the number field can send), are the number.
+ * Anything else (separators, fractions, signs, exponents) is null.
+ */
+function enteredQuantity(value: FormDataEntryValue): number | null {
+  const text = String(value).trim();
+  if (text === "") return 0;
+  const match = /^(\d+)(?:\.0+)?$/.exec(text);
+  return match ? Number(match[1]) : null;
 }
 const ORDER_TOO_MANY_LINES = `A purchase order can have at most ${MAX_LINES_PER_ORDER} lines.`;
 const ORDER_QUANTITY_TOO_LARGE = `A quantity can be at most ${MAX_ORDER_QUANTITY.toLocaleString("en-US")}.`;
@@ -258,25 +268,6 @@ export const action = async ({ request }: ActionFunctionArgs) => {
   const form = await request.formData();
   const intent = form.get("intent") as string;
 
-  if (intent === "devActivate") {
-    // Premature Boolean gate + unprotected bypass is not a commercial entitlement
-    // system (see docs/product/11_PRICING_AND_PACKAGING_STRATEGY.md).
-    const allow =
-      process.env.ALLOW_DEV_SUBSCRIPTION_ACTIVATE === "true" &&
-      process.env.NODE_ENV !== "production";
-    if (!allow) {
-      return {
-        error: "This action isn't available.",
-      };
-    }
-    await db.shopSettings.upsert({
-      where: { shop },
-      create: { shop, subscriptionActive: true, subscriptionPlan: "dev" },
-      update: { subscriptionActive: true, subscriptionPlan: "dev" },
-    });
-    return { ok: true };
-  }
-
   await requireActivePlanSnapshot(db);
 
   if (intent === "setLookback") {
@@ -335,12 +326,18 @@ export const action = async ({ request }: ActionFunctionArgs) => {
       roundUpToPackSize: form.get("roundUpToPackSize") === "on",
     };
 
-    const entered = entries
-      .map(([key, value]) => ({
-        mappingId: key.slice(4),
-        quantity: parseInt(String(value), 10),
-      }))
-      .filter(({ quantity }) => quantity > 0);
+    const parsed = entries.map(([key, value]) => ({
+      mappingId: key.slice(4),
+      quantity: enteredQuantity(value),
+    }));
+    // A quantity that is not a whole number is refused, never rounded or
+    // dropped: "1,000" read as 1 or "-3" skipped would change the order
+    // without a word.
+    const refused = parsed.filter(({ quantity }) => quantity === null).length;
+    if (refused > 0) return { intent, error: orderQuantitiesNotWhole(refused) };
+    const entered = parsed.filter(
+      (line): line is { mappingId: string; quantity: number } => (line.quantity ?? 0) > 0,
+    );
     if (entered.length === 0) return { intent, error: ORDER_NO_QUANTITIES };
 
     const found: SupplierSkuMapping[] = await db.supplierSkuMapping.findMany({
@@ -420,8 +417,8 @@ export default function BuyingTable() {
     metric,
     rows,
     gated,
+    planEnded,
     creationKey,
-    allowDevActivate,
   } = useLoaderData<typeof loader>();
   const actionData = useActionData<typeof action>();
   const navigation = useNavigation();
@@ -430,25 +427,24 @@ export default function BuyingTable() {
   if (gated) {
     return (
       <s-page heading="Buying Table">
-        <s-section heading="Choose a plan">
-          <s-banner tone="info" heading="The Buying Table needs an active plan">
-            <s-paragraph>
-              Reorder suggestions, ABC analysis and purchase order creation
-              are included in every plan. Choose a plan to start using them.
-            </s-paragraph>
-          </s-banner>
+        <s-section heading={planEnded ? "Check your plan" : "Choose a plan"}>
+          {planEnded ? (
+            // The stored plan's end has passed (R172-1, R211-1).
+            <s-banner tone="warning" heading="Your ProPo plan's end date has passed">
+              <s-paragraph>{PLAN_ENDED_MESSAGE}</s-paragraph>
+            </s-banner>
+          ) : (
+            <s-banner tone="info" heading="The Buying Table needs an active plan">
+              <s-paragraph>
+                Reorder suggestions, ABC analysis and purchase order creation
+                are included in every plan. Choose a plan to start using them.
+              </s-paragraph>
+            </s-banner>
+          )}
           <s-stack direction="inline" gap="base">
             <s-button href="/app/billing" variant="primary">
-              View plans
+              {planEnded ? "Open Billing" : "View plans"}
             </s-button>
-            {allowDevActivate && (
-              <Form method="post">
-                <input type="hidden" name="intent" value="devActivate" />
-                <s-button type="submit" variant="tertiary">
-                  Activate (dev only)
-                </s-button>
-              </Form>
-            )}
           </s-stack>
         </s-section>
       </s-page>
@@ -582,6 +578,8 @@ export default function BuyingTable() {
                             name={`qty-${row.mappingId}`}
                             value={String(row.suggestedToBuy)}
                             min={0}
+                            step={1}
+                            inputMode="numeric"
                           />
                           <s-text color="subdued">
                             MOQ {row.moq} · Pack {row.packSize}
