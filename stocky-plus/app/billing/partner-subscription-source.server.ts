@@ -137,6 +137,11 @@ function stringOrNull(value: unknown): string | null {
   return typeof value === "string" ? value : null;
 }
 
+/** A time Shopify sends as an ISO string; anything else cannot be compared. */
+function isTimestamp(value: unknown): value is string {
+  return typeof value === "string" && Number.isFinite(Date.parse(value));
+}
+
 function parseItem(value: unknown): PartnerSubscriptionItem | null {
   if (!isRecord(value)) return null;
   if (value.handle !== null && typeof value.handle !== "string") return null;
@@ -171,8 +176,19 @@ function parseActiveSubscription(
   if (parsedItems.some((item) => item === null)) return null;
   if (
     currentBillingCycle != null &&
-    !(isRecord(currentBillingCycle) &&
-      typeof currentBillingCycle.endTime === "string")
+    !(isRecord(currentBillingCycle) && isTimestamp(currentBillingCycle.endTime))
+  ) {
+    return null;
+  }
+  const { trialEndsAt } = value;
+  if (trialEndsAt != null && !isTimestamp(trialEndsAt)) return null;
+  // A scheduled cancellation must come with an end the gate can compare, or
+  // the plan would count as active forever (R210-3). Such an answer is a
+  // failed read, not a plan.
+  if (
+    value.cancelAtEndOfCycle === true &&
+    currentBillingCycle == null &&
+    trialEndsAt == null
   ) {
     return null;
   }
@@ -180,7 +196,7 @@ function parseActiveSubscription(
     shop: { id: shop.id },
     billingPeriod: stringOrNull(value.billingPeriod) ?? "",
     cancelAtEndOfCycle: value.cancelAtEndOfCycle === true,
-    trialEndsAt: stringOrNull(value.trialEndsAt),
+    trialEndsAt: trialEndsAt ?? null,
     currentBillingCycle: isRecord(currentBillingCycle)
       ? { endTime: currentBillingCycle.endTime as string }
       : null,
