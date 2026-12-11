@@ -188,6 +188,22 @@ function orderLinesGone(count: number): string {
     ? "1 of these products is no longer set up for this supplier. Refresh the page and try again."
     : `${count} of these products are no longer set up for this supplier. Refresh the page and try again.`;
 }
+/** How many quantity fields were refused, so the merchant knows how many to look for. */
+function orderQuantitiesNotWhole(count: number): string {
+  const which = count === 1 ? "1 quantity is not" : `${count} quantities are not`;
+  return `${which} a whole number of 0 or more. Type plain whole numbers, like 12, and try again.`;
+}
+/**
+ * A quantity field as typed: blank is 0; digits, optionally with zero
+ * decimals ("5.0", which the number field can send), are the number.
+ * Anything else (separators, fractions, signs, exponents) is null.
+ */
+function enteredQuantity(value: FormDataEntryValue): number | null {
+  const text = String(value).trim();
+  if (text === "") return 0;
+  const match = /^(\d+)(?:\.0+)?$/.exec(text);
+  return match ? Number(match[1]) : null;
+}
 const ORDER_TOO_MANY_LINES = `A purchase order can have at most ${MAX_LINES_PER_ORDER} lines.`;
 const ORDER_QUANTITY_TOO_LARGE = `A quantity can be at most ${MAX_ORDER_QUANTITY.toLocaleString("en-US")}.`;
 const MAX_ID_LENGTH = 256;
@@ -310,12 +326,18 @@ export const action = async ({ request }: ActionFunctionArgs) => {
       roundUpToPackSize: form.get("roundUpToPackSize") === "on",
     };
 
-    const entered = entries
-      .map(([key, value]) => ({
-        mappingId: key.slice(4),
-        quantity: parseInt(String(value), 10),
-      }))
-      .filter(({ quantity }) => quantity > 0);
+    const parsed = entries.map(([key, value]) => ({
+      mappingId: key.slice(4),
+      quantity: enteredQuantity(value),
+    }));
+    // A quantity that is not a whole number is refused, never rounded or
+    // dropped: "1,000" read as 1 or "-3" skipped would change the order
+    // without a word.
+    const refused = parsed.filter(({ quantity }) => quantity === null).length;
+    if (refused > 0) return { intent, error: orderQuantitiesNotWhole(refused) };
+    const entered = parsed.filter(
+      (line): line is { mappingId: string; quantity: number } => (line.quantity ?? 0) > 0,
+    );
     if (entered.length === 0) return { intent, error: ORDER_NO_QUANTITIES };
 
     const found: SupplierSkuMapping[] = await db.supplierSkuMapping.findMany({
@@ -556,6 +578,8 @@ export default function BuyingTable() {
                             name={`qty-${row.mappingId}`}
                             value={String(row.suggestedToBuy)}
                             min={0}
+                            step={1}
+                            inputMode="numeric"
                           />
                           <s-text color="subdued">
                             MOQ {row.moq} · Pack {row.packSize}
