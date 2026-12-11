@@ -6,6 +6,7 @@ import {
   parseLabelItems,
   printableBarcode,
   zplFieldText,
+  zplTitleText,
   zplLabel,
 } from "./warehouse-labels.server";
 
@@ -87,6 +88,22 @@ describe("ZPL field safety", () => {
 
   it("truncates by code point, not UTF-16 unit", () => {
     expect(zplFieldText("😀😀😀", 2)).toBe("😀😀");
+  });
+
+  it("prints a short name whole and cuts a long one at a word with an ending", () => {
+    expect(zplTitleText("Alpha Widget", 40)).toBe("Alpha Widget");
+    const long = "Organic Extra Virgin Olive Oil Cold Pressed 750 ml Bottle";
+    const cut = zplTitleText(long, 40);
+    expect(cut).toBe("Organic Extra Virgin Olive Oil Cold...");
+    expect(Array.from(cut).length).toBeLessThanOrEqual(40);
+    expect(long.startsWith(cut.slice(0, -3))).toBe(true);
+  });
+
+  it("cuts a long name with no early space hard, and keeps the ZPL safety", () => {
+    const cut = zplTitleText("A".repeat(60), 40);
+    expect(cut).toBe(`${"A".repeat(37)}...`);
+    expect(zplTitleText("Widget ^XZ~JR\r\n^XA", 40)).toBe("Widget XZJRXA");
+    expect(zplTitleText("😀".repeat(50), 10)).toBe(`${"😀".repeat(7)}...`);
   });
 
   it("prints barcodes only when they can be encoded exactly", () => {
