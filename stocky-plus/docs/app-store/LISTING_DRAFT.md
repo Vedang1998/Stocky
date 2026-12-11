@@ -98,11 +98,11 @@ Supported by the current build:
 4. `Spread freight and duties across order lines as a landed unit cost` (66)
 5. `Inventory value, dead stock and low-stock reports with CSV export` (65)
 
-Add only if switched on and tested in the reviewed build (**Gated**):
+Included in the launch listing (owner decision 2026-12-11). Their switches are off by default (**Gated**), so each must be switched on and tested in the reviewed build:
 
 6. `Receive deliveries by barcode scan and print labels for what arrived` (68) — needs `FEATURE_RECEIPT_WRITES`.
 7. `Stocktakes that compare counted to expected stock before updating Shopify` (73) — needs `FEATURE_STOCKTAKE_INVENTORY_WRITES`.
-8. `Move stock between locations with tracked pick, ship and receive steps` (70) — needs `FEATURE_TRANSFER_WRITES` **and** the `write_inventory_transfers` scope, which the app does not request today (`inventoryTransferCreate` requires it).
+8. `Move stock between locations with tracked pick, ship and receive steps` (70) — needs `FEATURE_TRANSFER_WRITES`. No extra scope: transfers are managed by the app and move stock with `inventoryAdjustQuantities` (`write_inventory`).
 
 `OWNER TO FILL:` the number of feature lines the submission form accepts. If it is fewer than the lines above, keep 1, 2 and 4 first.
 

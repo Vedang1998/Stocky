@@ -15,7 +15,7 @@ These instructions only work if all of the following are true on the build Shopi
 1. **Install lands in the app with no shop-domain prompt** [2.3.1–2.3.4]. Done in PR #76: the template landing page and the shop-domain field are gone.
 2. **Billing uses Shopify App Pricing** [1.2.1–1.2.3]. The billing page now sends plan changes to Shopify's hosted plan page and no longer calls the Billing API. Still needed: the plans themselves in the Partner Dashboard, with handles `essentials`, `growth` and `pro`, and `SHOPIFY_APP_HANDLE` set on the server.
 3. **Plans can be tested by the reviewer at no charge.** The review store belongs to Shopify, not to our Partner organization, so only free plans and paid plans marked "free for partners and developers" are available to it at no charge. Mark Essentials, Growth and Pro that way in the plan settings.
-4. **Every feature named in the listing works without an error** [2.1.1, 2.1.2]. On `main`, these actions stop with an error unless their switch is on: PO "Receive" and Warehouse scanning (`FEATURE_RECEIPT_WRITES`), stocktake "Complete — push deltas to Shopify" (`FEATURE_STOCKTAKE_INVENTORY_WRITES`), transfer "Ship" and "Receive at destination" (`FEATURE_TRANSFER_WRITES`). The merchant sees "… is switched off in this app for now." Transfer "Ship" also needs the `write_inventory_transfers` scope, which is not requested. For each feature, either switch it on after its release gate passes, or remove it from the listing and from Part B below.
+4. **Every feature named in the listing works without an error** [2.1.1, 2.1.2]. On `main`, these actions stop with an error unless their switch is on: PO "Receive" and Warehouse scanning (`FEATURE_RECEIPT_WRITES`), stocktake "Complete — push deltas to Shopify" (`FEATURE_STOCKTAKE_INVENTORY_WRITES`), transfer "Ship" and "Receive at destination" (`FEATURE_TRANSFER_WRITES`). The merchant sees "… is switched off in this app for now." Transfers need no extra scope: the app moves the stock with `inventoryAdjustQuantities` under `write_inventory`. The owner decided on 2026-12-11 that the launch listing includes receiving, stocktakes and transfers, so all three switches must be on in the reviewed build.
 5. **No developer text in the UI.** Done in PR #125 (issue #80); a unit test refuses developer commands, environment variable names and internal phrases on the app's screens.
 6. **The background worker and Redis run in production**, so catalog sync and order webhooks are processed.
 7. **The protected customer data request is approved** (see `PROTECTED_CUSTOMER_DATA_ANSWERS.md`). Without it, order data will not reach the app on the review store.
@@ -90,7 +90,7 @@ Expected: a draft purchase order appears on **Purchase Orders**, priced from the
 
 Expected: each line shows a **Landed unit cost** that includes its share of freight and duties. Freight and duties are entered when the order is created; orders created from the buying table do not carry them.
 
-`Include steps 8–10 only if those features are switched on in the reviewed build.`
+`Steps 8–10 are in the launch listing (owner decision 2026-12-11); their switches must be on in the reviewed build.`
 
 ### 8. Receive stock
 
@@ -111,7 +111,7 @@ Expected: the **Delta** column shows the difference, and Shopify inventory match
 ### 10. Transfer
 
 1. Open **Transfers**. Choose **Source location** and **Destination location**, click **Create draft**.
-2. **Add line**, enter **Picked qty**, click **Pick**, then **Ship (creates Shopify transfer)**, then **Receive at destination**.
+2. Under **Add items**, add a product with **Add to transfer**. Enter a quantity under **Picked to ship** and click **Save**, then click **Ship transfer**. Under **Receive items**, click **Receive all**.
 
 Expected: stock moves between the two locations in Shopify.
 
