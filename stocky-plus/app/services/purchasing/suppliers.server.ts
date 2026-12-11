@@ -734,10 +734,16 @@ export async function removeSupplierProduct(
       where: { id: mappingId, supplierId },
     });
     if (!mapping) throw notFound("Supplier product");
+    // A second remove of the same product (a double submit) can read the row
+    // before the first one deletes it. Only the request that deleted the row
+    // removes the tiers and records the event; the other one is already done.
+    const removed: { count: number } = await tx.supplierSkuMapping.deleteMany({
+      where: { id: mappingId, supplierId },
+    });
+    if (removed.count === 0) return;
     await tx.volumePriceTier.deleteMany({
       where: { supplierId, variantId: mapping.shopifyVariantId },
     });
-    await tx.supplierSkuMapping.deleteMany({ where: { id: mappingId, supplierId } });
     await recordPurchasingEvent(tx, {
       subjectType: "SUPPLIER",
       subjectId: supplierId,
