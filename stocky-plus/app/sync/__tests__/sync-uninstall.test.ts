@@ -1,14 +1,25 @@
 /**
  * F-PR4-03 — uninstall cancels DISPATCH_LEASED / RUNNING and always disables.
  */
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import { PrismaClient } from "@prisma/client";
 import { Session } from "@shopify/shopify-api";
 import { runAfterAuthTenantBootstrap } from "../../tenant/after-auth.server";
 import { ingestAuthenticatedWebhook } from "../intake.server";
 import { processUninstall } from "../uninstall.server";
 import { reactivateShopAfterVerifiedReinstall } from "../reinstall.server";
-import { resetControlPlanePrismaForTests } from "../control-plane-db.server";
+import {
+  getControlPlanePrisma,
+  resetControlPlanePrismaForTests,
+} from "../control-plane-db.server";
 import {
   CANCELLABLE_DURABLE_JOB_STATES,
   assertCancellableTransitionCoverage,
@@ -172,6 +183,7 @@ describe("test:sync-uninstall", () => {
 
       expect(again.duplicate).toBe(true);
       expect(again.ignored).toBe(true);
+      expect(again.ignoredBecause).toBe("repeated_delivery");
       expect(again.cancelledJobs).toBe(0);
       expect(again.sessionsDeleted).toBe(0);
       const shop = await shopRow();
@@ -204,6 +216,7 @@ describe("test:sync-uninstall", () => {
 
       expect(late.duplicate).toBe(false);
       expect(late.ignored).toBe(true);
+      expect(late.ignoredBecause).toBe("before_reinstall");
       const shop = await shopRow();
       expect(shop.processingEnabled).toBe(true);
       expect(
@@ -236,6 +249,7 @@ describe("test:sync-uninstall", () => {
       });
 
       expect(second.ignored).toBe(false);
+      expect(second.ignoredBecause).toBeNull();
       const shop = await shopRow();
       expect(shop.processingEnabled).toBe(false);
       expect(shop.processingDisabledReason).toBe("UNINSTALLED");
@@ -301,6 +315,7 @@ describe("test:sync-uninstall", () => {
         const job = await queuedJob("wh-never-switched-off");
         await storedSession();
 
+        const warnings = vi.spyOn(console, "warn").mockImplementation(() => {});
         const late = await processUninstall({
           verifiedShop: SHOP,
           webhookId: "uninstall-lost-then-late",
@@ -309,6 +324,15 @@ describe("test:sync-uninstall", () => {
         });
 
         expect(late.ignored).toBe(true);
+        // Reviewer note N2 on #226: the log names what made it out of date.
+        expect(late.ignoredBecause).toBe("before_authorization");
+        try {
+          expect(warnings).toHaveBeenCalledWith(
+            `Ignored an out-of-date app/uninstalled delivery for ${SHOP}: the shop is installed (before_authorization; triggered at ${secondsBefore(3_600)})`,
+          );
+        } finally {
+          warnings.mockRestore();
+        }
         expect(late.cancelledJobs).toBe(0);
         expect(late.sessionsDeleted).toBe(0);
         const shop = await shopRow();
@@ -413,6 +437,7 @@ describe("test:sync-uninstall", () => {
         });
 
         expect(late.ignored).toBe(true);
+        expect(late.ignoredBecause).toBe("before_reinstall");
         expect((await shopRow()).processingEnabled).toBe(true);
       });
 
@@ -506,6 +531,50 @@ describe("test:sync-uninstall", () => {
         shop = await shopRow();
         expect(shop.processingDisabledReason).toBe("MANUAL");
         expect(shop.uninstalledAt).not.toBeNull();
+      });
+
+      // Reviewer note N1 on #226: the write of the time must never stand in
+      // the way of switching a reinstalled shop back on.
+      it("a reinstalled shop is switched on even when the authorization time cannot be written", async () => {
+        await processUninstall({
+          verifiedShop: SHOP,
+          webhookId: "uninstall-before-failing-write",
+          apiVersion: "2026-07",
+        });
+        const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+        // Only the first write fails: that is the one for the time.
+        const shops = getControlPlanePrisma().shop;
+        const realUpdateMany = shops.updateMany.bind(shops) as (
+          args: unknown,
+        ) => Promise<unknown>;
+        let failed = false;
+        const failOnce = (args: unknown) => {
+          if (failed) return realUpdateMany(args);
+          failed = true;
+          return Promise.reject(new Error("permission denied for table Shop"));
+        };
+        const write = vi
+          .spyOn(shops, "updateMany")
+          .mockImplementation(failOnce as unknown as typeof shops.updateMany);
+        try {
+          const result = await reactivateShopAfterVerifiedReinstall({
+            verifiedDomain: SHOP,
+            authorizedAt: AUTHORIZED_AT,
+          });
+
+          expect(result.reactivated).toBe(true);
+          expect(errors).toHaveBeenCalledWith(
+            "Could not record the verified authorization time:",
+            "Error: permission denied for table Shop",
+          );
+        } finally {
+          write.mockRestore();
+          errors.mockRestore();
+        }
+        const shop = await shopRow();
+        expect(shop.processingEnabled).toBe(true);
+        expect(shop.lastAuthorizedAt).toBeNull();
+        expect(shop.reinstalledAt).not.toBeNull();
       });
 
       it("a shop that is being erased gets no authorization time", async () => {

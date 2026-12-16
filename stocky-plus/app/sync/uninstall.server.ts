@@ -67,7 +67,17 @@ export type ProcessUninstallResult = {
   duplicate: boolean;
   /** The delivery was out of date for a running shop; nothing was changed. */
   ignored: boolean;
+  /** What showed that an ignored delivery was out of date; null otherwise. */
+  ignoredBecause: OutOfDateEvidence | null;
 };
+
+/**
+ * Why a delivery counts as out of date: its id was seen before, or Shopify
+ * triggered it before the reinstall, or before the authorization, that shows
+ * the current install.
+ */
+export type OutOfDateEvidence =
+  "repeated_delivery" | "before_reinstall" | "before_authorization";
 
 /**
  * The trigger time is Shopify's clock; `reinstalledAt` and `lastAuthorizedAt`
@@ -108,24 +118,35 @@ function parseTriggeredAt(value: string | null | undefined): Date | null {
  * reinstall we saw, or an authorization Shopify verified. Shopify gives the
  * app a token only while it is installed.
  */
-function lastKnownInstalledAt(shop: LockedShop): Date | null {
+function lastKnownInstall(
+  shop: LockedShop,
+): { at: Date; evidence: OutOfDateEvidence } | null {
   const { reinstalledAt, lastAuthorizedAt } = shop;
-  if (!reinstalledAt || !lastAuthorizedAt) {
-    return reinstalledAt ?? lastAuthorizedAt;
+  if (
+    lastAuthorizedAt &&
+    (!reinstalledAt || lastAuthorizedAt > reinstalledAt)
+  ) {
+    return { at: lastAuthorizedAt, evidence: "before_authorization" };
   }
-  return lastAuthorizedAt > reinstalledAt ? lastAuthorizedAt : reinstalledAt;
+  return reinstalledAt
+    ? { at: reinstalledAt, evidence: "before_reinstall" }
+    : null;
 }
 
-/** Shopify raised this uninstall before the shop's current install. */
+/**
+ * Whether Shopify raised this uninstall before the shop's current install,
+ * and if so which of the two times shows it; null when it did not.
+ */
 function triggeredBeforeCurrentInstall(
   triggeredAt: Date | null,
   shop: LockedShop,
-): boolean {
-  const installedAt = lastKnownInstalledAt(shop);
-  if (!triggeredAt || !installedAt) return false;
-  return (
-    triggeredAt.getTime() < installedAt.getTime() - TRIGGER_TIME_ALLOWANCE_MS
-  );
+): OutOfDateEvidence | null {
+  const installed = lastKnownInstall(shop);
+  if (!triggeredAt || !installed) return null;
+  return triggeredAt.getTime() <
+    installed.at.getTime() - TRIGGER_TIME_ALLOWANCE_MS
+    ? installed.evidence
+    : null;
 }
 
 /**
@@ -195,9 +216,10 @@ export async function processUninstall(
         })
       : null;
     const seenBefore = existing?.topic === "app/uninstalled";
-    const outOfDate =
-      current.processingEnabled &&
-      (seenBefore || triggeredBeforeCurrentInstall(triggeredAt, current));
+    const evidence: OutOfDateEvidence | null = seenBefore
+      ? "repeated_delivery"
+      : triggeredBeforeCurrentInstall(triggeredAt, current);
+    const outOfDate = current.processingEnabled && evidence != null;
 
     let deliveryId: string;
     if (existing) {
@@ -239,6 +261,7 @@ export async function processUninstall(
         deliveryId,
         duplicate: existing != null,
         ignored: true,
+        ignoredBecause: evidence,
         cancelledJobs: 0,
         closedAttempts: 0,
       };
@@ -255,11 +278,7 @@ export async function processUninstall(
           uninstalledAt: now,
         },
       });
-    } else if (
-      !uninstallOnRecord(current) &&
-      !seenBefore &&
-      !triggeredBeforeCurrentInstall(triggeredAt, current)
-    ) {
+    } else if (!uninstallOnRecord(current) && evidence == null) {
       // Already switched off by an operator or by an erasure. That reason and
       // its time stay; only the fact of the uninstall is added. The retention
       // sweep reads this time, so a shop on operator hold is still erased
@@ -281,6 +300,7 @@ export async function processUninstall(
       deliveryId,
       duplicate: existing != null,
       ignored: false,
+      ignoredBecause: null,
       cancelledJobs: cancelled.cancelledJobs,
       closedAttempts: cancelled.closedAttempts,
     };
@@ -290,8 +310,11 @@ export async function processUninstall(
   // Failure must not re-enable the shop or roll back disablement.
   let sessionsDeleted = 0;
   if (result.ignored) {
+    // The evidence is named so that a real uninstall ignored by mistake (a
+    // server clock running ahead of Shopify's) can be found: nothing else
+    // will erase that shop, shop/redact leaves a running shop alone.
     console.warn(
-      `Ignored an out-of-date app/uninstalled delivery for ${norm.normalized}: the shop is installed`,
+      `Ignored an out-of-date app/uninstalled delivery for ${norm.normalized}: the shop is installed (${result.ignoredBecause}; triggered at ${triggeredAt?.toISOString() ?? "no time given"})`,
     );
   } else {
     try {
