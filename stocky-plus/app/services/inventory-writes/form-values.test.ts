@@ -56,4 +56,16 @@ describe("readFormId", () => {
     expect(readFormId(null)).toBeNull();
     expect(readFormId(new Blob(["id"]))).toBeNull();
   });
+
+  it("rejects a value with a control character or half a character, which the database would refuse", () => {
+    expect(readFormId("abc\u0000123")).toBeNull();
+    expect(readFormId("abc\n123")).toBeNull();
+    expect(readFormId("abc\uD83C")).toBeNull();
+    expect(readFormId("\uDF77abc")).toBeNull();
+    // Shopify IDs and the app's own IDs are plain text.
+    expect(readFormId("gid://shopify/ProductVariant/1")).toBe(
+      "gid://shopify/ProductVariant/1",
+    );
+    expect(readFormId("clxtransfer0001abc123")).toBe("clxtransfer0001abc123");
+  });
 });

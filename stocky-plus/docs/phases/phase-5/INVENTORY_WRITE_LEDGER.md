@@ -169,6 +169,24 @@ each difference to Shopify through `settleInventoryDocument`.
   quantity is Shopify's on-hand quantity (`quantityBasis: ON_HAND`). Items
   that have no linked inventory item, or that Shopify does not stock at the
   location, are left off and reported.
+- **A count of one vendor, product type, collection or tag.** The new count
+  form also offers the shop's vendors, product types and collections (up to
+  500 of each, by name, from the synced catalog facts) and a tag typed as it
+  is written in Shopify (`stocktake-selection.server.ts`). Such a count is a
+  partial count that starts with the items of the selection that a full count
+  of the location would list, with the same live read of their on-hand
+  quantities; more items can be scanned or added, and items not on the sheet
+  are left as they are. Only products and variants still in Shopify are
+  taken. The selection itself is not stored: when no name is typed the count
+  is named after it ("Count of vendor Acme 2026-12-10"). A selection no
+  product has, or none of whose items is stocked at the location, starts no
+  count and says which of the two it was. A stocked item without a catalog
+  variant cannot be told to belong to a selection and is not reported for
+  one. The three lists are read only for the first page of open counts,
+  where counts are started; the form on the other pages offers the tag and
+  points there, because the lists cost a large catalog most of a second. A
+  typed tag must match Shopify's capitals: there is no case-blind match on a
+  list of tags without raw SQL, which the tenant layer refuses.
 - **Where expected quantities come from.** The synced quantities can trail
   Shopify (an inventory webhook carries only `available`; on-hand is refreshed
   by a sync), and a difference measured from a stale quantity would be sent to
@@ -586,6 +604,20 @@ documents above are the record of what moved.
   routes are signed-in admin routes, and a Redis outage should not stop a
   shop printing. A count of more than 3,000 items has more than 12 parts and
   cannot be printed whole within one minute; the refusal says when to go on.
+- **Labels for the items.** The transfer page links to the Labels page
+  (`/app/labels?transfer=<id>`), which opens with the transfer's items
+  queued: one label for every unit asked for while the transfer is a draft,
+  and for every unit that left the source once it has shipped, so an item
+  that has not shipped yet has none (`transfer-labels.server.ts`). An item on
+  two lines is queued once. A cancelled transfer has no labels and no link.
+  The Labels page holds 200 items and 5,000 labels in one print run; a larger
+  transfer is cut into runs in the order its items were added, each run
+  linking to the next (`&from=200`), and an item with more units than a run
+  holds gets a run of its own, cut at the limit and named as such. A transfer
+  of another shop, an unknown one and a link the page never gave out are
+  answered alike and queue nothing. Reads only: no plan, no write switch,
+  nothing asked of Shopify. The numbers can be changed on the Labels page
+  before printing, as for any other queue.
 - Gated by `FEATURE_TRANSFER_WRITES`. While it is off a transfer can be
   drafted and edited, units counted in and rejects recorded, and a transfer
   with nothing left to move can be finished or written off; nothing that
@@ -603,8 +635,8 @@ more … can be received yet: N units have not left the source". A transfer
 whose shipped units are all received stays on the POS list while more is to
 ship.
 
-Not built yet: approval before a transfer ships, labels, transfers suggested
-from replenishment or balancing, and a paper size other than US Letter.
+Not built yet: approval before a transfer ships, transfers suggested from
+replenishment or balancing, and a paper size other than US Letter.
 In-transit units are not shown as incoming at the destination
 in Shopify, because no Shopify transfer object exists.
 
