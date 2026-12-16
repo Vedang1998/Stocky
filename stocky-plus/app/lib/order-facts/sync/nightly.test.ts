@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { TenantAuthority } from "../../../tenant/authority.server";
+import { ORDER_FACTS_NIGHTLY_MAX_ATTEMPTS } from "./constants";
 import {
   dueNightlyDate,
   nightlyOffsetMinutes,
@@ -67,8 +68,11 @@ describe("runNightlyOrderFactsReconcile", () => {
     });
     expect(d.enqueue).toHaveBeenCalledWith(
       { shopId: "shop-a" },
-      { reason: "nightly", mode: "window_sweep", localDate: "2026-12-16" },
-      { idempotencyKey: nightlyReconcileKey("shop-a", "2026-12-16") },
+      { reason: "nightly", mode: "incremental", localDate: "2026-12-16" },
+      {
+        idempotencyKey: nightlyReconcileKey("shop-a", "2026-12-16"),
+        maxAttempts: ORDER_FACTS_NIGHTLY_MAX_ATTEMPTS,
+      },
     );
   });
 

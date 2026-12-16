@@ -485,7 +485,7 @@ export async function enqueueOrderFactsSync(
 export async function enqueueOrderFactsReconcile(
   tenant: TenantAuthority,
   payload: Record<string, unknown> = {},
-  options: { idempotencyKey?: string } = {},
+  options: { idempotencyKey?: string; maxAttempts?: number } = {},
 ): Promise<{ enqueued: boolean; reason?: string }> {
   const auth = requireAuthority(tenant, "enqueueOrderFactsReconcile");
   const prisma = getControlPlanePrisma();
@@ -529,7 +529,7 @@ export async function enqueueOrderFactsReconcile(
       options.idempotencyKey ?? `order-facts-reconcile:${auth.shopId}:${bucket}`,
     correlationId: auth.correlationId,
     causationId: auth.causationId,
-    maxAttempts: 125,
+    maxAttempts: options.maxAttempts ?? 125,
   });
   await kickDispatcher();
   return { enqueued: true };

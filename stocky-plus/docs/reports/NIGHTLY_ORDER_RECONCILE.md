@@ -17,12 +17,30 @@ shop's id, so shops in one time zone do not all start together. Once due, the
 shop stays due until the end of its local day.
 
 When a shop is due the worker creates one `order-facts-reconcile` durable job
-with payload `{ reason: "nightly", mode: "window_sweep", localDate }` and the
-idempotency key `order-facts-reconcile:nightly:<shopId>:<localDate>`. The key
-makes it one job per shop-local day across passes and worker processes. The
-job is a window sweep: it re-reads every order Shopify updated inside the
-accessible history window and applies each with the same applicator as
-webhooks. Orders outside the window are not touched.
+with payload `{ reason: "nightly", mode: "incremental", localDate }`, the
+idempotency key `order-facts-reconcile:nightly:<shopId>:<localDate>` and at
+most 40 attempts. The key makes it one job per shop-local day across passes
+and worker processes.
+
+The job is incremental (plan section 11, item 1): it reads the orders
+Shopify updated since the watermark of the last complete run, less one hour
+of overlap, inside the accessible history window, and applies each with the
+same applicator as webhooks. The first run for a shop has no watermark and
+reads the whole window. A complete run moves the watermark to the newest
+order it read. Orders outside the window are not touched.
+
+- **Long listings.** One attempt reads at most 200 pages of 50 orders. When
+  more remain, the attempt saves where it stopped (sync cursor
+  `order_facts_reconcile_resume`: the job id, the listing query, the page
+  cursor and the newest order read) and the next attempt continues from
+  there. A position belongs to one job; another job starts from the top.
+  40 attempts cover 400,000 orders in one run.
+- **Orders it cannot apply.** The nightly job ends after one full pass even
+  if some orders could not be applied. Its watermark does not move, so the
+  next night reads those orders again, and the order-facts health record
+  shows them as incomplete meanwhile. One bad order therefore costs one pass
+  a night, not a retry of the whole pass. Other reconcile jobs keep their
+  retries.
 
 A shop is skipped for the pass (and tried again on the next one) when:
 
@@ -43,3 +61,6 @@ Code: `app/lib/order-facts/sync/nightly.server.ts` (slot and planning),
   here.
 - Refunds and edits outside the history window stay unhealed, as the plan
   says.
+- A job left `RUNNING` by a worker that died, or backing off after errors,
+  keeps the shop's later nights waiting (`already_pending`); the loop does not
+  log that yet. See R-196 in `docs/RISK_REGISTER.md`.

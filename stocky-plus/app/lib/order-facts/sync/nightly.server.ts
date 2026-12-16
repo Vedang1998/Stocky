@@ -1,14 +1,18 @@
 /**
  * Nightly order-history reconcile (PR6 plan section 11; owner decision
- * 2026-12-11). Each shop gets one window sweep a night, in its own night:
- * the sweep re-reads the orders of the accessible history window and applies
- * them with the same applicator as webhooks, which heals webhooks Shopify
- * never delivered. Shops are spread over two hours of their local night so
+ * 2026-12-11). Each shop gets one incremental reconcile a night, in its own
+ * night: it reads the orders Shopify changed since the last complete run
+ * (less an overlap; the first run reads the whole history window) and
+ * applies them with the same applicator as webhooks, which heals webhooks
+ * Shopify never delivered. A run longer than one attempt continues where the
+ * last attempt stopped, and orders it cannot apply are left for the next
+ * night instead of repeating the run. Shops are spread over two hours of their local night so
  * that shops in one time zone do not all start together.
  */
 import { createHash } from "node:crypto";
 import { localDateOf } from "../../analytics/shop-calendar";
 import type { TenantAuthority } from "../../../tenant/authority.server";
+import { ORDER_FACTS_NIGHTLY_MAX_ATTEMPTS } from "./constants";
 
 /** Local hour the nightly window opens. */
 export const NIGHTLY_RECONCILE_START_HOUR = 3;
@@ -28,7 +32,7 @@ export type NightlyReconcileDeps = {
   enqueue: (
     tenant: TenantAuthority,
     payload: Record<string, unknown>,
-    options: { idempotencyKey: string },
+    options: { idempotencyKey: string; maxAttempts: number },
   ) => Promise<{ enqueued: boolean; reason?: string }>;
 };
 
@@ -113,8 +117,11 @@ export async function runNightlyOrderFactsReconcile(
       }
       const result = await deps.enqueue(
         shop.tenant,
-        { reason: "nightly", mode: "window_sweep", localDate },
-        { idempotencyKey: nightlyReconcileKey(shop.shopId, localDate) },
+        { reason: "nightly", mode: "incremental", localDate },
+        {
+          idempotencyKey: nightlyReconcileKey(shop.shopId, localDate),
+          maxAttempts: ORDER_FACTS_NIGHTLY_MAX_ATTEMPTS,
+        },
       );
       if (result.enqueued) summary.enqueued += 1;
       else if (result.reason === "already_created") summary.notDue += 1;
