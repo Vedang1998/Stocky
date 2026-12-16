@@ -243,6 +243,43 @@ describe("app_subscriptions/update refreshes the stored plan", () => {
     });
   });
 
+  it("keeps a plan stored while the gate was reading an ended plan again, rather than its older read (R212-1)", async () => {
+    const tenant = await shopOnGrowth();
+    await prisma.shopSettings.update({
+      where: { shop: SHOP },
+      data: { subscriptionEndsAt: new Date(Date.now() - 1_000) },
+    });
+    vi.spyOn(console, "info").mockImplementation(() => {});
+    // The gate's read answers "no plan" only after a webhook delivery has
+    // stored the renewed plan, so its answer is older than the stored row.
+    const staleRead = adminWithNoSubscription();
+    const admin = {
+      graphql: async (...args: Parameters<AdminGraphQLClient["graphql"]>) => {
+        await prisma.shopSettings.update({
+          where: { shop: SHOP },
+          data: { subscriptionEndsAt: null },
+        });
+        return staleRead.graphql(...args);
+      },
+    } as unknown as AdminGraphQLClient;
+
+    expect(await gateStatus(tenant, admin)).toBe(200);
+    expect(
+      await prisma.shopSettings.findUniqueOrThrow({
+        where: { shop: SHOP },
+        select: {
+          subscriptionActive: true,
+          subscriptionPlan: true,
+          subscriptionEndsAt: true,
+        },
+      }),
+    ).toEqual({
+      subscriptionActive: true,
+      subscriptionPlan: "growth",
+      subscriptionEndsAt: null,
+    });
+  });
+
   it("leaves an uninstalled shop alone and does not ask Shopify", async () => {
     await shopOnGrowth(false);
     const adminFor = vi.fn(async () => adminWithNoSubscription());

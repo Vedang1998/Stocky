@@ -38,6 +38,19 @@ export async function getShopEntitlements({
   admin: AdminGraphQLClient;
   db: TenantDb;
 }): Promise<ShopEntitlements> {
+  const entitlements = await readShopEntitlements({ admin, db });
+  await persistEntitlementSnapshot(db, entitlementSnapshot(entitlements));
+  return entitlements;
+}
+
+/** `getShopEntitlements` without storing the result. */
+async function readShopEntitlements({
+  admin,
+  db,
+}: {
+  admin: AdminGraphQLClient;
+  db: TenantDb;
+}): Promise<ShopEntitlements> {
   const source = subscriptionSourceFor(admin);
   const entitlements = resolveEntitlements(await source.listSubscriptions());
 
@@ -53,8 +66,6 @@ export async function getShopEntitlements({
       },
     );
   }
-
-  await persistEntitlementSnapshot(db, entitlementSnapshot(entitlements));
   return entitlements;
 }
 
@@ -262,6 +273,37 @@ export type PlanReadAdmin =
 export const ENDED_PLAN_READ_TIMEOUT_MS = 5_000;
 
 /**
+ * Store what the gate's read found only if the stored plan is still the
+ * ended one that read started from (R212-1). A webhook or another read can
+ * store a newer plan while this one waits on Shopify, and a read that finishes
+ * after its time limit still lands here, so a plain write could replace a
+ * newer plan with an older answer. When the row changed, the stored plan
+ * stands and is returned instead.
+ */
+async function storeIfUnchanged(
+  db: TenantDb,
+  expected: EntitlementSnapshot,
+  next: EntitlementSnapshot,
+): Promise<EntitlementSnapshot | null> {
+  const shop = db.authority.myshopifyDomain;
+  const { count } = await db.shopSettings.updateMany({
+    where: {
+      shop,
+      subscriptionActive: expected.subscriptionActive,
+      subscriptionPlan: expected.subscriptionPlan,
+      subscriptionEndsAt: expected.subscriptionEndsAt,
+    },
+    data: next,
+  });
+  if (count > 0) return next;
+  console.info(
+    "[billing] the stored plan changed while the gate read it again; keeping the stored plan",
+    { shopId: db.authority.shopId },
+  );
+  return readSnapshot(db, shop);
+}
+
+/**
  * The stored plan the snapshot gate and the plan banners decide on.
  *
  * When it records an end that has passed and `admin` is given, the plan is
@@ -285,14 +327,16 @@ export async function readPlanSnapshot(
       subscriptionEndsAt: true,
     },
   });
-  if (!admin || !snapshotHasEnded(stored)) return stored;
+  if (!admin || !stored || !snapshotHasEnded(stored)) return stored;
   try {
-    const entitlements = await readPlanWithTimeout({
-      admin: typeof admin === "function" ? admin() : admin,
-      db,
-      timeoutMs: ENDED_PLAN_READ_TIMEOUT_MS,
-    });
-    return entitlementSnapshot(entitlements);
+    return await withTimeout(
+      Promise.resolve(typeof admin === "function" ? admin() : admin)
+        .then((client) => readShopEntitlements({ admin: client, db }))
+        .then((entitlements) =>
+          storeIfUnchanged(db, stored, entitlementSnapshot(entitlements)),
+        ),
+      ENDED_PLAN_READ_TIMEOUT_MS,
+    );
   } catch (error) {
     console.error(
       "[billing] reading an ended plan again failed:",

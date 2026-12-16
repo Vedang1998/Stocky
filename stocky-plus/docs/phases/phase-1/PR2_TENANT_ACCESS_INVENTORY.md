@@ -280,6 +280,7 @@ All 49 approved merchant-owned models must be covered below.
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | `app/billing/entitlements.server.ts` | `db.shopSettings.create` | 1 | other | ShopSettings | global prisma + shop string | TenantDb scoped by TenantAuthority | TenantAuthority | converted | test:tenant-access | — | — |
 | `app/billing/entitlements.server.ts` | `db.shopSettings.findUnique` | 2 | other | ShopSettings | global prisma + shop string | TenantDb scoped by TenantAuthority | TenantAuthority | converted | test:tenant-access | — | — |
+| `app/billing/entitlements.server.ts` | `db.shopSettings.updateMany` | 1 | other | ShopSettings | global prisma + shop string | TenantDb scoped by TenantAuthority | TenantAuthority | converted | test:tenant-access | — | — |
 | `app/billing/entitlements.server.ts` | `db.shopSettings.update` | 1 | other | ShopSettings | global prisma + shop string | TenantDb scoped by TenantAuthority | TenantAuthority | converted | test:tenant-access | — | — |
 | `app/billing/usage.server.ts` | `db.purchaseOrder.count` | 1 | other | PurchaseOrder | global prisma + shop string | TenantDb scoped by TenantAuthority | TenantAuthority | converted | test:tenant-access | — | — |
 | `app/billing/usage.server.ts` | `db.shopifyLocationFact.count` | 1 | other | ShopifyLocationFact | global prisma + shop string | TenantDb scoped by TenantAuthority | TenantAuthority | converted | test:tenant-access | — | — |
