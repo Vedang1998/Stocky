@@ -38,9 +38,9 @@ import { readFormId } from "../services/inventory-writes/form-values";
 import { readPlanAccess } from "../services/inventory-writes/plan-access.server";
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
-  const { db } = await requireAdminTenant({ request });
+  const { admin, db } = await requireAdminTenant({ request });
   const [{ planActive, planEnded }, reasons] = await Promise.all([
-    readPlanAccess(db),
+    readPlanAccess(db, admin),
     listOwnAdjustmentReasons(db),
   ]);
   return { planActive, planEnded, reasons };
@@ -62,8 +62,8 @@ const text = (value: FormDataEntryValue | null): string =>
   typeof value === "string" ? value : "";
 
 export const action = async ({ request }: ActionFunctionArgs) => {
-  const { db, actor } = await requireAdminTenantWithActor({ request });
-  await requireActivePlanSnapshot(db);
+  const { admin, db, actor } = await requireAdminTenantWithActor({ request });
+  await requireActivePlanSnapshot(db, admin);
   const form = await request.formData();
   const intent = form.get("intent");
 
