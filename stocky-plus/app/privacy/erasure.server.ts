@@ -188,17 +188,32 @@ async function eraseShop(
  * same from this side. Nothing is deleted, and the request stays open until
  * its deadline so that an uninstall processed late still leads to the
  * erasure. Shopify sends shop/redact only once.
+ *
+ * The retention sweep may mark the shop and make this request due while this
+ * run still holds the shop as it read it a moment ago. Both writes here apply
+ * only to the request as this run claimed it; a request the sweep has touched
+ * since stays open and is carried out by the next run.
  */
 async function holdWhileNotUninstalled(
   prisma: PrismaClient,
   request: PrivacyRequest,
   now: Date,
 ): Promise<ShopRedactOutcome> {
+  const asClaimed = {
+    id: request.id,
+    resolution: null,
+    nextAttemptAt: request.nextAttemptAt,
+  };
   if (now >= request.dueAt) {
+    const closed = await prisma.privacyRequest.updateMany({
+      where: asClaimed,
+      data: { resolution: "SHOP_ACTIVE", resolvedAt: now, lastErrorCode: null },
+    });
+    if (closed.count === 0) return { status: "continuing" };
     console.error(
       `Privacy request ${request.id}: ${request.shopDomain} was still not uninstalled at the deadline; closed without erasing anything`,
     );
-    return resolve(prisma, request, "SHOP_ACTIVE", now);
+    return { status: "resolved", resolution: "SHOP_ACTIVE" };
   }
   if (request.lastErrorCode !== "shop_not_uninstalled") {
     console.error(
@@ -209,14 +224,14 @@ async function holdWhileNotUninstalled(
     now.getTime() + NOT_UNINSTALLED_RECHECK_MS,
     request.dueAt.getTime(),
   );
-  await prisma.privacyRequest.update({
-    where: { id: request.id },
+  const held = await prisma.privacyRequest.updateMany({
+    where: asClaimed,
     data: {
       lastErrorCode: "shop_not_uninstalled",
       nextAttemptAt: new Date(recheckAt),
     },
   });
-  return { status: "waiting" };
+  return { status: held.count === 0 ? "continuing" : "waiting" };
 }
 
 export async function processShopRedactRequest(

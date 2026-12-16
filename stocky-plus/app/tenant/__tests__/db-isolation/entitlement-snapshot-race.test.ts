@@ -45,7 +45,11 @@ describe("stored plan snapshot under concurrent requests", () => {
   ): Promise<EntitlementSnapshot | null> {
     return db.shopSettings.findUnique({
       where: { shop: db.authority.myshopifyDomain },
-      select: { subscriptionActive: true, subscriptionPlan: true },
+      select: {
+        subscriptionActive: true,
+        subscriptionPlan: true,
+        subscriptionEndsAt: true,
+      },
     });
   }
 
@@ -70,7 +74,11 @@ describe("stored plan snapshot under concurrent requests", () => {
   });
 
   it("records an upgrade once for every request that arrives with it", async () => {
-    const upgraded = { subscriptionActive: true, subscriptionPlan: "pro" };
+    const upgraded = {
+      subscriptionActive: true,
+      subscriptionPlan: "pro",
+      subscriptionEndsAt: null,
+    };
 
     const results = await Promise.allSettled(
       Array.from({ length: REQUESTS_AT_ONCE }, () =>
@@ -83,7 +91,11 @@ describe("stored plan snapshot under concurrent requests", () => {
   });
 
   it("records a cancellation the same way", async () => {
-    const cancelled = { subscriptionActive: false, subscriptionPlan: null };
+    const cancelled = {
+      subscriptionActive: false,
+      subscriptionPlan: null,
+      subscriptionEndsAt: null,
+    };
 
     const results = await Promise.allSettled(
       Array.from({ length: REQUESTS_AT_ONCE }, () =>
@@ -99,6 +111,7 @@ describe("stored plan snapshot under concurrent requests", () => {
     expect(await stored(dbB())).toEqual({
       subscriptionActive: true,
       subscriptionPlan: "growth",
+      subscriptionEndsAt: null,
     });
   });
 });

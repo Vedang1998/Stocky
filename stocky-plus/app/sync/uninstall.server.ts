@@ -20,6 +20,10 @@
  * only for a shop that is switched on:
  * - a delivery id this shop has already had for app/uninstalled;
  * - a trigger time earlier than the shop's last verified reinstall.
+ * A shop that is already off (operator hold, erasure) stays as it is; for it
+ * the same two cases decide only whether the uninstall time is added, because
+ * a shop on operator hold can be installed again and the retention sweep
+ * erases by that time.
  * Everything else switches the shop off, including a delivery with no usable
  * trigger time: an uninstall that is wrongly honoured heals when the merchant
  * next opens the app, one that is wrongly ignored keeps data we should erase.
@@ -230,11 +234,18 @@ export async function processUninstall(
           uninstalledAt: now,
         },
       });
-    } else if (!uninstallOnRecord(current)) {
+    } else if (
+      !uninstallOnRecord(current) &&
+      !seenBefore &&
+      !triggeredBeforeReinstall(triggeredAt, current.reinstalledAt)
+    ) {
       // Already switched off by an operator or by an erasure. That reason and
       // its time stay; only the fact of the uninstall is added. The retention
       // sweep reads this time, so a shop on operator hold is still erased
-      // once it has been uninstalled for the retention period.
+      // once it has been uninstalled for the retention period. A delivery
+      // seen before, or triggered before the last verified reinstall, is the
+      // uninstall of an earlier install and adds nothing: a shop on hold can
+      // be installed again (see reinstall.server.ts).
       await tx.shop.update({
         where: { id: shop.id },
         data: { uninstalledAt: now },

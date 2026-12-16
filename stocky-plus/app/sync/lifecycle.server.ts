@@ -286,6 +286,13 @@ export async function completeAttemptRetry(input: {
   failureSummary?: string;
   backoffMs?: number;
   retryClassification?: string;
+  /**
+   * For a retry that is a wait on another job and not a failure of this one:
+   * the job gets the attempt back (its allowance grows by one), at most this
+   * many times per job. Later retries cost an attempt as usual, so the job
+   * still ends.
+   */
+  freeRetryLimit?: number;
 }): Promise<DurableJob> {
   const prisma = getControlPlanePrisma();
   return prisma.$transaction(async (tx) => {
@@ -308,7 +315,12 @@ export async function completeAttemptRetry(input: {
       });
     }
 
-    if (job.attemptCount >= job.maxAttempts) {
+    const free =
+      input.freeRetryLimit != null &&
+      (await countFreeRetries(tx, job)) < input.freeRetryLimit;
+    const maxAttempts = free ? job.maxAttempts + 1 : job.maxAttempts;
+
+    if (job.attemptCount >= maxAttempts) {
       return completeAttemptDeadLetterInTx(tx, {
         job,
         attemptId: input.attemptId,
@@ -332,6 +344,7 @@ export async function completeAttemptRetry(input: {
         backoffMs: backoff,
         retryClassification: input.retryClassification ?? "retryable",
         leaseExpiresAt: null,
+        ...(free ? { resultMetadata: { freeRetry: true } } : {}),
       },
     });
 
@@ -342,6 +355,7 @@ export async function completeAttemptRetry(input: {
         "nextEligibleAt" = ${new Date(Date.now() + backoff)},
         "failureCode" = ${input.errorCode ?? null},
         "failureSummary" = ${input.failureSummary?.slice(0, 512) ?? null},
+        "maxAttempts" = ${maxAttempts},
         "leaseOwner" = NULL,
         "leaseExpiresAt" = NULL,
         "updatedAt" = ${new Date()}
@@ -356,6 +370,23 @@ export async function completeAttemptRetry(input: {
       );
     }
     return updatedRows[0];
+  });
+}
+
+/**
+ * How many of a job's retries gave their attempt back. Each one raised the
+ * job's attempt allowance by one and is marked on its attempt.
+ */
+export function countFreeRetries(
+  tx: Tx,
+  job: Pick<DurableJob, "id" | "shopId">,
+): Promise<number> {
+  return tx.jobAttempt.count({
+    where: {
+      shopId: job.shopId,
+      durableJobId: job.id,
+      resultMetadata: { path: ["freeRetry"], equals: true },
+    },
   });
 }
 

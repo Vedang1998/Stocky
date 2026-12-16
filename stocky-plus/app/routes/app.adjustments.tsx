@@ -48,7 +48,7 @@ import {
   STAFF_REQUIRED_MESSAGE,
 } from "../services/inventory-writes/actor.server";
 import { readFormId } from "../services/inventory-writes/form-values";
-import { planAllowsChanges } from "../services/inventory-writes/plan-access.server";
+import { readPlanAccess } from "../services/inventory-writes/plan-access.server";
 import { readShopTimeZone } from "../services/inventory-writes/shop-clock.server";
 import { formatShopTime } from "../services/inventory-writes/shop-time";
 import type {
@@ -67,18 +67,19 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     timeZone,
   );
 
-  const [locations, planActive, ownReasons, entries] = await Promise.all([
-    fetchLocations(admin),
-    planAllowsChanges(db),
-    listOwnAdjustmentReasons(db),
-    // One more than a page, to know whether an older page exists.
-    listAdjustments(db, {
-      from: query.from,
-      to: query.to,
-      after: query.after,
-      take: ADJUSTMENT_HISTORY_PAGE_SIZE + 1,
-    }),
-  ]);
+  const [locations, { planActive, planEnded }, ownReasons, entries] =
+    await Promise.all([
+      fetchLocations(admin),
+      readPlanAccess(db),
+      listOwnAdjustmentReasons(db),
+      // One more than a page, to know whether an older page exists.
+      listAdjustments(db, {
+        from: query.from,
+        to: query.to,
+        after: query.after,
+        take: ADJUSTMENT_HISTORY_PAGE_SIZE + 1,
+      }),
+    ]);
   const history = entries.slice(0, ADJUSTMENT_HISTORY_PAGE_SIZE);
   const last = history.at(-1);
 
@@ -87,6 +88,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     // submitting the form twice records it once.
     submissionId: randomUUID(),
     planActive,
+    planEnded,
     timeZone,
     writesEnabled: isInventoryWriteEnabled("adjustmentWrites"),
     locations,
@@ -388,6 +390,7 @@ export default function Adjustments() {
   const {
     submissionId,
     planActive,
+    planEnded,
     timeZone,
     writesEnabled,
     locations,
@@ -410,7 +413,9 @@ export default function Adjustments() {
 
   return (
     <s-page heading="Adjustments">
-      {!planActive && <PlanRequiredBanner records="Adjustments" />}
+      {!planActive && (
+        <PlanRequiredBanner records="Adjustments" ended={planEnded} />
+      )}
       {!writesEnabled && (
         <s-banner tone="warning" heading="Adjustments are switched off">
           <s-paragraph>

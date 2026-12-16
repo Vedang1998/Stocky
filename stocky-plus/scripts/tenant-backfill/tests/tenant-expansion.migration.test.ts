@@ -66,6 +66,7 @@ const ALL_MIGRATION_NAMES = [
   "20261125140000_stocktake_recount_history",
   "20261126030000_adjustment_reasons",
   "20261126060000_transfer_shipments_in_parts",
+  "20261205160000_subscription_ends_at",
 ] as const;
 
 const AFTER_INIT_MIGRATION_NAMES = ALL_MIGRATION_NAMES.slice(1);

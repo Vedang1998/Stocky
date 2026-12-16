@@ -340,6 +340,98 @@ describe("sync control-plane integration", () => {
     ).rejects.toThrow(/active attempt|Illegal DurableJob transition/i);
   });
 
+  describe("a retry that is a wait, not a failure", () => {
+    async function heldJob(webhookId: string, maxAttempts: number) {
+      const r = await ingestAuthenticatedWebhook({
+        verifiedShop: SHOP_A,
+        topic: "orders/create",
+        webhookId,
+        apiVersion: "2026-07",
+        payload: { id: 12, line_items: [] },
+      });
+      await transitionToEnqueuedForTests(prisma, r.job!.id, { maxAttempts });
+      return r.job!.id;
+    }
+
+    /** Runs one attempt that ends in a retry, and returns the job after it. */
+    async function retryOnce(jobId: string, freeRetryLimit?: number) {
+      const before = await prisma.durableJob.findUniqueOrThrow({
+        where: { id: jobId },
+      });
+      if (before.state === "RETRY_WAIT") {
+        await transitionRetryWaitToEnqueuedForTests(prisma, jobId);
+      }
+      const claimed = await claimAttempt({
+        durableJobId: jobId,
+        shopId: shopAId,
+        workerId: "w1",
+      });
+      return completeAttemptRetry({
+        durableJobId: jobId,
+        shopId: shopAId,
+        attemptId: claimed.attempt.id,
+        errorCode: "held_back",
+        retryClassification: "wait",
+        backoffMs: 1,
+        freeRetryLimit,
+      });
+    }
+
+    it("gives the attempt back, up to its limit, and then costs an attempt", async () => {
+      const jobId = await heldJob("wh-free-retry", 1);
+
+      const first = await retryOnce(jobId, 2);
+      expect(first.state).toBe("RETRY_WAIT");
+      expect(first.maxAttempts).toBe(2);
+      const second = await retryOnce(jobId, 2);
+      expect(second.state).toBe("RETRY_WAIT");
+      expect(second.maxAttempts).toBe(3);
+      // The limit is used up: this wait costs the job's one own attempt.
+      const third = await retryOnce(jobId, 2);
+
+      expect(third.state).toBe("DEAD_LETTERED");
+      expect(third.attemptCount).toBe(3);
+      expect(third.maxAttempts).toBe(3);
+      const attempts = await prisma.jobAttempt.findMany({
+        where: { durableJobId: jobId },
+        orderBy: { attemptNumber: "asc" },
+      });
+      expect(attempts.map((attempt) => attempt.resultMetadata)).toEqual([
+        { freeRetry: true },
+        { freeRetry: true },
+        null,
+      ]);
+    });
+
+    it("costs an attempt when the retry does not ask for a free one", async () => {
+      const jobId = await heldJob("wh-counted-retry", 1);
+
+      const done = await retryOnce(jobId);
+
+      expect(done.state).toBe("DEAD_LETTERED");
+      expect(done.maxAttempts).toBe(1);
+    });
+
+    it("replays the job with the allowance it started with", async () => {
+      const jobId = await heldJob("wh-free-retry-replay", 1);
+      await retryOnce(jobId, 1);
+      const dead = await retryOnce(jobId, 1);
+      expect(dead.state).toBe("DEAD_LETTERED");
+      expect(dead.maxAttempts).toBe(2);
+      const dl = await prisma.deadLetter.findFirstOrThrow({
+        where: { durableJobId: jobId },
+      });
+
+      const replayed = await replayDeadLetter({
+        deadLetterId: dl.id,
+        shopId: shopAId,
+        reason: "operator_replay_test",
+      });
+
+      expect(replayed.newJob.maxAttempts).toBe(1);
+    });
+  });
+
   it("replay creates new job and preserves lineage", async () => {
     const r = await ingestAuthenticatedWebhook({
       verifiedShop: SHOP_A,

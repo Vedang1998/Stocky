@@ -2,9 +2,12 @@ import { isInventoryWriteEnabled } from "../../lib/feature-flags.server";
 import type { TenantDb } from "../../tenant/tenant-db.server";
 import type { AdminGraphQLClient } from "../shopify-gql.server";
 import {
+  InventoryDocumentBusyError,
   InventoryDocumentClosedError,
   InventoryOperationConflictError,
   InventoryOperationValidationError,
+  isTransactionTimeout,
+  type TransactionLimits,
 } from "../inventory-writes/errors";
 import type { ExecuteInventoryOperationOptions } from "../inventory-writes/execute.server";
 import { findActiveLocationIds } from "../inventory-writes/locations.server";
@@ -38,6 +41,8 @@ import {
   MAX_ITEM_LIST_LENGTH,
   MAX_STOCKTAKE_NAME_LENGTH,
 } from "./stocktake-limits";
+import type { CountSelection } from "./stocktake-selection";
+import { findSelectedItems } from "./stocktake-selection.server";
 import { keepDifferenceCosts } from "./stocktake-value.server";
 import { SYNC_CATALOG_HINT, inactiveLocationMessage } from "../../lib/sync-copy";
 
@@ -96,7 +101,23 @@ export interface StocktakeSheetOptions {
 export interface CompleteStocktakeOptions extends StocktakeOptions {
   /** Lines without a count are left as they are in Shopify instead of blocking completion. */
   acceptUncounted?: boolean;
+  /** Time limits of the steps that check and close the count under its lock; `COMPLETION_LIMITS` when absent. */
+  transactionLimits?: TransactionLimits;
 }
+
+/**
+ * Completing a count reads all of its lines under the count's lock, up to
+ * three times: to save what Shopify now holds, before an operation is
+ * recorded, and before the count closes. Each of those transactions gets the
+ * limits the tenant layer gives its own, not the database client's shorter
+ * ones, and one that still runs out of time is answered in words.
+ */
+const COMPLETION_LIMITS: TransactionLimits = {
+  maxWait: 5_000,
+  timeout: 15_000,
+};
+const NOT_CHECKED_IN_TIME =
+  "This count could not be checked in time, so it was not completed and stays open.";
 
 export type StocktakeActionResult = { ok: true } | { ok: false; error: string };
 
@@ -390,6 +411,8 @@ export async function createStocktake(
     locationId: string | null;
     name: string | null;
     scope?: unknown;
+    /** Start a partial count with the stocked items of one vendor, product type, collection or tag. */
+    selection?: CountSelection | null;
     blind?: boolean;
     actor?: InventoryActor | null;
   },
@@ -401,6 +424,14 @@ export async function createStocktake(
   const scope = input.scope ?? "FULL";
   if (scope !== "FULL" && scope !== "PARTIAL") {
     return { ok: false, error: "Choose a full or a partial count." };
+  }
+  const selection = input.selection ?? null;
+  if (selection && scope !== "PARTIAL") {
+    return {
+      ok: false,
+      error:
+        "A count of one vendor, product type, collection or tag is a partial count.",
+    };
   }
   const name = input.name?.trim() ?? "";
   if (name.length > MAX_STOCKTAKE_NAME_LENGTH) {
@@ -418,12 +449,26 @@ export async function createStocktake(
   let skippedUnsynced = 0;
   let skippedUnlinked = 0;
   let expectedSource: StocktakeExpectedSource = "LIVE";
-  if (scope === "FULL") {
+  // A selection narrows the sheet of a full count to the items it covers.
+  const selected = selection ? await findSelectedItems(db, selection) : null;
+  if (selected?.variantIds.size === 0) {
+    return {
+      ok: false,
+      error: `No product in the synced catalog has the ${selected.label}.${selection?.kind === "TAG" ? " Type the tag exactly as it is written in Shopify, capitals included." : ""} ${SYNC_CATALOG_HINT} if it was added in Shopify recently, then start the count again.`,
+    };
+  }
+  if (scope === "FULL" || selected) {
     const levels = await readStockedLevels(db, input.locationId);
     const tracked = await findTrackedInventoryItemIds(db, [...levels.keys()]);
     const variants = await findVariantsByInventoryItem(db, [...tracked]);
-    const countable = [...tracked].filter((itemId) => variants.has(itemId));
-    skippedUnlinked = tracked.size - countable.length;
+    const linked = [...tracked].filter((itemId) => variants.has(itemId));
+    const countable = selected
+      ? linked.filter((itemId) =>
+          selected.variantIds.has(variants.get(itemId)!.shopifyVariantId),
+        )
+      : linked;
+    // An item without a catalog variant cannot be told to be of the selection or not.
+    skippedUnlinked = selected ? 0 : tracked.size - linked.length;
 
     const readLive = liveReader(admin, "ON_HAND", options);
     let onHand: Map<string, number | null>;
@@ -460,7 +505,9 @@ export async function createStocktake(
         error:
           skippedUnsynced + skippedUnlinked > 0
             ? `Shopify has no on-hand quantity for the items synced at this location. ${SYNC_CATALOG_HINT}, then start the count again.`
-            : "No tracked items are stocked at this location in Shopify, so there is nothing to count. To count specific items, start a partial count.",
+            : selected
+              ? `No tracked item of the ${selected.label} is stocked at this location in Shopify, so there is nothing to count.`
+              : "No tracked items are stocked at this location in Shopify, so there is nothing to count. To count specific items, start a partial count.",
       };
     }
     lines.sort((a, b) => a.shopifyVariantId.localeCompare(b.shopifyVariantId));
@@ -476,7 +523,7 @@ export async function createStocktake(
       data: {
         shop: input.shop,
         locationId: input.locationId,
-        name: name || `Count ${startedAt.toISOString().slice(0, 10)}`,
+        name: name || defaultCountName(selected?.label ?? null, startedAt),
         status: "IN_PROGRESS",
         scope,
         quantityBasis: "ON_HAND",
@@ -513,6 +560,24 @@ export async function createStocktake(
 type NewLine =
   | { ok: true; expectedQty: number; readLive: boolean }
   | { ok: false; error: string };
+
+/** "Count 2026-12-10", or "Count of vendor Acme 2026-12-10" for a count of a selection. */
+function defaultCountName(selectionLabel: string | null, startedAt: Date) {
+  const day = startedAt.toISOString().slice(0, 10);
+  if (selectionLabel === null) return `Count ${day}`;
+  const room = MAX_STOCKTAKE_NAME_LENGTH - `Count of  ${day}`.length;
+  const label =
+    selectionLabel.length > room
+      ? `${cutAtWholeCharacter(selectionLabel, room - 1)}…`
+      : selectionLabel;
+  return `Count of ${label} ${day}`;
+}
+
+/** The first `length` units of a text, less half an emoji the cut would leave: the database refuses one. */
+function cutAtWholeCharacter(text: string, length: number): string {
+  const cut = text.slice(0, length);
+  return /[\uD800-\uDBFF]$/.test(cut) ? cut.slice(0, -1) : cut;
+}
 
 /**
  * Whether each variant can be put on a count at the stocktake's location, and
@@ -1517,6 +1582,8 @@ async function checkAgainstShopify(
   stocktake: StocktakeRow,
   lines: readonly CountLine[],
   options: StocktakeOptions,
+  /** Time limits of the transaction that saves what was read. */
+  limits: TransactionLimits,
 ): Promise<ShopifyCheck | null> {
   const unreviewed = lines.filter(
     (line) => line.countedQty !== null && line.movementReviewedAt === null,
@@ -1666,7 +1733,7 @@ async function checkAgainstShopify(
       },
     })) as number;
     return { awaitingReview, unread, expectedChanged };
-  });
+  }, limits);
 }
 
 const itemsText = (count: number) =>
@@ -1722,6 +1789,10 @@ const sameChanges = (a: InventoryDocument, b: InventoryDocument) =>
  * not stop a request that read the lines before someone else changed them.
  * Nothing is recorded to send unless, under the count's lock, the count
  * still stands for the changes this request worked out.
+ *
+ * A step that cannot get the count's lock in time, or runs past its limit
+ * with it, saves nothing. The request is told the count was not completed
+ * and to try again, and the count stays open.
  */
 export async function completeStocktake(
   db: TenantDb,
@@ -1768,6 +1839,8 @@ export async function completeStocktake(
     );
   };
 
+  const limits = options.transactionLimits ?? COMPLETION_LIMITS;
+
   const stocktake = await findStocktake(db, stocktakeId);
   if (!stocktake) return fail(NOT_FOUND_MESSAGE);
   if (stocktake.status !== "IN_PROGRESS") return notOpen();
@@ -1803,7 +1876,23 @@ export async function completeStocktake(
     );
   }
 
-  const check = await checkAgainstShopify(db, admin, stocktake, lines, options);
+  let check;
+  try {
+    check = await checkAgainstShopify(
+      db,
+      admin,
+      stocktake,
+      lines,
+      options,
+      limits,
+    );
+  } catch (err) {
+    if (!isTransactionTimeout(err)) throw err;
+    // What Shopify now holds could not be saved; this request sent nothing.
+    return fail(
+      `${NOT_CHECKED_IN_TIME} Nothing was sent to Shopify. Try again in a moment.`,
+    );
+  }
   if (check === null) {
     return fail(
       "Shopify's current quantities could not be read, so the count was not completed. Nothing was sent to Shopify. Try again in a moment.",
@@ -1843,6 +1932,7 @@ export async function completeStocktake(
         ...document,
         actor,
         note: null,
+        recordLimits: limits,
         holdOpen: async (tx) => {
           if (!(await lockOpenStocktake(tx, stocktake.id))) return false;
           const now = await documentToComplete(
@@ -1860,6 +1950,14 @@ export async function completeStocktake(
   } catch (err) {
     if (err instanceof InventoryDocumentClosedError) {
       return outOfDate ? stayedOpen(outOfDate) : notOpen();
+    }
+    if (err instanceof InventoryDocumentBusyError) {
+      // The operation it was about to record was not recorded or sent. A
+      // count with more differences than one operation holds may have sent
+      // an earlier part, which the next attempt does not send again.
+      return fail(
+        `${NOT_CHECKED_IN_TIME} Try again in a moment; nothing is sent to Shopify twice.`,
+      );
     }
     if (err instanceof InventoryOperationConflictError) {
       return fail(
@@ -1884,7 +1982,7 @@ export async function completeStocktake(
   // the change and the count stays open; completing again repeats this step.
   await keepDifferenceCosts(db, stocktake.id);
 
-  const outcome = await db.$transaction(async (tx: TenantDb) => {
+  const closing = db.$transaction(async (tx: TenantDb) => {
     if (!(await lockOpenStocktake(tx, stocktake.id))) return "not_open";
     const now = await documentToComplete(
       tx,
@@ -1905,8 +2003,18 @@ export async function completeStocktake(
       },
     });
     return "closed";
+  }, limits);
+  const outcome = await closing.catch((err: unknown) => {
+    if (!isTransactionTimeout(err)) throw err;
+    return "not_closed_in_time" as const;
   });
 
+  if (outcome === "not_closed_in_time") {
+    // The ledger shows every difference applied; only the close is missing.
+    return fail(
+      "Shopify has the counted quantities, but the count could not be closed in time, so it stays open. Complete it again to close it; nothing is sent to Shopify twice.",
+    );
+  }
   if (outcome === "closed") return { ok: true, alreadyCompleted: false };
   if (outcome === "not_open") return notOpen();
   // Counts that were sent before the change stay in Shopify; the latest

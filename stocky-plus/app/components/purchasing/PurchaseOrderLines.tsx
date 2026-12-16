@@ -93,9 +93,13 @@ export function PurchaseOrderLines({
                 )}
               </s-table-cell>
               <s-table-cell>
-                {line.marginPercent === null
-                  ? "—"
-                  : `${formatDecimal(line.marginPercent)}%`}
+                {line.marginPercent !== null ? (
+                  `${formatDecimal(line.marginPercent)}%`
+                ) : line.missingCost ? (
+                  <s-text color="subdued">No cost</s-text>
+                ) : (
+                  "—"
+                )}
               </s-table-cell>
               {order.permissions.editLines && (
                 <s-table-cell>

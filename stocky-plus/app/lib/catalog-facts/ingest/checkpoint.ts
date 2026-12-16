@@ -283,6 +283,11 @@ export async function completeSyncRunAndCursor(
     examinedCount: number;
     appliedCount: number;
     skippedCount: number;
+    /**
+     * Also close, in the same transaction, the open records the run wrote
+     * about itself, so a run is never done with its own failure still open.
+     */
+    resolveRunIssues?: boolean;
   },
   prisma: ControlPlaneClient = getControlPlanePrisma(),
 ): Promise<void> {
@@ -290,6 +295,16 @@ export async function completeSyncRunAndCursor(
     await requireProcessingEnabled(tx, input.shopId);
     await lockSyncRun(tx, input.syncRunId, input.shopId);
     const now = new Date();
+    if (input.resolveRunIssues) {
+      await tx.dataIssue.updateMany({
+        where: {
+          shopId: input.shopId,
+          syncRunId: input.syncRunId,
+          status: "OPEN",
+        },
+        data: { status: "RESOLVED", resolvedAt: now },
+      });
+    }
     await tx.syncRun.update({
       where: { id: input.syncRunId },
       data: {

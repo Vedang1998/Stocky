@@ -17,6 +17,7 @@ export const COUNT_MESSAGES = {
   scanUnsure:
     "ProPo couldn't confirm that scan. Check the count shown for the item before scanning again.",
   countUnsure: "ProPo couldn't confirm that count. Check the count shown, then try again.",
+  notFound: "This stocktake wasn't found. It may have been finished or cancelled.",
 } as const;
 
 export async function loadStocktakes(
@@ -29,6 +30,7 @@ export async function loadStocktakes(
     fetchImpl,
     withLocation("/api/pos/stocktakes", locationId),
     { signal },
+    COUNT_MESSAGES.notFound,
   );
 }
 
@@ -43,6 +45,7 @@ export async function loadCountSheet(
     fetchImpl,
     withLocation(`/api/pos/stocktakes/${encodeURIComponent(stocktakeId)}`, locationId),
     { signal },
+    COUNT_MESSAGES.notFound,
   );
 }
 
@@ -62,6 +65,7 @@ async function send(
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
     },
+    COUNT_MESSAGES.notFound,
   );
   // A lost or unreadable answer leaves unknown whether the change was saved.
   if (isUnsure(result)) return failure(unsureMessage);

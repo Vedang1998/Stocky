@@ -4,11 +4,16 @@ import {
   applyNominatedOrderGid,
   nominatedReceipt,
 } from "./apply-nominated";
-import type { OrderFactsTxnHost } from "./apply-composition";
+import {
+  OrderObservationInFlightError,
+  type OrderFactsTxnHost,
+} from "./apply-composition";
 import {
   ORDER_FACTS_CURSOR_INCREMENTAL,
   ORDER_FACTS_CURSOR_SWEEP,
   ORDER_FACTS_MAX_WINDOW_PAGES,
+  ORDER_FACTS_OBSERVATION_WAIT_REASON,
+  ORDER_FACTS_OBSERVATION_WAIT_RECONCILE_RETRY_MS,
   ORDER_FACTS_RECONCILE_JOB_TYPE,
   ORDER_FACTS_WINDOW_PAGE_SIZE,
 } from "./constants";
@@ -32,6 +37,12 @@ export type OrderFactsReconcileMode =
 
 export type OrderFactsReconcileStepResult =
   | { status: "SUCCEEDED"; coverage: CoverageRecord }
+  | {
+      status: "CONTINUE";
+      backoffMs: number;
+      reason: string;
+      coverage: CoverageRecord;
+    }
   | { status: "PARTIAL_FAILURE"; reason: string; coverage: CoverageRecord };
 
 function windowStartIso(now: Date): string {
@@ -56,6 +67,8 @@ export async function runOrderFactsReconcileStep(input: {
   now?: Date;
   requestedCanonicalIdentitiesPerTransaction?: number;
   configuredWorstCaseConcurrentCanonicalTransactions?: number;
+  /** The job has no attempt after this one, so a wait cannot be continued. */
+  finalAttempt?: boolean;
 }): Promise<OrderFactsReconcileStepResult> {
   await assertShopProcessingEnabled(input.shopId);
   const now = input.now ?? new Date();
@@ -81,6 +94,50 @@ export async function runOrderFactsReconcileStep(input: {
   let lastGraphQlCursor: string | null = null;
   let maxExaminedUpdatedAt: string | null = null;
   let hasNextPage = true;
+  const heldBack: Array<{ id: string; updatedAt: string }> = [];
+
+  /** "held" is an order another job is still reading: nothing was written. */
+  const applyListed = async (listed: {
+    id: string;
+    updatedAt: string;
+  }): Promise<"applied" | "incomplete" | "held"> => {
+    const shopifyGid = listed.id;
+    let result;
+    try {
+      result = await applyNominatedOrderGid({
+        db: input.db,
+        admin: input.admin,
+        shop: input.shop,
+        shopId: input.shopId,
+        shopifyGid,
+        sourceKind: "RECONCILE",
+        observedAt: now,
+        receipt: nominatedReceipt({
+          durableJobId: input.durableJobId,
+          shopifyGid,
+          sourceJobType: ORDER_FACTS_RECONCILE_JOB_TYPE,
+          // A job passes over its window more than once (it comes back for
+          // held-back orders, and it is retried). An order Shopify changed in
+          // between is a different receipt, so the later pass writes it.
+          listedUpdatedAt: listed.updatedAt,
+        }),
+        durableJobId: input.durableJobId,
+        correlationId: input.correlationId,
+        requestedCanonicalIdentitiesPerTransaction:
+          input.requestedCanonicalIdentitiesPerTransaction,
+        configuredWorstCaseConcurrentCanonicalTransactions:
+          input.configuredWorstCaseConcurrentCanonicalTransactions,
+      });
+    } catch (error) {
+      if (!(error instanceof OrderObservationInFlightError)) throw error;
+      return "held";
+    }
+    return result.status === "applied" ||
+      result.status === "already_applied" ||
+      result.status === "noop"
+      ? "applied"
+      : "incomplete";
+  };
 
   while (hasNextPage && pages < ORDER_FACTS_MAX_WINDOW_PAGES) {
     if (input.mode === "sample" && scanned >= ORDER_FACTS_WINDOW_PAGE_SIZE) {
@@ -109,36 +166,33 @@ export async function runOrderFactsReconcileStep(input: {
       ) {
         behindWatermarkExamined += 1;
       }
-      const result = await applyNominatedOrderGid({
-        db: input.db,
-        admin: input.admin,
-        shop: input.shop,
-        shopId: input.shopId,
-        shopifyGid: listed.id,
-        sourceKind: "RECONCILE",
-        observedAt: now,
-        receipt: nominatedReceipt({
-          durableJobId: input.durableJobId,
-          shopifyGid: listed.id,
-          sourceJobType: ORDER_FACTS_RECONCILE_JOB_TYPE,
-        }),
-        durableJobId: input.durableJobId,
-        correlationId: input.correlationId,
-        requestedCanonicalIdentitiesPerTransaction:
-          input.requestedCanonicalIdentitiesPerTransaction,
-        configuredWorstCaseConcurrentCanonicalTransactions:
-          input.configuredWorstCaseConcurrentCanonicalTransactions,
-      });
-      if (result.status === "applied" || result.status === "already_applied") {
-        applied += 1;
-      } else if (result.status === "noop") {
-        applied += 1;
-      } else {
-        incomplete += 1;
-      }
+      const outcome = await applyListed(listed);
+      if (outcome === "applied") applied += 1;
+      else if (outcome === "incomplete") incomplete += 1;
+      else heldBack.push(listed);
     }
     if (!page.hasNextPage) break;
   }
+
+  // The other job's read is usually over by the time the sweep is: each
+  // held-back order gets one more try before the sweep is called unfinished.
+  let waitingOnObservation = 0;
+  for (const listed of heldBack) {
+    const outcome = await applyListed(listed);
+    if (outcome === "applied") applied += 1;
+    else if (outcome === "incomplete") incomplete += 1;
+    else waitingOnObservation += 1;
+  }
+  // A sweep left with nothing but held-back orders comes back for them, with
+  // no failure, health change or cursor. A sample never comes back and a job
+  // on its last attempt cannot: there a held-back order is plainly incomplete.
+  const comesBackForHeldOrders =
+    waitingOnObservation > 0 &&
+    incomplete === 0 &&
+    !hasNextPage &&
+    input.mode !== "sample" &&
+    !input.finalAttempt;
+  incomplete += waitingOnObservation;
 
   const completeSweep =
     input.mode !== "sample" && incomplete === 0 && !hasNextPage;
@@ -154,6 +208,15 @@ export async function runOrderFactsReconcileStep(input: {
       ? (maxExaminedUpdatedAt ?? lastGraphQlCursor)
       : lastGraphQlCursor,
   };
+
+  if (comesBackForHeldOrders) {
+    return {
+      status: "CONTINUE",
+      backoffMs: ORDER_FACTS_OBSERVATION_WAIT_RECONCILE_RETRY_MS,
+      reason: ORDER_FACTS_OBSERVATION_WAIT_REASON,
+      coverage,
+    };
+  }
 
   if (input.mode === "sample") {
     await recordOrderFactsDataIssue({
