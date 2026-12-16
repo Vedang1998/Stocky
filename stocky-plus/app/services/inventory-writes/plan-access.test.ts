@@ -4,9 +4,13 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { TenantDb } from "../../tenant/tenant-db.server";
 
 const findUnique = vi.fn();
+const locationCount = vi.fn();
+const variantCount = vi.fn();
 const db = {
   authority: { shopId: "shop-a", myshopifyDomain: "shop-a.myshopify.com" },
   shopSettings: { findUnique },
+  shopifyLocationFact: { count: locationCount },
+  shopifyVariantFact: { count: variantCount },
 } as unknown as TenantDb;
 
 import { requireActivePlanSnapshot } from "../../billing/entitlements.server";
@@ -51,7 +55,11 @@ describe("readPlanAccess", () => {
     async (_label, settings, planActive, planEnded) => {
       findUnique.mockResolvedValue(settings);
 
-      expect(await readPlanAccess(db)).toEqual({ planActive, planEnded });
+      expect(await readPlanAccess(db)).toEqual({
+        planActive,
+        planEnded,
+        overLimit: null,
+      });
       expect(findUnique).toHaveBeenCalledWith({
         where: { shop: "shop-a.myshopify.com" },
         select: {
@@ -93,6 +101,44 @@ describe("readPlanAccess", () => {
   });
 });
 
+describe("readPlanAccess over the plan's limits (owner decision 4)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("closes the forms with the reason while the plan itself is active", async () => {
+    findUnique.mockResolvedValue({
+      subscriptionActive: true,
+      subscriptionPlan: "essentials",
+      subscriptionEndsAt: null,
+    });
+    locationCount.mockResolvedValue(2);
+    variantCount.mockResolvedValue(10);
+
+    expect(await readPlanAccess(db)).toEqual({
+      planActive: false,
+      planEnded: false,
+      overLimit:
+        "This store has 2 active locations, and the Essentials plan includes 1. Starting new work is paused until the store is within its plan: change the plan in Billing, or deactivate a location in Shopify.",
+    });
+  });
+
+  it("counts nothing when the plan already refuses changes", async () => {
+    findUnique.mockResolvedValue({
+      subscriptionActive: true,
+      subscriptionPlan: "essentials",
+      subscriptionEndsAt: past(),
+    });
+
+    expect(await readPlanAccess(db)).toEqual({
+      planActive: false,
+      planEnded: true,
+      overLimit: null,
+    });
+    expect(locationCount).not.toHaveBeenCalled();
+  });
+});
+
 describe("pages and actions that check the stored plan", () => {
   const routesDir = join(__dirname, "..", "..", "routes");
   const calls = readdirSync(routesDir)
@@ -112,7 +158,7 @@ describe("pages and actions that check the stored plan", () => {
   it.each(calls)(
     "%s passes its Admin API client, so an ended plan is read again (R180-5): %s",
     (_file, call) => {
-      expect(call).toMatch(/,\s*[\w.]*admin\)$/);
+      expect(call).toMatch(/,\s*[\w.]*admin(?:,\s*\{[^}]*\})?\)$/);
     },
   );
 });

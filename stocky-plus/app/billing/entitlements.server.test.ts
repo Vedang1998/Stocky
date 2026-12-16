@@ -33,6 +33,9 @@ function fakeDb(shopSettings: {
   const db = {
     authority: { shopId: SHOP_ID, myshopifyDomain: SHOP_DOMAIN },
     shopSettings: delegate,
+    // One active location and one active variant: within every plan.
+    shopifyLocationFact: { count: vi.fn(async () => 1) },
+    shopifyVariantFact: { count: vi.fn(async () => 1) },
   } as unknown as TenantDb;
   return { db, shopSettings: delegate };
 }
@@ -174,6 +177,91 @@ describe("requireActivePlanSnapshot", () => {
       })),
     });
     expect(await outcome(before.db)).toBe("allowed");
+  });
+
+  describe("plan limits (owner decision 4, 2026-12-16: block new work)", () => {
+    function essentialsDb(counts: { locations: number; variants: number }) {
+      const made = fakeDb({
+        findUnique: vi.fn(async () => ({
+          subscriptionActive: true,
+          subscriptionPlan: "essentials",
+          subscriptionEndsAt: null,
+        })),
+      });
+      const facts = made.db as unknown as {
+        shopifyLocationFact: { count: ReturnType<typeof vi.fn> };
+        shopifyVariantFact: { count: ReturnType<typeof vi.fn> };
+      };
+      facts.shopifyLocationFact.count.mockImplementation(
+        async (args: { take?: number }) =>
+          Math.min(counts.locations, args.take ?? Infinity),
+      );
+      facts.shopifyVariantFact.count.mockImplementation(
+        async (args: { take?: number }) =>
+          Math.min(counts.variants, args.take ?? Infinity),
+      );
+      return { ...made, facts };
+    }
+
+    it("allows a shop exactly at its limits, counting no further than one past each", async () => {
+      const { db, facts } = essentialsDb({ locations: 1, variants: 2_500 });
+      expect(await outcome(db)).toBe("allowed");
+      expect(facts.shopifyLocationFact.count).toHaveBeenCalledTimes(1);
+      expect(facts.shopifyLocationFact.count.mock.calls[0][0]).toMatchObject({
+        take: 2,
+      });
+      expect(facts.shopifyVariantFact.count).toHaveBeenCalledTimes(1);
+      expect(facts.shopifyVariantFact.count.mock.calls[0][0]).toMatchObject({
+        take: 2_501,
+      });
+    });
+
+    it("refuses a shop over its location limit with the full count", async () => {
+      const { db } = essentialsDb({ locations: 3, variants: 10 });
+      const response = await outcome(db);
+      expect((response as Response).status).toBe(403);
+      expect(await (response as Response).text()).toBe(
+        "This store has 3 active locations, and the Essentials plan includes 1. Starting new work is paused until the store is within its plan: change the plan in Billing, or deactivate a location in Shopify.",
+      );
+    });
+
+    it("names both limits when the shop is over both", async () => {
+      const { db } = essentialsDb({ locations: 2, variants: 2_501 });
+      const response = await outcome(db);
+      expect((response as Response).status).toBe(403);
+      expect(await (response as Response).text()).toBe(
+        "This store has 2 active locations, and the Essentials plan includes 1; it also has 2,501 active variants, and the Essentials plan includes 2,500. Starting new work is paused until the store is within its plan: change the plan in Billing, or deactivate a location or archive products in Shopify.",
+      );
+    });
+
+    it("does not count anything for a shop without an active plan", async () => {
+      const { db, shopSettings, facts } = essentialsDb({
+        locations: 9,
+        variants: 9,
+      });
+      shopSettings.findUnique.mockResolvedValue({
+        subscriptionActive: false,
+        subscriptionPlan: null,
+        subscriptionEndsAt: null,
+      });
+      expect(((await outcome(db)) as Response).status).toBe(403);
+      expect(facts.shopifyLocationFact.count).not.toHaveBeenCalled();
+      expect(facts.shopifyVariantFact.count).not.toHaveBeenCalled();
+    });
+
+    it("checks no limits for a stored plan the catalog does not know", async () => {
+      const { db, shopSettings, facts } = essentialsDb({
+        locations: 9,
+        variants: 99_999,
+      });
+      shopSettings.findUnique.mockResolvedValue({
+        subscriptionActive: true,
+        subscriptionPlan: "Some retired plan",
+        subscriptionEndsAt: null,
+      });
+      expect(await outcome(db)).toBe("allowed");
+      expect(facts.shopifyLocationFact.count).not.toHaveBeenCalled();
+    });
   });
 
   describe("with an Admin API client, a plan whose recorded end has passed is read again first (R180-5)", () => {

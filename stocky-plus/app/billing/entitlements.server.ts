@@ -10,13 +10,15 @@ import {
   hasCapability,
   NO_PLAN_SNAPSHOT,
   PLAN_ENDED_MESSAGE,
+  planLimitMessage,
   resolveEntitlements,
   snapshotAllowsChanges,
   snapshotHasEnded,
   type EntitlementSnapshot,
   type ShopEntitlements,
 } from "./entitlements";
-import type { CapabilityKey } from "./plans";
+import { findPlanLimitBreaches } from "./plan-limits.server";
+import { findSelfServePlan, type CapabilityKey } from "./plans";
 import { subscriptionSourceFor } from "./subscription-source.server";
 
 export {
@@ -309,16 +311,45 @@ export async function readPlanSnapshot(
  * an active plan whose recorded end has not passed (`snapshotAllowsChanges`).
  * Actions must call it too; hiding a form is not a gate. Pass `admin` so a
  * plan whose recorded end has passed is read again first (R180-5).
+ *
+ * It also refuses a shop over its plan's location or active variant limit
+ * (owner decision 4, `planLimitRefusal`). `limits: false` skips only that
+ * check, for an action that helps the shop get back within its plan, such
+ * as a catalog sync.
  */
 export async function requireActivePlanSnapshot(
   db: TenantDb,
   admin?: PlanReadAdmin,
+  { limits = true }: { limits?: boolean } = {},
 ): Promise<void> {
   const settings = await readPlanSnapshot(db, admin);
-  if (snapshotAllowsChanges(settings)) return;
-  throw planRequired(
-    settings?.subscriptionActive ? PLAN_ENDED_MESSAGE : NO_ACTIVE_PLAN_MESSAGE,
-  );
+  if (!snapshotAllowsChanges(settings)) {
+    throw planRequired(
+      settings?.subscriptionActive
+        ? PLAN_ENDED_MESSAGE
+        : NO_ACTIVE_PLAN_MESSAGE,
+    );
+  }
+  if (!limits) return;
+  const overLimit = await planLimitRefusal(db, settings);
+  if (overLimit) throw planRequired(overLimit);
+}
+
+/**
+ * Why a shop whose stored plan allows changes still cannot start new work:
+ * it is over its plan's location or active variant limit (owner decision 4),
+ * or null. A stored plan the catalog does not know has no limits to check.
+ */
+export async function planLimitRefusal(
+  db: TenantDb,
+  settings: EntitlementSnapshot | null,
+): Promise<string | null> {
+  const plan = findSelfServePlan(settings?.subscriptionPlan);
+  if (!plan) return null;
+  const breaches = await findPlanLimitBreaches(db, plan);
+  return breaches.length > 0
+    ? planLimitMessage(plan.displayName, breaches)
+    : null;
 }
 
 /**

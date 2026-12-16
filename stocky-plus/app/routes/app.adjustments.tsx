@@ -67,7 +67,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     timeZone,
   );
 
-  const [locations, { planActive, planEnded }, ownReasons, entries] =
+  const [locations, { planActive, planEnded, overLimit }, ownReasons, entries] =
     await Promise.all([
       fetchLocations(admin),
       readPlanAccess(db, admin),
@@ -89,6 +89,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     submissionId: randomUUID(),
     planActive,
     planEnded,
+    overLimit,
     timeZone,
     writesEnabled: isInventoryWriteEnabled("adjustmentWrites"),
     locations,
@@ -391,6 +392,7 @@ export default function Adjustments() {
     submissionId,
     planActive,
     planEnded,
+    overLimit,
     timeZone,
     writesEnabled,
     locations,
@@ -414,7 +416,11 @@ export default function Adjustments() {
   return (
     <s-page heading="Adjustments">
       {!planActive && (
-        <PlanRequiredBanner records="Adjustments" ended={planEnded} />
+        <PlanRequiredBanner
+          records="Adjustments"
+          ended={planEnded}
+          overLimit={overLimit}
+        />
       )}
       {!writesEnabled && (
         <s-banner tone="warning" heading="Adjustments are switched off">

@@ -53,7 +53,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   const [
     { transfers, hasMore },
     locations,
-    { planActive, planEnded },
+    { planActive, planEnded, overLimit },
     timeZone,
     inTransit,
   ] = await Promise.all([
@@ -78,6 +78,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     locations,
     planActive,
     planEnded,
+    overLimit,
     timeZone,
     inTransit,
     writesEnabled: isInventoryWriteEnabled("transferWrites"),
@@ -168,6 +169,7 @@ export default function Transfers() {
     locations,
     planActive,
     planEnded,
+    overLimit,
     timeZone,
     inTransit,
     writesEnabled,
@@ -187,7 +189,11 @@ export default function Transfers() {
   return (
     <s-page heading="Transfers">
       {!planActive && (
-        <PlanRequiredBanner records="Transfers" ended={planEnded} />
+        <PlanRequiredBanner
+          records="Transfers"
+          ended={planEnded}
+          overLimit={overLimit}
+        />
       )}
       {!writesEnabled && (
         <s-banner

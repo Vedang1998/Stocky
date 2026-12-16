@@ -4,6 +4,7 @@ import {
   currentMonthlyBillingPeriod,
   entitlementSnapshot,
   hasCapability,
+  planLimitMessage,
   resolveEntitlements,
   selectActiveSubscription,
   snapshotAllowsChanges,
@@ -469,5 +470,25 @@ describe("currentMonthlyBillingPeriod", () => {
         now,
       ),
     ).toBeNull();
+  });
+});
+
+describe("planLimitMessage (owner decision 4)", () => {
+  it("says what the store has, what the plan includes, and how to fix it", () => {
+    expect(
+      planLimitMessage("Growth", [
+        { limit: "activeVariants", used: 15_001, allowed: 15_000 },
+      ]),
+    ).toBe(
+      "This store has 15,001 active variants, and the Growth plan includes 15,000. Starting new work is paused until the store is within its plan: change the plan in Billing, or archive products in Shopify.",
+    );
+  });
+
+  it("uses the singular for one", () => {
+    expect(
+      planLimitMessage("Essentials", [
+        { limit: "activeVariants", used: 1, allowed: 0 },
+      ]),
+    ).toContain("This store has 1 active variant,");
   });
 });
