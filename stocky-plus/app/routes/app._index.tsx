@@ -21,8 +21,10 @@ import { useRevalidateWhile } from "../lib/use-revalidate-while";
 import { readCatalogSyncStatus } from "../sync/sync-status.server";
 import { planSummary } from "../billing/plan-display";
 import {
+  readPlanSnapshot,
   requireActivePlanSnapshot,
   snapshotAllowsChanges,
+  snapshotHasEnded,
 } from "../billing/entitlements.server";
 import { PlanRequiredBanner } from "../components/PlanRequiredBanner";
 
@@ -30,17 +32,14 @@ import { PlanRequiredBanner } from "../components/PlanRequiredBanner";
 const LOW_STOCK_ON_HOME = 5;
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
-  const { tenant, db } = await requireAdminTenant({ request });
-  const shop = tenant.myshopifyDomain;
+  const { admin, tenant, db } = await requireAdminTenant({ request });
 
   const [settings, lowStock, openPOs, supplierCount, cachedVariants] =
     await Promise.all([
-      // Read only: the afterAuth hook creates the row, and a page load must
-      // not write (TEN-02).
-      db.shopSettings.findUnique({
-        where: { shop },
-        select: { subscriptionActive: true, subscriptionPlan: true },
-      }),
+      // Never creates the row (the afterAuth hook does, TEN-02). It stores a
+      // plan only when one whose recorded end has passed is read from
+      // Shopify again (R180-5).
+      readPlanSnapshot(db, admin),
       loadLowStockPreview(db, LOW_STOCK_ON_HOME),
       // The same orders as the Open view of the purchase-order list.
       db.purchaseOrder.count({
@@ -57,9 +56,13 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     readCatalogSyncStatus(tenant),
   ]);
 
+  // One clock for the plan card, the gate and the banner.
+  const now = new Date();
+
   return {
-    plan: planSummary(settings),
-    planActive: snapshotAllowsChanges(settings),
+    plan: planSummary(settings, now),
+    planActive: snapshotAllowsChanges(settings, now),
+    planEnded: snapshotHasEnded(settings, now),
     lowStock: {
       hasWorksheet: lowStock.worksheet !== null,
       generatedAt: lowStock.worksheet?.generatedAt.toISOString() ?? null,
@@ -84,16 +87,16 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
         lastSucceededAt: domain.lastSucceededAt?.toISOString() ?? null,
       })),
     ),
-    now: Date.now(),
+    now: now.getTime(),
   };
 };
 
 const SYNC_REFRESH = { intervalMs: 5000, maxMs: 15 * 60 * 1000 };
 
 export const action = async ({ request }: ActionFunctionArgs) => {
-  const { tenant, db } = await requireAdminTenant({ request });
+  const { admin, tenant, db } = await requireAdminTenant({ request });
   // Every action here starts work or changes a record (SEC-18).
-  await requireActivePlanSnapshot(db);
+  await requireActivePlanSnapshot(db, admin);
   const form = await request.formData();
   const intent = form.get("intent") as string;
 
@@ -114,6 +117,7 @@ export default function Dashboard() {
   const {
     plan,
     planActive,
+    planEnded,
     lowStock,
     openPOs,
     supplierCount,
@@ -132,7 +136,9 @@ export default function Dashboard() {
 
   return (
     <s-page heading="Home">
-      {!planActive && <PlanRequiredBanner records="Your ProPo records" />}
+      {!planActive && (
+        <PlanRequiredBanner records="Your ProPo records" ended={planEnded} />
+      )}
       {syncStatus.attention && (
         <SyncAttentionBanner attention={syncStatus.attention} />
       )}

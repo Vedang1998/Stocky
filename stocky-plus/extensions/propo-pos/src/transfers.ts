@@ -23,13 +23,26 @@ export const TRANSFER_MESSAGES = {
     "ProPo couldn't confirm the receipt. Tap Post receipt again; units Shopify already has are not added twice.",
 } as const;
 
+/** First page of the transfer list, and how many more each "Show more" asks for. */
+export const TRANSFER_LIST_FIRST = 20;
+export const TRANSFER_LIST_STEP = 20;
+/** The most the app returns in one list; past this, staff receive some first. */
+export const TRANSFER_LIST_MAX = 100;
+
+/** The size to ask for after "Show more", or null when the list is already as long as it gets. */
+export function nextTransferLimit(limit: number): number | null {
+  return limit >= TRANSFER_LIST_MAX ? null : Math.min(limit + TRANSFER_LIST_STEP, TRANSFER_LIST_MAX);
+}
+
 export async function loadTransfers(
   fetchImpl: FetchLike,
   locationId: number | null,
   signal?: AbortSignal,
+  limit: number = TRANSFER_LIST_FIRST,
 ): Promise<Result<TransferListResponse> | null> {
   if (locationId === null) return failure(TRANSFER_MESSAGES.noLocation);
-  return call<TransferListResponse>(fetchImpl, withLocation("/api/pos/transfers", locationId), {
+  const extra: Record<string, string> = limit > TRANSFER_LIST_FIRST ? { limit: String(limit) } : {};
+  return call<TransferListResponse>(fetchImpl, withLocation("/api/pos/transfers", locationId, extra), {
     signal,
   });
 }

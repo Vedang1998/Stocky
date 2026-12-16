@@ -23,6 +23,7 @@ import { localRangeToUtc } from "../../../lib/analytics/shop-calendar";
 import {
   loadAppliedInventoryChanges,
   loadCompletedStocktakeLines,
+  loadReceiptLines,
   loadTransferLines,
 } from "../../../lib/analytics/stock-documents.server";
 import {
@@ -1152,6 +1153,181 @@ describe("reports analytics over canonical facts (RLS enforced)", () => {
 
         expect(orders.map((order) => order.poNumber)).toEqual(["PO-B-IN"]);
         expect(orders[0]!.orderedUnits).toBe(77);
+      });
+    });
+
+    describe("receipts", () => {
+      const receiptRange = localRangeToUtc("2026-10-01", "2026-10-31", TZ);
+
+      async function seedReceipt(
+        shopId: string,
+        domain: string,
+        input: {
+          poNumber: string;
+          createdAt: string;
+          ordered: number;
+          accepted: number;
+          rejected: number;
+          rejectReason: string | null;
+          status?: "POSTED" | "PENDING";
+        },
+      ) {
+        const supplier = await migrationPrisma.supplier.create({
+          data: { shop: domain, shopId, name: `Supplier ${input.poNumber}` },
+        });
+        const order = await migrationPrisma.purchaseOrder.create({
+          data: {
+            shop: domain,
+            shopId,
+            supplierId: supplier.id,
+            locationId: LOCATION_MAIN,
+            poNumber: input.poNumber,
+            status: "PARTIAL",
+            lineItems: {
+              create: {
+                shopId,
+                shopifyVariantId: VARIANT_OLD,
+                productTitle: "Saved title",
+                orderedQty: input.ordered,
+                cancelledQty: 2,
+                receivedQty: input.accepted,
+                unitCost: "5.00",
+              },
+            },
+          },
+          include: { lineItems: true },
+        });
+        const receipt = await migrationPrisma.purchaseOrderReceipt.create({
+          data: {
+            shopId,
+            purchaseOrderId: order.id,
+            receiptNumber: 1,
+            idempotencyKey: `key-${input.poNumber}`,
+            payloadDigest: "0".repeat(64),
+            status: input.status ?? "POSTED",
+            locationGid: LOCATION_MAIN,
+            actorChannel: "POS",
+            supplierReference: `SLIP-${input.poNumber}`,
+            createdAt: new Date(input.createdAt),
+            lines: {
+              create: {
+                shopId,
+                lineItemId: order.lineItems[0]!.id,
+                shopifyVariantId: VARIANT_OLD,
+                inventoryItemGid: VARIANT_OLD.replace(
+                  "ProductVariant",
+                  "InventoryItem",
+                ),
+                acceptedQty: input.accepted,
+                rejectedQty: input.rejected,
+                rejectReason: input.rejectReason,
+                postedQty: input.status === "PENDING" ? 0 : input.accepted,
+                reversedQty: input.status === "PENDING" ? 0 : 1,
+              },
+            },
+          },
+        });
+        return receipt;
+      }
+
+      beforeAll(async () => {
+        await seedReceipt(shopAId, SHOP_A_DOMAIN, {
+          poNumber: "PO-R-A",
+          createdAt: "2026-10-05T15:00:00Z",
+          ordered: 12,
+          accepted: 6,
+          rejected: 2,
+          rejectReason: "Damaged",
+        });
+        await seedReceipt(shopAId, SHOP_A_DOMAIN, {
+          poNumber: "PO-R-A-PENDING",
+          createdAt: "2026-10-06T15:00:00Z",
+          ordered: 5,
+          accepted: 3,
+          rejected: 0,
+          rejectReason: null,
+          status: "PENDING",
+        });
+        await seedReceipt(shopAId, SHOP_A_DOMAIN, {
+          poNumber: "PO-R-A-OLD",
+          createdAt: "2026-08-01T15:00:00Z",
+          ordered: 5,
+          accepted: 5,
+          rejected: 0,
+          rejectReason: null,
+        });
+        await seedReceipt(shopBId, SHOP_B_DOMAIN, {
+          poNumber: "PO-R-B",
+          createdAt: "2026-10-07T15:00:00Z",
+          ordered: 99,
+          accepted: 90,
+          rejected: 9,
+          rejectReason: "Wrong item",
+        });
+      });
+
+      it("reads the receipt lines recorded in the range with their order, supplier and quantities", async () => {
+        const lines = await loadReceiptLines(dbA, receiptRange);
+
+        expect(lines.map((line) => line.poNumber).sort()).toEqual([
+          "PO-R-A",
+          "PO-R-A-PENDING",
+        ]);
+        const first = lines.find((line) => line.poNumber === "PO-R-A")!;
+        expect(first).toMatchObject({
+          receiptNumber: 1,
+          status: "POSTED",
+          supplierName: "Supplier PO-R-A",
+          supplierReference: "SLIP-PO-R-A",
+          actorChannel: "POS",
+          productTitle: "Saved title",
+          // 12 ordered, 2 cancelled.
+          orderedQty: 10,
+          acceptedQty: 6,
+          rejectedQty: 2,
+          rejectReason: "Damaged",
+          // 6 confirmed, 1 taken back.
+          countedQty: 5,
+        });
+        const pending = lines.find((line) => line.poNumber === "PO-R-A-PENDING")!;
+        expect(pending).toMatchObject({ status: "PENDING", countedQty: 0 });
+      });
+
+      it("keeps each shop's receipts to itself", async () => {
+        const lines = await loadReceiptLines(dbB, receiptRange);
+
+        expect(lines.map((line) => line.poNumber)).toEqual(["PO-R-B"]);
+        expect(lines[0]).toMatchObject({ acceptedQty: 90, rejectedQty: 9 });
+      });
+
+      it("shows the report with totals, the rejection and the unsettled-receipt warning", async () => {
+        const result = await page(
+          "receiving",
+          "range=custom&start=2026-10-01&end=2026-10-31",
+        );
+
+        expect(tiles(result)).toMatchObject({
+          Receipts: "2",
+          "Units accepted": "9",
+          "Units rejected": "2",
+          "Lines with rejections": "1",
+          // 2 refused out of 11 delivered.
+          "Rejection rate": "18.18%",
+        });
+        expect(result.notices.map((notice) => notice.heading)).toEqual([
+          "Some receipts are not settled in Shopify",
+        ]);
+        expect(
+          table(result)
+            .map((row) => row.po)
+            .sort(),
+        ).toEqual(["PO-R-A", "PO-R-A-PENDING"]);
+      });
+
+      it("shows nothing for a range with no receipts", async () => {
+        const none = localRangeToUtc("2026-01-01", "2026-01-31", TZ);
+
+        expect(await loadReceiptLines(dbA, none)).toEqual([]);
       });
     });
 

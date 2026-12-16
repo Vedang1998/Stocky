@@ -6,6 +6,7 @@ import {
   loadTransferSheet,
   loadTransfers,
   mostCountedIn,
+  nextTransferLimit,
   postTransferReceipt,
   sendTransferCount,
   sendTransferScan,
@@ -219,5 +220,23 @@ describe("a 404 with no reason", () => {
     expect(
       await loadTransferSheet(respond(404, { error: { message: "Gone." } }), 11, "tr-1"),
     ).toMatchObject({ ok: false, message: "Gone." });
+  });
+});
+
+describe("a longer transfer list", () => {
+  it("asks for more in steps up to the cap, then stops", () => {
+    expect(nextTransferLimit(20)).toBe(40);
+    expect(nextTransferLimit(80)).toBe(100);
+    expect(nextTransferLimit(100)).toBeNull();
+  });
+
+  it("sends the size only when it is more than the first page", async () => {
+    const first = respond(200, { transfers: [], hasMore: false });
+    await loadTransfers(first, 11);
+    expect(first.mock.calls[0][0]).toBe("/api/pos/transfers?location=11");
+
+    const more = respond(200, { transfers: [], hasMore: false });
+    await loadTransfers(more, 11, undefined, 40);
+    expect(more.mock.calls[0][0]).toBe("/api/pos/transfers?limit=40&location=11");
   });
 });

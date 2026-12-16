@@ -150,6 +150,7 @@ const ENFORCEMENT_FILES = [
   // PR 3 correction adversarial suites (exact-file exceptions; disposable fixtures only)
   "scripts/tenant-enforcement/tests/helpers.ts",
   "scripts/tenant-enforcement/tests/partial-apply-recovery.test.ts",
+  "scripts/tenant-enforcement/tests/write-once-runtime-privileges.test.ts",
   "scripts/tenant-enforcement/tests/populated-concurrency.test.ts",
   "scripts/tenant-enforcement/tests/connected-identity.test.ts",
   "scripts/tenant-enforcement/tests/role-membership.test.ts",
@@ -186,6 +187,7 @@ const ENFORCEMENT_FILES = [
   "scripts/tenant-enforcement/tests/pos-transfer-receive.test.ts",
   "scripts/tenant-enforcement/tests/transfer-workflow.test.ts",
   "scripts/tenant-enforcement/tests/stocktake-transfer-ledger-race.test.ts",
+  "scripts/tenant-enforcement/tests/transfer-suggestions.test.ts",
 ] as const;
 
 function backfillExceptions(): AccessException[] {
@@ -450,6 +452,21 @@ export const ACCESS_EXCEPTIONS: AccessException[] = [
     permittedModelsOrOperations: [
       "PrismaClient construction for test DB lifecycle",
       "Shop, ShopSettings, Session and WebhookDelivery fixtures for one test shop",
+    ],
+    productionRuntime: "no",
+    owner: "phase-1-pr4-sync-control-plane",
+    expirationPhaseOrRemovalCondition:
+      "Retain while the sync-integration suite requires disposable fixtures",
+  },
+  {
+    id: "EX-SYNC-TEST-SUBSCRIPTION-WEBHOOK-PLAN-001",
+    path: "app/sync/__tests__/subscription-webhook-plan.test.ts",
+    category: "migration_tests",
+    reason:
+      "BIL-02 regression test: an app_subscriptions/update delivery must rewrite the stored plan from Shopify, on the disposable PostgreSQL harness with row-level security",
+    permittedModelsOrOperations: [
+      "PrismaClient construction for test DB lifecycle",
+      "Shop and ShopSettings fixtures for one test shop",
     ],
     productionRuntime: "no",
     owner: "phase-1-pr4-sync-control-plane",

@@ -214,18 +214,20 @@ describe("describeBillingTerms", () => {
 });
 
 describe("planSummary", () => {
+  const ACTIVE = { subscriptionActive: true, subscriptionEndsAt: null };
+
   it("names the plan instead of showing its stored key", () => {
     expect(
-      planSummary({ subscriptionActive: true, subscriptionPlan: "growth" }),
+      planSummary({ ...ACTIVE, subscriptionPlan: "growth" }),
     ).toBe("Growth plan");
   });
 
   it("does not show a key that matches no plan", () => {
     expect(
-      planSummary({ subscriptionActive: true, subscriptionPlan: "dev" }),
+      planSummary({ ...ACTIVE, subscriptionPlan: "dev" }),
     ).toBe("Your plan is active.");
     expect(
-      planSummary({ subscriptionActive: true, subscriptionPlan: null }),
+      planSummary({ ...ACTIVE, subscriptionPlan: null }),
     ).toBe("Your plan is active.");
   });
 
@@ -233,11 +235,26 @@ describe("planSummary", () => {
     const text = planSummary({
       subscriptionActive: false,
       subscriptionPlan: "growth",
+      subscriptionEndsAt: null,
     });
     expect(text).toBe(
       "No active plan. An active plan is needed to make changes.",
     );
     expect(text).not.toMatch(/free/i);
+  });
+
+  it("says when a plan set to end with its billing period has passed that end", () => {
+    const settings = {
+      subscriptionActive: true,
+      subscriptionPlan: "growth",
+      subscriptionEndsAt: new Date("2026-12-01T00:00:00Z"),
+    };
+    expect(planSummary(settings, new Date("2026-11-30T23:59:59Z"))).toBe(
+      "Growth plan",
+    );
+    expect(planSummary(settings, new Date("2026-12-01T00:00:00Z"))).toBe(
+      "Your ProPo plan was set to end with its billing period, which has passed. Open Billing to check your plan.",
+    );
   });
 
   it("treats a missing settings row as no plan", () => {

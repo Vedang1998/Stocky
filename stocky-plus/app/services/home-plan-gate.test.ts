@@ -1,6 +1,8 @@
 /**
  * SEC-18: the Home page's actions (start a catalog sync) refuse a shop without an active plan on the server.
  */
+import { createElement, type ReactNode } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
 
@@ -20,6 +22,21 @@ const { db, enqueueCatalogSync, enqueueOrderFactsSync, loadLowStockPreview } =
     enqueueOrderFactsSync: vi.fn(),
     loadLowStockPreview: vi.fn(),
   }));
+
+const page = vi.hoisted(() => ({ loaderData: undefined as unknown }));
+
+vi.mock("react-router", async () => {
+  const actual =
+    await vi.importActual<typeof import("react-router")>("react-router");
+  return {
+    ...actual,
+    useLoaderData: () => page.loaderData,
+    useNavigation: () => ({ state: "idle" }),
+    useRevalidator: () => ({ revalidate: vi.fn() }),
+    Form: (props: { children?: ReactNode }) =>
+      createElement("form", null, props.children),
+  };
+});
 
 vi.mock("../tenant/require-admin-tenant.server", () => ({
   requireAdminTenant: vi.fn(async () => ({
@@ -113,26 +130,77 @@ describe("Home page plan gate (SEC-18)", () => {
   });
 
   it.each([
-    ["no settings row", null, false],
+    ["no settings row", null, false, false],
     [
       "an inactive plan",
       { subscriptionActive: false, subscriptionPlan: null },
+      false,
       false,
     ],
     [
       "an active plan",
       { subscriptionActive: true, subscriptionPlan: "growth" },
       true,
+      false,
+    ],
+    [
+      "an active plan set to end later",
+      {
+        subscriptionActive: true,
+        subscriptionPlan: "growth",
+        subscriptionEndsAt: new Date(Date.now() + 86_400_000),
+      },
+      true,
+      false,
+    ],
+    [
+      "a plan whose recorded end has passed",
+      {
+        subscriptionActive: true,
+        subscriptionPlan: "growth",
+        subscriptionEndsAt: new Date(Date.now() - 1_000),
+      },
+      false,
+      true,
     ],
   ])(
     "Home's page load reads the plan for %s and writes nothing",
-    async (_label, settings, active) => {
+    async (_label, settings, active, ended) => {
       db.shopSettings.findUnique.mockResolvedValue(settings);
 
       const data = await load();
 
       expect(data.planActive).toBe(active);
+      expect(data.planEnded).toBe(ended);
       expect(db.shopSettings.upsert).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    [
+      "ended",
+      new Date(Date.now() - 1_000),
+      "Your ProPo plan&#x27;s end date has passed",
+    ],
+    [
+      "never had one",
+      undefined,
+      "An active ProPo plan is needed to make changes",
+    ],
+  ])(
+    "Home shows the banner for a shop whose plan %s",
+    async (_label, subscriptionEndsAt, heading) => {
+      db.shopSettings.findUnique.mockResolvedValue(
+        subscriptionEndsAt
+          ? { subscriptionActive: true, subscriptionEndsAt }
+          : null,
+      );
+      page.loaderData = await load();
+      const { default: Dashboard } = await import("../routes/app._index");
+
+      const html = renderToStaticMarkup(createElement(Dashboard));
+
+      expect(html).toContain(`heading="${heading}"`);
     },
   );
 

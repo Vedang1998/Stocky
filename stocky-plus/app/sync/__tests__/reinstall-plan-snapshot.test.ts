@@ -19,14 +19,16 @@ import {
 } from "vitest";
 import { PrismaClient } from "@prisma/client";
 import { Session } from "@shopify/shopify-api";
-import {
-  refreshPlanSnapshotAfterAuth,
-  requireActivePlanSnapshot,
-} from "../../billing/entitlements.server";
+import { refreshPlanSnapshotAfterAuth } from "../../billing/entitlements.server";
 import { runAfterAuthTenantBootstrap } from "../../tenant/after-auth.server";
 import { createTenantDb } from "../../tenant/tenant-db.server";
 import type { AdminGraphQLClient } from "../../services/shopify-gql.server";
 import { resetControlPlanePrismaForTests } from "../control-plane-db.server";
+import {
+  adminThatFails,
+  adminWithNoSubscription,
+  gateStatus,
+} from "./plan-snapshot-fixtures";
 import { processUninstall } from "../uninstall.server";
 
 const SHOP = "reinstall-plan-snapshot.myshopify.com";
@@ -40,26 +42,6 @@ function session(): Session {
   });
 }
 
-/** Shopify after the uninstall: the installation lists no subscription. */
-function adminWithNoSubscription(): AdminGraphQLClient {
-  return {
-    graphql: async () =>
-      new Response(
-        JSON.stringify({
-          data: { currentAppInstallation: { activeSubscriptions: [] } },
-        }),
-      ),
-  } as unknown as AdminGraphQLClient;
-}
-
-function adminThatFails(): AdminGraphQLClient {
-  return {
-    graphql: async () => {
-      throw new Error("Shopify unavailable");
-    },
-  } as unknown as AdminGraphQLClient;
-}
-
 /** The afterAuth hook's steps, as `app/shopify.server.ts` runs them. */
 async function reinstall(admin: AdminGraphQLClient) {
   const { tenant, reactivated } = await runAfterAuthTenantBootstrap(session());
@@ -69,16 +51,6 @@ async function reinstall(admin: AdminGraphQLClient) {
     reactivated,
   });
   return { tenant, reactivated };
-}
-
-async function gateStatus(tenant: Parameters<typeof createTenantDb>[0]) {
-  try {
-    await requireActivePlanSnapshot(createTenantDb(tenant));
-    return 200;
-  } catch (error) {
-    if (error instanceof Response) return error.status;
-    throw error;
-  }
 }
 
 describe("plan snapshot across uninstall and reinstall", () => {

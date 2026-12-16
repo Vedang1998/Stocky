@@ -529,7 +529,11 @@ export async function deleteSupplier(
         "This supplier has purchase orders and cannot be deleted. Archive it instead.",
       );
     }
-    await tx.supplier.delete({ where: { id: supplierId } });
+    // A second delete of the same supplier at the same moment (a double
+    // submit) finds it already gone. The merchant asked for it to be gone,
+    // so that is done: the request that deleted it recorded the event.
+    const deleted: { count: number } = await tx.supplier.deleteMany({ where: { id: supplierId } });
+    if (deleted.count === 0) return;
     await recordPurchasingEvent(tx, {
       subjectType: "SUPPLIER",
       subjectId: supplierId,
@@ -730,10 +734,16 @@ export async function removeSupplierProduct(
       where: { id: mappingId, supplierId },
     });
     if (!mapping) throw notFound("Supplier product");
+    // A second remove of the same product (a double submit) can read the row
+    // before the first one deletes it. Only the request that deleted the row
+    // removes the tiers and records the event; the other one is already done.
+    const removed: { count: number } = await tx.supplierSkuMapping.deleteMany({
+      where: { id: mappingId, supplierId },
+    });
+    if (removed.count === 0) return;
     await tx.volumePriceTier.deleteMany({
       where: { supplierId, variantId: mapping.shopifyVariantId },
     });
-    await tx.supplierSkuMapping.deleteMany({ where: { id: mappingId, supplierId } });
     await recordPurchasingEvent(tx, {
       subjectType: "SUPPLIER",
       subjectId: supplierId,

@@ -1889,6 +1889,7 @@ export type TenantDb = {
   inventoryOperationLine: TenantModelDelegate;
   replenishmentSettings: TenantModelDelegate;
   replenishmentVariantRule: TenantModelDelegate;
+  replenishmentLevelChange: TenantModelDelegate;
   replenishmentWorksheet: TenantModelDelegate;
   replenishmentWorksheetLine: TenantModelDelegate;
   dailyStockSnapshot: TenantModelDelegate;

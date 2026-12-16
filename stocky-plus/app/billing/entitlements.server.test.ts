@@ -3,7 +3,11 @@ import { UNSAFE_ErrorResponseImpl as ErrorResponseImpl } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { describeRouteError } from "../lib/route-error";
 import type { TenantDb } from "../tenant/tenant-db.server";
-import type { ShopEntitlements, SubscriptionRecord } from "./entitlements";
+import type {
+  EntitlementSnapshot,
+  ShopEntitlements,
+  SubscriptionRecord,
+} from "./entitlements";
 import {
   getShopEntitlements,
   persistEntitlementSnapshot,
@@ -132,12 +136,152 @@ describe("requireActivePlanSnapshot", () => {
 
   it("allows a shop whose snapshot records an active plan", async () => {
     const { db, shopSettings } = fakeDb({
-      findUnique: vi.fn(async () => ({ subscriptionActive: true })),
+      findUnique: vi.fn(async () => ({
+        subscriptionActive: true,
+        subscriptionEndsAt: null,
+      })),
     });
     expect(await outcome(db)).toBe("allowed");
     expect(shopSettings.findUnique).toHaveBeenCalledWith({
       where: { shop: SHOP_DOMAIN },
-      select: { subscriptionActive: true },
+      select: {
+        subscriptionActive: true,
+        subscriptionPlan: true,
+        subscriptionEndsAt: true,
+      },
+    });
+  });
+
+  it("refuses once the end recorded for a plan that will not renew has passed", async () => {
+    const ended = new Date(Date.now() - 1_000);
+    const later = new Date(Date.now() + 60_000);
+    const { db } = fakeDb({
+      findUnique: vi.fn(async () => ({
+        subscriptionActive: true,
+        subscriptionEndsAt: ended,
+      })),
+    });
+    const response = await outcome(db);
+    expect((response as Response).status).toBe(403);
+    expect(await (response as Response).text()).toBe(
+      "Your ProPo plan was set to end with its billing period, which has passed. Open Billing to check your plan.",
+    );
+
+    const before = fakeDb({
+      findUnique: vi.fn(async () => ({
+        subscriptionActive: true,
+        subscriptionEndsAt: later,
+      })),
+    });
+    expect(await outcome(before.db)).toBe("allowed");
+  });
+
+  describe("with an Admin API client, a plan whose recorded end has passed is read again first (R180-5)", () => {
+    function endedDb() {
+      return fakeDb({
+        findUnique: vi.fn(async () => ({
+          subscriptionActive: true,
+          subscriptionPlan: "growth",
+          subscriptionEndsAt: new Date(Date.now() - 1_000),
+        })),
+      });
+    }
+
+    async function gate(db: TenantDb, admin: unknown) {
+      try {
+        await requireActivePlanSnapshot(
+          db,
+          admin as Parameters<typeof requireActivePlanSnapshot>[1],
+        );
+        return "allowed";
+      } catch (thrown) {
+        if (thrown instanceof Response) return thrown;
+        throw thrown;
+      }
+    }
+
+    it("allows a plan that Shopify shows renewed, and stores it", async () => {
+      const { db, shopSettings } = endedDb();
+      const admin = fakeAdmin([adminSubscription()]);
+
+      expect(await gate(db, admin)).toBe("allowed");
+      expect(admin.graphql).toHaveBeenCalled();
+      expect(shopSettings.update).toHaveBeenCalledWith({
+        where: { shop: SHOP_DOMAIN },
+        data: {
+          subscriptionActive: true,
+          subscriptionPlan: "growth",
+          subscriptionEndsAt: null,
+        },
+      });
+    });
+
+    it("refuses as no plan, and stores no plan, when Shopify lists none", async () => {
+      const { db, shopSettings } = endedDb();
+
+      const response = await gate(db, fakeAdmin([]));
+      expect((response as Response).status).toBe(403);
+      expect(await (response as Response).text()).toBe(
+        "An active ProPo plan is required for this feature. You can choose a plan from Billing.",
+      );
+      expect(shopSettings.update).toHaveBeenCalledWith({
+        where: { shop: SHOP_DOMAIN },
+        data: {
+          subscriptionActive: false,
+          subscriptionPlan: null,
+          subscriptionEndsAt: null,
+        },
+      });
+    });
+
+    it("falls back to the stored plan, and logs, when Shopify cannot be read", async () => {
+      const error = vi.spyOn(console, "error").mockImplementation(() => {});
+      const { db, shopSettings } = endedDb();
+      const admin = {
+        graphql: vi.fn(async () => {
+          throw new Error("Shopify unavailable");
+        }),
+      };
+
+      const response = await gate(db, admin);
+      expect((response as Response).status).toBe(403);
+      expect(await (response as Response).text()).toContain(
+        "set to end with its billing period",
+      );
+      expect(shopSettings.update).not.toHaveBeenCalled();
+      expect(error).toHaveBeenCalledWith(
+        "[billing] reading an ended plan again failed:",
+        "Error: Shopify unavailable",
+        { shopId: SHOP_ID },
+      );
+    });
+
+    it("makes a client from a function only when the plan has to be read again", async () => {
+      const makeAdmin = vi.fn(async () => fakeAdmin([adminSubscription()]));
+
+      const renewing = fakeDb({
+        findUnique: vi.fn(async () => ({
+          subscriptionActive: true,
+          subscriptionPlan: "growth",
+          subscriptionEndsAt: null,
+        })),
+      });
+      expect(await gate(renewing.db, makeAdmin)).toBe("allowed");
+      const none = fakeDb({ findUnique: vi.fn(async () => null) });
+      expect(await gate(none.db, makeAdmin)).toBeInstanceOf(Response);
+      expect(makeAdmin).not.toHaveBeenCalled();
+
+      expect(await gate(endedDb().db, makeAdmin)).toBe("allowed");
+      expect(makeAdmin).toHaveBeenCalledTimes(1);
+    });
+
+    it("does not read Shopify for a shop that has no plan", async () => {
+      const admin = fakeAdmin([adminSubscription()]);
+      for (const row of [{ subscriptionActive: false }, null]) {
+        const { db } = fakeDb({ findUnique: vi.fn(async () => row) });
+        expect(await gate(db, admin)).toBeInstanceOf(Response);
+      }
+      expect(admin.graphql).not.toHaveBeenCalled();
     });
   });
 
@@ -211,7 +355,11 @@ describe("requireCapability", () => {
 });
 
 describe("persistEntitlementSnapshot", () => {
-  const snapshot = { subscriptionActive: true, subscriptionPlan: "growth" };
+  const snapshot = {
+    subscriptionActive: true,
+    subscriptionPlan: "growth",
+    subscriptionEndsAt: null,
+  };
 
   it("creates the settings row when none exists", async () => {
     const { db, shopSettings } = fakeDb({});
@@ -380,6 +528,7 @@ describe("getShopEntitlements", () => {
         shop: SHOP_DOMAIN,
         subscriptionActive: true,
         subscriptionPlan: "growth",
+        subscriptionEndsAt: null,
       },
     });
   });
@@ -399,7 +548,11 @@ describe("getShopEntitlements", () => {
     expect(entitlements.state).toBe("no_subscription");
     expect(shopSettings.update).toHaveBeenCalledWith({
       where: { shop: SHOP_DOMAIN },
-      data: { subscriptionActive: false, subscriptionPlan: null },
+      data: {
+        subscriptionActive: false,
+        subscriptionPlan: null,
+        subscriptionEndsAt: null,
+      },
     });
   });
 
@@ -434,6 +587,7 @@ describe("getShopEntitlements", () => {
         shop: SHOP_DOMAIN,
         subscriptionActive: false,
         subscriptionPlan: null,
+        subscriptionEndsAt: null,
       },
     });
     expect(warn).toHaveBeenCalledTimes(1);
@@ -456,13 +610,20 @@ describe("getShopEntitlements", () => {
 });
 
 describe("refreshPlanSnapshotAfterAuth", () => {
-  const GROWTH = { subscriptionActive: true, subscriptionPlan: "growth" };
-  const NO_PLAN = { subscriptionActive: false, subscriptionPlan: null };
+  const GROWTH = {
+    subscriptionActive: true,
+    subscriptionPlan: "growth",
+    subscriptionEndsAt: null,
+  };
+  const NO_PLAN = {
+    subscriptionActive: false,
+    subscriptionPlan: null,
+    subscriptionEndsAt: null,
+  };
 
   /** A settings row that remembers what was written to it, in order. */
   function storedPlan(initial: typeof GROWTH | typeof NO_PLAN) {
-    let row: { subscriptionActive: boolean; subscriptionPlan: string | null } =
-      { ...initial };
+    let row: EntitlementSnapshot = { ...initial };
     const writes: Array<typeof row> = [];
     const { db } = fakeDb({
       findUnique: vi.fn(async () => ({ ...row })),

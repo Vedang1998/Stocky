@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "preact/hooks";
 import type { ReceivableTransfer, TransferLine, TransferSheet } from "./api-types";
-import { createActionQueue, failureOutcome, type ActionOutcome } from "./action-queue";
+import { createActionQueue, stoppedDetail, failureOutcome, type ActionOutcome } from "./action-queue";
 import { formatQuantity } from "./format";
 import { parseCount } from "./receiving";
 import { useScanner } from "./use-scanner";
@@ -10,6 +10,8 @@ import {
   loadTransferSheet,
   loadTransfers,
   mostCountedIn,
+  nextTransferLimit,
+  TRANSFER_LIST_FIRST,
   postTransferReceipt,
   transferHeading,
   sendTransferCount,
@@ -29,7 +31,16 @@ export function TransferReceive({ onBack }: { onBack: () => void }) {
       />
     );
   }
-  return <TransferList locationId={locationId} onBack={onBack} onPick={setTransferId} />;
+  // Keyed by location: a new location starts a fresh list at the first page,
+  // never the old location's list or its "show more" size.
+  return (
+    <TransferList
+      key={locationId ?? "none"}
+      locationId={locationId}
+      onBack={onBack}
+      onPick={setTransferId}
+    />
+  );
 }
 
 type ListState =
@@ -48,13 +59,15 @@ function TransferList({
 }) {
   const [state, setState] = useState<ListState>({ kind: "loading" });
   const [attempt, setAttempt] = useState(0);
+  const [limit, setLimit] = useState(TRANSFER_LIST_FIRST);
   const [now, setNow] = useState(0);
 
   useEffect(() => {
     const controller = typeof AbortController === "function" ? new AbortController() : null;
-    setState({ kind: "loading" });
+    // Showing more keeps the list on screen while the longer one loads.
+    setState((current) => (current.kind === "ready" ? current : { kind: "loading" }));
     setNow(Date.now());
-    void loadTransfers(fetch, locationId, controller?.signal).then((result) => {
+    void loadTransfers(fetch, locationId, controller?.signal, limit).then((result) => {
       if (result === null) return;
       setState(
         result.ok
@@ -63,7 +76,8 @@ function TransferList({
       );
     });
     return () => controller?.abort();
-  }, [locationId, attempt]);
+  }, [locationId, attempt, limit]);
+  const moreLimit = nextTransferLimit(limit);
 
   return (
     <s-page heading="Receive a transfer">
@@ -107,7 +121,10 @@ function TransferList({
                       </s-box>
                     </s-clickable>
                   ))}
-                  {state.hasMore && (
+                  {state.hasMore && moreLimit !== null && (
+                    <s-button onClick={() => setLimit(moreLimit)}>Show more transfers</s-button>
+                  )}
+                  {state.hasMore && moreLimit === null && (
                     <s-text color="subdued">
                       More transfers are on their way. Receive some, then they appear here.
                     </s-text>
@@ -175,10 +192,10 @@ function TransferSheetScreen({
   // One queue for scans, count edits and the receipt, so none overlaps.
   const [queue] = useState(() =>
     createActionQueue({
-      onIdle: (dropped) => {
+      onIdle: (dropped, threw) => {
         setBusy(false);
-        if (dropped > 0) {
-          const more = `${dropped} later ${dropped === 1 ? "action was" : "actions were"} not sent. Check the counts shown, then try again.`;
+        const more = stoppedDetail(dropped, threw);
+        if (more) {
           setNotice((current) =>
             current
               ? { ...current, detail: current.detail ? `${current.detail} ${more}` : more }

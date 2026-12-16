@@ -1,7 +1,7 @@
 # ProPo — testing instructions for Shopify App Review
 
 **Status:** Draft for owner review. Not submitted.
-**Prepared:** 2026-11-10, against `main` at `2685081`.
+**Prepared:** 2026-11-10, against `main` at `2685081`. **Labels rechecked:** 2026-12-16, against `main` at `c59dd5c`, with steps 2 and 3 as they work once PR #219 (plan selection on first open) is merged.
 **Sources:** App Store requirements 1.2, 2.1, 2.3 and 4.5 ([link](https://shopify.dev/docs/apps/launch/shopify-app-store/app-store-requirements)); [Pass app review](https://shopify.dev/docs/apps/launch/app-store-review/pass-app-review); [Shopify App Pricing — Testing](https://shopify.dev/docs/apps/launch/billing/shopify-app-pricing#testing).
 
 Part A is for the owner and is not pasted anywhere. Part B is the text for the **Testing instructions** field of the submission form. Button and field names in Part B are copied from the UI code on `main`; update them if the UI changes before submission.
@@ -13,9 +13,9 @@ Part A is for the owner and is not pasted anywhere. Part B is the text for the *
 These instructions only work if all of the following are true on the build Shopify reviews. Each item is a failure reason Shopify lists in [Common app review problems](https://shopify.dev/docs/apps/launch/app-store-review/pass-app-review#common-app-review-problems).
 
 1. **Install lands in the app with no shop-domain prompt** [2.3.1–2.3.4]. Done in PR #76: the template landing page and the shop-domain field are gone.
-2. **Billing uses Shopify App Pricing** [1.2.1–1.2.3]. The billing page now sends plan changes to Shopify's hosted plan page and no longer calls the Billing API. Still needed: the plans themselves in the Partner Dashboard, with handles `essentials`, `growth` and `pro`, and `SHOPIFY_APP_HANDLE` set on the server.
+2. **Billing uses Shopify App Pricing** [1.2.1–1.2.3]. The billing page now sends plan changes to Shopify's hosted plan page and no longer calls the Billing API. Still needed: the plans themselves in the Partner Dashboard, with handles `essentials`, `growth` and `pro`; `SHOPIFY_APP_HANDLE` set on the server; and the Partner API settings `SHOPIFY_PARTNER_ORG_ID`, `SHOPIFY_PARTNER_API_ACCESS_TOKEN` and `SHOPIFY_APP_GID`. Without the Partner API settings the app reads the plan from the Admin API, which likely lists no App Pricing plan (R-195). It then never sends a shop to plan selection (steps 2 and 3 fail), and Billing may show no plan after one is chosen.
 3. **Plans can be tested by the reviewer at no charge.** The review store belongs to Shopify, not to our Partner organization, so only free plans and paid plans marked "free for partners and developers" are available to it at no charge. Mark Essentials, Growth and Pro that way in the plan settings.
-4. **Every feature named in the listing works without an error** [2.1.1, 2.1.2]. On `main`, these actions stop with an error unless their switch is on: PO "Receive" and Warehouse scanning (`FEATURE_RECEIPT_WRITES`), stocktake "Complete — push deltas to Shopify" (`FEATURE_STOCKTAKE_INVENTORY_WRITES`), transfer "Ship" and "Receive at destination" (`FEATURE_TRANSFER_WRITES`). The merchant sees "… is switched off in this app for now." Transfer "Ship" also needs the `write_inventory_transfers` scope, which is not requested. For each feature, either switch it on after its release gate passes, or remove it from the listing and from Part B below.
+4. **Every feature named in the listing works without an error** [2.1.1, 2.1.2]. On `main`, these actions stop with an error unless their switch is on: receiving a purchase order on its **Receive** page (`FEATURE_RECEIPT_WRITES`); completing a stocktake so Shopify is updated (`FEATURE_STOCKTAKE_INVENTORY_WRITES`); shipping and receiving a transfer (`FEATURE_TRANSFER_WRITES`). The merchant sees "… is switched off in this app for now." Transfers need no extra scope: the app moves the stock with `inventoryAdjustQuantities` under `write_inventory`. The owner decided on 2026-12-11 that the launch listing includes receiving, stocktakes and transfers, so all three switches go on in the reviewed build once each feature's inventory write release gate has passed (`docs/product/06_ROADMAP_AND_RELEASE_GATES.md`; `app/lib/feature-flags.server.ts`). That decision did not waive the gates. A feature whose gate has not passed by submission stays switched off and comes out of the listing and Part B.
 5. **No developer text in the UI.** Done in PR #125 (issue #80); a unit test refuses developer commands, environment variable names and internal phrases on the app's screens.
 6. **The background worker and Redis run in production**, so catalog sync and order webhooks are processed.
 7. **The protected customer data request is approved** (see `PROTECTED_CUSTOMER_DATA_ANSWERS.md`). Without it, order data will not reach the app on the review store.
@@ -46,82 +46,84 @@ Create test orders **after** installing ProPo (step 2), because ProPo picks up n
 ### 2. Install
 
 1. Install ProPo from the link provided. Shopify shows the permission screen.
-2. Approve. You land on ProPo's **Home** page.
+2. Approve. The store has no ProPo plan yet, so Shopify's plan selection page for ProPo opens.
 
-Expected: no screen asks for a store address, and the app opens inside Shopify admin.
+Expected: no screen asks for a store address.
 
 ### 3. Choose a plan
 
-1. Open **Billing** in the ProPo menu.
-2. Choose a plan. Shopify's plan page opens; choose **Growth** and approve. The plan is free on test stores.
-3. You return to ProPo, and Billing shows the active plan.
+1. On Shopify's plan page, choose **Growth** and approve. The plan is free on test stores.
+2. You return to ProPo's **Home** page, inside Shopify admin.
+3. Open **Billing** in the ProPo menu. **Current plan** shows Growth. **Change plan** opens the same Shopify page.
 
 Upgrading or downgrading works from the same page without contacting support.
 
 ### 4. Sync the catalog
 
-1. On **Home**, click **Sync catalog**.
-2. Refresh after one to two minutes.
+1. On **Home**, the catalog sync starts by itself after install. If **Set up ProPo** shows a **Sync catalog** button, click it.
+2. Wait one to two minutes. The page updates on its own while the sync runs.
 
-Expected: **Variants synced** shows the number of variants in your store.
+Expected: under **Overview**, **Variants synced** shows the number of variants in your store, and **Check your locations** lists your locations.
 
 ### 5. Add a supplier
 
-1. Open **Suppliers**. Enter a **Supplier name**, **Contact email** and **Currency**, then **Add supplier**.
-2. Open the supplier. Under **SKU mappings**, choose a **Shopify variant**, enter a **Vendor SKU**, **MOQ** and **Pack size**, and click **Add mapping**. Repeat for the other two products.
-3. Under **Volume pricing tiers**, add one tier with **Min qty**, **Unit cost** and **Add tier**.
+1. Open **Suppliers** and click **Add supplier**. Enter a **Supplier name**, **Currency** and **Contact email**, then click **Add supplier**.
+2. On the supplier's page, under **Add products**, choose your vendor in **Add every product from a Shopify vendor** and click **Add vendor's products**.
+3. Under **Products**, click **Edit** on one product. Enter a **Supplier SKU**, a **Cost**, a **Minimum order quantity** and a **Pack size**, then click **Save terms**.
+4. On the same product, add a price tier: enter **From quantity** and **Unit cost**, then click **Add tier**. Click **Done**.
 
-Expected: the mappings and tier appear in their tables.
+Expected: the three products appear under **Products**, and the tier appears on the product you edited.
 
-### 6. Buying table
+### 6. Replenishment worksheet
 
-1. Open **Buying Table**. Choose your supplier under **Vendor** and your location under **Location**, then click **Load**.
-2. Each row shows **Current** stock, **Incoming**, **Velocity/day**, **ABC**, **Reorder pt** and a suggested **To buy** quantity.
-3. Change one **To buy** value, then click **Create draft PO from quantities**.
+1. Open **Replenishment**. Under **New worksheet**, choose your supplier under **Supplier**, tick **Raise suggestions to the supplier's minimum order quantity** and **Round suggestions up to full packs**, and click **Generate worksheet**.
+2. Each row shows a **Suggested** and an **Order** quantity. Click **View** on a row to see the numbers behind its suggestion. **Columns** adds columns such as **Available**, **Incoming**, **Per day**, **Reorder point** and **ABC**.
+3. Change one **Order** value. Under **Purchase orders**, choose **Deliver to** and click **Create draft** on your supplier's row.
 
-Expected: a draft purchase order appears on **Purchase Orders**, priced from the supplier's volume tier. Quantities are raised to the supplier's MOQ and rounded up to a whole pack. Products with no orders yet show a sales rate of zero; that is correct for a new install.
+Expected: a draft purchase order appears in **Purchase orders**, with each line's cost taken from the supplier's terms and price tiers. Products with no orders yet have no sales and get no suggestion from sales; that is correct for a new install.
 
 ### 7. Purchase order with landed cost
 
-1. Open **Purchase Orders**. Under **Create purchase order**, choose the supplier and a destination location, enter **Freight cost** and **Customs / duties**, choose **Landed cost allocation** (By line cost, By weight or By volume), and click **Create draft PO**.
-2. On the new order, choose a variant, enter a **Quantity** and click **Add line**. Add a second line.
-3. Click **Mark ordered (locks landed costs)**.
-4. Click **Receiver PDF** to download the receiving sheet.
+1. Open **Purchase orders** and click **Create purchase order**. Choose the **Supplier** and **Deliver to**, then click **Create draft**.
+2. Under **Add products**, search with **Find a product**, enter a **Quantity** (and a **Unit cost** if the supplier has none for it) and click **Add**. Add a second product.
+3. Under **Charges**, click **Add charge**, choose **Shipping** as the **Type** and enter an **Amount**. Add a second charge of type **Duties and customs**. Keep **Spread across lines** ticked, choose how to split them under **Spread charges by** (By line cost, By quantity, By weight or By volume), and click **Save charges**.
+4. Under **Actions**, click **Mark as sent**.
+5. Under **Documents**, click **Receiving sheet (PDF, no costs)** to download the receiving sheet.
 
-Expected: each line shows a **Landed unit cost** that includes its share of freight and duties. Freight and duties are entered when the order is created; orders created from the buying table do not carry them.
+Expected: under **Products**, each line's **Landed unit cost** includes its share of the shipping and duties, and **Total** shows the charges.
 
-`Include steps 8–10 only if those features are switched on in the reviewed build.`
+`Steps 8–10 are in the launch listing (owner decision 2026-12-11); their switches go on in the reviewed build once each feature's release gate has passed.`
 
 ### 8. Receive stock
 
-1. On the purchase order, enter a **Receive qty** for one line and click **Receive**. Check the product's inventory in Shopify admin.
-2. Open **Warehouse**, choose the purchase order, type or scan a product barcode into **Scan barcode**, and press Enter. Click **Receive +1** for another unit.
-3. Click **Confirm receipt — print N labels (ZPL)** (N is the number scanned) to download the label file.
+1. Open **Receiving**. Find the purchase order from step 7 and click **Receive**.
+2. Scan a product barcode, or type its SKU, into **Scan a barcode or type a SKU** and press Enter (or click **Count 1**). Each scan adds one unit to that line's **Receive now**. Type a quantity into **Receive now** on the other line.
+3. Click **Receive N units** (N is the total). Check the product's inventory in Shopify admin.
+4. In the banner that confirms the receipt, click **Print labels for these units (ZPL)** to download the label file.
 
-Expected: received quantities update on the order and in Shopify inventory.
+Expected: the purchase order's **Received** column and Shopify inventory at the **Deliver to** location go up by the units received.
 
 ### 9. Stocktake
 
-1. Open **Stocktakes**. Enter a **Name**, choose a **Location**, click **Freeze expected & start**.
-2. Add a variant, enter a **Counted qty** different from expected, click **Save**.
-3. Click **Complete — push deltas to Shopify**.
+1. Open **Stocktakes**. Under **Start a count**, enter a **Name**, choose a **Location**, leave **What to count** as **Everything stocked at the location**, and click **Start count**.
+2. Under **Items**, enter a counted quantity for one item that differs from its **Expected** quantity, and click **Save**.
+3. Under **Finish the count**, click **Complete and leave them unchanged** (shown while other items have no count), or **Complete count** once every item is counted.
 
-Expected: the **Delta** column shows the difference, and Shopify inventory matches the count afterwards.
+Expected: the **Difference** column shows the difference, and Shopify inventory matches the count afterwards.
 
 ### 10. Transfer
 
-1. Open **Transfers**. Choose **Source location** and **Destination location**, click **Create draft**.
-2. **Add line**, enter **Picked qty**, click **Pick**, then **Ship (creates Shopify transfer)**, then **Receive at destination**.
+1. Open **Transfers**. Under **New transfer**, choose **From** and **To**, then click **Create draft**.
+2. Under **Add items**, add a product with **Add to transfer**. Enter a quantity under **Picked to ship** and click **Save**, then click **Ship transfer**. Under **Receive items**, click **Receive all**.
 
 Expected: stock moves between the two locations in Shopify.
 
 ### 11. Reports
 
-1. Open **Analytics** and click **Run ABC analysis now**.
-2. Review **Inventory valuation**, **Dead stock (no sales in 120 days)** and the low-stock list.
-3. Click **Download valuation CSV**.
+1. Open **Reports**. Open **ABC analysis**, then **Dead stock**, then **Stock on hand**.
+2. On **Stock on hand**, click **Download CSV**.
 
-Expected: the CSV downloads with one row per variant.
+Expected: the CSV downloads with the rows the report shows.
 
 ### 12. Uninstall
 
