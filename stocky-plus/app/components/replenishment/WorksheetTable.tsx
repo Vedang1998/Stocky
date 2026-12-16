@@ -5,6 +5,7 @@ import { variantLabel } from "../../lib/replenishment/worksheet/labels";
 import { MAX_QUANTITY, type WarningCode } from "../../lib/replenishment/types";
 import {
   lineMargin,
+  MARGIN_GAP_CELL,
   revenuePerDay,
   STOCK_STATUS_LABELS,
   WARNING_LABELS,
@@ -36,18 +37,24 @@ function SortableHeader({
   view,
   path,
   numeric = false,
+  listSlot,
 }: {
   label: string;
   sortKey: WorksheetSortKey;
   view: WorksheetView;
   path: string;
   numeric?: boolean;
+  /** "primary" makes this column the row's heading in the narrow list layout. */
+  listSlot?: "primary";
 }) {
   const active = view.sort.key === sortKey;
   const ascending = view.sort.direction === "asc";
   const search = worksheetViewSearch(view, { sortKey }).toString();
   return (
-    <s-table-header {...(numeric ? { format: "numeric" as const } : {})}>
+    <s-table-header
+      {...(numeric ? { format: "numeric" as const } : {})}
+      {...(listSlot ? { listSlot } : {})}
+    >
       <s-link
         href={search ? `${path}?${search}` : path}
         accessibilityLabel={
@@ -143,9 +150,13 @@ type CellContext = Pick<LineDetailContext, "currencyCode" | "salesDays"> & {
   smartForecast: SmartForecastColumn;
 };
 
+/** The product column's narrowest width: a thumbnail and a readable name. */
+const PRODUCT_MIN_WIDTH = "240px";
+
 const SMART_FORECAST_STATUS_TEXT = {
   PLAN: `${lowestPlanWith("forecast.smart")?.displayName ?? "Higher"} plan`,
   METHOD: "Last X days only",
+  SETTINGS: "Make a new worksheet",
   UNAVAILABLE: "Not available now",
 } as const;
 
@@ -186,6 +197,17 @@ type ColumnSpec = {
   numeric: boolean;
   cell: (line: WorksheetLine, context: CellContext) => ReactNode;
 };
+
+/**
+ * A margin or markup figure, or the reason there is none, so a blank for a
+ * missing cost reads differently from one for a price in another currency.
+ */
+function marginCell(line: WorksheetLine, field: "margin" | "markup"): ReactNode {
+  const result = lineMargin(line);
+  const value = result[field];
+  if (value != null || result.gap == null) return percent(value);
+  return <s-text color="subdued">{MARGIN_GAP_CELL[result.gap]}</s-text>;
+}
 
 const COLUMNS: Record<WorksheetColumn, ColumnSpec> = {
   sku: {
@@ -240,13 +262,13 @@ const COLUMNS: Record<WorksheetColumn, ColumnSpec> = {
     label: "Margin",
     sortKey: null,
     numeric: true,
-    cell: (line) => percent(lineMargin(line).margin),
+    cell: (line) => marginCell(line, "margin"),
   },
   markup: {
     label: "Markup",
     sortKey: null,
     numeric: true,
-    cell: (line) => percent(lineMargin(line).markup),
+    cell: (line) => marginCell(line, "markup"),
   },
   available: {
     label: "Available",
@@ -375,7 +397,7 @@ export function WorksheetTable({
   return (
     <s-table>
       <s-table-header-row>
-        <SortableHeader label="Product" sortKey="product" {...header} />
+        <SortableHeader label="Product" sortKey="product" listSlot="primary" {...header} />
         {columns.map((column) => {
           const spec = COLUMNS[column];
           return spec.sortKey ? (
@@ -401,15 +423,20 @@ export function WorksheetTable({
         {lines.map((line) => (
           <s-table-row key={line.id}>
             <s-table-cell>
-              <s-grid gridTemplateColumns="auto 1fr" gap="small-200" alignItems="center">
-                <s-thumbnail size="small" src={line.imageUrl ?? undefined} alt="" />
-                <s-stack direction="block" gap="none">
-                  <s-text type="strong">{line.productTitle}</s-text>
-                  {variantLabel(line) !== line.productTitle && (
-                    <s-text color="subdued">{line.variantTitle}</s-text>
-                  )}
-                </s-stack>
-              </s-grid>
+              {/* A floor on the product column: with many columns on, the
+                  table scrolls sideways instead of squeezing the name into
+                  the next column. */}
+              <s-box minInlineSize={PRODUCT_MIN_WIDTH}>
+                <s-grid gridTemplateColumns="auto 1fr" gap="small-200" alignItems="center">
+                  <s-thumbnail size="small" src={line.imageUrl ?? undefined} alt="" />
+                  <s-stack direction="block" gap="none">
+                    <s-text type="strong">{line.productTitle}</s-text>
+                    {variantLabel(line) !== line.productTitle && (
+                      <s-text color="subdued">{line.variantTitle}</s-text>
+                    )}
+                  </s-stack>
+                </s-grid>
+              </s-box>
             </s-table-cell>
             {columns.map((column) => (
               <s-table-cell key={column}>{COLUMNS[column].cell(line, cellContext)}</s-table-cell>

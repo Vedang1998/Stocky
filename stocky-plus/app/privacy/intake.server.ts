@@ -9,10 +9,8 @@ import { Prisma, type PrivacyRequestResolution } from "@prisma/client";
 import { getControlPlanePrisma } from "../sync/control-plane-db.server";
 import { SyncControlPlaneError } from "../sync/errors";
 import { normalizeShopDomain } from "../tenant/shop-domain";
-import { PRIVACY_REQUEST_DUE_DAYS } from "./config.server";
+import { privacyDueAt } from "./config.server";
 import type { ComplianceTopic } from "./topics";
-
-const DAY_MS = 24 * 60 * 60 * 1000;
 
 const STORED_TOPIC = {
   "customers/data_request": "CUSTOMERS_DATA_REQUEST",
@@ -40,6 +38,38 @@ function field(payload: unknown, key: string): unknown {
   return payload !== null && typeof payload === "object"
     ? (payload as Record<string, unknown>)[key]
     : undefined;
+}
+
+/**
+ * Shopify sends shop/redact 48 hours after the uninstall, and its API Terms
+ * (section 6.2.3) count the 30 days for deleting a shop's data from the
+ * uninstall. A shop/redact for a shop uninstalled here is therefore due 30
+ * days after that uninstall, not after the webhook arrived. Any other request,
+ * and a shop/redact for a shop that is switched on or not recorded as
+ * uninstalled, counts from arrival.
+ */
+type ShopUninstallState = {
+  processingEnabled: boolean;
+  uninstalledAt: Date | null;
+  reinstalledAt: Date | null;
+};
+
+function dueAt(
+  topic: ComplianceTopic,
+  receivedAt: Date,
+  shop: ShopUninstallState | null,
+): Date {
+  const uninstalledAt = shop?.uninstalledAt;
+  // As the retention sweep decides it: switched off, uninstalled, and not
+  // installed since. The uninstall must also come before this request.
+  const uninstalled =
+    !shop?.processingEnabled &&
+    uninstalledAt &&
+    (!shop.reinstalledAt || uninstalledAt > shop.reinstalledAt) &&
+    uninstalledAt < receivedAt;
+  return privacyDueAt(
+    topic === "shop/redact" && uninstalled ? uninstalledAt : receivedAt,
+  );
 }
 
 export async function recordPrivacyRequest(input: {
@@ -81,7 +111,12 @@ export async function recordPrivacyRequest(input: {
 
   const shop = await prisma.shop.findUnique({
     where: { myshopifyDomain: domain.normalized },
-    select: { id: true },
+    select: {
+      id: true,
+      processingEnabled: true,
+      uninstalledAt: true,
+      reinstalledAt: true,
+    },
   });
 
   // ProPo stores no customer records, so a customer request is answered the
@@ -110,7 +145,7 @@ export async function recordPrivacyRequest(input: {
         ordersListed:
           customerRequest && Array.isArray(orders) ? orders.length : null,
         receivedAt: now,
-        dueAt: new Date(now.getTime() + PRIVACY_REQUEST_DUE_DAYS * DAY_MS),
+        dueAt: dueAt(input.topic, now, shop),
         nextAttemptAt: now,
         resolution: customerRequest ? "NO_CUSTOMER_DATA_HELD" : null,
         resolvedAt: customerRequest ? now : null,

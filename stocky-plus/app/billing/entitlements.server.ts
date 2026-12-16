@@ -8,14 +8,23 @@ import type { TenantDb } from "../tenant/tenant-db.server";
 import {
   entitlementSnapshot,
   hasCapability,
+  NO_PLAN_SNAPSHOT,
+  PLAN_ENDED_MESSAGE,
   resolveEntitlements,
+  snapshotAllowsChanges,
+  snapshotHasEnded,
   type EntitlementSnapshot,
   type ShopEntitlements,
 } from "./entitlements";
 import type { CapabilityKey } from "./plans";
 import { subscriptionSourceFor } from "./subscription-source.server";
 
-export { checkLimit, hasCapability } from "./entitlements";
+export {
+  checkLimit,
+  hasCapability,
+  snapshotAllowsChanges,
+  snapshotHasEnded,
+} from "./entitlements";
 export type { LimitCheck, ShopEntitlements } from "./entitlements";
 
 /**
@@ -83,7 +92,7 @@ export async function refreshPlanSnapshotAfterAuth({
     attempt += 1
   ) {
     try {
-      await withTimeout(getShopEntitlements({ admin, db }), timeoutMs);
+      await readPlanWithTimeout({ admin, db, timeoutMs });
       return;
     } catch (error) {
       console.error(
@@ -95,10 +104,30 @@ export async function refreshPlanSnapshotAfterAuth({
   }
 }
 
-const NO_PLAN_SNAPSHOT: EntitlementSnapshot = {
-  subscriptionActive: false,
-  subscriptionPlan: null,
-};
+/**
+ * Reads the plan from Shopify and stores it, or rejects after `timeoutMs`.
+ * `admin` may be a promise, so getting the client counts toward the limit.
+ *
+ * A read that timed out is not cancelled and still stores when it finishes.
+ * Stores are last-write-wins, so if the plan changes within those seconds an
+ * older read can land after a newer one; the next read corrects it.
+ */
+export async function readPlanWithTimeout({
+  admin,
+  db,
+  timeoutMs,
+}: {
+  admin: AdminGraphQLClient | Promise<AdminGraphQLClient>;
+  db: TenantDb;
+  timeoutMs: number;
+}): Promise<ShopEntitlements> {
+  return withTimeout(
+    Promise.resolve(admin).then((client) =>
+      getShopEntitlements({ admin: client, db }),
+    ),
+    timeoutMs,
+  );
+}
 
 /**
  * Rejects after `ms`; the read itself is not cancelled, and if it finishes
@@ -117,7 +146,7 @@ function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
  * throws on an HTTP error (for a 401 it has already dropped the stored token,
  * and the next request exchanges again). Never the whole error.
  */
-function describeFailure(error: unknown): string {
+export function describeFailure(error: unknown): string {
   if (error instanceof Response) return `HTTP ${error.status}`;
   return error instanceof Error
     ? `${error.name}: ${error.message}`
@@ -142,7 +171,8 @@ function isWriteConflict(error: unknown): boolean {
 function sameSnapshot(a: EntitlementSnapshot, b: EntitlementSnapshot): boolean {
   return (
     a.subscriptionActive === b.subscriptionActive &&
-    a.subscriptionPlan === b.subscriptionPlan
+    a.subscriptionPlan === b.subscriptionPlan &&
+    a.subscriptionEndsAt?.getTime() === b.subscriptionEndsAt?.getTime()
   );
 }
 
@@ -152,7 +182,11 @@ async function readSnapshot(
 ): Promise<EntitlementSnapshot | null> {
   return db.shopSettings.findUnique({
     where: { shop },
-    select: { subscriptionActive: true, subscriptionPlan: true },
+    select: {
+      subscriptionActive: true,
+      subscriptionPlan: true,
+      subscriptionEndsAt: true,
+    },
   });
 }
 
@@ -217,27 +251,74 @@ function planRequired(message: string): Response {
 }
 
 /**
- * Gate for routes that still use the stored snapshot rather than
- * per-capability entitlements: throws a 403 unless the last snapshot recorded
- * an active plan. Actions must call it too; hiding a form is not a gate.
+ * Where the plan gate gets an Admin API client to read the plan again: the
+ * request's own client, or a function that makes one only when it is needed
+ * (POS requests build an offline client).
  */
-export async function requireActivePlanSnapshot(db: TenantDb): Promise<void> {
-  const settings = await db.shopSettings.findUnique({
+export type PlanReadAdmin =
+  AdminGraphQLClient | (() => Promise<AdminGraphQLClient>);
+
+/** How long a page or a change waits for Shopify to re-read an ended plan. */
+export const ENDED_PLAN_READ_TIMEOUT_MS = 5_000;
+
+/**
+ * The stored plan the snapshot gate and the plan banners decide on.
+ *
+ * When it records an end that has passed and `admin` is given, the plan is
+ * read from Shopify again first and that read is used (R180-5): Shopify sends
+ * no webhook when a cancellation at the end of the cycle takes effect, and a
+ * renewal whose webhook was lost would otherwise stay refused until someone
+ * opens Billing, which POS staff cannot. The read stores what it finds, so
+ * the next request sees a renewed plan or no plan and reads Shopify no more
+ * (a subscription still listed past its end counts as no plan, R207-4). A
+ * failed or slow read is logged and the stored plan decides.
+ */
+export async function readPlanSnapshot(
+  db: TenantDb,
+  admin?: PlanReadAdmin,
+): Promise<EntitlementSnapshot | null> {
+  const stored = await db.shopSettings.findUnique({
     where: { shop: db.authority.myshopifyDomain },
-    select: { subscriptionActive: true },
+    select: {
+      subscriptionActive: true,
+      subscriptionPlan: true,
+      subscriptionEndsAt: true,
+    },
   });
-  if (snapshotAllowsChanges(settings)) return;
-  throw planRequired(NO_ACTIVE_PLAN_MESSAGE);
+  if (!admin || !snapshotHasEnded(stored)) return stored;
+  try {
+    const entitlements = await readPlanWithTimeout({
+      admin: typeof admin === "function" ? admin() : admin,
+      db,
+      timeoutMs: ENDED_PLAN_READ_TIMEOUT_MS,
+    });
+    return entitlementSnapshot(entitlements);
+  } catch (error) {
+    console.error(
+      "[billing] reading an ended plan again failed:",
+      describeFailure(error),
+      { shopId: db.authority.shopId },
+    );
+    return stored;
+  }
 }
 
 /**
- * The one rule for "the stored snapshot allows changes", for loaders that
- * already hold the ShopSettings row (Home, Buying Table).
+ * Gate for routes that still use the stored snapshot rather than
+ * per-capability entitlements: throws a 403 unless the last snapshot recorded
+ * an active plan whose recorded end has not passed (`snapshotAllowsChanges`).
+ * Actions must call it too; hiding a form is not a gate. Pass `admin` so a
+ * plan whose recorded end has passed is read again first (R180-5).
  */
-export function snapshotAllowsChanges(
-  settings: { subscriptionActive: boolean } | null,
-): boolean {
-  return settings?.subscriptionActive === true;
+export async function requireActivePlanSnapshot(
+  db: TenantDb,
+  admin?: PlanReadAdmin,
+): Promise<void> {
+  const settings = await readPlanSnapshot(db, admin);
+  if (snapshotAllowsChanges(settings)) return;
+  throw planRequired(
+    settings?.subscriptionActive ? PLAN_ENDED_MESSAGE : NO_ACTIVE_PLAN_MESSAGE,
+  );
 }
 
 /**

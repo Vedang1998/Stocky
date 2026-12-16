@@ -42,6 +42,12 @@ npx prisma generate
 npm run db:seed        # optional demo supplier
 ```
 
+The seed also gives its demo shop a stored plan so plan pages open. To try
+the app as a shop on a real plan without a subscription, set
+`STOCKY_DEV_PLAN_OVERRIDE` in `.env` (essentials, growth or pro; honoured only
+when `NODE_ENV` is `development`) and open Billing once. Never run the seed or
+the override against a production database (risk R-205).
+
 ## 3. Link the Shopify Partner app
 
 ```bash

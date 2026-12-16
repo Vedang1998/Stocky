@@ -89,8 +89,9 @@ as zero demand.
 `lowestPlanWith("forecast.smart")`) is one of the optional columns under
 **Columns**. It is off by default, and nothing is read unless the merchant
 turned it on, the shop's plan includes `forecast.smart` and the worksheet was
-made with "Last X days". Otherwise the column shows "Pro plan" or "Last X
-days only" and nothing is read, not even the shop profile.
+made with "Last X days". Otherwise the column shows "Pro plan", "Last X
+days only", or "Make a new worksheet" for a worksheet whose saved settings
+can no longer be read, and nothing is read, not even the shop profile.
 
 When it runs, `smartForecastColumn` (`worksheet.server.ts`) forecasts only the
 rows on the current page (at most 100), from one read of the
@@ -100,23 +101,23 @@ When the recent average is kept it shows only "Recent average kept", with no
 figure, so that it never sits beside a different, recalculated number next
 to the worksheet's own Forecast demand.
 
-**Limits and failures.** The sales history read scans every order in the
-window, not only the page's variants, so its cost grows with the shop's
-order volume. One count runs first: when the window holds more than
-`SMART_FORECAST_COLUMN_MAX_ORDERS` (20,000) orders, the read is skipped. Any
+**Limits and failures.** The sales history read takes only the orders that
+hold a line for one of the page's variants (or the row's own variant): those
+processed in the window, and older ones with items added in the window,
+which are found from the variants' side rather than by paging the shop's
+sales. Its cost grows with those variants' orders, not with the whole
+shop's order volume (not yet timed on a large shop). The events are the same as a full scan filtered to those
+variants. One count runs first: when the window holds more than
+`SMART_FORECAST_COLUMN_MAX_ORDERS` (20,000) such orders, the read is skipped. Any
 failure, including that one, shows "Not available now" in the column and is
 logged; the worksheet itself still opens, so the merchant can always turn
 the column off. Each row's own "Run Smart Forecast" button is not capped.
-Making the read proportional to the rows shown (a per-variant daily rollup,
-or a per-worksheet cache) is listed below. The column is not sortable and is not in the CSV
+The column is not sortable and is not in the CSV
 export, because it is worked out when the page is shown and is never stored.
 Ordering from a forecast stays in the row detail panel, which shows why the
 model was chosen.
 
 ## Not done yet
-
-- The worksheet column's history read is proportional to the shop's orders
-  in the window, not to the rows shown; see "Limits and failures".
 
 - Out-of-stock days from inventory history (the adapter marks every day as
   unknown until the app keeps daily stock levels per variant).

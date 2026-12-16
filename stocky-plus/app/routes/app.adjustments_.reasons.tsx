@@ -35,15 +35,15 @@ import {
   STAFF_REQUIRED_MESSAGE,
 } from "../services/inventory-writes/actor.server";
 import { readFormId } from "../services/inventory-writes/form-values";
-import { planAllowsChanges } from "../services/inventory-writes/plan-access.server";
+import { readPlanAccess } from "../services/inventory-writes/plan-access.server";
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
-  const { db } = await requireAdminTenant({ request });
-  const [planActive, reasons] = await Promise.all([
-    planAllowsChanges(db),
+  const { admin, db } = await requireAdminTenant({ request });
+  const [{ planActive, planEnded }, reasons] = await Promise.all([
+    readPlanAccess(db, admin),
     listOwnAdjustmentReasons(db),
   ]);
-  return { planActive, reasons };
+  return { planActive, planEnded, reasons };
 };
 
 type AddValues = { name: string; shopifyReason: string };
@@ -62,8 +62,8 @@ const text = (value: FormDataEntryValue | null): string =>
   typeof value === "string" ? value : "";
 
 export const action = async ({ request }: ActionFunctionArgs) => {
-  const { db, actor } = await requireAdminTenantWithActor({ request });
-  await requireActivePlanSnapshot(db);
+  const { admin, db, actor } = await requireAdminTenantWithActor({ request });
+  await requireActivePlanSnapshot(db, admin);
   const form = await request.formData();
   const intent = form.get("intent");
 
@@ -161,7 +161,7 @@ function EditReason({
 }
 
 export default function AdjustmentReasons() {
-  const { planActive, reasons } = useLoaderData<typeof loader>();
+  const { planActive, planEnded, reasons } = useLoaderData<typeof loader>();
   const actionData = useActionData<typeof action>();
   const navigation = useNavigation();
   // Nothing is submitted twice, and nothing at all without an active plan.
@@ -187,7 +187,9 @@ export default function AdjustmentReasons() {
       <s-link slot="breadcrumb-actions" href="/app/adjustments">
         Adjustments
       </s-link>
-      {!planActive && <PlanRequiredBanner records="Adjustment reasons" />}
+      {!planActive && (
+        <PlanRequiredBanner records="Adjustment reasons" ended={planEnded} />
+      )}
       <ActionFeedback data={actionData} errorHeading="Reason issue" />
 
       <s-section heading="Your reasons">

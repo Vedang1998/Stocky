@@ -23,7 +23,7 @@ import {
 } from "../services/inventory-writes/actor.server";
 import { readFormId } from "../services/inventory-writes/form-values";
 import { listSyncedLocations } from "../services/inventory-writes/locations.server";
-import { planAllowsChanges } from "../services/inventory-writes/plan-access.server";
+import { readPlanAccess } from "../services/inventory-writes/plan-access.server";
 import { readShopTimeZone } from "../services/inventory-writes/shop-clock.server";
 import { formatShopTime } from "../services/inventory-writes/shop-time";
 import { readPageNumber } from "../services/stocktakes/stocktake-read.server";
@@ -41,21 +41,36 @@ import {
 } from "../services/transfers/transfer-display";
 import { MAX_TRANSFER_NOTES_LENGTH } from "../services/transfers/transfer-quantities";
 import { SUGGESTIONS_PATH } from "../services/transfers/transfer-suggestions";
+import { shopInTransitLine } from "../services/transfers/transfer-value";
+import { getShopInTransitValue } from "../services/transfers/transfer-value.server";
 import { SYNC_CATALOG_HINT } from "../lib/sync-copy";
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
-  const { db, tenant } = await requireAdminTenant({ request });
+  const { admin, db, tenant } = await requireAdminTenant({ request });
   const params = new URL(request.url).searchParams;
   const view = readTransferListView(params.get("view"));
   const page = readPageNumber(params.get("page"));
 
-  const [{ transfers, hasMore }, locations, planActive, timeZone] =
-    await Promise.all([
-      listTransfers(db, { view, page }),
-      listSyncedLocations(db),
-      planAllowsChanges(db),
-      readShopTimeZone(tenant),
-    ]);
+  const [
+    { transfers, hasMore },
+    locations,
+    { planActive, planEnded },
+    timeZone,
+    inTransit,
+  ] = await Promise.all([
+    listTransfers(db, { view, page }),
+    listSyncedLocations(db),
+    readPlanAccess(db, admin),
+    readShopTimeZone(tenant),
+    // Over every transfer in transit, not only the ones on this page. One
+    // sentence must not keep the list from opening (SEC182-N1).
+    view === "open"
+      ? getShopInTransitValue(db).catch((error: unknown) => {
+          console.error("Transfers list: value in transit not read", error);
+          return "UNAVAILABLE" as const;
+        })
+      : null,
+  ]);
   return {
     transfers,
     hasMore,
@@ -63,7 +78,9 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     page,
     locations,
     planActive,
+    planEnded,
     timeZone,
+    inTransit,
     writesEnabled: isInventoryWriteEnabled("transferWrites"),
   };
 };
@@ -78,8 +95,10 @@ const text = (value: FormDataEntryValue | null): string =>
   typeof value === "string" ? value : "";
 
 export const action = async ({ request }: ActionFunctionArgs) => {
-  const { tenant, db, actor } = await requireAdminTenantWithActor({ request });
-  await requireActivePlanSnapshot(db);
+  const { admin, tenant, db, actor } = await requireAdminTenantWithActor({
+    request,
+  });
+  await requireActivePlanSnapshot(db, admin);
   const form = await request.formData();
   if (form.get("intent") !== "create") {
     return { error: "That action is not available." };
@@ -149,12 +168,15 @@ export default function Transfers() {
     page,
     locations,
     planActive,
+    planEnded,
     timeZone,
+    inTransit,
     writesEnabled,
   } = useLoaderData<typeof loader>();
   const actionData = useActionData<typeof action>();
   // Nothing is submitted twice, and nothing at all without an active plan.
   const locked = useNavigation().state !== "idle" || !planActive;
+  const inTransitLine = shopInTransitLine(inTransit);
 
   const values: Partial<CreateValues> =
     actionData && "values" in actionData ? (actionData.values ?? {}) : {};
@@ -165,7 +187,9 @@ export default function Transfers() {
 
   return (
     <s-page heading="Transfers">
-      {!planActive && <PlanRequiredBanner records="Transfers" />}
+      {!planActive && (
+        <PlanRequiredBanner records="Transfers" ended={planEnded} />
+      )}
       {!writesEnabled && (
         <s-banner
           tone="warning"
@@ -261,6 +285,7 @@ export default function Transfers() {
         heading={view === "open" ? "Open transfers" : "Closed transfers"}
       >
         <s-stack direction="block" gap="base">
+          {inTransitLine && <s-text>{inTransitLine}</s-text>}
           <s-stack direction="inline" gap="base">
             {view === "open" ? (
               <s-link href={listHref("closed", 1)}>

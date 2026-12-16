@@ -107,26 +107,43 @@ describe("lineMargin", () => {
   };
 
   it("uses the Shopify unit cost when no supplier cost is set", () => {
-    expect(lineMargin(usd)).toEqual({ margin: "40.0", markup: "66.7", currenciesDiffer: false });
+    expect(lineMargin(usd)).toEqual({ margin: "40.0", markup: "66.7", gap: null });
   });
 
   it("prefers the supplier's listed cost over the Shopify cost", () => {
     expect(
       lineMargin({ ...usd, supplierCostAmount: "15.00", supplierCostCurrencyCode: "USD" }),
-    ).toEqual({ margin: "25.0", markup: "33.3", currenciesDiffer: false });
+    ).toEqual({ margin: "25.0", markup: "33.3", gap: null });
   });
 
   it("refuses to compare a price and a cost in different currencies", () => {
     expect(
       lineMargin({ ...usd, supplierCostAmount: "10.00", supplierCostCurrencyCode: "EUR" }),
-    ).toEqual({ margin: null, markup: null, currenciesDiffer: true });
+    ).toEqual({ margin: null, markup: null, gap: "CURRENCIES_DIFFER" });
   });
 
   it("has nothing to show without a cost", () => {
     expect(lineMargin({ ...usd, unitCostAmount: null, unitCostCurrencyCode: null })).toEqual({
       margin: null,
       markup: null,
-      currenciesDiffer: false,
+      gap: "NO_COST",
     });
+  });
+
+  it("says a price is missing rather than computing nothing silently", () => {
+    expect(lineMargin({ ...usd, priceAmount: null })).toMatchObject({ margin: null, gap: "NO_PRICE" });
+  });
+
+  it("does not call a missing currency a different one", () => {
+    expect(lineMargin({ ...usd, unitCostCurrencyCode: null })).toMatchObject({
+      margin: null,
+      gap: "CURRENCY_UNKNOWN",
+    });
+    expect(lineMargin({ ...usd, priceCurrencyCode: null })).toMatchObject({
+      gap: "CURRENCY_UNKNOWN",
+    });
+    expect(
+      lineMargin({ ...usd, supplierCostAmount: "10.00", supplierCostCurrencyCode: null }),
+    ).toMatchObject({ gap: "CURRENCY_UNKNOWN" });
   });
 });

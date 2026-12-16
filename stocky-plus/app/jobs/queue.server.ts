@@ -476,12 +476,28 @@ export async function enqueueOrderFactsSync(
   return { enqueued: true };
 }
 
+/**
+ * Create a reconcile job for the shop's order history, unless one is already
+ * queued or running. `idempotencyKey` replaces the default 15-minute bucket
+ * key: the nightly schedule passes one per shop-local day, so a shop gets one
+ * nightly reconcile a day however often the schedule looks.
+ */
 export async function enqueueOrderFactsReconcile(
   tenant: TenantAuthority,
   payload: Record<string, unknown> = {},
+  options: { idempotencyKey?: string; maxAttempts?: number } = {},
 ): Promise<{ enqueued: boolean; reason?: string }> {
   const auth = requireAuthority(tenant, "enqueueOrderFactsReconcile");
   const prisma = getControlPlanePrisma();
+  if (options.idempotencyKey) {
+    const created = await prisma.durableJob.findUnique({
+      where: {
+        shopId_idempotencyKey: { shopId: auth.shopId, idempotencyKey: options.idempotencyKey },
+      },
+      select: { id: true },
+    });
+    if (created) return { enqueued: false, reason: "already_created" };
+  }
   const existing = await prisma.durableJob.findFirst({
     where: {
       shopId: auth.shopId,
@@ -509,13 +525,43 @@ export async function enqueueOrderFactsReconcile(
       ...payload,
       scheduleBucket: bucket,
     },
-    idempotencyKey: `order-facts-reconcile:${auth.shopId}:${bucket}`,
+    idempotencyKey:
+      options.idempotencyKey ?? `order-facts-reconcile:${auth.shopId}:${bucket}`,
     correlationId: auth.correlationId,
     causationId: auth.causationId,
-    maxAttempts: 125,
+    maxAttempts: options.maxAttempts ?? 125,
   });
   await kickDispatcher();
   return { enqueued: true };
+}
+
+/**
+ * Whether the shop's order history has been imported since it was installed
+ * or last reinstalled, and no import is queued or running now. A reconcile
+ * before that would only repeat the import's work.
+ */
+export async function orderFactsImportSettled(tenant: TenantAuthority): Promise<boolean> {
+  const auth = requireAuthority(tenant, "orderFactsImportSettled");
+  const prisma = getControlPlanePrisma();
+  const shop = await prisma.shop.findUnique({
+    where: { id: auth.shopId },
+    select: { createdAt: true, reinstalledAt: true },
+  });
+  if (!shop) return false;
+  const installedAt =
+    shop.reinstalledAt && shop.reinstalledAt > shop.createdAt ? shop.reinstalledAt : shop.createdAt;
+  const imports: Array<{ state: string }> = await prisma.durableJob.findMany({
+    where: {
+      shopId: auth.shopId,
+      jobType: "order-facts-sync",
+      OR: [
+        { state: { in: ["PENDING", "RETRY_WAIT", "DISPATCH_LEASED", "ENQUEUED", "RUNNING"] } },
+        { state: "SUCCEEDED", createdAt: { gte: installedAt } },
+      ],
+    },
+    select: { state: true },
+  });
+  return imports.length > 0 && imports.every((job) => job.state === "SUCCEEDED");
 }
 
 export function createWebhookWorker(

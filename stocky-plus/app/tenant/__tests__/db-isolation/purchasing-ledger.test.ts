@@ -927,6 +927,61 @@ describe("purchasing ledger", () => {
       expect(await edit(5, null)).toEqual(["3.50", false]);
     });
 
+    it("records a 0 typed on a line with no cost as a manual cost of zero", async () => {
+      const { id, missingCostVariantGids } = await draft(await acme(), [
+        { variantGid: UNCOSTED, quantity: 2 },
+      ]);
+      expect(missingCostVariantGids).toEqual([UNCOSTED]);
+      const lineId = (await loadPurchaseOrder(dbA, id)).lineItems[0]!.id;
+      const edit = async (quantity: number, unitCost: string | null) => {
+        await updatePurchaseOrderLine(dbA, STAFF, id, await versionOf(id), lineId, {
+          quantity,
+          unitCost: unitCost === null ? null : decimal(unitCost),
+          discountPercent: null,
+          taxRatePercent: null,
+          note: null,
+        });
+        const line = (await loadPurchaseOrder(dbA, id)).lineItems[0]!;
+        return [line.unitCost.toFixed(2), line.manualCostOverride];
+      };
+
+      // A quantity change with the cost box left blank keeps the line flagged.
+      expect(await edit(3, null)).toEqual(["0.00", false]);
+      // Typing 0 confirms the item is free.
+      expect(await edit(3, "0")).toEqual(["0.00", true]);
+      // Clearing the box goes back to "no cost known".
+      expect(await edit(3, null)).toEqual(["0.00", false]);
+    });
+
+    it("does not take a 0 shown in a read-only cost box for a typed one", async () => {
+      const { id } = await draft(await acme(), [{ variantGid: UNCOSTED, quantity: 5 }]);
+      const lineId = (await loadPurchaseOrder(dbA, id)).lineItems[0]!.id;
+      const edit = async (quantity: number, costShownReadOnly: boolean) => {
+        await updatePurchaseOrderLine(dbA, STAFF, id, await versionOf(id), lineId, {
+          quantity,
+          unitCost: decimal("0"),
+          discountPercent: null,
+          taxRatePercent: null,
+          note: null,
+          costShownReadOnly,
+        });
+        const line = (await loadPurchaseOrder(dbA, id)).lineItems[0]!;
+        return [line.orderedQty, line.unitCost.toFixed(2), line.manualCostOverride];
+      };
+
+      // An editor opened while stock was received posts its read-only 0 with
+      // the marker; after the receipt is reversed the line is back to nothing
+      // received, and the save must still leave it without a cost.
+      expect(await edit(5, true)).toEqual([5, "0.00", false]);
+
+      // With stock received, the read-only 0 posted back on a quantity change
+      // is accepted and changes nothing about the cost, marker or not.
+      await transitionPurchaseOrder(dbA, STAFF, id, await versionOf(id), "markOrdered");
+      await receiveUnits(id, UNCOSTED, 2, "PARTIAL");
+      expect(await edit(6, true)).toEqual([6, "0.00", false]);
+      expect(await edit(7, false)).toEqual([7, "0.00", false]);
+    });
+
     it("changes the version for document changes but not for an internal line note", async () => {
       const { id } = await draft(await acme(), [{ variantGid: WIDGET, quantity: 10, unitCost: decimal("3.00") }]);
       const lineId = (await loadPurchaseOrder(dbA, id)).lineItems[0]!.id;
@@ -1094,9 +1149,35 @@ describe("purchasing ledger", () => {
       expect((await listPurchaseOrders(dbA, { view: "overdue" })).items).toEqual([]);
       const bySupplier = await listPurchaseOrders(dbA, { view: "all", search: "bolt", today: TODAY });
       expect(bySupplier.items.map((item) => item.id)).toEqual([late.id]);
+      // Many other suppliers matching the text do not hide the order's own.
+      const fillers = Array.from({ length: 205 }, (_, i) => ({
+        id: `0-bolt-filler-${String(i).padStart(3, "0")}`,
+        shop: SHOP_A_DOMAIN,
+        shopId: shopAId,
+        name: `Bolt Filler ${i}`,
+      }));
+      await migrationPrisma.supplier.createMany({ data: fillers });
+      const amongMany = await listPurchaseOrders(dbA, { view: "all", search: "bolt", today: TODAY });
+      expect(amongMany.items.map((item) => item.id)).toEqual([late.id]);
+      await migrationPrisma.supplier.deleteMany({ where: { id: { in: fillers.map((f) => f.id) } } });
       const byNumber = await listPurchaseOrders(dbA, { view: "all", search: archived.poNumber });
       expect(byNumber.items.map((item) => [item.id, item.archived])).toEqual([[archived.id, true]]);
       expect((await listPurchaseOrders(dbB, { view: "all", today: TODAY })).items).toEqual([]);
+      // Typed text matches literally (SEC-28): no wildcards, no server error.
+      expect((await listPurchaseOrders(dbA, { view: "all", search: "%" })).items).toEqual([]);
+      expect((await listPurchaseOrders(dbA, { view: "all", search: "_" })).items).toEqual([]);
+      expect((await listPurchaseOrders(dbA, { view: "all", search: "bolt\\" })).items).toEqual([]);
+      // ...and a real "_" or "%" in the data is still found.
+      await updatePurchaseOrderHeader(
+        dbA,
+        STAFF,
+        draftPo.id,
+        await versionOf(draftPo.id),
+        headerInput({ supplierOrderNumber: "SO_7%" }),
+      );
+      expect((await listPurchaseOrders(dbA, { view: "all", search: "o_7%" })).items.map((item) => item.id)).toEqual([
+        draftPo.id,
+      ]);
     });
   });
 

@@ -79,6 +79,19 @@ const DML: ("SELECT" | "INSERT" | "UPDATE" | "DELETE")[] = [
   "DELETE",
 ];
 
+/**
+ * A table the app adds rows to and never deletes from: ledgers, receipts and
+ * recorded history. The runtime role gets no DELETE there. Rows still go with
+ * their parent row (the foreign key's cascade) and with the shop (erasure);
+ * neither of those runs with the runtime role's own privileges. UPDATE stays,
+ * because each table's own trigger decides what may still change in a row.
+ */
+const WRITE_ONCE: ("SELECT" | "INSERT" | "UPDATE" | "DELETE")[] = [
+  "SELECT",
+  "INSERT",
+  "UPDATE",
+];
+
 export const MERCHANT_TABLES: readonly MerchantTableSpec[] = [
   {
     prismaModel: "Supplier",
@@ -634,7 +647,25 @@ export const MERCHANT_TABLES: readonly MerchantTableSpec[] = [
     rlsRequired: true,
     immutabilityTriggerRequired: true,
     bootstrapExemption: false,
-    expectedRuntimePrivileges: DML,
+    expectedRuntimePrivileges: WRITE_ONCE,
+    enforcementStepGroup: "merchant_direct",
+  },
+  {
+    prismaModel: "ReplenishmentLevelChange",
+    sqlTable: "ReplenishmentLevelChange",
+    classification: "merchant_domain",
+    kind: "direct",
+    shopIdNullableInPrisma: false,
+    legacyShopField: false,
+    parentRelationships: [],
+    childRelationships: [],
+    crossDomainRelationships: [],
+    existingShopIdIdUnique: true,
+    requiredCompositeKey: true,
+    rlsRequired: true,
+    immutabilityTriggerRequired: true,
+    bootstrapExemption: false,
+    expectedRuntimePrivileges: WRITE_ONCE,
     enforcementStepGroup: "merchant_direct",
   },
   {
@@ -652,7 +683,7 @@ export const MERCHANT_TABLES: readonly MerchantTableSpec[] = [
     rlsRequired: true,
     immutabilityTriggerRequired: true,
     bootstrapExemption: false,
-    expectedRuntimePrivileges: DML,
+    expectedRuntimePrivileges: WRITE_ONCE,
     enforcementStepGroup: "merchant_direct",
   },
   {
@@ -886,7 +917,7 @@ export const MERCHANT_TABLES: readonly MerchantTableSpec[] = [
     rlsRequired: true,
     immutabilityTriggerRequired: true,
     bootstrapExemption: false,
-    expectedRuntimePrivileges: DML,
+    expectedRuntimePrivileges: WRITE_ONCE,
     enforcementStepGroup: "merchant_direct",
   },
   {
@@ -904,7 +935,7 @@ export const MERCHANT_TABLES: readonly MerchantTableSpec[] = [
     rlsRequired: true,
     immutabilityTriggerRequired: true,
     bootstrapExemption: false,
-    expectedRuntimePrivileges: DML,
+    expectedRuntimePrivileges: WRITE_ONCE,
     enforcementStepGroup: "merchant_direct",
   },
   {
@@ -922,7 +953,7 @@ export const MERCHANT_TABLES: readonly MerchantTableSpec[] = [
     rlsRequired: true,
     immutabilityTriggerRequired: true,
     bootstrapExemption: false,
-    expectedRuntimePrivileges: DML,
+    expectedRuntimePrivileges: WRITE_ONCE,
     enforcementStepGroup: "merchant_direct",
   },
   {
@@ -958,7 +989,7 @@ export const MERCHANT_TABLES: readonly MerchantTableSpec[] = [
     rlsRequired: true,
     immutabilityTriggerRequired: true,
     bootstrapExemption: false,
-    expectedRuntimePrivileges: DML,
+    expectedRuntimePrivileges: WRITE_ONCE,
     enforcementStepGroup: "merchant_direct",
   },
   {
@@ -976,7 +1007,7 @@ export const MERCHANT_TABLES: readonly MerchantTableSpec[] = [
     rlsRequired: true,
     immutabilityTriggerRequired: true,
     bootstrapExemption: false,
-    expectedRuntimePrivileges: DML,
+    expectedRuntimePrivileges: WRITE_ONCE,
     enforcementStepGroup: "merchant_direct",
   },
 ] as const;
@@ -1569,10 +1600,11 @@ export const INVENTORY_OPERATION_ADDED_MERCHANT_TABLE_COUNT = 2;
 /** PurchasingEvent, PurchaseOrderCharge, PurchaseOrderReceipt and its lines. */
 export const PURCHASING_ADDED_MERCHANT_TABLE_COUNT = 4;
 /**
- * ReplenishmentSettings + ReplenishmentVariantRule (planning inputs) and
+ * ReplenishmentSettings + ReplenishmentVariantRule (planning inputs),
+ * ReplenishmentLevelChange (history of bulk level changes) and
  * ReplenishmentWorksheet + ReplenishmentWorksheetLine (saved worksheets).
  */
-export const REPLENISHMENT_ADDED_MERCHANT_TABLE_COUNT = 4;
+export const REPLENISHMENT_ADDED_MERCHANT_TABLE_COUNT = 5;
 /** DailyStockSnapshot + DailyStockLevel (daily stock history). */
 export const STOCK_HISTORY_ADDED_MERCHANT_TABLE_COUNT = 2;
 /** StocktakeRecountEvent (history of recounts on a count). */
@@ -1625,3 +1657,7 @@ export const DAILY_STOCK_HISTORY_GUARD_FN = "stocky_daily_stock_history_guard";
  */
 export const STOCKTAKE_RECOUNT_EVENT_GUARD_FN =
   "stocky_stocktake_recount_event_guard";
+
+/** Level history of bulk "Set levels" saves is written once: every UPDATE is refused. */
+export const REPLENISHMENT_LEVEL_CHANGE_GUARD_FN =
+  "stocky_replenishment_level_change_guard";
