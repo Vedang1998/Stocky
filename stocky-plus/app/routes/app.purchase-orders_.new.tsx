@@ -38,7 +38,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
       listSupplierOptions(db),
       listLocations(db, admin),
       readShopProfile(admin),
-      readPlanAccess(db),
+      readPlanAccess(db, admin),
     ]);
   const requestedSupplier = new URL(request.url).searchParams.get("supplier");
   return {
@@ -58,7 +58,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
 
 export const action = async ({ request }: ActionFunctionArgs) => {
   const { admin, db, actor } = await requirePurchasingContext({ request });
-  await requireActivePlanSnapshot(db);
+  await requireActivePlanSnapshot(db, admin);
   const form = new FormReader(await request.formData());
 
   const supplierId = form.text("supplierId", {

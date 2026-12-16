@@ -61,7 +61,7 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
   const [profile, { planActive, planEnded }, events, matches, vendors] =
     await Promise.all([
       readShopProfile(admin),
-      readPlanAccess(db),
+      readPlanAccess(db, admin),
       listPurchasingEvents(
         db,
         { subjectType: "SUPPLIER", subjectId: supplier.id },
@@ -108,7 +108,7 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
 
 export const action = async ({ request, params }: ActionFunctionArgs) => {
   const context = await requirePurchasingContext({ request, params });
-  await requireActivePlanSnapshot(context.db);
+  await requireActivePlanSnapshot(context.db, context.admin);
   return runSupplierIntent(context, params.id ?? "", await request.formData());
 };
 
