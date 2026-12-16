@@ -32,7 +32,7 @@ import {
   CHARGE_KIND_LABELS,
   CHARGE_KINDS,
 } from "../lib/purchasing/totals";
-import { planAllowsChanges } from "../services/inventory-writes/plan-access.server";
+import { readPlanAccess } from "../services/inventory-writes/plan-access.server";
 import { actionFailure } from "../services/purchasing/action-result.server";
 import { requirePurchasingContext } from "../services/purchasing/actor.server";
 import {
@@ -71,23 +71,25 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
   });
 
   const find = (url.searchParams.get("find") ?? "").trim().slice(0, 100);
-  const [planActive, receipts, events, matches] = await Promise.all([
-    planAllowsChanges(db),
-    listPurchaseOrderReceipts(db, order.id),
-    listPurchasingEvents(
-      db,
-      { subjectType: "PURCHASE_ORDER", subjectId: order.id },
-      HISTORY_LENGTH,
-    ),
-    order.permissions.editLines && find
-      ? searchVariants(db, find)
-      : { variants: [], hasMore: false },
-  ]);
+  const [{ planActive, planEnded }, receipts, events, matches] =
+    await Promise.all([
+      readPlanAccess(db),
+      listPurchaseOrderReceipts(db, order.id),
+      listPurchasingEvents(
+        db,
+        { subjectType: "PURCHASE_ORDER", subjectId: order.id },
+        HISTORY_LENGTH,
+      ),
+      order.permissions.editLines && find
+        ? searchVariants(db, find)
+        : { variants: [], hasMore: false },
+    ]);
   const onOrder = new Set(order.lines.map((line) => line.variantGid));
 
   return {
     order,
     planActive,
+    planEnded,
     receipts,
     history: events.map((event) => ({
       id: event.id,
@@ -173,6 +175,7 @@ export default function PurchaseOrderDetail() {
   const {
     order,
     planActive,
+    planEnded,
     receipts,
     history,
     productSearch,
@@ -220,7 +223,9 @@ export default function PurchaseOrderDetail() {
       <s-link slot="breadcrumb-actions" href="/app/purchase-orders">
         Purchase orders
       </s-link>
-      {!planActive && <PlanRequiredBanner records="Purchase orders" />}
+      {!planActive && (
+        <PlanRequiredBanner records="Purchase orders" ended={planEnded} />
+      )}
 
       <ActionFeedback
         data={actionData}

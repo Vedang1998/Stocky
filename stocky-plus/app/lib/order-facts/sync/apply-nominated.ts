@@ -209,19 +209,31 @@ export async function applyNominatedOrderGid(input: {
 
 export { nominatedImportReceipt } from "./import-receipt-binding";
 
+/**
+ * The receipt of one order written by one job. A second write under the same
+ * receipt is answered "already applied" and writes nothing.
+ *
+ * `listedUpdatedAt` is the order's `updatedAt` as the job's listing gave it.
+ * With it the receipt stands for that state of the order only: when a job
+ * lists the order again after Shopify changed it, the change is written.
+ */
 export function nominatedReceipt(input: {
   durableJobId: string;
   shopifyGid: string;
   sourceJobType: string;
   fenceGeneration?: bigint;
+  listedUpdatedAt?: string;
 }): OrderApplyReceiptInput {
+  const key = `${input.sourceJobType}:${input.durableJobId}:${input.shopifyGid}`;
+  const applicationKey =
+    input.listedUpdatedAt === undefined
+      ? key
+      : `${key}:${input.listedUpdatedAt}`;
   const digest = createHash("sha256")
-    .update(
-      `${input.sourceJobType}:${input.durableJobId}:${input.shopifyGid}:${input.fenceGeneration ?? ""}`,
-    )
+    .update(`${applicationKey}:${input.fenceGeneration ?? ""}`)
     .digest("hex");
   return {
-    applicationKey: `${input.sourceJobType}:${input.durableJobId}:${input.shopifyGid}`,
+    applicationKey,
     sourceJobType: input.sourceJobType,
     rootDurableJobId: input.durableJobId,
     applyingDurableJobId: input.durableJobId,

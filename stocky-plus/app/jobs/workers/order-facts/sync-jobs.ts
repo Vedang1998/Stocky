@@ -23,6 +23,7 @@ export async function runOrderFactsSyncJob(input: {
   jsonlSource?: AsyncIterable<string>;
   requestedCanonicalIdentitiesPerTransaction?: number;
   configuredWorstCaseConcurrentCanonicalTransactions?: number;
+  finalAttempt?: boolean;
 }): Promise<OrderFactsJobStepResult> {
   void ORDER_FACTS_SYNC_JOB_TYPE;
   const result = await runOrderFactsImportStep({
@@ -50,7 +51,17 @@ export async function runOrderFactsSyncJob(input: {
       input.requestedCanonicalIdentitiesPerTransaction,
     configuredWorstCaseConcurrentCanonicalTransactions:
       input.configuredWorstCaseConcurrentCanonicalTransactions,
+    finalAttempt: input.finalAttempt,
   });
+  return jobStepResult(result);
+}
+
+function jobStepResult(
+  result:
+    | { status: "SUCCEEDED" }
+    | { status: "CONTINUE"; backoffMs: number; reason: string }
+    | { status: "PARTIAL_FAILURE"; reason: string },
+): OrderFactsJobStepResult {
   if (result.status === "SUCCEEDED") return { status: "SUCCEEDED" };
   if (result.status === "CONTINUE") {
     return {
@@ -71,6 +82,7 @@ export async function runOrderFactsReconcileJob(input: {
   payload?: Record<string, unknown>;
   requestedCanonicalIdentitiesPerTransaction?: number;
   configuredWorstCaseConcurrentCanonicalTransactions?: number;
+  finalAttempt?: boolean;
 }): Promise<OrderFactsJobStepResult> {
   void ORDER_FACTS_RECONCILE_JOB_TYPE;
   const reason = typeof input.payload?.reason === "string" ? input.payload.reason : null;
@@ -104,7 +116,7 @@ export async function runOrderFactsReconcileJob(input: {
       input.requestedCanonicalIdentitiesPerTransaction,
     configuredWorstCaseConcurrentCanonicalTransactions:
       input.configuredWorstCaseConcurrentCanonicalTransactions,
+    finalAttempt: input.finalAttempt,
   });
-  if (result.status === "SUCCEEDED") return { status: "SUCCEEDED" };
-  return { status: "PARTIAL_FAILURE", reason: result.reason };
+  return jobStepResult(result);
 }

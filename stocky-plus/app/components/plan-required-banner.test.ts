@@ -1,0 +1,60 @@
+/**
+ * The plan banner says why changes are refused: no plan, or a plan that was
+ * set to end with its billing period and has passed that end (R172-1).
+ */
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it } from "vitest";
+import { PLAN_ENDED_MESSAGE } from "../billing/entitlements";
+import { PlanRequiredBanner } from "./PlanRequiredBanner";
+
+const render = (ended?: boolean) =>
+  renderToStaticMarkup(
+    createElement(PlanRequiredBanner, { records: "Stocktakes", ended }),
+  );
+
+describe("PlanRequiredBanner", () => {
+  it("asks a shop without a plan to choose one", () => {
+    const html = render();
+    expect(html).toContain("An active ProPo plan is needed to make changes");
+    expect(html).toContain("Choose a plan");
+    expect(html).not.toContain(PLAN_ENDED_MESSAGE);
+  });
+
+  it("tells a shop whose plan ended that it ended and sends it to Billing", () => {
+    const html = render(true);
+    expect(html).toContain("Your ProPo plan&#x27;s end date has passed");
+    expect(html).toContain(PLAN_ENDED_MESSAGE);
+    expect(html).toContain("Stocktakes can still be viewed and exported.");
+    expect(html).toContain('href="/app/billing"');
+    expect(html).toContain("Open Billing");
+    expect(html).not.toContain("Choose a plan");
+  });
+});
+
+describe("pages with the plan banner", () => {
+  const routesDir = join(__dirname, "..", "routes");
+  const pages = readdirSync(routesDir)
+    .filter((file) => file.endsWith(".tsx"))
+    .map((file) => ({
+      file,
+      source: readFileSync(join(routesDir, file), "utf8"),
+    }))
+    .filter(({ source }) => source.includes("<PlanRequiredBanner"));
+
+  it("are found", () => {
+    expect(pages.length).toBeGreaterThan(10);
+  });
+
+  it.each(pages.map(({ file, source }) => [file, source]))(
+    "%s tells a shop whose plan ended that it ended",
+    (_file, source) => {
+      const banners = source.match(/<PlanRequiredBanner[^>]*>/g) ?? [];
+      for (const banner of banners) {
+        expect(banner).toContain("ended={planEnded}");
+      }
+    },
+  );
+});

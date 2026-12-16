@@ -18,7 +18,7 @@ import { RECEIVING_OFF_MESSAGE } from "../lib/po-display";
 import { findScannedLine, readCount } from "../lib/purchasing/receiving-scan";
 import { STATUS_LABELS, STATUS_TONES } from "../lib/purchasing/status";
 import { submitOnEnter } from "../lib/submit-on-enter";
-import { planAllowsChanges } from "../services/inventory-writes/plan-access.server";
+import { readPlanAccess } from "../services/inventory-writes/plan-access.server";
 import { requirePurchasingContext } from "../services/purchasing/actor.server";
 import { PurchasingError } from "../services/purchasing/errors";
 import { listLocations } from "../services/purchasing/locations.server";
@@ -34,17 +34,18 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
   const { admin, db } = await requireAdminTenant({ request, params });
   const purchaseOrderId = params.id ?? "";
 
-  const [po, worksheet, locations, planActive] = await Promise.all([
-    loadPurchaseOrder(db, purchaseOrderId),
-    getReceivingWorksheet(db, purchaseOrderId),
-    listLocations(db, admin),
-    planAllowsChanges(db),
-  ]).catch((error: unknown) => {
-    if (error instanceof PurchasingError && error.code === "not_found") {
-      throw new Response("Purchase order not found", { status: 404 });
-    }
-    throw error;
-  });
+  const [po, worksheet, locations, { planActive, planEnded }] =
+    await Promise.all([
+      loadPurchaseOrder(db, purchaseOrderId),
+      getReceivingWorksheet(db, purchaseOrderId),
+      listLocations(db, admin),
+      readPlanAccess(db),
+    ]).catch((error: unknown) => {
+      if (error instanceof PurchasingError && error.code === "not_found") {
+        throw new Response("Purchase order not found", { status: 404 });
+      }
+      throw error;
+    });
 
   return {
     order: {
@@ -57,6 +58,7 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
     },
     worksheet,
     planActive,
+    planEnded,
     fillAll: new URL(request.url).searchParams.get("fill") === "all",
     receivingEnabled: isInventoryWriteEnabled("receiptWrites"),
     // One key per rendered form: submitting it twice records one receipt.
@@ -84,6 +86,7 @@ export default function ReceiveDelivery() {
     order,
     worksheet,
     planActive,
+    planEnded,
     fillAll,
     receivingEnabled,
     idempotencyKey,
@@ -101,7 +104,9 @@ export default function ReceiveDelivery() {
       <s-link slot="breadcrumb-actions" href={orderHref}>
         Purchase order {order.poNumber}
       </s-link>
-      {!planActive && <PlanRequiredBanner records="Purchase orders" />}
+      {!planActive && (
+        <PlanRequiredBanner records="Purchase orders" ended={planEnded} />
+      )}
 
       {failure && (
         <s-banner tone="critical" heading="Nothing was received">

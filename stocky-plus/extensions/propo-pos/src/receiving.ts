@@ -56,6 +56,7 @@ export function failure(
 
 async function errorResult(
   response: Pick<Response, "status" | "json">,
+  notFound: string,
 ): Promise<Failure> {
   const body = (await response.json().catch(() => null)) as ApiErrorWithFields | null;
   const message = body?.error?.message;
@@ -66,7 +67,7 @@ async function errorResult(
     case 403:
       return failure(message || RECEIVING_MESSAGES.unavailable, {}, 403);
     case 404:
-      return failure(message || RECEIVING_MESSAGES.notFound, {}, 404);
+      return failure(message || notFound, {}, 404);
     case 429:
       return failure(RECEIVING_MESSAGES.busy, {}, 429);
     case 400:
@@ -96,6 +97,8 @@ export async function call<T>(
   fetchImpl: FetchLike,
   url: string,
   init: Parameters<FetchLike>[1],
+  /** What to say when the server answers 404 without a reason. Defaults to the purchase order wording. */
+  notFound: string = RECEIVING_MESSAGES.notFound,
 ): Promise<Result<T> | null> {
   let response: Awaited<ReturnType<FetchLike>>;
   try {
@@ -104,7 +107,7 @@ export async function call<T>(
     if (isAbort(error)) return null;
     return failure(RECEIVING_MESSAGES.offline);
   }
-  if (!response.ok) return errorResult(response);
+  if (!response.ok) return errorResult(response, notFound);
   try {
     return { ok: true, value: (await response.json()) as T };
   } catch (error) {

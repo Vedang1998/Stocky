@@ -10,6 +10,7 @@ import { Prisma } from "@prisma/client";
 import type { TenantDb } from "../../tenant/tenant-db.server";
 import { shopifyGraphQL, type AdminGraphQLClient } from "../shopify-gql.server";
 import { invalidInput } from "./errors";
+import { likeLiteral } from "../../lib/like-literal";
 
 const VARIANT_GID_PATTERN = /^gid:\/\/shopify\/ProductVariant\/\d+$/;
 const DEFAULT_VARIANT_TITLE = "Default Title";
@@ -282,8 +283,9 @@ export async function searchVariants(
   const text = search.trim().slice(0, MAX_SEARCH_LENGTH);
   if (!text) return { variants: [], hasMore: false };
 
-  const equals = { equals: text, mode: "insensitive" as const };
-  const contains = { contains: text, mode: "insensitive" as const };
+  const pattern = likeLiteral(text);
+  const equals = { equals: pattern, mode: "insensitive" as const };
+  const contains = { contains: pattern, mode: "insensitive" as const };
 
   const exactRows: CatalogVariantRow[] = await db.shopifyVariantFact.findMany({
     where: { existenceState: "LIVE", OR: [{ sku: equals }, { barcode: equals }] },

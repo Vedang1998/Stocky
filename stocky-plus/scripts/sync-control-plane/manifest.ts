@@ -215,6 +215,13 @@ export const SYNC_SURFACES: readonly SyncSurface[] = [
   },
   {
     kind: "webhook_route",
+    id: "webhook:app_subscriptions/update",
+    path: "app/routes/webhooks.app_subscriptions.update.tsx",
+    symbol: "action",
+    notes: "Re-reads the plan from Shopify (not durable job; Shopify redelivers on error)",
+  },
+  {
+    kind: "webhook_route",
     id: "webhook:orders/create",
     path: "app/routes/webhooks.orders.create.tsx",
     symbol: "action",

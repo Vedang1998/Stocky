@@ -67,6 +67,7 @@ Format: current rule → proposed → reason → merchant impact → technical i
 6. **Migration:** Local `.env` opt-in.
 7. **Risks:** Dev friction.
 8. **Final:** **Accepted**.
+9. **Superseded (2026-12-10):** `devActivate` and `ALLOW_DEV_SUBSCRIPTION_ACTIVATE` are removed (risk R-205). It wrote a "dev" plan that matched no plan in the catalog straight into the stored plan, bypassing the entitlement service. Development uses `STOCKY_DEV_PLAN_OVERRIDE`, which goes through that service and is honoured only when `NODE_ENV` is `development`.
 
 ## D-007 — API version pin
 

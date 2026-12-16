@@ -79,6 +79,19 @@ const DML: ("SELECT" | "INSERT" | "UPDATE" | "DELETE")[] = [
   "DELETE",
 ];
 
+/**
+ * A table the app adds rows to and never deletes from: ledgers, receipts and
+ * recorded history. The runtime role gets no DELETE there. Rows still go with
+ * their parent row (the foreign key's cascade) and with the shop (erasure);
+ * neither of those runs with the runtime role's own privileges. UPDATE stays,
+ * because each table's own trigger decides what may still change in a row.
+ */
+const WRITE_ONCE: ("SELECT" | "INSERT" | "UPDATE" | "DELETE")[] = [
+  "SELECT",
+  "INSERT",
+  "UPDATE",
+];
+
 export const MERCHANT_TABLES: readonly MerchantTableSpec[] = [
   {
     prismaModel: "Supplier",
@@ -634,7 +647,7 @@ export const MERCHANT_TABLES: readonly MerchantTableSpec[] = [
     rlsRequired: true,
     immutabilityTriggerRequired: true,
     bootstrapExemption: false,
-    expectedRuntimePrivileges: DML,
+    expectedRuntimePrivileges: WRITE_ONCE,
     enforcementStepGroup: "merchant_direct",
   },
   {
@@ -652,7 +665,7 @@ export const MERCHANT_TABLES: readonly MerchantTableSpec[] = [
     rlsRequired: true,
     immutabilityTriggerRequired: true,
     bootstrapExemption: false,
-    expectedRuntimePrivileges: DML,
+    expectedRuntimePrivileges: WRITE_ONCE,
     enforcementStepGroup: "merchant_direct",
   },
   {
@@ -886,7 +899,7 @@ export const MERCHANT_TABLES: readonly MerchantTableSpec[] = [
     rlsRequired: true,
     immutabilityTriggerRequired: true,
     bootstrapExemption: false,
-    expectedRuntimePrivileges: DML,
+    expectedRuntimePrivileges: WRITE_ONCE,
     enforcementStepGroup: "merchant_direct",
   },
   {
@@ -904,7 +917,7 @@ export const MERCHANT_TABLES: readonly MerchantTableSpec[] = [
     rlsRequired: true,
     immutabilityTriggerRequired: true,
     bootstrapExemption: false,
-    expectedRuntimePrivileges: DML,
+    expectedRuntimePrivileges: WRITE_ONCE,
     enforcementStepGroup: "merchant_direct",
   },
   {
@@ -922,7 +935,7 @@ export const MERCHANT_TABLES: readonly MerchantTableSpec[] = [
     rlsRequired: true,
     immutabilityTriggerRequired: true,
     bootstrapExemption: false,
-    expectedRuntimePrivileges: DML,
+    expectedRuntimePrivileges: WRITE_ONCE,
     enforcementStepGroup: "merchant_direct",
   },
   {
@@ -958,7 +971,7 @@ export const MERCHANT_TABLES: readonly MerchantTableSpec[] = [
     rlsRequired: true,
     immutabilityTriggerRequired: true,
     bootstrapExemption: false,
-    expectedRuntimePrivileges: DML,
+    expectedRuntimePrivileges: WRITE_ONCE,
     enforcementStepGroup: "merchant_direct",
   },
   {
@@ -976,7 +989,7 @@ export const MERCHANT_TABLES: readonly MerchantTableSpec[] = [
     rlsRequired: true,
     immutabilityTriggerRequired: true,
     bootstrapExemption: false,
-    expectedRuntimePrivileges: DML,
+    expectedRuntimePrivileges: WRITE_ONCE,
     enforcementStepGroup: "merchant_direct",
   },
 ] as const;

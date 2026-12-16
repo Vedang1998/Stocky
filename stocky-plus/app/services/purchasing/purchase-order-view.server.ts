@@ -182,10 +182,15 @@ export async function getPurchaseOrderView(
 
   const lines = po.lineItems.map((line): PurchaseOrderLineView => {
     const cost = costs.get(line.id)!;
-    const margin = projectedMarginPercent(
-      line.retailPrice,
-      toShopCurrency(cost.landedUnitCost, po.exchangeRate, sameCurrency),
-    );
+    const missingCost = !line.manualCostOverride && line.unitCost.isZero();
+    // With no cost on file the line is priced at zero, which is not a cost:
+    // a margin from it would read 100% (or near it once charges are spread).
+    const margin = missingCost
+      ? null
+      : projectedMarginPercent(
+          line.retailPrice,
+          toShopCurrency(cost.landedUnitCost, po.exchangeRate, sameCurrency),
+        );
     return {
       id: line.id,
       variantGid: line.shopifyVariantId,
@@ -202,7 +207,7 @@ export async function getPurchaseOrderView(
       unitCost: toFixed(line.unitCost, UNIT_COST_SCALE),
       unitCostInput: toInputString(line.unitCost),
       manualCost: line.manualCostOverride,
-      missingCost: !line.manualCostOverride && line.unitCost.isZero(),
+      missingCost,
       discountPercentInput: toInputString(line.discountPercent),
       taxRatePercentInput: toInputString(line.taxRatePercent),
       note: line.note,
