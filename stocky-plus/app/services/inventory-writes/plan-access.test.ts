@@ -12,6 +12,7 @@ const db = {
 import { requireActivePlanSnapshot } from "../../billing/entitlements.server";
 import {
   PLAN_STEPS,
+  type PlanStep,
   readPlanAccess,
   requirePlanFor,
 } from "./plan-access.server";
@@ -106,7 +107,7 @@ describe("requirePlanFor (owner decision 2026-12-11, 5)", () => {
     vi.clearAllMocks();
   });
 
-  async function outcome(step: (typeof PLAN_STEPS)[number]) {
+  async function outcome(step: PlanStep) {
     return requirePlanFor(step, db).then(
       () => "allowed",
       (thrown: unknown) => {
@@ -175,6 +176,17 @@ describe("requirePlanFor (owner decision 2026-12-11, 5)", () => {
     expect(info).not.toHaveBeenCalled();
     info.mockRestore();
   });
+
+  it.each([undefined, null, "", "Start", "Finish", "ship"])(
+    "an unknown step (%j) is treated as start and refused without a plan (R222-1)",
+    async (step) => {
+      findUnique.mockResolvedValue({
+        subscriptionActive: false,
+        subscriptionEndsAt: null,
+      });
+      expect(await outcome(step as unknown as PlanStep)).toBe("refused");
+    },
+  );
 
   it("finish never reads Shopify, even for an ended plan", async () => {
     const admin = vi.fn();

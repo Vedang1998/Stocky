@@ -36,14 +36,16 @@ export type PlanStep = (typeof PLAN_STEPS)[number];
  * allowed without one, so a shop whose plan lapsed can still complete what
  * it began; the caller still checks that the document really is in
  * progress, and authentication and shop checks run before this as usual.
- * A finishing step without an active plan is logged.
+ * A finishing step without an active plan is logged. Any step value other
+ * than `finish` (a misspelled or missing step from a form) is treated as
+ * `start`, so only an exact `finish` skips the plan check (R222-1).
  */
 export async function requirePlanFor(
   step: PlanStep,
   db: TenantDb,
   admin?: PlanReadAdmin,
 ): Promise<void> {
-  if (step === "start") {
+  if (step !== "finish") {
     await requireActivePlanSnapshot(db, admin);
     return;
   }
