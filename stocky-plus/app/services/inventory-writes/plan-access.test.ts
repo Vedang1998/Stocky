@@ -10,7 +10,11 @@ const db = {
 } as unknown as TenantDb;
 
 import { requireActivePlanSnapshot } from "../../billing/entitlements.server";
-import { readPlanAccess } from "./plan-access.server";
+import {
+  PLAN_STEPS,
+  readPlanAccess,
+  requirePlanFor,
+} from "./plan-access.server";
 
 const past = () => new Date(Date.now() - 1_000);
 const later = () => new Date(Date.now() + 86_400_000);
@@ -51,7 +55,11 @@ describe("readPlanAccess", () => {
     async (_label, settings, planActive, planEnded) => {
       findUnique.mockResolvedValue(settings);
 
-      expect(await readPlanAccess(db)).toEqual({ planActive, planEnded });
+      expect(await readPlanAccess(db)).toEqual({
+        planActive,
+        planEnded,
+        canFinish: true,
+      });
       expect(findUnique).toHaveBeenCalledWith({
         where: { shop: "shop-a.myshopify.com" },
         select: {
@@ -93,6 +101,93 @@ describe("readPlanAccess", () => {
   });
 });
 
+describe("requirePlanFor (owner decision 2026-12-11, 5)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  async function outcome(step: (typeof PLAN_STEPS)[number]) {
+    return requirePlanFor(step, db).then(
+      () => "allowed",
+      (thrown: unknown) => {
+        if (thrown instanceof Response && thrown.status === 403) {
+          return "refused";
+        }
+        throw thrown;
+      },
+    );
+  }
+
+  it("knows exactly two steps", () => {
+    expect(PLAN_STEPS).toEqual(["start", "finish"]);
+  });
+
+  it.each([
+    ["no settings row", null, "refused"],
+    [
+      "no plan",
+      { subscriptionActive: false, subscriptionEndsAt: null },
+      "refused",
+    ],
+    [
+      "a plan whose end has passed",
+      { subscriptionActive: true, subscriptionEndsAt: past() },
+      "refused",
+    ],
+    [
+      "a plan that renews",
+      { subscriptionActive: true, subscriptionEndsAt: null },
+      "allowed",
+    ],
+  ])(
+    "start with %s: %s, the same as the action gate",
+    async (_label, settings, expected) => {
+      findUnique.mockResolvedValue(settings);
+      expect(await outcome("start")).toBe(expected);
+    },
+  );
+
+  it.each([
+    ["no settings row", null],
+    ["no plan", { subscriptionActive: false, subscriptionEndsAt: null }],
+    [
+      "a plan whose end has passed",
+      { subscriptionActive: true, subscriptionEndsAt: past() },
+    ],
+  ])("finish with %s is allowed and logged", async (_label, settings) => {
+    const info = vi.spyOn(console, "info").mockImplementation(() => {});
+    findUnique.mockResolvedValue(settings);
+    expect(await outcome("finish")).toBe("allowed");
+    expect(info).toHaveBeenCalledWith(
+      "[billing] finishing a document without an active plan",
+      { shopId: "shop-a" },
+    );
+    info.mockRestore();
+  });
+
+  it("finish with an active plan is allowed and not logged", async () => {
+    const info = vi.spyOn(console, "info").mockImplementation(() => {});
+    findUnique.mockResolvedValue({
+      subscriptionActive: true,
+      subscriptionEndsAt: null,
+    });
+    expect(await outcome("finish")).toBe("allowed");
+    expect(info).not.toHaveBeenCalled();
+    info.mockRestore();
+  });
+
+  it("finish never reads Shopify, even for an ended plan", async () => {
+    const admin = vi.fn();
+    findUnique.mockResolvedValue({
+      subscriptionActive: true,
+      subscriptionEndsAt: past(),
+    });
+    vi.spyOn(console, "info").mockImplementation(() => {});
+    await requirePlanFor("finish", db, admin);
+    expect(admin).not.toHaveBeenCalled();
+  });
+});
+
 describe("pages and actions that check the stored plan", () => {
   const routesDir = join(__dirname, "..", "..", "routes");
   const calls = readdirSync(routesDir)
@@ -100,7 +195,7 @@ describe("pages and actions that check the stored plan", () => {
     .flatMap((file) =>
       (
         readFileSync(join(routesDir, file), "utf8").match(
-          /\b(?:requireActivePlanSnapshot|readPlanAccess)\([^)]*\)/g,
+          /\b(?:requireActivePlanSnapshot|readPlanAccess|requirePlanFor)\((?!\s*"finish")[^)]*\)/g,
         ) ?? []
       ).map((call) => [file, call]),
     );
