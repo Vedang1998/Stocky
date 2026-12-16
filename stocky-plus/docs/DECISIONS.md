@@ -710,4 +710,3 @@ Product decisions by the owner (Vedang), made on decision cards in the project's
 8. **OPEN-17** (a held uninstall and reinstall keeps the old uninstall time). The security lane picks and builds the fix after the launch-critical work.
 
 These decisions do not authorize a deploy, a Shopify configuration or scope change, a billing change or a live-store mutation. Each of those still needs the owner's own approval when it happens.
-
