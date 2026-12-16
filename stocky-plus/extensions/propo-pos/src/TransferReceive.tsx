@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "preact/hooks";
 import type { ReceivableTransfer, TransferLine, TransferSheet } from "./api-types";
-import { createActionQueue, failureOutcome, type ActionOutcome } from "./action-queue";
+import { createActionQueue, stoppedDetail, failureOutcome, type ActionOutcome } from "./action-queue";
 import { formatQuantity } from "./format";
 import { parseCount } from "./receiving";
 import { useScanner } from "./use-scanner";
@@ -192,10 +192,10 @@ function TransferSheetScreen({
   // One queue for scans, count edits and the receipt, so none overlaps.
   const [queue] = useState(() =>
     createActionQueue({
-      onIdle: (dropped) => {
+      onIdle: (dropped, threw) => {
         setBusy(false);
-        if (dropped > 0) {
-          const more = `${dropped} later ${dropped === 1 ? "action was" : "actions were"} not sent. Check the counts shown, then try again.`;
+        const more = stoppedDetail(dropped, threw);
+        if (more) {
           setNotice((current) =>
             current
               ? { ...current, detail: current.detail ? `${current.detail} ${more}` : more }
