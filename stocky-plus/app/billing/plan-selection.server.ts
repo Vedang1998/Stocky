@@ -34,9 +34,14 @@ export function planSelectionUrl(
 export const NO_PLAN_READ_TIMEOUT_MS = 5_000;
 
 /**
- * After sending a shop to plan selection, the app opens normally for that
- * shop for this long, so a plan answer that lags behind the merchant's
- * choice cannot send them back again and again (R219-1).
+ * After sending a shop to plan selection, the app opens for that shop for
+ * this long even if Shopify still reports no plan, so an answer that lags
+ * behind the merchant's choice cannot send them back again and again
+ * (R219-1). The plan is still read and stored during the pause (R219-5).
+ *
+ * The pause is held in this server process's memory: with several processes
+ * a shop can be redirected once per process within it, and a restart
+ * forgets it. That is enough to stop an endless loop, which is its purpose.
  */
 export const PLAN_REDIRECT_PAUSE_MS = 2 * 60_000;
 
@@ -73,8 +78,8 @@ export function isAppPageLoad(request: Request): boolean {
  * - the plan selection URL cannot be built (checked before any read);
  * - the subscription matches no plan in the catalog (Billing explains it);
  * - the read fails or is slow;
- * - this shop was sent to plan selection in the last
- *   `PLAN_REDIRECT_PAUSE_MS`.
+ * - Shopify reports no plan, but this shop was sent to plan selection in
+ *   the last `PLAN_REDIRECT_PAUSE_MS`.
  */
 export async function noPlanRedirectUrl({
   admin,
@@ -93,9 +98,6 @@ export async function noPlanRedirectUrl({
     select: { subscriptionActive: true, subscriptionEndsAt: true },
   });
   if (snapshotAllowsChanges(stored, new Date(now))) return null;
-
-  const last = lastPlanRedirect.get(shop);
-  if (last !== undefined && now - last < PLAN_REDIRECT_PAUSE_MS) return null;
 
   const url = planSelectionUrl(shop, env);
   if (!url) return null;
@@ -116,6 +118,10 @@ export async function noPlanRedirectUrl({
     );
     return null;
   }
+  // The pause stops only the redirect: the read above still runs, so a plan
+  // chosen a moment ago is stored when the merchant returns (R219-5).
+  const last = lastPlanRedirect.get(shop);
+  if (last !== undefined && now - last < PLAN_REDIRECT_PAUSE_MS) return null;
   lastPlanRedirect.set(shop, now);
   return url;
 }

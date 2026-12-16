@@ -145,7 +145,7 @@ describe("noPlanRedirectUrl (1.2.2)", () => {
     expect(readPlanWithTimeout).not.toHaveBeenCalled();
   });
 
-  it("does not send the same shop to plan selection again for a while, so a lagging answer cannot loop (R219-1)", async () => {
+  it("does not send the same shop to plan selection again for a while, so a lagging answer cannot loop (R219-1), but still reads the plan", async () => {
     readPlanWithTimeout.mockResolvedValue({ state: "no_subscription" });
     const { db } = dbWith(null);
     const now = Date.UTC(2026, 11, 16, 12);
@@ -159,7 +159,7 @@ describe("noPlanRedirectUrl (1.2.2)", () => {
         now: now + PLAN_REDIRECT_PAUSE_MS - 1,
       }),
     ).toBeNull();
-    expect(readPlanWithTimeout).toHaveBeenCalledTimes(1);
+    expect(readPlanWithTimeout).toHaveBeenCalledTimes(2);
     expect(
       await noPlanRedirectUrl({
         admin,
@@ -168,6 +168,23 @@ describe("noPlanRedirectUrl (1.2.2)", () => {
         now: now + PLAN_REDIRECT_PAUSE_MS,
       }),
     ).toBe(PLAN_PAGE);
+  });
+
+  it("still reads, and so stores, the plan of a merchant who returns within the pause (R219-5)", async () => {
+    const { db } = dbWith(null);
+    const now = Date.UTC(2026, 11, 16, 12);
+    readPlanWithTimeout.mockResolvedValueOnce({ state: "no_subscription" });
+    expect(await noPlanRedirectUrl({ admin, db, env, now })).toBe(PLAN_PAGE);
+
+    // The merchant chose a plan and is back 30 seconds later.
+    readPlanWithTimeout.mockResolvedValueOnce({ state: "active" });
+    expect(
+      await noPlanRedirectUrl({ admin, db, env, now: now + 30_000 }),
+    ).toBeNull();
+    expect(readPlanWithTimeout).toHaveBeenCalledTimes(2);
+    expect(readPlanWithTimeout).toHaveBeenLastCalledWith(
+      expect.objectContaining({ admin, db }),
+    );
   });
 
   it("decides on the stored plan by the change gate's rule, so a plan whose end has passed is read again (R219-2)", async () => {
