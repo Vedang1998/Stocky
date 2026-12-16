@@ -15,7 +15,12 @@ import { TenantAccessError } from "../errors";
 import { MERCHANT_MODEL_SET } from "../models";
 import { createTenantDb } from "../tenant-db.server";
 import { tenantScopeWhereSync } from "../legacy-scope";
-import { scopeWhereRelationFilters, twoValuedScope } from "../where-relations";
+import {
+  assertNoRelationOrderBy,
+  merchantRelationTarget,
+  scopeWhereRelationFilters,
+  twoValuedScope,
+} from "../where-relations";
 import {
   createPrisma,
   resetPublicSchema,
@@ -124,7 +129,10 @@ describe("scopeWhereRelationFilters", () => {
       OR: [
         {
           purchaseOrder: {
-            AND: [{ supplier: { AND: [{ name: "Acme" }, IN_SCOPE] } }, IN_SCOPE],
+            AND: [
+              { supplier: { AND: [{ name: "Acme" }, IN_SCOPE] } },
+              IN_SCOPE,
+            ],
           },
         },
         { NOT: { purchaseOrder: { AND: [{ status: "DRAFT" }, IN_SCOPE] } } },
@@ -157,12 +165,36 @@ describe("scopeWhereRelationFilters", () => {
   });
 
   it.each([
-    ["a to-many filter without some, every or none", "Supplier", { purchaseOrders: { status: "DRAFT" } }],
-    ["a to-many quantifier that is not an object", "Supplier", { purchaseOrders: { some: true } }],
-    ["is mixed with other keys", "PurchaseOrder", { supplier: { is: { name: "A" }, name: "A" } }],
-    ["a to-one quantifier that is not an object", "PurchaseOrder", { supplier: { isNot: "A" } }],
-    ["a relation filter that is not an object", "PurchaseOrder", { supplier: "A" }],
-    ["a relation to a model that is not merchant data", "PurchaseOrderCharge", { shop: { myshopifyDomain: "b.myshopify.com" } }],
+    [
+      "a to-many filter without some, every or none",
+      "Supplier",
+      { purchaseOrders: { status: "DRAFT" } },
+    ],
+    [
+      "a to-many quantifier that is not an object",
+      "Supplier",
+      { purchaseOrders: { some: true } },
+    ],
+    [
+      "is mixed with other keys",
+      "PurchaseOrder",
+      { supplier: { is: { name: "A" }, name: "A" } },
+    ],
+    [
+      "a to-one quantifier that is not an object",
+      "PurchaseOrder",
+      { supplier: { isNot: "A" } },
+    ],
+    [
+      "a relation filter that is not an object",
+      "PurchaseOrder",
+      { supplier: "A" },
+    ],
+    [
+      "a relation to a model that is not merchant data",
+      "PurchaseOrderCharge",
+      { shop: { myshopifyDomain: "b.myshopify.com" } },
+    ],
   ])("refuses %s", async (_label, model, where) => {
     await expect(
       scopeWhereRelationFilters(model, where, scopeFor),
@@ -176,7 +208,16 @@ describe("scopeWhereRelationFilters", () => {
   });
 
   it("knows every merchant model, and none has a field named like a filter keyword", () => {
-    const keywords = ["AND", "OR", "NOT", "is", "isNot", "some", "every", "none"];
+    const keywords = [
+      "AND",
+      "OR",
+      "NOT",
+      "is",
+      "isNot",
+      "some",
+      "every",
+      "none",
+    ];
     const models = new Map(
       Prisma.dmmf.datamodel.models.map((model) => [model.name, model]),
     );
@@ -254,6 +295,44 @@ describe("twoValuedScope", () => {
     expect(
       plainComparisons("Supplier", tenantScopeWhereSync("Supplier", authority)),
     ).toEqual(["Supplier.shopId"]);
+  });
+});
+
+describe("relations the client cannot scope", () => {
+  it("names the merchant model behind a relation field, also one the relation list lacks", () => {
+    expect(merchantRelationTarget("PurchaseOrder", "supplier")).toBe(
+      "Supplier",
+    );
+    expect(merchantRelationTarget("Stocktake", "recountEvents")).toBe(
+      "StocktakeRecountEvent",
+    );
+    expect(merchantRelationTarget("PurchaseOrderCharge", "shop")).toBeNull();
+    expect(merchantRelationTarget("PurchaseOrder", "notes")).toBeNull();
+  });
+
+  it("accepts an order by the model's own columns", () => {
+    for (const orderBy of [
+      undefined,
+      { createdAt: "desc" },
+      [{ position: "asc" }, { id: "asc" }],
+      { poNumber: { sort: "asc", nulls: "last" } },
+    ]) {
+      expect(() =>
+        assertNoRelationOrderBy("PurchaseOrder", orderBy),
+      ).not.toThrow();
+    }
+  });
+
+  it.each([
+    ["a related row's column", { supplier: { name: "asc" } }],
+    [
+      "a count of related rows",
+      [{ id: "asc" }, { lineItems: { _count: "desc" } }],
+    ],
+  ])("refuses an order by %s", (_label, orderBy) => {
+    expect(() => assertNoRelationOrderBy("PurchaseOrder", orderBy)).toThrow(
+      TenantAccessError,
+    );
   });
 });
 
@@ -345,7 +424,9 @@ describe("relation filters in where, against the database (C-02)", () => {
 
   it("does not find an order by the name of another shop's supplier, or of an unproven one", async () => {
     const db = dbA();
-    expect(await db.purchaseOrder.count({ where: named("Own supplier") })).toBe(1);
+    expect(await db.purchaseOrder.count({ where: named("Own supplier") })).toBe(
+      1,
+    );
     expect(await db.purchaseOrder.count({ where: named("SECRET-B") })).toBe(0);
     expect(await db.purchaseOrder.count({ where: named("SECRET-U") })).toBe(0);
     expect(
@@ -386,9 +467,9 @@ describe("relation filters in where, against the database (C-02)", () => {
       expect(await ids({ supplier: { isNot: { name } } })).toEqual(everyOrder);
       expect(await ids({ NOT: named(name) })).toEqual(everyOrder);
     }
-    expect(await ids({ supplier: { isNot: { name: "Own supplier" } } })).toEqual(
-      [orderToB.id, orderToUnproven.id].sort(),
-    );
+    expect(
+      await ids({ supplier: { isNot: { name: "Own supplier" } } }),
+    ).toEqual([orderToB.id, orderToUnproven.id].sort());
   });
 
   it("applies the scope under OR and through two relations", async () => {
@@ -401,8 +482,12 @@ describe("relation filters in where, against the database (C-02)", () => {
     const throughOrder = (name: string) => ({
       purchaseOrder: { supplier: { name } },
     });
-    expect(await db.pOLineItem.count({ where: throughOrder("Own supplier") })).toBe(1);
-    expect(await db.pOLineItem.count({ where: throughOrder("SECRET-B") })).toBe(0);
+    expect(
+      await db.pOLineItem.count({ where: throughOrder("Own supplier") }),
+    ).toBe(1);
+    expect(await db.pOLineItem.count({ where: throughOrder("SECRET-B") })).toBe(
+      0,
+    );
     expect(
       await db.purchaseOrder.count({
         where: { lineItems: { some: throughOrder("SECRET-B") } },
@@ -413,7 +498,9 @@ describe("relation filters in where, against the database (C-02)", () => {
   it("some, none and every on a to-many relation count only the shop's own rows", async () => {
     const db = dbA();
     const withOrders = (filter: unknown) =>
-      db.supplier.count({ where: { id: supplierA.id, purchaseOrders: filter } });
+      db.supplier.count({
+        where: { id: supplierA.id, purchaseOrders: filter },
+      });
 
     expect(await withOrders({ some: { notes: "own" } })).toBe(1);
     expect(await withOrders({ some: { notes: "SECRET-PO" } })).toBe(0);
@@ -462,7 +549,9 @@ describe("relation filters in where, against the database (C-02)", () => {
     expect(
       await db.pOLineItem.deleteMany({ where: throughOrder("SECRET-U") }),
     ).toEqual({ count: 0 });
-    expect(await prisma.pOLineItem.count({ where: { note: "changed" } })).toBe(0);
+    expect(await prisma.pOLineItem.count({ where: { note: "changed" } })).toBe(
+      0,
+    );
     expect(await prisma.pOLineItem.count()).toBe(3);
 
     expect(
@@ -471,6 +560,66 @@ describe("relation filters in where, against the database (C-02)", () => {
         data: { note: "changed" },
       }),
     ).toEqual({ count: 1 });
+  });
+
+  it("takes no relation filter in the where of a nested updateMany or deleteMany", async () => {
+    const db = dbA();
+    const nested = (lineItems: Record<string, unknown>) =>
+      db.purchaseOrder.update({
+        where: { id: orderOwn.id },
+        data: { lineItems },
+      });
+    const through = { purchaseOrder: { supplier: { name: "SECRET-B" } } };
+
+    // Prisma's own input types for these two hold no relation fields.
+    await expect(
+      nested({ updateMany: { where: through, data: { note: "changed" } } }),
+    ).rejects.toBeInstanceOf(Prisma.PrismaClientValidationError);
+    await expect(nested({ deleteMany: through })).rejects.toBeInstanceOf(
+      Prisma.PrismaClientValidationError,
+    );
+    expect(await prisma.pOLineItem.count({ where: { note: "changed" } })).toBe(
+      0,
+    );
+    expect(await prisma.pOLineItem.count()).toBe(3);
+
+    // The same writes with a filter on the lines' own columns go through.
+    await nested({
+      updateMany: { where: { orderedQty: 1 }, data: { note: "changed" } },
+    });
+    expect(await prisma.pOLineItem.count({ where: { note: "changed" } })).toBe(
+      1,
+    );
+    await nested({ deleteMany: { note: "changed" } });
+    expect(await prisma.pOLineItem.count()).toBe(2);
+  });
+
+  it("refuses an order through a relation and a select of a relation it has no scope rule for", async () => {
+    const db = dbA();
+    await expect(
+      db.purchaseOrder.findMany({ orderBy: { supplier: { name: "asc" } } }),
+    ).rejects.toMatchObject({ code: "unknown_relation_shape" });
+    await expect(
+      db.purchaseOrder.findMany({
+        include: {
+          lineItems: { orderBy: { purchaseOrder: { notes: "asc" } } },
+        },
+      }),
+    ).rejects.toMatchObject({ code: "unknown_relation_shape" });
+    await expect(
+      db.stocktake.findMany({ select: { id: true, recountEvents: true } }),
+    ).rejects.toMatchObject({ code: "unknown_relation_shape" });
+
+    // Ordering by the model's own columns, and a listed relation, still work.
+    const rows = (await db.purchaseOrder.findMany({
+      orderBy: [{ poNumber: { sort: "asc", nulls: "last" } }, { id: "asc" }],
+      select: {
+        id: true,
+        lineItems: { orderBy: { id: "asc" }, select: { id: true } },
+      },
+    })) as Array<{ lineItems: unknown[] }>;
+    expect(rows).toHaveLength(3);
+    expect(rows.every((row) => row.lineItems.length === 1)).toBe(true);
   });
 
   it("refuses a relation filter it cannot scope", async () => {

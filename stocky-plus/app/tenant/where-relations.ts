@@ -104,6 +104,39 @@ export function twoValuedScope(model: string, scope: unknown): unknown {
   return out;
 }
 
+/**
+ * The merchant model a relation field leads to; null for a scalar field and
+ * for a relation to data that is not merchant-owned.
+ */
+export function merchantRelationTarget(
+  model: string,
+  field: string,
+): string | null {
+  const target = fieldsOf(model).relations.get(field)?.target;
+  return target && MERCHANT_MODEL_SET.has(target) ? target : null;
+}
+
+/**
+ * Ordering by a related row's field, or by how many related rows there are,
+ * lets rows no scope was applied to decide the order of the answer. Nothing
+ * in the app orders that way, so it is refused rather than scoped.
+ */
+export function assertNoRelationOrderBy(model: string, orderBy: unknown): void {
+  if (orderBy === undefined || orderBy === null) return;
+  const { relations } = fieldsOf(model);
+  for (const part of Array.isArray(orderBy) ? orderBy : [orderBy]) {
+    if (!isPlainObject(part)) continue;
+    for (const key of Object.keys(part)) {
+      if (relations.has(key)) {
+        throw new TenantAccessError(
+          "unknown_relation_shape",
+          `Ordering ${model} by its relation ${key} is not permitted`,
+        );
+      }
+    }
+  }
+}
+
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return (
     typeof value === "object" &&
@@ -134,7 +167,11 @@ async function scopeRelationFilter(
   // `supplier: null` asks whether the foreign key is empty: no row is read.
   if (value === null || value === undefined) return value;
   if (!MERCHANT_MODEL_SET.has(relation.target)) {
-    refuse(model, key, `reaches ${relation.target}, which is not merchant data`);
+    refuse(
+      model,
+      key,
+      `reaches ${relation.target}, which is not merchant data`,
+    );
   }
   if (!isPlainObject(value)) refuse(model, key, "is not an object");
   // An empty filter reads no row; Prisma treats it as no condition.
@@ -146,7 +183,10 @@ async function scopeRelationFilter(
     unknown
   >;
   const inScope = async (filter: unknown) =>
-    mergeWhere(await scopeWhereRelationFilters(target, filter, scopeFor), scope);
+    mergeWhere(
+      await scopeWhereRelationFilters(target, filter, scopeFor),
+      scope,
+    );
 
   if (relation.many) {
     if (!onlyKeys(value, TO_MANY_KEYS)) {

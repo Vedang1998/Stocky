@@ -273,6 +273,7 @@ All 49 approved merchant-owned models must be covered below.
 | EX-TEST-048 | `app/tenant/__tests__/db-isolation/replenishment-worksheet.test.ts` | migration_tests | no | phase-1-pr2-tenant-access | Retain while PR 2/3 isolation tests require disposable PostgreSQL fixtures |
 | EX-TEST-049 | `app/tenant/__tests__/db-isolation/daily-stock-snapshots.test.ts` | migration_tests | no | phase-1-pr2-tenant-access | Retain while PR 2/3 isolation tests require disposable PostgreSQL fixtures |
 | EX-TEST-050 | `app/tenant/__tests__/db-isolation/first-install-race.test.ts` | migration_tests | no | phase-1-pr2-tenant-access | Retain while PR 2/3 isolation tests require disposable PostgreSQL fixtures |
+| EX-TEST-051 | `app/tenant/__tests__/where-relation-filters.test.ts` | migration_tests | no | phase-1-pr2-tenant-access | Retain while PR 2/3 isolation tests require disposable PostgreSQL fixtures |
 
 ## Access path inventory
 
@@ -1405,6 +1406,25 @@ All 49 approved merchant-owned models must be covered below.
 | `app/tenant/__tests__/top-level-unique-selectors.test.ts` | `prisma.variantAbcClass.create` | 1 | test | VariantAbcClass | direct prisma delegate | approved exception EX-TEST-016 | migration_tests | approved exception | allowlist EX-TEST-016 | EX-TEST-016 | PR 2 tenant-access PostgreSQL/Redis integration harness (exact file) |
 | `app/tenant/__tests__/top-level-unique-selectors.test.ts` | `prisma.variantAbcClass.deleteMany` | 1 | test | VariantAbcClass | direct prisma delegate | approved exception EX-TEST-016 | migration_tests | approved exception | allowlist EX-TEST-016 | EX-TEST-016 | PR 2 tenant-access PostgreSQL/Redis integration harness (exact file) |
 | `app/tenant/__tests__/top-level-unique-selectors.test.ts` | `prisma.volumePriceTier.deleteMany` | 1 | test | VolumePriceTier | direct prisma delegate | approved exception EX-TEST-016 | migration_tests | approved exception | allowlist EX-TEST-016 | EX-TEST-016 | PR 2 tenant-access PostgreSQL/Redis integration harness (exact file) |
+| `app/tenant/__tests__/where-relation-filters.test.ts` | `db.pOLineItem.count` | 2 | test | POLineItem | global prisma + shop string | TenantDb scoped by TenantAuthority | TenantAuthority | converted | test:tenant-access | — | — |
+| `app/tenant/__tests__/where-relation-filters.test.ts` | `db.pOLineItem.deleteMany` | 1 | test | POLineItem | global prisma + shop string | TenantDb scoped by TenantAuthority | TenantAuthority | converted | test:tenant-access | — | — |
+| `app/tenant/__tests__/where-relation-filters.test.ts` | `db.pOLineItem.updateMany` | 2 | test | POLineItem | global prisma + shop string | TenantDb scoped by TenantAuthority | TenantAuthority | converted | test:tenant-access | — | — |
+| `app/tenant/__tests__/where-relation-filters.test.ts` | `db.purchaseOrder.aggregate` | 1 | test | PurchaseOrder | global prisma + shop string | TenantDb scoped by TenantAuthority | TenantAuthority | converted | test:tenant-access | — | — |
+| `app/tenant/__tests__/where-relation-filters.test.ts` | `db.purchaseOrder.count` | 5 | test | PurchaseOrder | global prisma + shop string | TenantDb scoped by TenantAuthority | TenantAuthority | converted | test:tenant-access | — | — |
+| `app/tenant/__tests__/where-relation-filters.test.ts` | `db.purchaseOrder.findFirst` | 1 | test | PurchaseOrder | global prisma + shop string | TenantDb scoped by TenantAuthority | TenantAuthority | converted | test:tenant-access | — | — |
+| `app/tenant/__tests__/where-relation-filters.test.ts` | `db.purchaseOrder.findMany` | 7 | test | PurchaseOrder | global prisma + shop string | TenantDb scoped by TenantAuthority | TenantAuthority | converted | test:tenant-access | — | — |
+| `app/tenant/__tests__/where-relation-filters.test.ts` | `db.purchaseOrder.groupBy` | 1 | test | PurchaseOrder | global prisma + shop string | TenantDb scoped by TenantAuthority | TenantAuthority | converted | test:tenant-access | — | — |
+| `app/tenant/__tests__/where-relation-filters.test.ts` | `db.purchaseOrder.update` | 1 | test | PurchaseOrder | global prisma + shop string | TenantDb scoped by TenantAuthority | TenantAuthority | converted | test:tenant-access | — | — |
+| `app/tenant/__tests__/where-relation-filters.test.ts` | `db.purchaseOrderCharge.count` | 1 | test | PurchaseOrderCharge | global prisma + shop string | TenantDb scoped by TenantAuthority | TenantAuthority | converted | test:tenant-access | — | — |
+| `app/tenant/__tests__/where-relation-filters.test.ts` | `db.stocktake.findMany` | 1 | test | Stocktake | global prisma + shop string | TenantDb scoped by TenantAuthority | TenantAuthority | converted | test:tenant-access | — | — |
+| `app/tenant/__tests__/where-relation-filters.test.ts` | `db.supplier.count` | 2 | test | Supplier | global prisma + shop string | TenantDb scoped by TenantAuthority | TenantAuthority | converted | test:tenant-access | — | — |
+| `app/tenant/__tests__/where-relation-filters.test.ts` | `prisma.pOLineItem.count` | 6 | test | POLineItem | direct prisma delegate | approved exception EX-TEST-051 | migration_tests | approved exception | allowlist EX-TEST-051 | EX-TEST-051 | PR 2 tenant-access PostgreSQL/Redis integration harness (exact file) |
+| `app/tenant/__tests__/where-relation-filters.test.ts` | `prisma.pOLineItem.create` | 1 | test | POLineItem | direct prisma delegate | approved exception EX-TEST-051 | migration_tests | approved exception | allowlist EX-TEST-051 | EX-TEST-051 | PR 2 tenant-access PostgreSQL/Redis integration harness (exact file) |
+| `app/tenant/__tests__/where-relation-filters.test.ts` | `prisma.pOLineItem.deleteMany` | 1 | test | POLineItem | direct prisma delegate | approved exception EX-TEST-051 | migration_tests | approved exception | allowlist EX-TEST-051 | EX-TEST-051 | PR 2 tenant-access PostgreSQL/Redis integration harness (exact file) |
+| `app/tenant/__tests__/where-relation-filters.test.ts` | `prisma.purchaseOrder.create` | 2 | test | PurchaseOrder | direct prisma delegate | approved exception EX-TEST-051 | migration_tests | approved exception | allowlist EX-TEST-051 | EX-TEST-051 | PR 2 tenant-access PostgreSQL/Redis integration harness (exact file) |
+| `app/tenant/__tests__/where-relation-filters.test.ts` | `prisma.purchaseOrder.deleteMany` | 1 | test | PurchaseOrder | direct prisma delegate | approved exception EX-TEST-051 | migration_tests | approved exception | allowlist EX-TEST-051 | EX-TEST-051 | PR 2 tenant-access PostgreSQL/Redis integration harness (exact file) |
+| `app/tenant/__tests__/where-relation-filters.test.ts` | `prisma.supplier.create` | 3 | test | Supplier | direct prisma delegate | approved exception EX-TEST-051 | migration_tests | approved exception | allowlist EX-TEST-051 | EX-TEST-051 | PR 2 tenant-access PostgreSQL/Redis integration harness (exact file) |
+| `app/tenant/__tests__/where-relation-filters.test.ts` | `prisma.supplier.deleteMany` | 1 | test | Supplier | direct prisma delegate | approved exception EX-TEST-051 | migration_tests | approved exception | allowlist EX-TEST-051 | EX-TEST-051 | PR 2 tenant-access PostgreSQL/Redis integration harness (exact file) |
 | `app/tenant/__tests__/write-atomicity.test.ts` | `dbA.supplierSkuMapping.create` | 1 | test | SupplierSkuMapping | global prisma + shop string | TenantDb scoped by TenantAuthority | TenantAuthority | converted | test:tenant-access | — | — |
 | `app/tenant/__tests__/write-atomicity.test.ts` | `prisma.supplier.create` | 1 | test | Supplier | direct prisma delegate | approved exception EX-TEST-012 | migration_tests | approved exception | allowlist EX-TEST-012 | EX-TEST-012 | PR 2 tenant-access PostgreSQL/Redis integration harness (exact file) |
 | `app/tenant/__tests__/write-atomicity.test.ts` | `prisma.supplier.deleteMany` | 1 | test | Supplier | direct prisma delegate | approved exception EX-TEST-012 | migration_tests | approved exception | allowlist EX-TEST-012 | EX-TEST-012 | PR 2 tenant-access PostgreSQL/Redis integration harness (exact file) |
@@ -1844,7 +1864,8 @@ All 49 approved merchant-owned models must be covered below.
     "EX-TEST-047",
     "EX-TEST-048",
     "EX-TEST-049",
-    "EX-TEST-050"
+    "EX-TEST-050",
+    "EX-TEST-051"
   ],
   "modelsCovered": [
     "AdjustmentReason",

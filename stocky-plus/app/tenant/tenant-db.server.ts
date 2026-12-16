@@ -57,7 +57,11 @@ import {
   resolveOwnedUniqueRow,
 } from "./selectors";
 import { normalizeShopDomain } from "./shop-domain";
-import { scopeWhereRelationFilters } from "./where-relations";
+import {
+  assertNoRelationOrderBy,
+  merchantRelationTarget,
+  scopeWhereRelationFilters,
+} from "./where-relations";
 
 type PrismaLike = PrismaClient | Prisma.TransactionClient;
 
@@ -903,6 +907,7 @@ async function scopeNestedWhereArgs(
 ): Promise<Record<string, unknown>> {
   const { client, authority, scopeMemo } = state;
   const next = { ...relArgs };
+  assertNoRelationOrderBy(targetModel, next.orderBy);
   const scope = await tenantScopeWhere(
     client,
     targetModel,
@@ -988,6 +993,14 @@ async function scopeRelationObject(
 
     const rel = relationMetaFor(sourceModel, key);
     if (!rel) {
+      // A relation to merchant rows that the relation list does not know
+      // would be loaded with no scope and no check after loading.
+      if (merchantRelationTarget(sourceModel, key)) {
+        throw new TenantAccessError(
+          "unknown_relation_shape",
+          `Unknown merchant relation '${key}' on ${sourceModel}`,
+        );
+      }
       if (mode === "select" && (raw === true || isPlainObject(raw))) {
         if (
           isPlainObject(raw) &&
@@ -1692,6 +1705,7 @@ async function runScopedOperation(
         authority,
         scopeMemo,
       );
+      assertNoRelationOrderBy(model, args.orderBy);
       const plans: ProofPlan[] = [];
       const scopedArgs = await applyRelationScopes(state, model, args, plans);
       const result = await query({
