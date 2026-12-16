@@ -79,7 +79,7 @@ const md = `# PR 3 — Database Enforcement Inventory
 
 | Class | RLS | Runtime DML | Notes |
 |---|---|---|---|
-| merchant_domain | ENABLE + FORCE | SELECT/INSERT/UPDATE/DELETE under tenant context | Default-deny without context |
+| merchant_domain | ENABLE + FORCE | SELECT/INSERT/UPDATE/DELETE under tenant context; no DELETE on a write-once table (see each table's row) | Default-deny without context |
 | bootstrap | No merchant RLS | Narrow Session/Shop grants | Must not become general bypass |
 | control_maintenance | No | None (migration/maintenance only) | Backfill + ownership quarantine |
 

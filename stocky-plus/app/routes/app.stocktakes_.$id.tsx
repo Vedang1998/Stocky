@@ -32,7 +32,7 @@ import {
   readFormId,
 } from "../services/inventory-writes/form-values";
 import { listSyncedLocations } from "../services/inventory-writes/locations.server";
-import { planAllowsChanges } from "../services/inventory-writes/plan-access.server";
+import { readPlanAccess } from "../services/inventory-writes/plan-access.server";
 import { readShopTimeZone } from "../services/inventory-writes/shop-clock.server";
 import { formatShopTime } from "../services/inventory-writes/shop-time";
 import {
@@ -122,7 +122,7 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
     lines,
     ledger,
     locations,
-    planActive,
+    { planActive, planEnded },
     timeZone,
     value,
     recounts,
@@ -136,7 +136,7 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
     }),
     getStocktakeLedgerSummary(db, stocktake.id),
     listSyncedLocations(db),
-    planAllowsChanges(db),
+    readPlanAccess(db),
     readShopTimeZone(tenant),
     // What the differences are worth says what the differences are, so it
     // is withheld with them while a blind count is being counted.
@@ -168,6 +168,7 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
     value,
     recounts,
     planActive,
+    planEnded,
     timeZone,
     writesEnabled: isInventoryWriteEnabled("stocktakeInventoryWrites"),
   };
@@ -504,6 +505,7 @@ export default function StocktakeCount() {
     expectedHidden,
     value,
     planActive,
+    planEnded,
     recounts,
     timeZone,
     writesEnabled,
@@ -569,7 +571,9 @@ export default function StocktakeCount() {
         Stocktakes
       </s-link>
 
-      {!planActive && <PlanRequiredBanner records="This count" />}
+      {!planActive && (
+        <PlanRequiredBanner records="This count" ended={planEnded} />
+      )}
       {open && !writesEnabled && (
         <s-banner
           tone="warning"

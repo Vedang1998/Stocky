@@ -34,6 +34,7 @@ const ESSENTIALS = plan("essentials", "Essentials");
 const db = { authority: { correlationId: "corr-1" } } as unknown as TenantDb;
 
 const WORKSHEET = {
+  method: "LAST_X_DAYS",
   asOfLocalDate: "2026-11-14",
   timeZone: "America/New_York",
   settings: { params: { method: "LAST_X_DAYS", sampleDays: 28, suggestDays: 14 } },
@@ -119,6 +120,19 @@ describe("smartForecastColumn", () => {
     });
     expect(mocks.loadDemandHistories).not.toHaveBeenCalled();
     expect(mocks.readProfile).not.toHaveBeenCalled();
+  });
+
+  it("tells a worksheet with unreadable settings apart from one made with another method", async () => {
+    const worksheet = { ...WORKSHEET, settings: null };
+    expect(await smartForecastColumn(db, input({ worksheet: worksheet as never }))).toEqual({
+      status: "SETTINGS",
+    });
+    expect(mocks.loadDemandHistories).not.toHaveBeenCalled();
+    expect(mocks.readProfile).not.toHaveBeenCalled();
+    const otherMethod = { ...worksheet, method: "TARGET_STOCK_LEVEL" };
+    expect(await smartForecastColumn(db, input({ worksheet: otherMethod as never }))).toEqual({
+      status: "METHOD",
+    });
   });
 
   it("forecasts every row on the page from one history read", async () => {

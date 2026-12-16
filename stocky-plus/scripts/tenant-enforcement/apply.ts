@@ -34,6 +34,7 @@ import {
   assertSafeRuntimeAccess,
   provisionRoles,
   revokeMerchantDml,
+  WITHHELD_PRIV_GRANTED,
 } from "./roles";
 import { fkActionCode } from "./catalog-expect";
 import { readFkCatalogDefinition, verifyEnforcement } from "./verify";
@@ -567,7 +568,16 @@ async function failSafe(
     );
     if ((roleExists.rowCount ?? 0) > 0) {
       const rlsVerify = await verifyEnforcement(client).catch(() => null);
-      if (!rlsVerify?.ok) {
+      // A withheld privilege that is still granted is what an apply from
+      // before the table became write-once left behind. Rows are filtered as
+      // before, so it is no reason to take all access away when this apply
+      // stopped before its grants step, which is the step that removes it.
+      const unsafe =
+        !rlsVerify ||
+        rlsVerify.issues.some(
+          (issue) => !issue.code.startsWith(WITHHELD_PRIV_GRANTED),
+        );
+      if (unsafe) {
         await revokeMerchantDml(client, runtimeRole);
       }
     }

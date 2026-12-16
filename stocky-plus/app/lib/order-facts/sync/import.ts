@@ -38,6 +38,8 @@ import {
   ORDER_FACTS_BULK_POLL_WALL_CLOCK_MAX_MS,
   BULK_OPERATION_GID_PREFIX,
   ORDER_FACTS_D_API_VERSION,
+  ORDER_FACTS_OBSERVATION_WAIT_EXHAUSTED_CODE,
+  ORDER_FACTS_OBSERVATION_WAIT_EXHAUSTED_REASON,
   ORDER_FACTS_OBSERVATION_WAIT_REASON,
   ORDER_FACTS_OBSERVATION_WAIT_RETRY_MS,
   ORDER_FACTS_SCRATCH_RESOURCE_REASON,
@@ -164,6 +166,7 @@ async function failImport(input: {
   });
   await recordOrderFactsDataIssue({
     shopId: input.shopId,
+    syncRunId: input.syncRunId,
     reasonCode: (scratchFailure
       ? ORDER_FACTS_SCRATCH_RESOURCE_REASON
       : input.errorCode
@@ -224,6 +227,8 @@ export async function runOrderFactsImportStep(input: {
   parentTransportMaxRequests?: number;
   requestedCanonicalIdentitiesPerTransaction?: number;
   configuredWorstCaseConcurrentCanonicalTransactions?: number;
+  /** The job has no attempt after this one, so a wait cannot be continued. */
+  finalAttempt?: boolean;
 }): Promise<OrderFactsImportStepResult> {
   await assertShopProcessingEnabled(input.shopId);
   const syncRun = await createOrderFactsSyncRun({
@@ -749,7 +754,20 @@ export async function runOrderFactsImportStep(input: {
 
   // Waiting for another job to finish with an order is not a failure: no
   // partial-failure mark, data issue or health change, only another pass.
+  // Without another pass to come, the wait is recorded as the reason the
+  // import stopped.
   if (waitingOnObservation > 0) {
+    if (input.finalAttempt) {
+      return failImport({
+        shopId: input.shopId,
+        scratchRoot: input.scratchRoot,
+        syncRunId: syncRun.id,
+        errorCode: ORDER_FACTS_OBSERVATION_WAIT_EXHAUSTED_CODE,
+        reason: ORDER_FACTS_OBSERVATION_WAIT_EXHAUSTED_REASON,
+        examined,
+        incomplete: waitingOnObservation,
+      });
+    }
     return {
       status: "CONTINUE",
       backoffMs: ORDER_FACTS_OBSERVATION_WAIT_RETRY_MS,
@@ -776,6 +794,10 @@ export async function runOrderFactsImportStep(input: {
     examinedCount: examined,
     appliedCount: applied,
     skippedCount: 0,
+    // Whatever an earlier pass of this run recorded as failed is imported
+    // now. Closed with the run, in one step: if either write fails, the run
+    // is not done and its records stay open with it.
+    resolveRunIssues: true,
   });
   await persistOrderFactsCoverageHealth({
     shopId: input.shopId,

@@ -149,3 +149,20 @@ describe("unreadable answers", () => {
     expect(await sendScan(respond(429), 11, "st-1", "1")).toMatchObject({ ok: false, status: 429 });
   });
 });
+
+describe("a 404 with no reason", () => {
+  it("says the stocktake was not found, not the purchase order, and keeps a reason the app gave", async () => {
+    expect(await loadCountSheet(respond(404), 11, "st-1")).toMatchObject({
+      ok: false,
+      status: 404,
+      message: COUNT_MESSAGES.notFound,
+    });
+    expect(await sendScan(respond(404), 11, "st-1", "1")).toMatchObject({
+      ok: false,
+      message: COUNT_MESSAGES.notFound,
+    });
+    expect(
+      await loadCountSheet(respond(404, { error: { message: "Gone." } }), 11, "st-1"),
+    ).toMatchObject({ ok: false, message: "Gone." });
+  });
+});

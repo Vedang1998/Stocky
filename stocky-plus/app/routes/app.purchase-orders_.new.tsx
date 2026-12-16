@@ -16,7 +16,7 @@ import { ActionFeedback } from "../components/ActionFeedback";
 import { PlanRequiredBanner } from "../components/PlanRequiredBanner";
 import { FormReader } from "../lib/purchasing/form-input";
 import { submitOnEnter } from "../lib/submit-on-enter";
-import { planAllowsChanges } from "../services/inventory-writes/plan-access.server";
+import { readPlanAccess } from "../services/inventory-writes/plan-access.server";
 import {
   invalidForm,
   purchasingAction,
@@ -33,18 +33,20 @@ import { requireAdminTenant } from "../tenant/require-admin-tenant.server";
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   const { admin, db } = await requireAdminTenant({ request });
-  const [suppliers, locations, profile, planActive] = await Promise.all([
-    listSupplierOptions(db),
-    listLocations(db, admin),
-    readShopProfile(admin),
-    planAllowsChanges(db),
-  ]);
+  const [suppliers, locations, profile, { planActive, planEnded }] =
+    await Promise.all([
+      listSupplierOptions(db),
+      listLocations(db, admin),
+      readShopProfile(admin),
+      readPlanAccess(db),
+    ]);
   const requestedSupplier = new URL(request.url).searchParams.get("supplier");
   return {
     suppliers,
     locations: locations.filter((location) => location.isActive),
     shopCurrency: profile.currencyCode,
     planActive,
+    planEnded,
     selectedSupplierId:
       suppliers.find((supplier) => supplier.id === requestedSupplier)?.id ??
       suppliers[0]?.id ??
@@ -118,6 +120,7 @@ export default function NewPurchaseOrder() {
     locations,
     shopCurrency,
     planActive,
+    planEnded,
     selectedSupplierId,
     creationKey,
   } = useLoaderData<typeof loader>();
@@ -132,7 +135,9 @@ export default function NewPurchaseOrder() {
       <s-link slot="breadcrumb-actions" href="/app/purchase-orders">
         Purchase orders
       </s-link>
-      {!planActive && <PlanRequiredBanner records="Purchase orders" />}
+      {!planActive && (
+        <PlanRequiredBanner records="Purchase orders" ended={planEnded} />
+      )}
       <ActionFeedback
         data={actionData}
         errorHeading="Purchase order not created"

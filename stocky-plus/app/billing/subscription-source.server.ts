@@ -1,8 +1,9 @@
 /**
  * Where subscription state comes from.
  *
- * Shopify App Pricing sends no subscription webhooks and no charge_id, so
- * status is always read on demand. Shopify documents the Partner API as the
+ * Shopify App Pricing sends no charge_id, and its app_subscriptions/update
+ * webhook only says that something changed (and nothing when a change at the
+ * end of the billing cycle takes effect), so status is always read here. Shopify documents the Partner API as the
  * record for App Pricing; that source is used when its credentials are set
  * (partner-subscription-source.server.ts). Without them the Admin API is
  * read instead, and whether it lists App Pricing subscriptions has not been

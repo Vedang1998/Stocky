@@ -4,6 +4,7 @@ import {
   InventoryOperationConflictError,
   InventoryOperationNotFoundError,
   InventoryOperationValidationError,
+  type TransactionLimits,
 } from "./errors";
 import {
   inventoryOperationPayloadDigest,
@@ -198,6 +199,8 @@ export interface RecordInventoryOperationOptions {
    * the key was already recorded.
    */
   guard?: (tx: TenantDb) => Promise<void>;
+  /** Time limits of that transaction, for a guard that reads many rows; the database client's own when absent. */
+  limits?: TransactionLimits;
 }
 
 async function persist(
@@ -250,7 +253,7 @@ async function persist(
         })),
       });
       return created;
-    });
+    }, options.limits);
     return { operation, created: true };
   } catch (err) {
     if (!isUniqueViolation(err)) throw err;

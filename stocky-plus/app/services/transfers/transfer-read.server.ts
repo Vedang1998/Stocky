@@ -33,6 +33,13 @@ export type TransferListView = (typeof TRANSFER_LIST_VIEWS)[number];
 /** `open` narrows a transfer in transit to the lines with units still to account for. */
 export const TRANSFER_LINE_FILTERS = ["all", "open"] as const;
 export type TransferLineFilter = (typeof TRANSFER_LINE_FILTERS)[number];
+/**
+ * Which lines of a transfer in transit a reader asks for. "open" keeps every
+ * line someone still has to act on, at either end: units to ship, to count
+ * in or to receive. "receivable" keeps only what the destination can act on
+ * now: shipped units nobody has accounted for, and units counted in.
+ */
+export type TransferLineSelection = TransferLineFilter | "receivable";
 
 export interface TransferHeader {
   id: string;
@@ -269,7 +276,7 @@ export async function getTransferLines(
   db: TenantDb,
   input: {
     transfer: TransferStanding;
-    filter: TransferLineFilter;
+    filter: TransferLineSelection;
     page: number;
   },
 ): Promise<{
@@ -286,14 +293,14 @@ export async function getTransferLines(
   // database filter cannot add up; a transfer's lines are few enough to
   // narrow here.
   const kept =
-    input.filter === "open" && transfer.status === "IN_TRANSIT"
-      ? rows.filter(
+    input.filter === "all" || transfer.status !== "IN_TRANSIT"
+      ? rows
+      : rows.filter(
           (row) =>
             transferOutstandingQuantity(row) > 0 ||
             row.pendingReceiveQty > 0 ||
-            toShipQuantity(transfer, row) > 0,
-        )
-      : rows;
+            (input.filter === "open" && toShipQuantity(transfer, row) > 0),
+        );
   const pageCount = Math.max(
     1,
     Math.ceil(kept.length / TRANSFER_LINE_PAGE_SIZE),

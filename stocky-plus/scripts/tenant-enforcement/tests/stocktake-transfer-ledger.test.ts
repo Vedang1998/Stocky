@@ -6,7 +6,10 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { PrismaClient } from "@prisma/client";
 import { STAFF_REQUIRED_MESSAGE } from "../../../app/services/inventory-writes/actor.server";
-import { InventoryDocumentClosedError } from "../../../app/services/inventory-writes/errors";
+import {
+  InventoryDocumentBusyError,
+  InventoryDocumentClosedError,
+} from "../../../app/services/inventory-writes/errors";
 import type { ExecuteInventoryOperationOptions } from "../../../app/services/inventory-writes/execute.server";
 import { settleInventoryDocument } from "../../../app/services/inventory-writes/settle.server";
 import type { InventoryActor } from "../../../app/services/inventory-writes/types";
@@ -715,6 +718,46 @@ describe("transfers on the inventory ledger", () => {
       await expect(attempt).rejects.toBeInstanceOf(
         InventoryDocumentClosedError,
       );
+      expect(await prisma.inventoryOperation.count()).toBe(0);
+      expect(shopify.requests).toHaveLength(0);
+    });
+
+    it("records and sends nothing when the document's check runs out of time", async () => {
+      const attempt = settleInventoryDocument(
+        dbA,
+        null,
+        {
+          kind: "TRANSFER",
+          source: { type: "TransferShipment", id: "slow-transfer" },
+          reason: "movement_created",
+          quantityName: "available",
+          referenceDocumentUri: null,
+          desired: [
+            {
+              inventoryItemId: item(101),
+              variantId: RED,
+              locationId: SOURCE,
+              delta: -1,
+              changeFromQuantity: null,
+            },
+          ],
+          actor: STAFF,
+          note: null,
+          recordLimits: { maxWait: 2_000, timeout: 100 },
+          // The check outlasts the transaction it runs in, then reads again.
+          holdOpen: async (tx) => {
+            await new Promise((done) => setTimeout(done, 400));
+            await tx.transferOrder.findFirst({
+              where: { id: "slow-transfer" },
+              select: { id: true },
+            });
+            return true;
+          },
+        },
+        enabled(),
+      );
+
+      await expect(attempt).rejects.toBeInstanceOf(InventoryDocumentBusyError);
       expect(await prisma.inventoryOperation.count()).toBe(0);
       expect(shopify.requests).toHaveLength(0);
     });

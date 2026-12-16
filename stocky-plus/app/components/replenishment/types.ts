@@ -15,6 +15,8 @@ export type WorksheetActionResult =
       orderQuantity: number;
     }
   | { intent: "setQuantity"; lineId: string; ok: false; message: string }
+  | { intent: "chooseSupplier"; lineId: string; ok: true; supplierName: string | null; orderQuantity: number }
+  | { intent: "chooseSupplier"; lineId: string; ok: false; message: string }
   | { intent: "preview"; lineId: string; ok: true; suggestion: SuggestionResult }
   | { intent: "preview"; lineId: string; ok: false; errors: FieldErrors; message?: string }
   | { intent: "createOrders"; ok: true; orders: CreatedOrder[] }
@@ -47,7 +49,7 @@ export type LevelsActionResult =
 /** Smart Forecast for one row, as its resource route returns it. */
 export type SmartForecastLoaderResult =
   | { ok: true; forecast: SmartForecast; historyDays: number }
-  | { ok: false; reason: "PLAN" | "METHOD" | "UNAVAILABLE"; message: string };
+  | { ok: false; reason: "PLAN" | "METHOD" | "SETTINGS" | "UNAVAILABLE"; message: string };
 
 export type {
   SmartForecastCell,

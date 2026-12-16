@@ -27,7 +27,7 @@ import {
   readFormId,
 } from "../services/inventory-writes/form-values";
 import { listSyncedLocations } from "../services/inventory-writes/locations.server";
-import { planAllowsChanges } from "../services/inventory-writes/plan-access.server";
+import { readPlanAccess } from "../services/inventory-writes/plan-access.server";
 import { readShopTimeZone } from "../services/inventory-writes/shop-clock.server";
 import { formatShopTime } from "../services/inventory-writes/shop-time";
 import { itemCount, staffText } from "../services/stocktakes/stocktake-display";
@@ -61,6 +61,8 @@ import {
   type TransferLineFilter,
   type TransferLineView,
 } from "../services/transfers/transfer-read.server";
+import { inTransitValueLine } from "../services/transfers/transfer-value";
+import { getTransferInTransitValue } from "../services/transfers/transfer-value.server";
 import {
   SHORT_RESOLUTION_LABEL,
   transferEventLabel,
@@ -68,6 +70,7 @@ import {
   transferStatusBadge,
   unitCount,
 } from "../services/transfers/transfer-display";
+import { transferLabelsHref } from "../services/transfers/transfer-labels";
 import {
   MAX_ADDED_TRANSFER_ITEMS,
   MAX_REJECT_NOTE_LENGTH,
@@ -90,7 +93,14 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
 
   const query = new URL(request.url).searchParams;
   const filter = readTransferLineFilter(query.get("filter"));
-  const [lines, history, locations, planActive, timeZone] = await Promise.all([
+  const [
+    lines,
+    history,
+    locations,
+    { planActive, planEnded },
+    timeZone,
+    inTransitValue,
+  ] = await Promise.all([
     getTransferLines(db, {
       transfer,
       filter,
@@ -98,8 +108,9 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
     }),
     getTransferHistory(db, transfer.id),
     listSyncedLocations(db),
-    planAllowsChanges(db),
+    readPlanAccess(db),
     readShopTimeZone(tenant),
+    getTransferInTransitValue(db, transfer),
   ]);
   const locationName = (id: string) =>
     locations.find((location) => location.id === id)?.name ??
@@ -122,7 +133,9 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
           transfer.shipsInParts,
         ),
     planActive,
+    planEnded,
     timeZone,
+    inTransitValue,
     writesEnabled: isInventoryWriteEnabled("transferWrites"),
   };
 };
@@ -578,7 +591,9 @@ export default function TransferDetail() {
     history,
     attention,
     planActive,
+    planEnded,
     timeZone,
+    inTransitValue,
     writesEnabled,
   } = useLoaderData<typeof loader>();
   const actionData = useActionData<typeof action>();
@@ -635,6 +650,7 @@ export default function TransferDetail() {
     change: Partial<{ filter: TransferLineFilter; page: number }>,
   ) => pageHref(transfer.id, { filter, page: 1, ...change });
   const closedShortUnits = totals.returnedUnits + totals.writtenOffUnits;
+  const valueLine = inTransitValueLine(inTransitValue);
   // A long transfer prints as several documents; one button for each.
   const partCount = pdfPartCount(totals.lineCount);
   const paperParts = Array.from({ length: partCount }, (_, index) => index + 1);
@@ -645,7 +661,9 @@ export default function TransferDetail() {
         Transfers
       </s-link>
 
-      {!planActive && <PlanRequiredBanner records="This transfer" />}
+      {!planActive && (
+        <PlanRequiredBanner records="This transfer" ended={planEnded} />
+      )}
       {managedByShopify ? (
         <s-banner
           tone="info"
@@ -760,6 +778,7 @@ export default function TransferDetail() {
                       : []),
                   ].join(" · ")}
           </s-text>
+          {valueLine && <s-text>{valueLine}</s-text>}
           {totals.lineCount > 0 && (
             <s-stack direction="inline" gap="small">
               {draft &&
@@ -790,6 +809,14 @@ export default function TransferDetail() {
               >
                 Download transfer report (CSV)
               </s-button>
+              {transfer.status !== "CANCELLED" && (
+                <s-button
+                  href={transferLabelsHref(transfer.id)}
+                  variant="secondary"
+                >
+                  Print labels for these items
+                </s-button>
+              )}
             </s-stack>
           )}
         </s-stack>

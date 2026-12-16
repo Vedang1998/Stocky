@@ -749,6 +749,10 @@ model ShopSettings {
   abcMetric           AbcMetric @default(REVENUE)
   subscriptionActive  Boolean   @default(false)
   subscriptionPlan    String?
+  /// End of the billing period when the last plan read showed a cancellation
+  /// at the end of the cycle; Shopify sends no webhook when it takes effect,
+  /// so the stored-plan gate refuses once it has passed. Null: renews or none.
+  subscriptionEndsAt  DateTime?
 
   @@index([shopId])
   @@unique([shopId, id])
@@ -2715,7 +2719,9 @@ model PrivacyRequest {
   /// themselves are not kept.
   ordersListed      Int?
   receivedAt        DateTime                  @default(now())
-  /// Shopify requires completion within 30 days of the request.
+  /// Shopify requires completion within 30 days: of the uninstall for a
+  /// shop/redact about a shop uninstalled here or a retention-sweep request,
+  /// otherwise of the request's arrival.
   dueAt             DateTime
   attempts          Int                       @default(0)
   nextAttemptAt     DateTime                  @default(now())
