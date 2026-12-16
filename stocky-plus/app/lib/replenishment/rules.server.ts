@@ -459,6 +459,9 @@ export async function applyRuleChanges(
         }
       }
 
+      // A rule another save creates between the read above and the insert
+      // cannot be locked beforehand; its row shows "before: none" rather
+      // than that save's levels.
       const after: StoredRule[] = await tx.replenishmentVariantRule.findMany({
         where,
         select: RULE_SELECT,
