@@ -23,6 +23,21 @@ describe("requirePosPlan", () => {
     expect(error).toMatchObject({ status: 403, code: "forbidden", message: POS_NO_PLAN_MESSAGE });
   });
 
+  it("lets the gate read an ended plan again with an Admin client for the shop's own domain (R180-5)", async () => {
+    requireActivePlanSnapshot.mockResolvedValueOnce(undefined);
+    const admin = { graphql: vi.fn() };
+    const adminFor = vi.fn(async () => admin);
+    const shopDb = { authority: { myshopifyDomain: "till.myshopify.com" } } as never;
+
+    await requirePosPlan(shopDb, adminFor);
+
+    const [gateDb, makeAdmin] = requireActivePlanSnapshot.mock.lastCall as [unknown, () => Promise<unknown>];
+    expect(gateDb).toBe(shopDb);
+    expect(adminFor).not.toHaveBeenCalled();
+    await expect(makeAdmin()).resolves.toBe(admin);
+    expect(adminFor).toHaveBeenCalledWith("till.myshopify.com");
+  });
+
   it("lets any other failure through", async () => {
     const failure = new Error("database down");
     requireActivePlanSnapshot.mockRejectedValueOnce(failure);
