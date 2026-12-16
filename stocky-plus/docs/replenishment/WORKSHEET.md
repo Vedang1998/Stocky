@@ -106,6 +106,18 @@ browser. All of them change in one transaction, up to a whole worksheet
 a variant left with no levels has its rule removed. As with one variant, the
 open worksheet does not change.
 
+Every bulk save is kept in the **level history**
+(`/app/replenishment/level-history`, linked from the save's result and from
+the Replenishment page): one row per variant the save changed, with all five
+levels before and after, the stock scope, the time and the staff member. A
+variant whose levels the save left as they were gets no row, and a save that
+changed nothing records nothing. The save locks the rules it covers before
+reading them, so the "before" levels are the ones it overwrote. History rows
+(`ReplenishmentLevelChange`) are write-once: a trigger refuses any update and
+the app's database role has no delete; they go only with the shop. Levels
+changed for one variant from a row's detail panel are not part of this
+history.
+
 ## Creating purchase orders
 
 Rows with a quantity to order and one supplier are grouped by supplier. Each

@@ -26,6 +26,7 @@ import {
   saveVariantRule,
   SHOP_SCOPE,
 } from "../../../lib/replenishment/rules.server";
+import { getLevelSave, listLevelSaves } from "../../../lib/replenishment/level-history.server";
 import {
   requireRuntimeUrl,
   resetAndEnforce,
@@ -439,6 +440,7 @@ describe("replenishment planning inputs", () => {
         cleared: 0,
         skipped: 1,
         missed: 0,
+        batchId: expect.any(String),
       });
 
       const rows = await ruleRows(shopAId);
@@ -496,6 +498,7 @@ describe("replenishment planning inputs", () => {
         cleared: 1,
         skipped: 0,
         missed: 0,
+        batchId: expect.any(String),
       });
       const rows = await ruleRows(shopAId);
       expect(
@@ -519,7 +522,14 @@ describe("replenishment planning inputs", () => {
           scopeKey: LOCATION,
           changes: { shelfLimitQuantity: 30 },
         }),
-      ).toEqual({ updated: 0, created: 1, cleared: 0, skipped: 0, missed: 0 });
+      ).toEqual({
+        updated: 0,
+        created: 1,
+        cleared: 0,
+        skipped: 0,
+        missed: 0,
+        batchId: expect.any(String),
+      });
       expect(
         (await ruleRows(shopBId)).map((r) => [
           r.scopeKey,
@@ -543,6 +553,125 @@ describe("replenishment planning inputs", () => {
         }),
       ).rejects.toMatchObject({ code: "invalid_variant" });
       expect(await ruleRows(shopAId)).toEqual([]);
+    });
+  });
+
+  describe("level history of bulk saves", () => {
+    async function startFrom(
+      rules: Array<{ shopId: string; variantGid: string; scopeKey: string; minimumQuantity?: number }>,
+    ) {
+      await migrationPrisma.replenishmentVariantRule.deleteMany({
+        where: { shopId: { in: [shopAId, shopBId] } },
+      });
+      for (const rule of rules) {
+        await migrationPrisma.replenishmentVariantRule.create({ data: rule });
+      }
+    }
+
+    it("keeps the levels each bulk save overwrote, only for variants it changed", async () => {
+      await startFrom([
+        { shopId: shopAId, variantGid: VARIANT, scopeKey: SHOP_SCOPE, minimumQuantity: 4 },
+        { shopId: shopAId, variantGid: OTHER_VARIANT, scopeKey: SHOP_SCOPE, minimumQuantity: 9 },
+      ]);
+      // VARIANT goes from 4 to 9; OTHER_VARIANT already has 9 and is not changed.
+      const outcome = await applyRuleChanges(dbA(), {
+        variantGids: [VARIANT, OTHER_VARIANT],
+        scopeKey: SHOP_SCOPE,
+        changes: { minimumQuantity: 9 },
+        byUserId: "staff-42",
+      });
+      expect(outcome.batchId).toEqual(expect.any(String));
+
+      const rows = await migrationPrisma.replenishmentLevelChange.findMany({
+        where: { batchId: outcome.batchId! },
+      });
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({
+        shopId: shopAId,
+        variantGid: VARIANT,
+        scopeKey: SHOP_SCOPE,
+        byUserId: "staff-42",
+        beforeMinimumQuantity: 4,
+        afterMinimumQuantity: 9,
+        beforeLeadTimeDays: null,
+        afterLeadTimeDays: null,
+      });
+
+      // A clear that removes the rule records the levels it took away.
+      const cleared = await applyRuleChanges(dbA(), {
+        variantGids: [VARIANT],
+        scopeKey: SHOP_SCOPE,
+        changes: { minimumQuantity: null },
+      });
+      expect(cleared.cleared).toBe(1);
+      const [removal] = await migrationPrisma.replenishmentLevelChange.findMany({
+        where: { batchId: cleared.batchId! },
+      });
+      expect(removal).toMatchObject({
+        variantGid: VARIANT,
+        beforeMinimumQuantity: 9,
+        afterMinimumQuantity: null,
+        byUserId: null,
+      });
+
+      // A save that changes nothing records nothing.
+      const same = await applyRuleChanges(dbA(), {
+        variantGids: [OTHER_VARIANT],
+        scopeKey: SHOP_SCOPE,
+        changes: { minimumQuantity: 9 },
+      });
+      expect(same.batchId).toBeNull();
+    });
+
+    it("lists the shop's own saves and shows one save's changes with product names", async () => {
+      await startFrom([]);
+      const outcome = await applyRuleChanges(dbA(), {
+        variantGids: [VARIANT, OTHER_VARIANT],
+        scopeKey: LOCATION,
+        changes: { shelfLimitQuantity: 30 },
+      });
+
+      const saves = await listLevelSaves(dbA());
+      expect(saves[0]).toMatchObject({
+        batchId: outcome.batchId,
+        scopeKey: LOCATION,
+        scopeName: "Main store",
+        variants: 2,
+      });
+      const found = await getLevelSave(dbA(), outcome.batchId!, 1);
+      expect(found?.pages).toBe(1);
+      expect(found?.changes.map((change) => [change.variantGid, change.name, change.before.shelfLimitQuantity, change.after.shelfLimitQuantity])).toEqual([
+        [VARIANT, "Default", null, 30],
+        [OTHER_VARIANT, "Default", null, 30],
+      ]);
+
+      // Shop B sees none of it, even by the save's id.
+      expect((await listLevelSaves(dbB())).map((save) => save.batchId)).not.toContain(outcome.batchId);
+      expect(await getLevelSave(dbB(), outcome.batchId!, 1)).toBeNull();
+    });
+
+    it("refuses any change to a recorded row, and the app role cannot delete one", async () => {
+      await startFrom([]);
+      const outcome = await applyRuleChanges(dbA(), {
+        variantGids: [VARIANT],
+        scopeKey: SHOP_SCOPE,
+        changes: { safetyStockQuantity: 3 },
+      });
+      const [row] = await migrationPrisma.replenishmentLevelChange.findMany({
+        where: { batchId: outcome.batchId! },
+      });
+      await expect(
+        migrationPrisma.replenishmentLevelChange.update({
+          where: { id: row!.id },
+          data: { afterSafetyStockQuantity: 99 },
+        }),
+      ).rejects.toThrow(/replenishment_level_change_immutable/);
+      await expect(
+        dbA().replenishmentLevelChange.deleteMany({ where: { batchId: outcome.batchId! } }),
+      ).rejects.toThrow();
+      expect(
+        await migrationPrisma.replenishmentLevelChange.count({ where: { batchId: outcome.batchId! } }),
+      ).toBe(1);
     });
   });
 

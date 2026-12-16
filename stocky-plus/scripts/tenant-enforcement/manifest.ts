@@ -651,6 +651,24 @@ export const MERCHANT_TABLES: readonly MerchantTableSpec[] = [
     enforcementStepGroup: "merchant_direct",
   },
   {
+    prismaModel: "ReplenishmentLevelChange",
+    sqlTable: "ReplenishmentLevelChange",
+    classification: "merchant_domain",
+    kind: "direct",
+    shopIdNullableInPrisma: false,
+    legacyShopField: false,
+    parentRelationships: [],
+    childRelationships: [],
+    crossDomainRelationships: [],
+    existingShopIdIdUnique: true,
+    requiredCompositeKey: true,
+    rlsRequired: true,
+    immutabilityTriggerRequired: true,
+    bootstrapExemption: false,
+    expectedRuntimePrivileges: WRITE_ONCE,
+    enforcementStepGroup: "merchant_direct",
+  },
+  {
     prismaModel: "StocktakeRecountEvent",
     sqlTable: "StocktakeRecountEvent",
     classification: "merchant_domain",
@@ -1582,10 +1600,11 @@ export const INVENTORY_OPERATION_ADDED_MERCHANT_TABLE_COUNT = 2;
 /** PurchasingEvent, PurchaseOrderCharge, PurchaseOrderReceipt and its lines. */
 export const PURCHASING_ADDED_MERCHANT_TABLE_COUNT = 4;
 /**
- * ReplenishmentSettings + ReplenishmentVariantRule (planning inputs) and
+ * ReplenishmentSettings + ReplenishmentVariantRule (planning inputs),
+ * ReplenishmentLevelChange (history of bulk level changes) and
  * ReplenishmentWorksheet + ReplenishmentWorksheetLine (saved worksheets).
  */
-export const REPLENISHMENT_ADDED_MERCHANT_TABLE_COUNT = 4;
+export const REPLENISHMENT_ADDED_MERCHANT_TABLE_COUNT = 5;
 /** DailyStockSnapshot + DailyStockLevel (daily stock history). */
 export const STOCK_HISTORY_ADDED_MERCHANT_TABLE_COUNT = 2;
 /** StocktakeRecountEvent (history of recounts on a count). */

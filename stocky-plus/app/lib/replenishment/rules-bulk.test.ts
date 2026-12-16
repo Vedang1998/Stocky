@@ -27,6 +27,11 @@ type UpdateArgs = {
   data: Record<string, unknown>;
 };
 
+/** The save's first write only locks the chunk's rules; it changes no level. */
+function isLock(args: UpdateArgs): boolean {
+  return Object.keys(args.data).join() === "updatedAt";
+}
+
 function stub(counts: Counts) {
   const updates = [...(counts.updated ?? [])];
   const tx = {
@@ -42,10 +47,11 @@ function stub(counts: Counts) {
       ),
       deleteMany: vi.fn(async () => ({ count: counts.deleted ?? 0 })),
       updateMany: vi.fn(async (args: UpdateArgs) => ({
-        count: args.where ? (updates.shift() ?? 0) : 0,
+        count: isLock(args) ? 0 : args.where ? (updates.shift() ?? 0) : 0,
       })),
       createMany: vi.fn(async () => ({ count: counts.created ?? 0 })),
     },
+    replenishmentLevelChange: { createMany: vi.fn(async () => ({ count: 0 })) },
   };
   const db = {
     $transaction: vi.fn(async (run: (client: typeof tx) => Promise<unknown>) =>
@@ -53,7 +59,9 @@ function stub(counts: Counts) {
     ),
   } as unknown as TenantDb;
   const firstUpdate = (): UpdateArgs => {
-    const args = tx.replenishmentVariantRule.updateMany.mock.calls[0]?.[0];
+    const args = tx.replenishmentVariantRule.updateMany.mock.calls
+      .map(([call]) => call)
+      .find((call) => !isLock(call));
     if (!args) throw new Error("no update was made");
     return args;
   };
@@ -80,6 +88,7 @@ describe("applyRuleChanges under concurrent saves", () => {
       cleared: 0,
       skipped: 0,
       missed: 0,
+      batchId: null,
     });
   });
 
@@ -97,6 +106,7 @@ describe("applyRuleChanges under concurrent saves", () => {
       cleared: 0,
       skipped: 0,
       missed: 1,
+      batchId: null,
     });
     expect(describeLevelsOutcome(2, outcome)).toBe(
       "Levels applied to 2 variants: 1 variant changed. 1 variant was not changed because someone else saved levels at the same moment. Try again.",
@@ -129,6 +139,7 @@ describe("applyRuleChanges under concurrent saves", () => {
       cleared: 1,
       skipped: 0,
       missed: 1,
+      batchId: null,
     });
   });
 

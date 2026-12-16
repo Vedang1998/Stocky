@@ -9,6 +9,7 @@
  * shelf limit for one store says nothing about the whole shop. Lead time is
  * the exception: a location without its own lead time uses the shop-wide one.
  */
+import { randomUUID } from "node:crypto";
 import type { TenantDb } from "../../tenant/tenant-db.server";
 import { isUniqueViolation } from "./db-errors.server";
 import { MAX_LEAD_TIME_DAYS, parseWholeNumber, type FieldErrors } from "./form";
@@ -313,6 +314,8 @@ export type RuleChangeOutcome = {
    * not applied to them. The merchant is told to try again.
    */
   missed: number;
+  /** The save's entry in the level history; null when no level changed. */
+  batchId: string | null;
 };
 
 /**
@@ -326,7 +329,13 @@ export type RuleChangeOutcome = {
  */
 export async function applyRuleChanges(
   db: TenantDb,
-  input: { variantGids: readonly string[]; scopeKey: string; changes: RuleChanges },
+  input: {
+    variantGids: readonly string[];
+    scopeKey: string;
+    changes: RuleChanges;
+    /** Shopify staff user who saved, kept with the level history. */
+    byUserId?: string | null;
+  },
 ): Promise<RuleChangeOutcome> {
   const { scopeKey } = input;
   if (!isScopeKey(scopeKey)) {
@@ -348,8 +357,17 @@ export async function applyRuleChanges(
     const value = input.changes[field];
     if (value !== undefined) changes[field] = value;
   }
-  const outcome: RuleChangeOutcome = { updated: 0, created: 0, cleared: 0, skipped: 0, missed: 0 };
+  const outcome: RuleChangeOutcome = {
+    updated: 0,
+    created: 0,
+    cleared: 0,
+    skipped: 0,
+    missed: 0,
+    batchId: null,
+  };
   if (variantGids.length === 0 || Object.keys(changes).length === 0) return outcome;
+  const batchId = randomUUID();
+  const history: LevelChangeRow[] = [];
   const setsAValue = RULE_FIELDS.some((field) => changes[field] != null);
 
   await db.$transaction(async (tx) => {
@@ -368,9 +386,13 @@ export async function applyRuleChanges(
 
     for (let start = 0; start < variantGids.length; start += QUERY_CHUNK) {
       const chunk = variantGids.slice(start, start + QUERY_CHUNK);
-      const existing: Array<{ variantGid: string }> = await tx.replenishmentVariantRule.findMany({
-        where: { variantGid: { in: chunk }, scopeKey },
-        select: { variantGid: true },
+      const where = { variantGid: { in: chunk }, scopeKey };
+      // Lock the chunk's rules first, so the levels read next are the ones
+      // this save overwrites and no other save changes them before it does.
+      await tx.replenishmentVariantRule.updateMany({ where, data: { updatedAt: new Date() } });
+      const existing: StoredRule[] = await tx.replenishmentVariantRule.findMany({
+        where,
+        select: RULE_SELECT,
       });
       const hasRule = new Set(existing.map((row) => row.variantGid));
 
@@ -436,9 +458,72 @@ export async function applyRuleChanges(
           }
         }
       }
+
+      const after: StoredRule[] = await tx.replenishmentVariantRule.findMany({
+        where,
+        select: RULE_SELECT,
+      });
+      history.push(...levelChanges(existing, after));
+    }
+
+    for (let start = 0; start < history.length; start += QUERY_CHUNK) {
+      await tx.replenishmentLevelChange.createMany({
+        data: history.slice(start, start + QUERY_CHUNK).map((row) => ({
+          ...row,
+          batchId,
+          scopeKey,
+          byUserId: input.byUserId ?? null,
+        })),
+      });
     }
   }, BULK_RULE_TRANSACTION);
+  if (history.length > 0) outcome.batchId = batchId;
   return outcome;
+}
+
+type StoredRule = VariantRuleValues & { variantGid: string; scopeKey: string };
+
+type LevelChangeRow = {
+  variantGid: string;
+  beforeMinimumQuantity: number | null;
+  beforeShelfLimitQuantity: number | null;
+  beforeReorderPointQuantity: number | null;
+  beforeSafetyStockQuantity: number | null;
+  beforeLeadTimeDays: number | null;
+  afterMinimumQuantity: number | null;
+  afterShelfLimitQuantity: number | null;
+  afterReorderPointQuantity: number | null;
+  afterSafetyStockQuantity: number | null;
+  afterLeadTimeDays: number | null;
+};
+
+/**
+ * One history row for every variant whose levels differ between the two
+ * reads; a variant with no rule on one side has no levels there.
+ */
+function levelChanges(before: readonly StoredRule[], after: readonly StoredRule[]): LevelChangeRow[] {
+  const was = new Map(before.map((row) => [row.variantGid, row]));
+  const now = new Map(after.map((row) => [row.variantGid, row]));
+  const rows: LevelChangeRow[] = [];
+  for (const variantGid of new Set([...was.keys(), ...now.keys()])) {
+    const old = was.get(variantGid) ?? EMPTY_RULE;
+    const next = now.get(variantGid) ?? EMPTY_RULE;
+    if (RULE_FIELDS.every((field) => old[field] === next[field])) continue;
+    rows.push({
+      variantGid,
+      beforeMinimumQuantity: old.minimumQuantity,
+      beforeShelfLimitQuantity: old.shelfLimitQuantity,
+      beforeReorderPointQuantity: old.reorderPointQuantity,
+      beforeSafetyStockQuantity: old.safetyStockQuantity,
+      beforeLeadTimeDays: old.leadTimeDays,
+      afterMinimumQuantity: next.minimumQuantity,
+      afterShelfLimitQuantity: next.shelfLimitQuantity,
+      afterReorderPointQuantity: next.reorderPointQuantity,
+      afterSafetyStockQuantity: next.safetyStockQuantity,
+      afterLeadTimeDays: next.leadTimeDays,
+    });
+  }
+  return rows;
 }
 
 export type RuleChangeMode = "keep" | "set" | "clear";
