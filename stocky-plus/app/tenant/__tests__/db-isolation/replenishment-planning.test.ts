@@ -644,6 +644,10 @@ describe("replenishment planning inputs", () => {
         [VARIANT, "Default", null, 30],
         [OTHER_VARIANT, "Default", null, 30],
       ]);
+      // A page past the end (an edited link) shows the last page's rows.
+      const pastEnd = await getLevelSave(dbA(), outcome.batchId!, 7);
+      expect(pastEnd?.page).toBe(1);
+      expect(pastEnd?.changes).toHaveLength(2);
 
       // Shop B sees none of it, even by the save's id.
       expect((await listLevelSaves(dbB())).map((save) => save.batchId)).not.toContain(outcome.batchId);
