@@ -64,3 +64,26 @@ describe("requirePosPlan", () => {
     await expect(requirePosPlan(db)).rejects.toBe(failure);
   });
 });
+
+describe("POS lists and sheets only read (R228-10)", () => {
+  const READS: Record<string, string[]> = {
+    "receiving-api.server.ts": ["listReceivableOrders", "getReceivingSheet"],
+    "stocktake-api.server.ts": ["listCountableStocktakes", "getCountSheet"],
+    "transfer-receiving-api.server.ts": ["listReceivableTransfers", "getTransferReceiveSheet"],
+  };
+
+  it.each(Object.entries(READS).flatMap(([file, names]) => names.map((name) => [file, name])))(
+    "%s %s uses requirePosPlanToRead",
+    async (file, name) => {
+      const { readFileSync } = await import("node:fs");
+      const { join } = await import("node:path");
+      const source = readFileSync(join(__dirname, file), "utf8");
+      const start = source.indexOf(`export async function ${name}(`);
+      expect(start).toBeGreaterThanOrEqual(0);
+      const next = source.indexOf("\nexport ", start + 1);
+      const body = source.slice(start, next < 0 ? undefined : next);
+      expect(body).toContain("await requirePosPlanToRead(db);");
+      expect(body).not.toMatch(/\brequirePosPlan\(/);
+    },
+  );
+});

@@ -8,7 +8,10 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { PrismaClient } from "@prisma/client";
 import { issueTenantAuthority } from "../../authority.server";
 import { createTenantDb } from "../../tenant-db.server";
-import { requireActivePlanSnapshot } from "../../../billing/entitlements.server";
+import {
+  PLAN_REFUSAL_HEADER,
+  requireActivePlanSnapshot,
+} from "../../../billing/entitlements.server";
 import {
   findPlanLimitBreaches,
   forgetPlanLimitCountsForTests,
@@ -133,10 +136,14 @@ describe("plan limits on locations and active variants", () => {
   async function gate(db: ReturnType<typeof dbA>) {
     try {
       await requireActivePlanSnapshot(db);
-      return { status: 200, text: "" };
+      return { status: 200, text: "", refusal: null };
     } catch (thrown) {
       if (!(thrown instanceof Response)) throw thrown;
-      return { status: thrown.status, text: await thrown.text() };
+      return {
+        status: thrown.status,
+        text: await thrown.text(),
+        refusal: thrown.headers.get(PLAN_REFUSAL_HEADER),
+      };
     }
   }
 
@@ -212,10 +219,12 @@ describe("plan limits on locations and active variants", () => {
   it("refuses new work for the shop over its plan and lets the shop within it work", async () => {
     const refused = await gate(dbA());
     expect(refused.status).toBe(403);
+    // POS tells staff "over its plan's limits" by this header (R228-9).
+    expect(refused.refusal).toBe("over_limit");
     expect(refused.text).toBe(
       "Over the Essentials plan: 2 active locations (1 included). To start new work, change the plan in Billing, or deactivate a location in Shopify.",
     );
-    expect(await gate(dbB())).toEqual({ status: 200, text: "" });
+    expect(await gate(dbB())).toEqual({ status: 200, text: "", refusal: null });
 
     const access = await readPlanAccess(dbA());
     expect(access).toEqual({
