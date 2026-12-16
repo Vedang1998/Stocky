@@ -350,7 +350,8 @@ each difference to Shopify through `settleInventoryDocument`.
   counted again, and the totals of the count. A count of more than 250 items
   prints in parts of 250, one request per part (`?part=2`), and each request
   reads only the lines of its part; the page offers a button per part, or a
-  list of the parts when there are more than four. Times are on the shop's clock. Printing reads only; it
+  list of the parts when there are more than four. Times are on the shop's clock. The pages are A4 or US Letter by the
+  country of the count's location, by the rule of the transfer papers. Printing reads only; it
   needs no active plan and no write switch. Requests count against the shop's
   allowance for printed documents (see Papers under Transfers).
 - Gated by `FEATURE_STOCKTAKE_INVENTORY_WRITES`. While it is off a count can
@@ -583,7 +584,13 @@ documents above are the record of what moved.
   needs about 11 ms of processor time per row and holds the server's event
   loop while it works, so one part costs about 3 seconds and a whole
   1,000-item transfer in one request cost over 20. Printing reads only; it
-  needs no active plan and no write switch.
+  needs no active plan and no write switch. The pages are A4 or US Letter by
+  the country of the location the stock leaves from (the destination's when
+  the source has none): US Letter in the countries Unicode CLDR lists for it
+  (`app/lib/pdf/paper-size.ts`: US, Canada, Mexico, the Philippines and ten
+  more in the Americas), A4 everywhere else, and US Letter as before when
+  no country is synced for either location. Nothing is asked of Shopify for
+  it; the country is the one the location sync stores.
 - **How often papers can be asked for.** A shop may ask for 12 printed
   documents a minute (`app/lib/pdf/paper-rate-limit.server.ts`). The transfer
   document, the pick list, the count sheet and both purchase-order PDFs count
@@ -604,6 +611,20 @@ documents above are the record of what moved.
   routes are signed-in admin routes, and a Redis outage should not stop a
   shop printing. A count of more than 3,000 items has more than 12 parts and
   cannot be printed whole within one minute; the refusal says when to go on.
+- **Labels for the items.** The transfer page links to the Labels page
+  (`/app/labels?transfer=<id>`), which opens with the transfer's items
+  queued: one label for every unit asked for while the transfer is a draft,
+  and for every unit that left the source once it has shipped, so an item
+  that has not shipped yet has none (`transfer-labels.server.ts`). An item on
+  two lines is queued once. A cancelled transfer has no labels and no link.
+  The Labels page holds 200 items and 5,000 labels in one print run; a larger
+  transfer is cut into runs in the order its items were added, each run
+  linking to the next (`&from=200`), and an item with more units than a run
+  holds gets a run of its own, cut at the limit and named as such. A transfer
+  of another shop, an unknown one and a link the page never gave out are
+  answered alike and queue nothing. Reads only: no plan, no write switch,
+  nothing asked of Shopify. The numbers can be changed on the Labels page
+  before printing, as for any other queue.
 - Gated by `FEATURE_TRANSFER_WRITES`. While it is off a transfer can be
   drafted and edited, units counted in and rejects recorded, and a transfer
   with nothing left to move can be finished or written off; nothing that
@@ -621,10 +642,11 @@ more … can be received yet: N units have not left the source". A transfer
 whose shipped units are all received stays on the POS list while more is to
 ship.
 
-Not built yet: approval before a transfer ships, labels, transfers suggested
-from replenishment or balancing, and a paper size other than US Letter.
-In-transit units are not shown as incoming at the destination
-in Shopify, because no Shopify transfer object exists.
+Not built yet: approval before a transfer ships, transfers suggested from
+replenishment or balancing, and a paper size the merchant picks (the size
+follows the location's country, see Papers). In-transit units are not shown
+as incoming at the destination in Shopify, because no Shopify transfer object
+exists.
 
 ## Times on the shop's clock
 

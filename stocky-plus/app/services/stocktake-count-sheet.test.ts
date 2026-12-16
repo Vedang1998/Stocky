@@ -159,6 +159,7 @@ function sheet(
   return {
     stocktake,
     locationName: "Cellar",
+    paperSize: "LETTER",
     value: null,
     progress: progress({
       lineCount: shown?.total ?? lines.length,
@@ -794,6 +795,39 @@ describe("What the count sheet reads", () => {
     expect(
       (await readCountSheet(context.db as never, ID, 1))?.locationName,
     ).toBe("Location no longer in Shopify");
+  });
+
+  it("lays the sheet out for the paper of the location's country: A4 outside the countries that use US Letter", async () => {
+    const paperIn = async (countryCode: string | null) => {
+      listSyncedLocations.mockResolvedValue([
+        { id: CELLAR, name: "Cellar", isActive: true, countryCode },
+      ]);
+      return (await readCountSheet(context.db as never, ID, 1))?.paperSize;
+    };
+
+    expect(await paperIn("DE")).toBe("A4");
+    expect(await paperIn("GB")).toBe("A4");
+    expect(await paperIn("CA")).toBe("LETTER");
+    // No country synced for the location: as every sheet was printed before.
+    expect(await paperIn(null)).toBe("LETTER");
+    listSyncedLocations.mockResolvedValue([]);
+    expect((await readCountSheet(context.db as never, ID, 1))?.paperSize).toBe(
+      "LETTER",
+    );
+  });
+
+  it("gives the page the paper it was read with", () => {
+    const pageOf = (paperSize: "A4" | "LETTER") =>
+      (
+        countSheetDocument(
+          reactPdf,
+          sheet(header(), [line()], { paperSize }),
+          TORONTO,
+        ).props as { children: { props: { size: string } } }
+      ).children.props.size;
+
+    expect(pageOf("A4")).toBe("A4");
+    expect(pageOf("LETTER")).toBe("LETTER");
   });
 
   it("reads what the differences were worth for a completed count only", async () => {
