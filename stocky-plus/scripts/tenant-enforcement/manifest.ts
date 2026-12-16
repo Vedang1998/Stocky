@@ -1657,3 +1657,7 @@ export const DAILY_STOCK_HISTORY_GUARD_FN = "stocky_daily_stock_history_guard";
  */
 export const STOCKTAKE_RECOUNT_EVENT_GUARD_FN =
   "stocky_stocktake_recount_event_guard";
+
+/** Level history of bulk "Set levels" saves is written once: every UPDATE is refused. */
+export const REPLENISHMENT_LEVEL_CHANGE_GUARD_FN =
+  "stocky_replenishment_level_change_guard";
