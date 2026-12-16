@@ -9,6 +9,7 @@ import type {
   SubscriptionRecord,
 } from "./entitlements";
 import {
+  ENDED_PLAN_READ_TIMEOUT_MS,
   getShopEntitlements,
   persistEntitlementSnapshot,
   refreshPlanSnapshotAfterAuth,
@@ -265,6 +266,35 @@ describe("requireActivePlanSnapshot", () => {
         "Error: Shopify unavailable",
         { shopId: SHOP_ID },
       );
+    });
+
+    it("stops waiting for Shopify after the time limit and decides on the stored plan", async () => {
+      vi.useFakeTimers();
+      try {
+        const error = vi.spyOn(console, "error").mockImplementation(() => {});
+        const { db, shopSettings } = endedDb();
+        const admin = { graphql: vi.fn(() => new Promise(() => {})) };
+
+        let settled = false;
+        const decided = gate(db, admin).finally(() => {
+          settled = true;
+        });
+        await vi.advanceTimersByTimeAsync(ENDED_PLAN_READ_TIMEOUT_MS - 1);
+        expect(settled).toBe(false);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(settled).toBe(true);
+
+        const response = await decided;
+        expect((response as Response).status).toBe(403);
+        expect(shopSettings.updateMany).not.toHaveBeenCalled();
+        expect(error).toHaveBeenCalledWith(
+          "[billing] reading an ended plan again failed:",
+          `Error: timed out after ${ENDED_PLAN_READ_TIMEOUT_MS} ms`,
+          { shopId: SHOP_ID },
+        );
+      } finally {
+        vi.useRealTimers();
+      }
     });
 
     it("keeps the stored plan when it changed while Shopify was read (R212-1)", async () => {
