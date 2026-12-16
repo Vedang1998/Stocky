@@ -123,8 +123,18 @@ export type WorksheetLineDetail = {
     supplierCost: string | null;
     currency: string | null;
     leadTimeDays: number | null;
+    /**
+     * Where the supplier's lead time came from. Absent on worksheets made
+     * before it was stored; such rows cannot have a supplier chosen later.
+     */
+    leadTimeSource?: SupplierLeadTimeSource | null;
     isPreferred: boolean;
   }>;
+  /**
+   * Set once a supplier is chosen for the row on the worksheet: the row's
+   * lead time before any supplier, so the choice can be changed again.
+   */
+  beforeChoice?: { leadTimeDays: number | null; leadTimeSource: LeadTimeSource | null };
 };
 
 export type WorksheetLineRecord = {
@@ -328,6 +338,7 @@ export function buildWorksheetLine(
         supplierCost: terms.supplierCost,
         currency: terms.currency,
         leadTimeDays: wholeDays(terms.leadTimeDays),
+        leadTimeSource: terms.leadTimeSource,
         isPreferred: terms.isPreferred,
       })),
     },

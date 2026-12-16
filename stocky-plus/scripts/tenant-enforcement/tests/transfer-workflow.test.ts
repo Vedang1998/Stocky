@@ -21,6 +21,7 @@ import {
   listTransfers,
   transferLedgerStanding,
 } from "../../../app/services/transfers/transfer-read.server";
+import { readTransferLabelRun } from "../../../app/services/transfers/transfer-labels.server";
 import { transferAttention } from "../../../app/services/transfers/transfer-quantities";
 import {
   closeTransfer,
@@ -2726,6 +2727,37 @@ describe("transfer workflow", () => {
       }
     });
 
+    it("lays the papers out for the country the stock leaves from, read from the shop's own locations", async () => {
+      const id = await draftTransfer();
+      const country = (locationId: string, countryCode: string | null) =>
+        prisma.shopifyLocationFact.update({
+          where: { id: locationId },
+          data: { countryCode },
+        });
+      const paperSize = async () =>
+        (await readTransferPaper(dbA, id))?.paperSize;
+
+      try {
+        // No country synced: US Letter, as before.
+        expect(await paperSize()).toBe("LETTER");
+        // The other shop's location is in Germany; that is not this shop's paper.
+        await country("21", "DE");
+        expect(await paperSize()).toBe("LETTER");
+        await country("11", "GB");
+        expect(await paperSize()).toBe("A4");
+        await country("11", "US");
+        await country("12", "FR");
+        expect(await paperSize()).toBe("LETTER");
+        // Without a country at the source, the destination's decides.
+        await country("11", null);
+        expect(await paperSize()).toBe("A4");
+      } finally {
+        await Promise.all(
+          ["11", "12", "21"].map((each) => country(each, null)),
+        );
+      }
+    });
+
     it("never prints another shop's location, even when a transfer names it", async () => {
       const id = await draftTransfer();
       // No page can save this; it stands for a row that went wrong.
@@ -2880,6 +2912,68 @@ describe("transfer workflow", () => {
       });
 
       expect(await attention(id)).toBe("NO_SHIPMENT_RECORD");
+    });
+  });
+
+  describe("labels for a transfer's items", () => {
+    const labels = (db: TenantDb, id: string) =>
+      readTransferLabelRun(db, id, null);
+
+    it("counts the units asked for on a draft, and the units that left once it has shipped", async () => {
+      const id = await draftTransfer();
+      const red = await lineOf(id, RED);
+      // Only 3 of the 4 red are picked: 3 ship.
+      await setTransferPickedQuantity(dbA, { lineId: red.id, pickedQty: 3 });
+
+      expect(await labels(dbA, id)).toEqual({
+        ok: true,
+        source: {
+          transferId: id,
+          draft: true,
+          first: 1,
+          last: 2,
+          total: 2,
+          next: null,
+          capped: 0,
+        },
+        items: [
+          { variantId: RED, count: 4 },
+          { variantId: WHITE, count: 6 },
+        ],
+      });
+
+      const shipped = await shipTransfer(dbA, null, STAFF, id, enabled());
+      if (!shipped.ok) throw new Error(shipped.error);
+      expect(await labels(dbA, id)).toMatchObject({
+        source: { draft: false, total: 2 },
+        items: [
+          { variantId: RED, count: 3 },
+          { variantId: WHITE, count: 6 },
+        ],
+      });
+    });
+
+    it("has none for a cancelled transfer", async () => {
+      const id = await draftTransfer([[RED, 2]]);
+      await cancelTransfer(dbA, null, STAFF, id, enabled());
+
+      expect(await labels(dbA, id)).toEqual({
+        ok: false,
+        message: "That transfer was cancelled, so it has no units to label.",
+      });
+    });
+
+    it("answers another shop's transfer exactly like one that does not exist", async () => {
+      const id = await shippedTransfer();
+      const unknown = await labels(dbA, "clxnosuchtransfer00000001");
+
+      expect(unknown).toEqual({
+        ok: false,
+        message: "No transfer of this shop has those items.",
+      });
+      expect(await labels(dbB, id)).toEqual(unknown);
+      expect(await readTransferLabelRun(dbB, id, "1")).toEqual(unknown);
+      expect(await labels(dbA, id)).toMatchObject({ ok: true });
     });
   });
 

@@ -70,6 +70,7 @@ import {
   transferStatusBadge,
   unitCount,
 } from "../services/transfers/transfer-display";
+import { transferLabelsHref } from "../services/transfers/transfer-labels";
 import {
   MAX_ADDED_TRANSFER_ITEMS,
   MAX_REJECT_NOTE_LENGTH,
@@ -85,7 +86,7 @@ const LINE_NOT_FOUND = "Transfer line not found";
 const QUANTITY_LIMIT = MAX_TRANSFER_LINE_QUANTITY.toLocaleString("en-US");
 
 export const loader = async ({ request, params }: LoaderFunctionArgs) => {
-  const { db, tenant } = await requireAdminTenant({ request, params });
+  const { admin, db, tenant } = await requireAdminTenant({ request, params });
   const transferId = readFormId(params.id);
   const transfer = transferId ? await getTransfer(db, transferId) : null;
   if (!transfer) throw new Response(NOT_FOUND, { status: 404 });
@@ -107,7 +108,7 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
     }),
     getTransferHistory(db, transfer.id),
     listSyncedLocations(db),
-    readPlanAccess(db),
+    readPlanAccess(db, admin),
     readShopTimeZone(tenant),
     getTransferInTransitValue(db, transfer),
   ]);
@@ -159,7 +160,7 @@ export const action = async ({ request, params }: ActionFunctionArgs) => {
     request,
     params,
   });
-  await requireActivePlanSnapshot(db);
+  await requireActivePlanSnapshot(db, admin);
   const transferId = readFormId(params.id);
   if (!transferId) return { error: NOT_FOUND };
   const form = await request.formData();
@@ -808,6 +809,14 @@ export default function TransferDetail() {
               >
                 Download transfer report (CSV)
               </s-button>
+              {transfer.status !== "CANCELLED" && (
+                <s-button
+                  href={transferLabelsHref(transfer.id)}
+                  variant="secondary"
+                >
+                  Print labels for these items
+                </s-button>
+              )}
             </s-stack>
           )}
         </s-stack>
