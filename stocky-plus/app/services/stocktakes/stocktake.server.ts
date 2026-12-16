@@ -454,7 +454,7 @@ export async function createStocktake(
   if (selected?.variantIds.size === 0) {
     return {
       ok: false,
-      error: `No product in the synced catalog has the ${selected.label}. ${SYNC_CATALOG_HINT} if it was added in Shopify recently, then start the count again.`,
+      error: `No product in the synced catalog has the ${selected.label}.${selection?.kind === "TAG" ? " Type the tag exactly as it is written in Shopify, capitals included." : ""} ${SYNC_CATALOG_HINT} if it was added in Shopify recently, then start the count again.`,
     };
   }
   if (scope === "FULL" || selected) {
@@ -568,9 +568,15 @@ function defaultCountName(selectionLabel: string | null, startedAt: Date) {
   const room = MAX_STOCKTAKE_NAME_LENGTH - `Count of  ${day}`.length;
   const label =
     selectionLabel.length > room
-      ? `${selectionLabel.slice(0, room - 1)}…`
+      ? `${cutAtWholeCharacter(selectionLabel, room - 1)}…`
       : selectionLabel;
   return `Count of ${label} ${day}`;
+}
+
+/** The first `length` units of a text, less half an emoji the cut would leave: the database refuses one. */
+function cutAtWholeCharacter(text: string, length: number): string {
+  const cut = text.slice(0, length);
+  return /[\uD800-\uDBFF]$/.test(cut) ? cut.slice(0, -1) : cut;
 }
 
 /**

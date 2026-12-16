@@ -69,7 +69,9 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     listSyncedLocations(db),
     readPlanAccess(db),
     readShopTimeZone(tenant),
-    listCountSelectionChoices(db),
+    // Read where counts are started from, the first page of open counts:
+    // the lists cost a large catalog most of a second (SEC185-N3).
+    view === "open" && page === 1 ? listCountSelectionChoices(db) : null,
   ]);
   return {
     stocktakes,
@@ -275,7 +277,7 @@ export default function Stocktakes() {
                   >
                     Items with the tag typed below
                   </s-option>
-                  {selectionGroups(choices).map((group) => (
+                  {(choices ? selectionGroups(choices) : []).map((group) => (
                     <s-option-group key={group.label} label={group.label}>
                       {group.options.map((option) => (
                         <s-option
@@ -320,9 +322,19 @@ export default function Stocktakes() {
               <s-text color="subdued">
                 A count of one vendor, product type, collection or tag starts
                 with the items of it that are stocked at the location.
-                {choices.truncated
+                {choices?.truncated
                   ? ` The list shows the first ${MAX_SELECTION_CHOICES} of each kind by name.`
                   : ""}
+                {!choices && (
+                  <>
+                    {" "}
+                    Vendors, product types and collections are listed on{" "}
+                    <s-link href="/app/stocktakes">
+                      the first page of open counts
+                    </s-link>
+                    .
+                  </>
+                )}
               </s-text>
             </s-stack>
           </Form>

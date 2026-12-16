@@ -182,7 +182,11 @@ each difference to Shopify through `settleInventoryDocument`.
   product has, or none of whose items is stocked at the location, starts no
   count and says which of the two it was. A stocked item without a catalog
   variant cannot be told to belong to a selection and is not reported for
-  one.
+  one. The three lists are read only for the first page of open counts,
+  where counts are started; the form on the other pages offers the tag and
+  points there, because the lists cost a large catalog most of a second. A
+  typed tag must match Shopify's capitals: there is no case-blind match on a
+  list of tags without raw SQL, which the tenant layer refuses.
 - **Where expected quantities come from.** The synced quantities can trail
   Shopify (an inventory webhook carries only `available`; on-hand is refreshed
   by a sync), and a difference measured from a stale quantity would be sent to

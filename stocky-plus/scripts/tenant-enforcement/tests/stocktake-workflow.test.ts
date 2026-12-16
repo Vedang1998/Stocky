@@ -569,6 +569,8 @@ describe("stocktake workflow", () => {
     let shopBId: string;
     const SUMMER = "gid://shopify/Collection/501";
     const OTHER_SHOPS_COLLECTION = "gid://shopify/Collection/601";
+    /** Long enough that the count's name is cut, with an emoji where the cut falls. */
+    const LONG_TAG = `${"x".repeat(94)}\u{1F377} cellar`;
 
     const selected = (
       kind: "VENDOR" | "PRODUCT_TYPE" | "COLLECTION" | "TAG",
@@ -619,7 +621,11 @@ describe("stocktake workflow", () => {
       });
       await prisma.shopifyProductFact.createMany({
         data: [
-          product("8001", shopAId, "Vineyard One", "Wine", ["red", "cellar"]),
+          product("8001", shopAId, "Vineyard One", "Wine", [
+            "red",
+            "cellar",
+            LONG_TAG,
+          ]),
           product("8002", shopAId, "Vineyard One", "Wine", ["white"]),
           product("8003", shopAId, "Vineyard Two", "Wine", ["cellar"]),
           product("8004", shopAId, "Orchard", "Cider", []),
@@ -765,8 +771,22 @@ describe("stocktake workflow", () => {
       expect(await selected("TAG", "Cellar")).toEqual({
         ok: false,
         error:
-          "No product in the synced catalog has the tag Cellar. Choose Sync catalog on the Home page if it was added in Shopify recently, then start the count again.",
+          "No product in the synced catalog has the tag Cellar. Type the tag exactly as it is written in Shopify, capitals included. Choose Sync catalog on the Home page if it was added in Shopify recently, then start the count again.",
       });
+    });
+
+    it("cuts a long name at a whole character when it names the count", async () => {
+      // Cut one unit later, the name would end in half the emoji and the database would refuse it.
+      const created = await selected("TAG", LONG_TAG);
+
+      if (!created.ok) throw new Error(created.error);
+      expect(
+        (
+          await prisma.stocktake.findUniqueOrThrow({
+            where: { id: created.stocktakeId },
+          })
+        ).name,
+      ).toBe(`Count of tag ${"x".repeat(94)}… 2026-11-12`);
     });
 
     it("starts with the items of a collection and names the count after it", async () => {

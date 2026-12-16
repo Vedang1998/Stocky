@@ -93,6 +93,23 @@ describe("What the new count form's choice means", () => {
     expect(readCountScopeChoice("TAG", `${longest}v`)).toBeNull();
   });
 
+  it("is nothing for a value no catalog name can be: a control character or half a character", () => {
+    expect(readCountScopeChoice("TAG", "cel\u0000lar")).toBeNull();
+    expect(readCountScopeChoice("VENDOR:Ac\u0000me", "")).toBeNull();
+    expect(readCountScopeChoice("TAG", "cel\tlar")).toBeNull();
+    expect(readCountScopeChoice("TAG", "cellar\uD83C")).toBeNull();
+    expect(readCountScopeChoice("COLLECTION:\uDF77x", "")).toBeNull();
+    // A whole emoji and letters of any script are names like any other.
+    expect(readCountScopeChoice("TAG", "cellar \u{1F377}")).toEqual({
+      scope: "PARTIAL",
+      selection: { kind: "TAG", value: "cellar \u{1F377}" },
+    });
+    expect(readCountScopeChoice("VENDOR:Weingut Müller 酒", "")).toEqual({
+      scope: "PARTIAL",
+      selection: { kind: "VENDOR", value: "Weingut Müller 酒" },
+    });
+  });
+
   it("names a selection the way the merchant would", () => {
     expect(selectionLabel("VENDOR", "Acme")).toBe("vendor Acme");
     expect(selectionLabel("PRODUCT_TYPE", "Wine")).toBe("product type Wine");

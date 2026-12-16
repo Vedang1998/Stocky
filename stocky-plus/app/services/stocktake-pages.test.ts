@@ -533,6 +533,28 @@ describe("Stocktakes list", () => {
       service.createStocktake.mockResolvedValue({ ok: false, error: "x" });
     });
 
+    it("reads the lists only for the first page of open counts, and points there from the other pages", async () => {
+      for (const address of [
+        "/app/stocktakes?view=closed",
+        "/app/stocktakes?page=2",
+      ]) {
+        expect(await listRoute.loader(get(address))).toMatchObject({
+          choices: null,
+        });
+      }
+      expect(selection.listCountSelectionChoices).not.toHaveBeenCalled();
+
+      const html = renderList({ view: "closed", choices: null });
+      expect(html).not.toContain("<s-option-group");
+      expect(html).toContain("Items with the tag typed below");
+      expect(html).toContain(
+        'Vendors, product types and collections are listed on <s-link href="/app/stocktakes">the first page of open counts</s-link>.',
+      );
+      expect(renderList({ choices: NO_CHOICES })).not.toContain(
+        "are listed on",
+      );
+    });
+
     it('offers the shop\'s vendors, product types and collections under "What to count"', async () => {
       selection.listCountSelectionChoices.mockResolvedValue(CHOICES);
 

@@ -33,6 +33,9 @@ export function selectionOptionValue(selection: CountSelection): string {
   return `${selection.kind}:${selection.value}`;
 }
 
+/** A control character or half a character: no name in a catalog has one, and the database refuses both. */
+const NOT_A_NAME = /[\p{Cc}\p{Cs}]/u;
+
 export type CountScopeChoice =
   | { scope: "FULL"; selection: null }
   | { scope: "PARTIAL"; selection: CountSelection | null };
@@ -57,7 +60,8 @@ export function readCountScopeChoice(
     (kind === TAG_SCOPE) !== (cut === -1) ||
     !(COUNT_SELECTION_KINDS as readonly string[]).includes(kind) ||
     value === "" ||
-    value.length > MAX_SELECTION_VALUE_LENGTH
+    value.length > MAX_SELECTION_VALUE_LENGTH ||
+    NOT_A_NAME.test(value)
   ) {
     return null;
   }
