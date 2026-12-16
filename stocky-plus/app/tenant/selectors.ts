@@ -370,6 +370,13 @@ export const MODEL_UNIQUE_SELECTORS: Record<
       },
     ],
   },
+  ReplenishmentLevelChange: {
+    model: "ReplenishmentLevelChange",
+    selectors: [
+      { kind: "scalar", name: "id" },
+      { kind: "compound", name: "shopId_id", fields: ["shopId", "id"] },
+    ],
+  },
   StocktakeRecountEvent: {
     model: "StocktakeRecountEvent",
     selectors: [

@@ -397,6 +397,11 @@ export default function Replenishment() {
             Every suggested quantity can be opened to see the numbers behind it, and you can
             replace any of them with your own before creating purchase orders.
           </s-paragraph>
+          <s-paragraph>
+            Levels set for many products at once from a worksheet are kept in the{" "}
+            <s-link href="/app/replenishment/level-history">level history</s-link>, with the levels
+            each save replaced.
+          </s-paragraph>
         </s-stack>
       </s-section>
     </s-page>
