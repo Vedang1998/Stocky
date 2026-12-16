@@ -19,7 +19,11 @@
  * copy must not switch the running shop off. Two cases are recognised, and
  * only for a shop that is switched on:
  * - a delivery id this shop has already had for app/uninstalled;
- * - a trigger time earlier than the shop's last verified reinstall.
+ * - a trigger time earlier than the last time the shop is known to have had
+ *   the app installed: its last verified reinstall, or the last authorization
+ *   Shopify verified for it (attack round 10, OPEN-17 (a)). The second covers
+ *   the uninstall that never reached us before the merchant installed again:
+ *   no reinstall is on record then, because the shop was never switched off.
  * A shop that is already off (operator hold, erasure) stays as it is; for it
  * the same two cases decide only whether the uninstall time is added, because
  * a shop on operator hold can be installed again and the retention sweep
@@ -66,11 +70,12 @@ export type ProcessUninstallResult = {
 };
 
 /**
- * The trigger time is Shopify's clock and `reinstalledAt` is ours; the two may
- * differ a little. An uninstall counts as older than a reinstall only when it
- * is older by more than this. The allowance works in one direction only: an
- * uninstall triggered within it before the reinstall still switches the shop
- * off, which heals when the merchant next opens the app.
+ * The trigger time is Shopify's clock; `reinstalledAt` and `lastAuthorizedAt`
+ * are ours, and the two clocks may differ a little. An uninstall counts as
+ * older than an install only when it is older by more than this. The
+ * allowance works in one direction only: an uninstall triggered within it
+ * before the install still switches the shop off, which heals when the
+ * merchant next opens the app.
  */
 const TRIGGER_TIME_ALLOWANCE_MS = 5_000;
 
@@ -80,6 +85,7 @@ type LockedShop = {
   processingEnabled: boolean;
   uninstalledAt: Date | null;
   reinstalledAt: Date | null;
+  lastAuthorizedAt: Date | null;
 };
 
 /**
@@ -97,13 +103,28 @@ function parseTriggeredAt(value: string | null | undefined): Date | null {
   return Number.isNaN(parsed.getTime()) ? null : parsed;
 }
 
-function triggeredBeforeReinstall(
+/**
+ * The latest time the app is known to have been installed on the shop: a
+ * reinstall we saw, or an authorization Shopify verified. Shopify gives the
+ * app a token only while it is installed.
+ */
+function lastKnownInstalledAt(shop: LockedShop): Date | null {
+  const { reinstalledAt, lastAuthorizedAt } = shop;
+  if (!reinstalledAt || !lastAuthorizedAt) {
+    return reinstalledAt ?? lastAuthorizedAt;
+  }
+  return lastAuthorizedAt > reinstalledAt ? lastAuthorizedAt : reinstalledAt;
+}
+
+/** Shopify raised this uninstall before the shop's current install. */
+function triggeredBeforeCurrentInstall(
   triggeredAt: Date | null,
-  reinstalledAt: Date | null,
+  shop: LockedShop,
 ): boolean {
-  if (!triggeredAt || !reinstalledAt) return false;
+  const installedAt = lastKnownInstalledAt(shop);
+  if (!triggeredAt || !installedAt) return false;
   return (
-    triggeredAt.getTime() < reinstalledAt.getTime() - TRIGGER_TIME_ALLOWANCE_MS
+    triggeredAt.getTime() < installedAt.getTime() - TRIGGER_TIME_ALLOWANCE_MS
   );
 }
 
@@ -158,7 +179,8 @@ export async function processUninstall(
     // Lock the shop row: the decision below depends on whether the shop is
     // running, and a reinstall must not slip in between reading and writing.
     const [current] = await tx.$queryRaw<LockedShop[]>`
-      SELECT "processingEnabled", "uninstalledAt", "reinstalledAt"
+      SELECT "processingEnabled", "uninstalledAt", "reinstalledAt",
+             "lastAuthorizedAt"
       FROM "Shop"
       WHERE id = ${shop.id}
       FOR UPDATE
@@ -175,8 +197,7 @@ export async function processUninstall(
     const seenBefore = existing?.topic === "app/uninstalled";
     const outOfDate =
       current.processingEnabled &&
-      (seenBefore ||
-        triggeredBeforeReinstall(triggeredAt, current.reinstalledAt));
+      (seenBefore || triggeredBeforeCurrentInstall(triggeredAt, current));
 
     let deliveryId: string;
     if (existing) {
@@ -237,13 +258,13 @@ export async function processUninstall(
     } else if (
       !uninstallOnRecord(current) &&
       !seenBefore &&
-      !triggeredBeforeReinstall(triggeredAt, current.reinstalledAt)
+      !triggeredBeforeCurrentInstall(triggeredAt, current)
     ) {
       // Already switched off by an operator or by an erasure. That reason and
       // its time stay; only the fact of the uninstall is added. The retention
       // sweep reads this time, so a shop on operator hold is still erased
       // once it has been uninstalled for the retention period. A delivery
-      // seen before, or triggered before the last verified reinstall, is the
+      // seen before, or triggered before the shop's current install, is the
       // uninstall of an earlier install and adds nothing: a shop on hold can
       // be installed again (see reinstall.server.ts).
       await tx.shop.update({

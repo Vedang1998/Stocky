@@ -3,6 +3,8 @@
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { PrismaClient } from "@prisma/client";
+import { Session } from "@shopify/shopify-api";
+import { runAfterAuthTenantBootstrap } from "../../tenant/after-auth.server";
 import { ingestAuthenticatedWebhook } from "../intake.server";
 import { processUninstall } from "../uninstall.server";
 import { reactivateShopAfterVerifiedReinstall } from "../reinstall.server";
@@ -212,7 +214,9 @@ describe("test:sync-uninstall", () => {
       const delivery = await prisma.webhookDelivery.findUniqueOrThrow({
         where: { id: late.deliveryId },
       });
-      expect(delivery.quarantineReason).toBe("uninstall_before_current_install");
+      expect(delivery.quarantineReason).toBe(
+        "uninstall_before_current_install",
+      );
     });
 
     it("an uninstall triggered after the reinstall still switches the shop off", async () => {
@@ -273,6 +277,257 @@ describe("test:sync-uninstall", () => {
 
       expect(result.ignored).toBe(false);
       expect((await shopRow()).processingEnabled).toBe(false);
+    });
+
+    // Attack round 10 (OPEN-17 (a)): the first uninstall never reached us,
+    // so the shop was never switched off and no reinstall is on record. What
+    // is on record is the authorization Shopify verified when the merchant
+    // opened the app after installing it again.
+    describe("when the first uninstall never arrived and the merchant installed again", () => {
+      const AUTHORIZED_AT = new Date("2026-12-16T12:00:00.000Z");
+      const secondsBefore = (seconds: number) =>
+        new Date(AUTHORIZED_AT.getTime() - seconds * 1_000).toISOString();
+
+      async function authorized(at = AUTHORIZED_AT) {
+        const result = await reactivateShopAfterVerifiedReinstall({
+          verifiedDomain: SHOP,
+          authorizedAt: at,
+        });
+        expect(result.reactivated).toBe(false);
+      }
+
+      it("the late copy is recorded and ignored, and the shop keeps running", async () => {
+        await authorized();
+        const job = await queuedJob("wh-never-switched-off");
+        await storedSession();
+
+        const late = await processUninstall({
+          verifiedShop: SHOP,
+          webhookId: "uninstall-lost-then-late",
+          apiVersion: "2026-07",
+          triggeredAt: secondsBefore(3_600),
+        });
+
+        expect(late.ignored).toBe(true);
+        expect(late.cancelledJobs).toBe(0);
+        expect(late.sessionsDeleted).toBe(0);
+        const shop = await shopRow();
+        expect(shop.processingEnabled).toBe(true);
+        expect(shop.uninstalledAt).toBeNull();
+        expect(shop.reinstalledAt).toBeNull();
+        expect(shop.lastAuthorizedAt).toEqual(AUTHORIZED_AT);
+        expect(
+          (await prisma.durableJob.findUniqueOrThrow({ where: { id: job.id } }))
+            .state,
+        ).not.toBe("CANCELLED");
+        expect(await prisma.session.count({ where: { shop: SHOP } })).toBe(1);
+        const delivery = await prisma.webhookDelivery.findUniqueOrThrow({
+          where: { id: late.deliveryId },
+        });
+        expect(delivery.quarantineReason).toBe(
+          "uninstall_before_current_install",
+        );
+      });
+
+      it("an uninstall triggered after the authorization switches the shop off", async () => {
+        await authorized();
+        await storedSession();
+
+        const real = await processUninstall({
+          verifiedShop: SHOP,
+          webhookId: "uninstall-after-authorization",
+          apiVersion: "2026-07",
+          triggeredAt: new Date(AUTHORIZED_AT.getTime() + 1_000).toISOString(),
+        });
+
+        expect(real.ignored).toBe(false);
+        const shop = await shopRow();
+        expect(shop.processingEnabled).toBe(false);
+        expect(shop.processingDisabledReason).toBe("UNINSTALLED");
+        expect(await prisma.session.count({ where: { shop: SHOP } })).toBe(0);
+      });
+
+      // The two clocks may differ: only an uninstall older by more than the
+      // allowance (five seconds) counts as older than the authorization.
+      it.each([
+        { seconds: 4, ignored: false },
+        { seconds: 6, ignored: true },
+      ])(
+        "an uninstall triggered $seconds s before the authorization: ignored $ignored",
+        async ({ seconds, ignored }) => {
+          await authorized();
+
+          const result = await processUninstall({
+            verifiedShop: SHOP,
+            webhookId: `uninstall-${seconds}s-before`,
+            apiVersion: "2026-07",
+            triggeredAt: secondsBefore(seconds),
+          });
+
+          expect(result.ignored).toBe(ignored);
+          expect((await shopRow()).processingEnabled).toBe(ignored);
+        },
+      );
+
+      it.each([undefined, "not-a-date"])(
+        "an uninstall with no usable trigger time (%s) switches the shop off",
+        async (triggeredAt) => {
+          await authorized();
+
+          const result = await processUninstall({
+            verifiedShop: SHOP,
+            webhookId: "uninstall-no-time-after-authorization",
+            apiVersion: "2026-07",
+            triggeredAt,
+          });
+
+          expect(result.ignored).toBe(false);
+          expect((await shopRow()).processingEnabled).toBe(false);
+        },
+      );
+
+      it("the later of the reinstall and the authorization decides", async () => {
+        // Switched off and on again a moment ago, and an authorization from
+        // long before: an uninstall between the two is out of date.
+        await processUninstall({
+          verifiedShop: SHOP,
+          webhookId: "uninstall-first",
+          apiVersion: "2026-07",
+        });
+        await reactivateShopAfterVerifiedReinstall({
+          verifiedDomain: SHOP,
+          authorizedAt: AUTHORIZED_AT,
+        });
+        const shop = await shopRow();
+        expect(shop.reinstalledAt!.getTime()).toBeGreaterThan(
+          shop.lastAuthorizedAt!.getTime(),
+        );
+
+        const late = await processUninstall({
+          verifiedShop: SHOP,
+          webhookId: "uninstall-between",
+          apiVersion: "2026-07",
+          triggeredAt: new Date(
+            shop.reinstalledAt!.getTime() - 60_000,
+          ).toISOString(),
+        });
+
+        expect(late.ignored).toBe(true);
+        expect((await shopRow()).processingEnabled).toBe(true);
+      });
+
+      it("the authorization time only moves forward", async () => {
+        await authorized();
+        await authorized(new Date(AUTHORIZED_AT.getTime() - 3_600_000));
+        expect((await shopRow()).lastAuthorizedAt).toEqual(AUTHORIZED_AT);
+
+        const later = new Date(AUTHORIZED_AT.getTime() + 60_000);
+        await authorized(later);
+        expect((await shopRow()).lastAuthorizedAt).toEqual(later);
+      });
+
+      it("the sign-in step notes the authorization on a shop that was never switched off", async () => {
+        const before = Date.now();
+        try {
+          const result = await runAfterAuthTenantBootstrap(
+            new Session({
+              id: `offline_${SHOP}`,
+              shop: SHOP,
+              state: "state",
+              isOnline: false,
+            }),
+          );
+          expect(result.reactivated).toBe(false);
+          const shop = await shopRow();
+          expect(shop.reinstalledAt).toBeNull();
+          expect(shop.lastAuthorizedAt!.getTime()).toBeGreaterThanOrEqual(
+            before,
+          );
+          expect(shop.lastAuthorizedAt!.getTime()).toBeLessThanOrEqual(
+            Date.now(),
+          );
+
+          const late = await processUninstall({
+            verifiedShop: SHOP,
+            webhookId: "uninstall-late-after-sign-in",
+            apiVersion: "2026-07",
+            triggeredAt: new Date(before - 60_000).toISOString(),
+          });
+          expect(late.ignored).toBe(true);
+          expect((await shopRow()).processingEnabled).toBe(true);
+        } finally {
+          await prisma.shopSettings.deleteMany({ where: { shop: SHOP } });
+        }
+      });
+
+      it("uses the time of the call when the caller gives none", async () => {
+        const before = Date.now();
+        await reactivateShopAfterVerifiedReinstall({ verifiedDomain: SHOP });
+        expect(
+          (await shopRow()).lastAuthorizedAt!.getTime(),
+        ).toBeGreaterThanOrEqual(before);
+      });
+
+      // A shop on operator hold can be installed. Recorded as uninstalled by
+      // a late copy, the retention sweep would erase it after the retention
+      // period although the app is installed.
+      it("a held shop that is installed is not recorded as uninstalled by the late copy, but is by a later uninstall", async () => {
+        await prisma.shop.update({
+          where: { myshopifyDomain: SHOP },
+          data: {
+            processingEnabled: false,
+            processingDisabledReason: "MANUAL",
+          },
+        });
+        await expect(
+          reactivateShopAfterVerifiedReinstall({
+            verifiedDomain: SHOP,
+            authorizedAt: AUTHORIZED_AT,
+          }),
+        ).rejects.toMatchObject({ code: "reinstall_denied" });
+        expect((await shopRow()).lastAuthorizedAt).toEqual(AUTHORIZED_AT);
+
+        await processUninstall({
+          verifiedShop: SHOP,
+          webhookId: "uninstall-late-on-held",
+          apiVersion: "2026-07",
+          triggeredAt: secondsBefore(3_600),
+        });
+        let shop = await shopRow();
+        expect(shop.processingDisabledReason).toBe("MANUAL");
+        expect(shop.uninstalledAt).toBeNull();
+
+        await processUninstall({
+          verifiedShop: SHOP,
+          webhookId: "uninstall-real-on-held",
+          apiVersion: "2026-07",
+          triggeredAt: new Date(AUTHORIZED_AT.getTime() + 60_000).toISOString(),
+        });
+        shop = await shopRow();
+        expect(shop.processingDisabledReason).toBe("MANUAL");
+        expect(shop.uninstalledAt).not.toBeNull();
+      });
+
+      it("a shop that is being erased gets no authorization time", async () => {
+        await prisma.shop.update({
+          where: { myshopifyDomain: SHOP },
+          data: {
+            processingEnabled: false,
+            processingDisabledReason: "REDACTED",
+          },
+        });
+
+        await expect(
+          reactivateShopAfterVerifiedReinstall({
+            verifiedDomain: SHOP,
+            authorizedAt: AUTHORIZED_AT,
+          }),
+        ).rejects.toMatchObject({ code: "reinstall_denied" });
+
+        const shop = await shopRow();
+        expect(shop.lastAuthorizedAt).toBeNull();
+        expect(shop.processingDisabledReason).toBe("REDACTED");
+      });
     });
   });
 
@@ -344,7 +599,10 @@ describe("test:sync-uninstall", () => {
       async function heldThenUninstalled(webhookId: string) {
         await prisma.shop.update({
           where: { myshopifyDomain: SHOP },
-          data: { processingEnabled: false, processingDisabledReason: "MANUAL" },
+          data: {
+            processingEnabled: false,
+            processingDisabledReason: "MANUAL",
+          },
         });
         await processUninstall({
           verifiedShop: SHOP,
@@ -376,7 +634,10 @@ describe("test:sync-uninstall", () => {
       it("gets no reinstall time when it was never uninstalled", async () => {
         await prisma.shop.update({
           where: { myshopifyDomain: SHOP },
-          data: { processingEnabled: false, processingDisabledReason: "MANUAL" },
+          data: {
+            processingEnabled: false,
+            processingDisabledReason: "MANUAL",
+          },
         });
 
         await reinstallRefused();
@@ -473,7 +734,9 @@ describe("test:sync-uninstall", () => {
 
       const second = await shopRow();
       expect(second.processingDisabledReason).toBe("UNINSTALLED");
-      expect(second.uninstalledAt?.getTime()).toBe(first.uninstalledAt?.getTime());
+      expect(second.uninstalledAt?.getTime()).toBe(
+        first.uninstalledAt?.getTime(),
+      );
     });
   });
 
