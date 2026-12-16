@@ -700,7 +700,7 @@ None of these decisions are implemented merely because they are approved. Invent
 
 Product decisions by the owner (Vedang), made on decision cards in the project's launch guide thread between 13:56 and 14:03 UTC on 2026-12-11. They are owner product decisions, not an item under D-054, and they take no D- number. The working list of what each one changes is in `docs/app-store/APP_STORE_READINESS.md`.
 
-1. **Launch scope.** The launch version and the App Store listing include receiving, stocktakes and transfers. `FEATURE_RECEIPT_WRITES`, `FEATURE_STOCKTAKE_INVENTORY_WRITES` and `FEATURE_TRANSFER_WRITES` are switched on in the review and production builds when the owner deploys them. They stay off by default in code.
+1. **Launch scope.** The launch version and the App Store listing include receiving, stocktakes and transfers. `FEATURE_RECEIPT_WRITES`, `FEATURE_STOCKTAKE_INVENTORY_WRITES` and `FEATURE_TRANSFER_WRITES` are switched on in the review and production builds when the owner deploys them, once each feature's inventory write release gate in `docs/product/06_ROADMAP_AND_RELEASE_GATES.md` has passed. The decision sets what the launch includes; it does not waive those gates. The switches stay off by default in code.
 2. **Transfers stay managed by the app.** No native Shopify transfers, and no `write_inventory_transfers` scope. Shipping and receiving move stock with `inventoryAdjustQuantities` under `write_inventory`. This closes Q-010.
 3. **Drop the `write_products` scope.** It is removed from `shopify.app.toml` in a reviewed PR and takes effect only when the owner approves the app configuration deploy.
 4. **Plan limits.** Locations and active variants are enforced. The users and reporting-history limits come off the Billing page for now.
