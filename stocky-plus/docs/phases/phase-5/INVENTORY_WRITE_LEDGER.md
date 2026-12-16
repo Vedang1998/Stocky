@@ -643,9 +643,10 @@ whose shipped units are all received stays on the POS list while more is to
 ship.
 
 Not built yet: approval before a transfer ships, transfers suggested from
-replenishment or balancing, and a paper size other than US Letter.
-In-transit units are not shown as incoming at the destination
-in Shopify, because no Shopify transfer object exists.
+replenishment or balancing, and a paper size the merchant picks (the size
+follows the location's country, see Papers). In-transit units are not shown
+as incoming at the destination in Shopify, because no Shopify transfer object
+exists.
 
 ## Times on the shop's clock
 

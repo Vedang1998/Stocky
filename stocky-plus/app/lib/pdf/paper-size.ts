@@ -29,8 +29,10 @@ const LETTER_COUNTRIES = new Set([
 
 /**
  * The paper for a document made in a country, by its ISO code as Shopify
- * gives it. A country that is not known keeps US Letter, the size every
- * document had before the country was looked at.
+ * gives it. With no code, or a text that is not two letters, the paper stays
+ * US Letter, the size every document had before the country was looked at.
+ * Any two-letter code outside the list is A4, a code that is no country
+ * (`ZZ`) included: the list is the exception, not the rule.
  */
 export function paperSizeForCountry(
   countryCode: string | null | undefined,
