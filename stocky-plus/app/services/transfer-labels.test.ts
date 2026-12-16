@@ -183,6 +183,9 @@ describe("The labels a transfer asks for", () => {
       expect(await run(db, from)).toEqual(refusal);
     }
     expect(await readTransferLabelRun(db, "   ", null)).toEqual(refusal);
+    expect(await readTransferLabelRun(db, `${ID}\u0000`, null)).toEqual(
+      refusal,
+    );
     expect(await readTransferLabelRun(db, "x".repeat(192), null)).toEqual(
       refusal,
     );

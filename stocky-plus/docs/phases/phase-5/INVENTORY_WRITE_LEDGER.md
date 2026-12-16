@@ -635,8 +635,8 @@ more … can be received yet: N units have not left the source". A transfer
 whose shipped units are all received stays on the POS list while more is to
 ship.
 
-Not built yet: approval before a transfer ships, labels, transfers suggested
-from replenishment or balancing, and a paper size other than US Letter.
+Not built yet: approval before a transfer ships, transfers suggested from
+replenishment or balancing, and a paper size other than US Letter.
 In-transit units are not shown as incoming at the destination
 in Shopify, because no Shopify transfer object exists.
 
