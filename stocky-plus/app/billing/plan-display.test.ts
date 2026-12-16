@@ -56,9 +56,7 @@ describe("planTermRows", () => {
     expect(keys).toEqual([
       "locations",
       "activeVariants",
-      "users",
       "monthlyPurchaseOrders",
-      "reportingHistory",
       "support",
     ]);
     for (const plan of SELF_SERVE_PLANS) {
@@ -73,8 +71,15 @@ describe("planTermRows", () => {
     expect(valueOf(rows, "monthlyPurchaseOrders").value).toBe(
       "Up to 50 per billing month",
     );
-    expect(valueOf(rows, "reportingHistory").value).toBe("24 months");
     expect(rows.every((row) => !row.overLimit)).toBe(true);
+  });
+
+  it("does not show limits nothing enforces: users and reporting history", () => {
+    for (const plan of SELF_SERVE_PLANS) {
+      const keys = planTermRows(plan).map((row) => row.key);
+      expect(keys).not.toContain("users");
+      expect(keys).not.toContain("reportingHistory");
+    }
   });
 
   it("does not advertise AI credits before an AI feature exists", () => {
