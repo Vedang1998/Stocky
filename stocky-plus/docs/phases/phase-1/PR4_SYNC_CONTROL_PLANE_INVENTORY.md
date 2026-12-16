@@ -5,8 +5,8 @@
 **Branch:** `phase-1/sync-control-plane`
 **Generator:** `scripts/sync-control-plane/inventory.ts` (deterministic)
 **Inventory version:** `phase1-pr4-sync-inventory-v3-d048-pr6d`
-**Content digest:** `6c1ace71805d6784e03fffb4219c1d8b24dfaa14f71de2b8f5df529a0d3b356f`
-**Surfaces:** 63
+**Content digest:** `ad2f31db4e0ee8701dc2437e3524b83878c0ea0ef72c10b905cfe858b80f5a01`
+**Surfaces:** 64
 
 > This file is mechanically generated. Do not edit by hand.
 > Regenerate with `npm run sync:inventory`.
@@ -23,7 +23,7 @@
 | queue | 2 |
 | replay_path | 1 |
 | sanitizer | 9 |
-| webhook_route | 11 |
+| webhook_route | 12 |
 | worker | 15 |
 
 ## Surface inventory
@@ -56,6 +56,7 @@
 | worker | `worker:entrypoint` | `app/jobs/workers/index.ts` | `main` | Starts workers + optional dispatcher loop |
 | webhook_route | `webhook:app/uninstalled` | `app/routes/webhooks.app.uninstalled.tsx` | `action` | Durable disable + cancel + session delete |
 | webhook_route | `webhook:app/scopes_update` | `app/routes/webhooks.app.scopes_update.tsx` | `action` | Bootstrap session scope update (not durable job) |
+| webhook_route | `webhook:app_subscriptions/update` | `app/routes/webhooks.app_subscriptions.update.tsx` | `action` | Re-reads the plan from Shopify (not durable job; Shopify redelivers on error) |
 | webhook_route | `webhook:orders/create` | `app/routes/webhooks.orders.create.tsx` | `action` | Durable intake for orders/create |
 | webhook_route | `webhook:orders/cancelled` | `app/routes/webhooks.orders.cancelled.tsx` | `action` | Durable intake for orders/cancelled |
 | webhook_route | `webhook:refunds/create` | `app/routes/webhooks.refunds.create.tsx` | `action` | Durable intake for refunds/create |

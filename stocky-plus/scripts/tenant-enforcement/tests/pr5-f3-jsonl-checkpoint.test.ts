@@ -2,7 +2,11 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import type { PrismaClient } from "@prisma/client";
 import type { CatalogAdminReadClient } from "../../../app/lib/catalog-facts/admin-read";
 import { CATALOG_BULK_QUERY_NO_UNIT_COST } from "../../../app/lib/catalog-facts/admin-read";
-import { runCatalogFactsSyncStep } from "../../../app/jobs/workers/catalog-facts/catalog-sync";
+import {
+  BULK_POLL_MAX_ATTEMPTS,
+  BULK_POLL_WALL_CLOCK_MAX_MS,
+  runCatalogFactsSyncStep,
+} from "../../../app/jobs/workers/catalog-facts/catalog-sync";
 import {
   acknowledgeJsonlBatch,
   attachBulkOperationGid,
@@ -760,6 +764,48 @@ describe("PR5-F3 JSONL completeness through catalog-sync", () => {
       }),
     ).toBe(0);
     expect(await prisma.syncCursor.count()).toBe(0);
+  });
+
+  it("still reads a finished export on a pass that runs after the export wait allowance is used up", async () => {
+    const correlationId = "catalog-late-pass";
+    await seedLocationsSucceeded(correlationId);
+    vi.stubGlobal(
+      "fetch",
+      async () => new Response(`${catalogProductJsonl(1)}\n`, { status: 200 }),
+    );
+    const admin = catalogSyncAdmin({ objectCount: "1", rootObjectCount: "1" });
+    const runStep = () =>
+      runCatalogFactsSyncStep({
+        authority,
+        admin,
+        durableJobId: "catalog-job",
+        correlationId,
+        durableAttemptCount: 0,
+        canonicalBatchSize: 32,
+        canonicalConcurrency: 50,
+      });
+    expect(await runStep()).toMatchObject({
+      status: "CONTINUE",
+      reason: "bulk_submitted",
+    });
+    // Where a long sync is: every poll used and more than ten minutes gone.
+    await prisma.syncRun.updateMany({
+      where: { shopId: shopAId, syncDomain: "catalog", correlationId },
+      data: {
+        examinedCount: BULK_POLL_MAX_ATTEMPTS,
+        bulkSubmitIntentAt: new Date(
+          Date.now() - BULK_POLL_WALL_CLOCK_MAX_MS - 60_000,
+        ),
+      },
+    });
+
+    await runStep();
+
+    const catalogRun = await prisma.syncRun.findFirstOrThrow({
+      where: { shopId: shopAId, syncDomain: "catalog", correlationId },
+    });
+    expect(catalogRun.errorCode).toBeNull();
+    expect(catalogRun.status).toBe("SUCCEEDED");
   });
 
   it("FX-BULK-014 recovers a unique orphan via bulkOperations list, never currentBulkOperation", async () => {

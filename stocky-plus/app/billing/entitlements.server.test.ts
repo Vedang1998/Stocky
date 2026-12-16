@@ -3,7 +3,11 @@ import { UNSAFE_ErrorResponseImpl as ErrorResponseImpl } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { describeRouteError } from "../lib/route-error";
 import type { TenantDb } from "../tenant/tenant-db.server";
-import type { ShopEntitlements, SubscriptionRecord } from "./entitlements";
+import type {
+  EntitlementSnapshot,
+  ShopEntitlements,
+  SubscriptionRecord,
+} from "./entitlements";
 import {
   getShopEntitlements,
   persistEntitlementSnapshot,
@@ -132,13 +136,40 @@ describe("requireActivePlanSnapshot", () => {
 
   it("allows a shop whose snapshot records an active plan", async () => {
     const { db, shopSettings } = fakeDb({
-      findUnique: vi.fn(async () => ({ subscriptionActive: true })),
+      findUnique: vi.fn(async () => ({
+        subscriptionActive: true,
+        subscriptionEndsAt: null,
+      })),
     });
     expect(await outcome(db)).toBe("allowed");
     expect(shopSettings.findUnique).toHaveBeenCalledWith({
       where: { shop: SHOP_DOMAIN },
-      select: { subscriptionActive: true },
+      select: { subscriptionActive: true, subscriptionEndsAt: true },
     });
+  });
+
+  it("refuses once the end recorded for a plan that will not renew has passed", async () => {
+    const ended = new Date(Date.now() - 1_000);
+    const later = new Date(Date.now() + 60_000);
+    const { db } = fakeDb({
+      findUnique: vi.fn(async () => ({
+        subscriptionActive: true,
+        subscriptionEndsAt: ended,
+      })),
+    });
+    const response = await outcome(db);
+    expect((response as Response).status).toBe(403);
+    expect(await (response as Response).text()).toBe(
+      "Your ProPo plan was set to end with its billing period, which has passed. Open Billing to check your plan.",
+    );
+
+    const before = fakeDb({
+      findUnique: vi.fn(async () => ({
+        subscriptionActive: true,
+        subscriptionEndsAt: later,
+      })),
+    });
+    expect(await outcome(before.db)).toBe("allowed");
   });
 
   it("refuses with a 403 when the snapshot has no active plan or no row", async () => {
@@ -211,7 +242,11 @@ describe("requireCapability", () => {
 });
 
 describe("persistEntitlementSnapshot", () => {
-  const snapshot = { subscriptionActive: true, subscriptionPlan: "growth" };
+  const snapshot = {
+    subscriptionActive: true,
+    subscriptionPlan: "growth",
+    subscriptionEndsAt: null,
+  };
 
   it("creates the settings row when none exists", async () => {
     const { db, shopSettings } = fakeDb({});
@@ -380,6 +415,7 @@ describe("getShopEntitlements", () => {
         shop: SHOP_DOMAIN,
         subscriptionActive: true,
         subscriptionPlan: "growth",
+        subscriptionEndsAt: null,
       },
     });
   });
@@ -399,7 +435,11 @@ describe("getShopEntitlements", () => {
     expect(entitlements.state).toBe("no_subscription");
     expect(shopSettings.update).toHaveBeenCalledWith({
       where: { shop: SHOP_DOMAIN },
-      data: { subscriptionActive: false, subscriptionPlan: null },
+      data: {
+        subscriptionActive: false,
+        subscriptionPlan: null,
+        subscriptionEndsAt: null,
+      },
     });
   });
 
@@ -434,6 +474,7 @@ describe("getShopEntitlements", () => {
         shop: SHOP_DOMAIN,
         subscriptionActive: false,
         subscriptionPlan: null,
+        subscriptionEndsAt: null,
       },
     });
     expect(warn).toHaveBeenCalledTimes(1);
@@ -456,13 +497,20 @@ describe("getShopEntitlements", () => {
 });
 
 describe("refreshPlanSnapshotAfterAuth", () => {
-  const GROWTH = { subscriptionActive: true, subscriptionPlan: "growth" };
-  const NO_PLAN = { subscriptionActive: false, subscriptionPlan: null };
+  const GROWTH = {
+    subscriptionActive: true,
+    subscriptionPlan: "growth",
+    subscriptionEndsAt: null,
+  };
+  const NO_PLAN = {
+    subscriptionActive: false,
+    subscriptionPlan: null,
+    subscriptionEndsAt: null,
+  };
 
   /** A settings row that remembers what was written to it, in order. */
   function storedPlan(initial: typeof GROWTH | typeof NO_PLAN) {
-    let row: { subscriptionActive: boolean; subscriptionPlan: string | null } =
-      { ...initial };
+    let row: EntitlementSnapshot = { ...initial };
     const writes: Array<typeof row> = [];
     const { db } = fakeDb({
       findUnique: vi.fn(async () => ({ ...row })),

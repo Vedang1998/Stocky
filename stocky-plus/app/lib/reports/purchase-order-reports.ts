@@ -291,8 +291,11 @@ export type PurchaseOrderItemsInput = PurchaseOrderReportInput & {
 };
 
 /** Today's catalog name, or what the line called the item when it was added. */
-function lineInfo(
-  line: PurchaseOrderLineFact,
+export function lineInfo(
+  line: Pick<
+    PurchaseOrderLineFact,
+    "variantGid" | "productTitle" | "variantTitle" | "sku"
+  >,
   directory: VariantDirectory,
 ): VariantInfo {
   const known = directory(line.variantGid);

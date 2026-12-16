@@ -58,6 +58,7 @@ import {
   completeProductData,
   completeVariantData,
 } from "./pr5-f3-test-helpers";
+import { listCountSelectionChoices } from "../../../app/services/stocktakes/stocktake-selection.server";
 
 const SHOP_A = "stocktake-workflow-a.myshopify.com";
 const SHOP_B = "stocktake-workflow-b.myshopify.com";
@@ -283,6 +284,28 @@ describe("stocktake workflow", () => {
       },
     });
   };
+
+  /**
+   * Someone else's request holds the count's lock for `ms`, as a save of many
+   * lines does. `held` settles once it has the lock, `released` once it has
+   * let go.
+   */
+  function holdCount(id: string, ms: number) {
+    let gotLock!: () => void;
+    const held = new Promise<void>((done) => (gotLock = done));
+    const released = prisma.$transaction(
+      async (tx) => {
+        await tx.$queryRaw`SELECT 1 FROM "Stocktake" WHERE "id" = ${id} FOR UPDATE`;
+        gotLock();
+        await new Promise((done) => setTimeout(done, ms));
+      },
+      { timeout: ms + 10_000 },
+    );
+    return { held, released };
+  }
+  /** Short limits, so a step that waits for the lock above runs out of time. */
+  const IMPATIENT = { maxWait: 5_000, timeout: 500 };
+  const HOLD_MS = 1_500;
 
   beforeAll(async () => {
     ({ prisma } = await resetSchemaAndApplyEnforcement());
@@ -539,6 +562,328 @@ describe("stocktake workflow", () => {
           "Shopify has no on-hand quantity for the items synced at this location. Choose Sync catalog on the Home page, then start the count again.",
       });
       expect(await prisma.stocktake.count()).toBe(0);
+    });
+  });
+
+  describe("a count of one vendor, product type, collection or tag", () => {
+    let shopBId: string;
+    const SUMMER = "gid://shopify/Collection/501";
+    const OTHER_SHOPS_COLLECTION = "gid://shopify/Collection/601";
+    /** Long enough that the count's name is cut, with an emoji where the cut falls. */
+    const LONG_TAG = `${"x".repeat(94)}\u{1F377} cellar`;
+
+    const selected = (
+      kind: "VENDOR" | "PRODUCT_TYPE" | "COLLECTION" | "TAG",
+      value: string,
+      locationId = CELLAR,
+      db: TenantDb = dbA,
+    ) =>
+      start(
+        db,
+        {
+          shop: db === dbA ? SHOP_A : SHOP_B,
+          locationId,
+          name: null,
+          scope: "PARTIAL",
+          selection: { kind, value },
+          actor: STAFF,
+        },
+        fixedClock,
+      );
+
+    /** The items on the sheet of a count that started, with their expected quantities. */
+    async function sheet(created: Awaited<ReturnType<typeof selected>>) {
+      if (!created.ok) throw new Error(created.error);
+      const lines = await prisma.stocktakeLineItem.findMany({
+        where: { stocktakeId: created.stocktakeId },
+        orderBy: { shopifyVariantId: "asc" },
+      });
+      return lines.map((l) => [l.shopifyVariantId, l.expectedQty]);
+    }
+
+    beforeAll(async () => {
+      shopBId = (
+        await prisma.shop.findUniqueOrThrow({
+          where: { myshopifyDomain: SHOP_B },
+        })
+      ).id;
+      const product = (
+        id: string,
+        shopId: string,
+        vendor: string,
+        productType: string,
+        tags: string[],
+      ) => ({
+        ...completeProductData({ id, shopId }),
+        vendor,
+        productType,
+        tags,
+      });
+      await prisma.shopifyProductFact.createMany({
+        data: [
+          product("8001", shopAId, "Vineyard One", "Wine", [
+            "red",
+            "cellar",
+            LONG_TAG,
+          ]),
+          product("8002", shopAId, "Vineyard One", "Wine", ["white"]),
+          product("8003", shopAId, "Vineyard Two", "Wine", ["cellar"]),
+          product("8004", shopAId, "Orchard", "Cider", []),
+          product("8005", shopAId, "Vineyard Two", "Fortified", []),
+          // No longer in Shopify.
+          {
+            ...product("8006", shopAId, "Closed Winery", "Mead", ["cellar"]),
+            existenceState: "ABSENT" as const,
+            existenceKind: "ABSENT_CONFIRMED_QUERY" as const,
+            deletedAt: NOW,
+            deletionSource: "CONFIRMED_QUERY" as const,
+          },
+          // The other shop buys from a vendor of the same name.
+          product("8101", shopBId, "Vineyard One", "Whisky", ["cellar"]),
+        ],
+      });
+      const variantOf = (
+        variantId: string,
+        shopId: string,
+        productId: string,
+      ) => ({
+        ...completeVariantData({
+          id: `sel-${variantId.split("/").pop()}`,
+          shopId,
+          productId,
+        }),
+        shopifyGid: variantId,
+      });
+      await prisma.shopifyVariantFact.createMany({
+        data: [
+          variantOf(RED, shopAId, "8001"),
+          variantOf(WHITE, shopAId, "8002"),
+          variantOf(ROSE, shopAId, "8003"),
+          variantOf(CIDER, shopAId, "8004"),
+          variantOf(PORT, shopAId, "8005"),
+          variantOf(GIN, shopAId, "8006"),
+          variantOf(OTHER_SHOPS, shopBId, "8101"),
+        ],
+      });
+      const member = (
+        shopId: string,
+        productId: string,
+        shopifyCollectionGid: string,
+        collectionTitleSnapshot: string,
+      ) => ({
+        shopId,
+        shopifyProductGid: productGid(Number(productId)),
+        shopifyCollectionGid,
+        collectionTitleSnapshot,
+      });
+      await prisma.shopifyProductCollectionMembership.createMany({
+        data: [
+          member(shopAId, "8001", SUMMER, "Summer wines"),
+          member(shopAId, "8003", SUMMER, "Summer wines"),
+          member(shopAId, "8006", SUMMER, "Summer wines"),
+          member(shopBId, "8101", OTHER_SHOPS_COLLECTION, "Whisky shelf"),
+        ],
+      });
+    });
+
+    afterAll(async () => {
+      const products = [8001, 8002, 8003, 8004, 8005, 8006, 8101].map(
+        productGid,
+      );
+      await prisma.shopifyProductCollectionMembership.deleteMany({
+        where: { shopifyProductGid: { in: products } },
+      });
+      await prisma.shopifyVariantFact.deleteMany({
+        where: { shopifyProductGid: { in: products } },
+      });
+      await prisma.shopifyProductFact.deleteMany({
+        where: { shopifyGid: { in: products } },
+      });
+    });
+
+    it("starts with the vendor's items that are stocked at the location, read from Shopify", async () => {
+      const created = await selected("VENDOR", "Vineyard One");
+
+      expect(created).toMatchObject({
+        ok: true,
+        lineCount: 2,
+        expectedSource: "LIVE",
+        skippedUnsynced: 0,
+        skippedUnlinked: 0,
+      });
+      expect(await sheet(created)).toEqual([
+        [RED, 10],
+        [WHITE, 20],
+      ]);
+      if (!created.ok) throw new Error(created.error);
+      expect(
+        await prisma.stocktake.findUniqueOrThrow({
+          where: { id: created.stocktakeId },
+        }),
+      ).toMatchObject({
+        name: "Count of vendor Vineyard One 2026-11-12",
+        // A partial count: items not on its sheet are left as they are.
+        scope: "PARTIAL",
+        quantityBasis: "ON_HAND",
+        expectedSource: "LIVE",
+        startedByUserId: "42",
+      });
+    });
+
+    it("keeps the name the staff member typed", async () => {
+      const created = await start(dbA, {
+        shop: SHOP_A,
+        locationId: CELLAR,
+        name: "Vineyard One, aisle 3",
+        scope: "PARTIAL",
+        selection: { kind: "VENDOR", value: "Vineyard One" },
+        actor: STAFF,
+      });
+      if (!created.ok) throw new Error(created.error);
+
+      expect(
+        (
+          await prisma.stocktake.findUniqueOrThrow({
+            where: { id: created.stocktakeId },
+          })
+        ).name,
+      ).toBe("Vineyard One, aisle 3");
+    });
+
+    it("starts with the items of a product type, and reports the ones Shopify gave no quantity for", async () => {
+      // Red, white and rosé are wine; Shopify no longer stocks the rosé in the cellar.
+      const created = await selected("PRODUCT_TYPE", "Wine");
+
+      expect(created).toMatchObject({ lineCount: 2, skippedUnsynced: 1 });
+      expect(await sheet(created)).toEqual([
+        [RED, 10],
+        [WHITE, 20],
+      ]);
+    });
+
+    it("starts with the items that carry a tag, written as in Shopify", async () => {
+      stockedInShopify.add(103);
+
+      expect(await sheet(await selected("TAG", "cellar"))).toEqual([
+        [RED, 10],
+        [ROSE, 5],
+      ]);
+      expect(await selected("TAG", "Cellar")).toEqual({
+        ok: false,
+        error:
+          "No product in the synced catalog has the tag Cellar. Type the tag exactly as it is written in Shopify, capitals included. Choose Sync catalog on the Home page if it was added in Shopify recently, then start the count again.",
+      });
+    });
+
+    it("cuts a long name at a whole character when it names the count", async () => {
+      // Cut one unit later, the name would end in half the emoji and the database would refuse it.
+      const created = await selected("TAG", LONG_TAG);
+
+      if (!created.ok) throw new Error(created.error);
+      expect(
+        (
+          await prisma.stocktake.findUniqueOrThrow({
+            where: { id: created.stocktakeId },
+          })
+        ).name,
+      ).toBe(`Count of tag ${"x".repeat(94)}… 2026-11-12`);
+    });
+
+    it("starts with the items of a collection and names the count after it", async () => {
+      const created = await selected("COLLECTION", SUMMER);
+
+      expect(await sheet(created)).toEqual([[RED, 10]]);
+      if (!created.ok) throw new Error(created.error);
+      expect(
+        (
+          await prisma.stocktake.findUniqueOrThrow({
+            where: { id: created.stocktakeId },
+          })
+        ).name,
+      ).toBe("Count of collection Summer wines 2026-11-12");
+    });
+
+    it("counts the items where they are stocked, and says so where none is", async () => {
+      // Port is the only fortified wine and is stocked at the shopfront only.
+      expect(await selected("PRODUCT_TYPE", "Fortified")).toEqual({
+        ok: false,
+        error:
+          "No tracked item of the product type Fortified is stocked at this location in Shopify, so there is nothing to count.",
+      });
+      expect(
+        await sheet(await selected("PRODUCT_TYPE", "Fortified", SHOPFRONT)),
+      ).toEqual([[PORT, 7]]);
+      // Cider is not tracked for inventory.
+      expect(await selected("VENDOR", "Orchard")).toMatchObject({
+        ok: false,
+        error: expect.stringContaining(
+          "No tracked item of the vendor Orchard is stocked at this location",
+        ),
+      });
+      expect(await prisma.stocktake.count()).toBe(1);
+    });
+
+    it("starts nothing for a vendor no product has, or whose products are gone from Shopify", async () => {
+      for (const vendor of ["Nobody", "Closed Winery", "vineyard one"]) {
+        expect(await selected("VENDOR", vendor), vendor).toEqual({
+          ok: false,
+          error: `No product in the synced catalog has the vendor ${vendor}. Choose Sync catalog on the Home page if it was added in Shopify recently, then start the count again.`,
+        });
+      }
+      expect(await prisma.stocktake.count()).toBe(0);
+    });
+
+    it("is a partial count: asking for it as a full count is refused", async () => {
+      expect(
+        await start(dbA, {
+          shop: SHOP_A,
+          locationId: CELLAR,
+          name: null,
+          scope: "FULL",
+          selection: { kind: "VENDOR", value: "Vineyard One" },
+          actor: STAFF,
+        }),
+      ).toEqual({
+        ok: false,
+        error:
+          "A count of one vendor, product type, collection or tag is a partial count.",
+      });
+      expect(await prisma.stocktake.count()).toBe(0);
+    });
+
+    it("never puts another shop's items on the sheet, and never counts by another shop's collection", async () => {
+      // Both shops have a vendor called Vineyard One.
+      expect(await sheet(await selected("VENDOR", "Vineyard One"))).toEqual([
+        [RED, 10],
+        [WHITE, 20],
+      ]);
+      expect(
+        await sheet(
+          await selected("VENDOR", "Vineyard One", OTHER_SHOPS_LOCATION, dbB),
+        ),
+      ).toEqual([[OTHER_SHOPS, 50]]);
+      expect(await selected("COLLECTION", OTHER_SHOPS_COLLECTION)).toEqual({
+        ok: false,
+        error: `No product in the synced catalog has the collection ${OTHER_SHOPS_COLLECTION}. Choose Sync catalog on the Home page if it was added in Shopify recently, then start the count again.`,
+      });
+      expect(
+        await selected("COLLECTION", SUMMER, OTHER_SHOPS_LOCATION, dbB),
+      ).toMatchObject({ ok: false });
+    });
+
+    it("offers the shop's own vendors, product types and collections of products still in Shopify", async () => {
+      expect(await listCountSelectionChoices(dbA)).toEqual({
+        vendors: ["Orchard", "Vineyard One", "Vineyard Two"],
+        productTypes: ["Cider", "Fortified", "Wine"],
+        collections: [{ id: SUMMER, title: "Summer wines" }],
+        truncated: false,
+      });
+      expect(await listCountSelectionChoices(dbB)).toEqual({
+        vendors: ["Vineyard One"],
+        productTypes: ["Whisky"],
+        collections: [{ id: OTHER_SHOPS_COLLECTION, title: "Whisky shelf" }],
+        truncated: false,
+      });
     });
   });
 
@@ -1633,6 +1978,123 @@ describe("stocktake workflow", () => {
       expect(first).toMatchObject({ ok: false, blocker: null });
       expect(await status(id)).toBe("IN_PROGRESS");
       expect(await complete(id)).toMatchObject({ blocker: "UNCOUNTED" });
+    });
+
+    describe("the count is busy for too long while it is being completed", () => {
+      it("sends nothing and says to try again when the last check before sending runs out of time", async () => {
+        const { id, lineFor } = await startCount();
+        await count(lineFor(RED), 7);
+        await count(lineFor(WHITE), 20);
+        let busy: ReturnType<typeof holdCount> | undefined;
+
+        const first = await complete(id, {
+          transactionLimits: IMPATIENT,
+          readQuantities: async (...read) => {
+            if (!busy) {
+              busy = holdCount(id, HOLD_MS);
+              await busy.held;
+            }
+            return readQuantities(...read);
+          },
+        });
+
+        expect(first).toEqual({
+          ok: false,
+          error:
+            "This count could not be checked in time, so it was not completed and stays open. Try again in a moment; nothing is sent to Shopify twice.",
+          problems: [],
+          blocker: null,
+        });
+        expect(shopify.requests).toHaveLength(0);
+        expect(await operations(id)).toHaveLength(0);
+        expect(shopify.level(101)).toBe(10);
+        expect(await status(id)).toBe("IN_PROGRESS");
+
+        await busy?.released;
+        expect(await complete(id)).toEqual({
+          ok: true,
+          alreadyCompleted: false,
+        });
+        expect(shopify.requests).toHaveLength(1);
+        expect(shopify.level(101)).toBe(7);
+      });
+
+      it("sends nothing and says to try again when saving what Shopify now holds runs out of time", async () => {
+        const { id, lineFor } = await startCount();
+        await count(lineFor(RED), 7);
+        await count(lineFor(WHITE), 20);
+        let busy: ReturnType<typeof holdCount> | undefined;
+
+        const first = await complete(id, {
+          transactionLimits: IMPATIENT,
+          readQuantities: async (...read) => {
+            if (!busy) {
+              // Stock moved in Shopify, so the check has a line to mark.
+              shopify.setLevel(101, 12);
+              busy = holdCount(id, HOLD_MS);
+              await busy.held;
+            }
+            return readQuantities(...read);
+          },
+        });
+
+        expect(first).toEqual({
+          ok: false,
+          error:
+            "This count could not be checked in time, so it was not completed and stays open. Nothing was sent to Shopify. Try again in a moment.",
+          problems: [],
+          blocker: null,
+        });
+        expect(shopify.requests).toHaveLength(0);
+        expect(await operations(id)).toHaveLength(0);
+        expect(await status(id)).toBe("IN_PROGRESS");
+
+        await busy?.released;
+        // The next attempt finds the movement and asks for its review.
+        expect(await complete(id)).toMatchObject({
+          ok: false,
+          blocker: "MOVEMENT",
+        });
+        expect(shopify.requests).toHaveLength(0);
+      });
+
+      it("keeps the count open when closing it runs out of time, and closes it on the next attempt without sending again", async () => {
+        const { id, lineFor } = await startCount();
+        await count(lineFor(RED), 7);
+        await count(lineFor(WHITE), 20);
+        let busy: ReturnType<typeof holdCount> | undefined;
+
+        const first = await complete(id, {
+          transactionLimits: IMPATIENT,
+          sendBatch: async (request) => {
+            const answer = await shopify.send(request);
+            if (!busy) {
+              busy = holdCount(id, HOLD_MS);
+              await busy.held;
+            }
+            return answer;
+          },
+        });
+
+        expect(first).toEqual({
+          ok: false,
+          error:
+            "Shopify has the counted quantities, but the count could not be closed in time, so it stays open. Complete it again to close it; nothing is sent to Shopify twice.",
+          problems: [],
+          blocker: null,
+        });
+        expect(shopify.requests).toHaveLength(1);
+        expect(shopify.level(101)).toBe(7);
+        expect(await status(id)).toBe("IN_PROGRESS");
+
+        await busy?.released;
+        expect(await complete(id)).toEqual({
+          ok: true,
+          alreadyCompleted: false,
+        });
+        expect(shopify.requests).toHaveLength(1);
+        expect(await status(id)).toBe("COMPLETED");
+      });
     });
 
     describe("someone else changes the count while it is being completed, before anything is sent", () => {
@@ -3353,9 +3815,11 @@ describe("stocktake workflow", () => {
           data: { ...step, shopId: shopAId },
         }),
       ).rejects.toThrow();
+      // The history is write-once: the app's database role has no DELETE on
+      // it, for any shop.
       await expect(
         dbB.stocktakeRecountEvent.deleteMany({ where: { stocktakeId: id } }),
-      ).resolves.toEqual({ count: 0 });
+      ).rejects.toThrow(/permission denied/);
 
       expect(await prisma.stocktakeRecountEvent.count()).toBe(1);
     });
@@ -3516,6 +3980,58 @@ describe("stocktake workflow", () => {
         unitsOver: 6,
         movementReviewCount: 0,
       });
+    });
+
+    it("reads %, _ and a backslash in a search as the characters themselves", async () => {
+      const id = await startPartialCount();
+      const items = [
+        { n: 7_001, title: "Tequila 100% agave", sku: "TEQ_100" },
+        { n: 7_002, title: "Tequila 1000 agave", sku: "TEQX100" },
+        { n: 7_003, title: "Back\\slash bitters", sku: "BIT-1" },
+      ];
+      await prisma.shopifyVariantCache.createMany({
+        data: items.map((v) => ({
+          shop: SHOP_A,
+          shopId: shopAId,
+          shopifyVariantId: variant(v.n),
+          title: v.title,
+          sku: v.sku,
+        })),
+      });
+      await prisma.stocktakeLineItem.createMany({
+        data: items.map((v) => ({
+          stocktakeId: id,
+          shopId: shopAId,
+          shopifyVariantId: variant(v.n),
+          expectedQty: 1,
+        })),
+      });
+      const found = async (search: string) =>
+        (
+          await getStocktakeLines(dbA, {
+            stocktakeId: id,
+            filter: "all",
+            search,
+            page: 1,
+          })
+        ).lines
+          .map((l) => l.title)
+          .sort();
+
+      // Without escaping, "%" and "_" stand for "anything" and find every item.
+      expect(await found("%")).toEqual(["Tequila 100% agave"]);
+      expect(await found("100%")).toEqual(["Tequila 100% agave"]);
+      expect(await found("_")).toEqual(["Tequila 100% agave"]);
+      expect(await found("teq_100")).toEqual(["Tequila 100% agave"]);
+      // Without escaping, a backslash makes the next character literal, so
+      // neither of these finds the item that holds one.
+      expect(await found("back\\slash")).toEqual(["Back\\slash bitters"]);
+      expect(await found("\\")).toEqual(["Back\\slash bitters"]);
+      expect(await found("bitters\\")).toEqual([]);
+      expect(await found("tequila")).toEqual([
+        "Tequila 100% agave",
+        "Tequila 1000 agave",
+      ]);
     });
 
     it("pages lines and keeps a page number within range", async () => {

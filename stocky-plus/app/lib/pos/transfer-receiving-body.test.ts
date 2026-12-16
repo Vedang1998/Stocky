@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { PosApiError } from "./pos-api.server";
-import { parseTransferReceiveBody } from "./transfer-receiving-body";
+import {
+  parseTransferListLimit,
+  parseTransferReceiveBody,
+  POS_TRANSFER_LIST_MAX,
+  POS_TRANSFER_LIST_SIZE,
+} from "./transfer-receiving-body";
 
 function refusal(body: unknown): PosApiError {
   try {
@@ -56,5 +61,20 @@ describe("parseTransferReceiveBody", () => {
     ]) {
       expect(refusal(body).status).toBe(400);
     }
+  });
+});
+
+describe("parseTransferListLimit", () => {
+  it("asks for the first page when nothing usable is given", () => {
+    for (const raw of [null, "", "abc", "-5", "1.5", "0", "5", "12345", "20; drop"]) {
+      expect(parseTransferListLimit(raw)).toBe(POS_TRANSFER_LIST_SIZE);
+    }
+  });
+
+  it("allows a longer list up to the cap", () => {
+    expect(parseTransferListLimit("40")).toBe(40);
+    expect(parseTransferListLimit("100")).toBe(POS_TRANSFER_LIST_MAX);
+    expect(parseTransferListLimit("500")).toBe(POS_TRANSFER_LIST_MAX);
+    expect(parseTransferListLimit("9999")).toBe(POS_TRANSFER_LIST_MAX);
   });
 });
