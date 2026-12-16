@@ -15,6 +15,9 @@ vi.mock("./entitlements.server", async () => {
 
 import {
   NO_PLAN_READ_TIMEOUT_MS,
+  PLAN_REDIRECT_PAUSE_MS,
+  forgetPlanRedirectsForTests,
+  isAppPageLoad,
   noPlanRedirectUrl,
   planSelectionUrl,
 } from "./plan-selection.server";
@@ -22,10 +25,21 @@ import {
 const SHOP = "acme.myshopify.com";
 const PLAN_PAGE =
   "https://admin.shopify.com/store/acme/charges/propo/pricing_plans";
-const env = { SHOPIFY_APP_HANDLE: "propo" } as NodeJS.ProcessEnv;
+/** The plan is read from the Partner API, whose "no plan" can be trusted. */
+const env = {
+  SHOPIFY_APP_HANDLE: "propo",
+  SHOPIFY_PARTNER_ORG_ID: "4941958",
+  SHOPIFY_PARTNER_API_ACCESS_TOKEN: "test-token",
+  SHOPIFY_APP_GID: "gid://shopify/App/444936093697",
+} as NodeJS.ProcessEnv;
 const admin = {} as AdminGraphQLClient;
 
-function dbWith(stored: { subscriptionActive: boolean } | null) {
+function dbWith(
+  stored: {
+    subscriptionActive: boolean;
+    subscriptionEndsAt?: Date | null;
+  } | null,
+) {
   const findUnique = vi.fn(async () => stored);
   const db = {
     authority: { shopId: "shop-1", myshopifyDomain: SHOP },
@@ -36,6 +50,7 @@ function dbWith(stored: { subscriptionActive: boolean } | null) {
 
 beforeEach(() => {
   readPlanWithTimeout.mockReset();
+  forgetPlanRedirectsForTests();
 });
 
 describe("planSelectionUrl", () => {
@@ -59,7 +74,7 @@ describe("noPlanRedirectUrl (1.2.2)", () => {
     expect(await noPlanRedirectUrl({ admin, db, env })).toBeNull();
     expect(findUnique).toHaveBeenCalledWith({
       where: { shop: SHOP },
-      select: { subscriptionActive: true },
+      select: { subscriptionActive: true, subscriptionEndsAt: true },
     });
     expect(readPlanWithTimeout).not.toHaveBeenCalled();
   });
@@ -70,6 +85,7 @@ describe("noPlanRedirectUrl (1.2.2)", () => {
       catalogVersion: "v1",
     });
     for (const stored of [null, { subscriptionActive: false }]) {
+      forgetPlanRedirectsForTests();
       const { db } = dbWith(stored);
       expect(await noPlanRedirectUrl({ admin, db, env })).toBe(PLAN_PAGE);
     }
@@ -104,13 +120,89 @@ describe("noPlanRedirectUrl (1.2.2)", () => {
     error.mockRestore();
   });
 
-  it("shows the app when the plan page cannot be built", async () => {
+  it("shows the app, without asking Shopify, when the plan page cannot be built (R219-4)", async () => {
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
     readPlanWithTimeout.mockResolvedValue({ state: "no_subscription" });
     const { db } = dbWith(null);
     expect(
-      await noPlanRedirectUrl({ admin, db, env: {} as NodeJS.ProcessEnv }),
+      await noPlanRedirectUrl({
+        admin,
+        db,
+        env: { ...env, SHOPIFY_APP_HANDLE: "" },
+      }),
     ).toBeNull();
+    expect(readPlanWithTimeout).not.toHaveBeenCalled();
     error.mockRestore();
+  });
+
+  it("shows the app, without asking Shopify, when the plan would be read from the Admin API (R219-1, R-195)", async () => {
+    readPlanWithTimeout.mockResolvedValue({ state: "no_subscription" });
+    const { db } = dbWith(null);
+    const adminApiOnly = { SHOPIFY_APP_HANDLE: "propo" } as NodeJS.ProcessEnv;
+    expect(
+      await noPlanRedirectUrl({ admin, db, env: adminApiOnly }),
+    ).toBeNull();
+    expect(readPlanWithTimeout).not.toHaveBeenCalled();
+  });
+
+  it("does not send the same shop to plan selection again for a while, so a lagging answer cannot loop (R219-1)", async () => {
+    readPlanWithTimeout.mockResolvedValue({ state: "no_subscription" });
+    const { db } = dbWith(null);
+    const now = Date.UTC(2026, 11, 16, 12);
+
+    expect(await noPlanRedirectUrl({ admin, db, env, now })).toBe(PLAN_PAGE);
+    expect(
+      await noPlanRedirectUrl({
+        admin,
+        db,
+        env,
+        now: now + PLAN_REDIRECT_PAUSE_MS - 1,
+      }),
+    ).toBeNull();
+    expect(readPlanWithTimeout).toHaveBeenCalledTimes(1);
+    expect(
+      await noPlanRedirectUrl({
+        admin,
+        db,
+        env,
+        now: now + PLAN_REDIRECT_PAUSE_MS,
+      }),
+    ).toBe(PLAN_PAGE);
+  });
+
+  it("decides on the stored plan by the change gate's rule, so a plan whose end has passed is read again (R219-2)", async () => {
+    readPlanWithTimeout.mockResolvedValue({ state: "no_subscription" });
+    const now = Date.UTC(2026, 11, 16, 12);
+    const later = dbWith({
+      subscriptionActive: true,
+      subscriptionEndsAt: new Date(now + 1_000),
+    });
+    expect(
+      await noPlanRedirectUrl({ admin, db: later.db, env, now }),
+    ).toBeNull();
+    expect(readPlanWithTimeout).not.toHaveBeenCalled();
+
+    const ended = dbWith({
+      subscriptionActive: true,
+      subscriptionEndsAt: new Date(now - 1_000),
+    });
+    expect(await noPlanRedirectUrl({ admin, db: ended.db, env, now })).toBe(
+      PLAN_PAGE,
+    );
+  });
+});
+
+describe("isAppPageLoad (R219-3)", () => {
+  it("is true for the browser's page load and false for a request from the open app", () => {
+    expect(
+      isAppPageLoad(new Request("https://app.example/app?embedded=1")),
+    ).toBe(true);
+    expect(
+      isAppPageLoad(
+        new Request("https://app.example/app.data?embedded=1", {
+          headers: { Authorization: "Bearer session-token" },
+        }),
+      ),
+    ).toBe(false);
   });
 });

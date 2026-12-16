@@ -26,7 +26,10 @@ import {
   snapshotHasEnded,
 } from "../billing/entitlements.server";
 import { PlanRequiredBanner } from "../components/PlanRequiredBanner";
-import { noPlanRedirectUrl } from "../billing/plan-selection.server";
+import {
+  isAppPageLoad,
+  noPlanRedirectUrl,
+} from "../billing/plan-selection.server";
 
 /** How many low-stock variants Home lists; the report has the rest. */
 const LOW_STOCK_ON_HOME = 5;
@@ -36,10 +39,12 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   const shop = tenant.myshopifyDomain;
 
   // Opening the app without a plan goes to Shopify's plan selection (1.2.2).
-  // Home is where the app opens; other pages stay readable for export.
-  const planSelection = redirect
-    ? await noPlanRedirectUrl({ admin, db })
-    : null;
+  // Home is where the app opens; other pages stay readable for export. Only
+  // the page load decides, not the open page's own refreshes (R219-3).
+  const planSelection =
+    redirect && isAppPageLoad(request)
+      ? await noPlanRedirectUrl({ admin, db })
+      : null;
   if (planSelection && redirect) {
     throw redirect(planSelection, { target: "_top" });
   }

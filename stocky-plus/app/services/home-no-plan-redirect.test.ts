@@ -32,7 +32,12 @@ vi.mock("../tenant/require-admin-tenant.server", () => ({
     redirect,
   })),
 }));
-vi.mock("../billing/plan-selection.server", () => ({ noPlanRedirectUrl }));
+vi.mock("../billing/plan-selection.server", async () => {
+  const actual = await vi.importActual<
+    typeof import("../billing/plan-selection.server")
+  >("../billing/plan-selection.server");
+  return { isAppPageLoad: actual.isAppPageLoad, noPlanRedirectUrl };
+});
 vi.mock("../lib/analytics/low-stock.server", () => ({
   loadLowStockPreview: vi.fn(async () => ({
     worksheet: null,
@@ -52,11 +57,13 @@ vi.mock("../sync/sync-status.server", () => ({
   readCatalogSyncStatus: vi.fn(async () => []),
 }));
 
-async function load(): Promise<unknown> {
+async function load(
+  request = new Request("https://app.example/app?embedded=1"),
+): Promise<unknown> {
   const { loader } = await import("../routes/app._index");
   try {
     return await loader({
-      request: new Request("https://app.example/app"),
+      request,
       params: {},
       context: {},
     } as unknown as LoaderFunctionArgs);
@@ -82,6 +89,18 @@ describe("Home without a plan (1.2.2)", () => {
     expect(result).toBeInstanceOf(Response);
     expect((result as Response).headers.get("Location")).toBe(PLAN_PAGE);
     expect(db.purchaseOrder.count).not.toHaveBeenCalled();
+  });
+
+  it("does not decide a redirect on the open page's own refresh, which cannot leave the frame (R219-3)", async () => {
+    noPlanRedirectUrl.mockResolvedValue(PLAN_PAGE);
+    const result = await load(
+      new Request("https://app.example/app.data?embedded=1", {
+        headers: { Authorization: "Bearer session-token" },
+      }),
+    );
+    expect(noPlanRedirectUrl).not.toHaveBeenCalled();
+    expect(redirect).not.toHaveBeenCalled();
+    expect(result).toMatchObject({ planActive: false });
   });
 
   it("shows Home when the shop has a plan", async () => {
