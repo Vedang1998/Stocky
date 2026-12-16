@@ -57,6 +57,7 @@ import {
   resolveOwnedUniqueRow,
 } from "./selectors";
 import { normalizeShopDomain } from "./shop-domain";
+import { scopeWhereRelationFilters } from "./where-relations";
 
 type PrismaLike = PrismaClient | Prisma.TransactionClient;
 
@@ -879,6 +880,20 @@ function scrubRelationPayload(value: unknown): null {
   return null;
 }
 
+/**
+ * A caller's `where` with every relation filter in it limited to the tenant
+ * (see where-relations.ts). The model's own scope is merged in by the caller.
+ */
+function scopeCallerWhere(
+  state: ClientState,
+  model: string,
+  where: unknown,
+): Promise<unknown> {
+  return scopeWhereRelationFilters(model, where, (target) =>
+    tenantScopeWhere(state.client, target, state.authority, state.scopeMemo),
+  );
+}
+
 async function scopeNestedWhereArgs(
   state: ClientState,
   targetModel: MerchantOwnedModel,
@@ -894,7 +909,10 @@ async function scopeNestedWhereArgs(
     authority,
     scopeMemo,
   );
-  next.where = mergeWhere(next.where, scope);
+  next.where = mergeWhere(
+    await scopeCallerWhere(state, targetModel, next.where),
+    scope,
+  );
   if (next.include) {
     next.include = await scopeRelationObject(
       state,
@@ -1112,7 +1130,10 @@ async function scopeCountArg(
     } else if (isPlainObject(value)) {
       select[key] = {
         ...value,
-        where: mergeWhere(value.where, scope),
+        where: mergeWhere(
+          await scopeCallerWhere(state, rel.targetModel, value.where),
+          scope,
+        ),
       };
     } else {
       throw new TenantAccessError(
@@ -1675,7 +1696,10 @@ async function runScopedOperation(
       const scopedArgs = await applyRelationScopes(state, model, args, plans);
       const result = await query({
         ...scopedArgs,
-        where: mergeWhere(scopedArgs.where, scope),
+        where: mergeWhere(
+          await scopeCallerWhere(state, model, scopedArgs.where),
+          scope,
+        ),
       });
       if (
         operation === "findFirst" ||
@@ -1777,7 +1801,10 @@ async function runScopedOperation(
         );
         return getDelegate(txState.client, model).updateMany({
           ...args,
-          where: mergeWhere(args.where, txScope),
+          where: mergeWhere(
+            await scopeCallerWhere(txState, model, args.where),
+            txScope,
+          ),
           data,
         });
       });
@@ -1798,7 +1825,10 @@ async function runScopedOperation(
         );
         return getDelegate(txState.client, model).deleteMany({
           ...args,
-          where: mergeWhere(args.where, txScope),
+          where: mergeWhere(
+            await scopeCallerWhere(txState, model, args.where),
+            txScope,
+          ),
         });
       });
 
