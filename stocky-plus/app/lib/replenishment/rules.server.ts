@@ -395,6 +395,12 @@ export async function applyRuleChanges(
         select: RULE_SELECT,
       });
       const hasRule = new Set(existing.map((row) => row.variantGid));
+      // The levels each variant this save writes had before it, and only
+      // those: a variant the save leaves alone gets no history row, even if
+      // another save gives it a rule meanwhile.
+      const wrote = new Map<string, StoredRule | null>(
+        existing.map((row) => [row.variantGid, row]),
+      );
 
       if (hasRule.size > 0) {
         const ruled = [...hasRule];
@@ -445,10 +451,31 @@ export async function applyRuleChanges(
             skipDuplicates: true,
           });
           outcome.created += created.count;
+          for (const variantGid of liveGids) wrote.set(variantGid, null);
           // A rule saved for some of them since the read above was skipped by
-          // the insert. Apply the change to those too, so none is lost; the
-          // update rewrites the new rules with the same values.
+          // the insert. Lock and read those, so their history shows the
+          // levels the other save gave them, then apply the change to them
+          // too, so none is lost; the update rewrites this save's new rules
+          // with the same values.
           if (created.count < liveGids.length) {
+            const racedWhere = { variantGid: { in: liveGids }, scopeKey };
+            await tx.replenishmentVariantRule.updateMany({
+              where: racedWhere,
+              data: { updatedAt: new Date() },
+            });
+            const present: StoredRule[] = await tx.replenishmentVariantRule.findMany({
+              where: racedWhere,
+              select: RULE_SELECT,
+            });
+            // A rule that differs from what this save inserts came from the
+            // other save. One identical to it cannot be told apart from this
+            // save's own and keeps "before: none".
+            const inserted: VariantRuleValues = { ...EMPTY_RULE, ...changes };
+            for (const row of present) {
+              if (RULE_FIELDS.some((field) => row[field] !== inserted[field])) {
+                wrote.set(row.variantGid, row);
+              }
+            }
             const raced: { count: number } = await tx.replenishmentVariantRule.updateMany({
               where: { variantGid: { in: liveGids }, scopeKey },
               data: changes,
@@ -459,14 +486,13 @@ export async function applyRuleChanges(
         }
       }
 
-      // A rule another save creates between the read above and the insert
-      // cannot be locked beforehand; its row shows "before: none" rather
-      // than that save's levels.
-      const after: StoredRule[] = await tx.replenishmentVariantRule.findMany({
-        where,
-        select: RULE_SELECT,
-      });
-      history.push(...levelChanges(existing, after));
+      if (wrote.size > 0) {
+        const after: StoredRule[] = await tx.replenishmentVariantRule.findMany({
+          where: { variantGid: { in: [...wrote.keys()] }, scopeKey },
+          select: RULE_SELECT,
+        });
+        history.push(...levelChanges(wrote, after));
+      }
     }
 
     for (let start = 0; start < history.length; start += QUERY_CHUNK) {
@@ -501,15 +527,17 @@ type LevelChangeRow = {
 };
 
 /**
- * One history row for every variant whose levels differ between the two
- * reads; a variant with no rule on one side has no levels there.
+ * One history row for every variant this save wrote whose levels changed;
+ * a variant with no rule on one side has no levels there.
  */
-function levelChanges(before: readonly StoredRule[], after: readonly StoredRule[]): LevelChangeRow[] {
-  const was = new Map(before.map((row) => [row.variantGid, row]));
+function levelChanges(
+  before: ReadonlyMap<string, StoredRule | null>,
+  after: readonly StoredRule[],
+): LevelChangeRow[] {
   const now = new Map(after.map((row) => [row.variantGid, row]));
   const rows: LevelChangeRow[] = [];
-  for (const variantGid of new Set([...was.keys(), ...now.keys()])) {
-    const old = was.get(variantGid) ?? EMPTY_RULE;
+  for (const [variantGid, was] of before) {
+    const old = was ?? EMPTY_RULE;
     const next = now.get(variantGid) ?? EMPTY_RULE;
     if (RULE_FIELDS.every((field) => old[field] === next[field])) continue;
     rows.push({

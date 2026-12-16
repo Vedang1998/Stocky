@@ -99,7 +99,12 @@ export async function getLevelSave(
   db: TenantDb,
   batchId: string,
   page: number,
-): Promise<{ save: LevelSave; changes: LevelChange[]; pages: number } | null> {
+): Promise<{
+  save: LevelSave;
+  changes: LevelChange[];
+  page: number;
+  pages: number;
+} | null> {
   const first: {
     createdAt: Date;
     scopeKey: string;
@@ -109,11 +114,14 @@ export async function getLevelSave(
     select: { createdAt: true, scopeKey: true, byUserId: true },
   });
   if (!first) return null;
-  const pageIndex = Math.max(0, page - 1);
-  const [variants, rows, names] = await Promise.all([
-    db.replenishmentLevelChange.count({
-      where: { batchId },
-    }) as Promise<number>,
+  const variants: number = await db.replenishmentLevelChange.count({
+    where: { batchId },
+  });
+  // A page past the end (an edited link) shows the last page, not an empty one.
+  const pages = Math.max(1, Math.ceil(variants / LEVEL_CHANGES_PER_PAGE));
+  const current = Math.min(Math.max(1, page), pages);
+  const pageIndex = current - 1;
+  const [rows, names] = await Promise.all([
     db.replenishmentLevelChange.findMany({
       where: { batchId },
       orderBy: { variantGid: "asc" },
@@ -149,7 +157,8 @@ export async function getLevelSave(
       byUserId: first.byUserId,
       variants,
     },
-    pages: Math.max(1, Math.ceil(variants / LEVEL_CHANGES_PER_PAGE)),
+    page: current,
+    pages,
     changes: rows.map((row) => {
       const fact = byGid.get(row.variantGid);
       return {

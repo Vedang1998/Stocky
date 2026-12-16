@@ -20,6 +20,11 @@ type Counts = {
   deleted?: number;
   updated?: number[];
   created?: number;
+  /**
+   * What each read of the rules returns, in order, before the read's own
+   * variant filter; replaces `ruled` when given.
+   */
+  reads?: Array<Array<Record<string, unknown> & { variantGid: string }>>;
 };
 
 type UpdateArgs = {
@@ -34,6 +39,7 @@ function isLock(args: UpdateArgs): boolean {
 
 function stub(counts: Counts) {
   const updates = [...(counts.updated ?? [])];
+  const reads = [...(counts.reads ?? [])];
   const tx = {
     shopifyLocationFact: { findFirst: vi.fn(async () => ({ id: "loc" })) },
     shopifyVariantFact: {
@@ -42,16 +48,23 @@ function stub(counts: Counts) {
       ),
     },
     replenishmentVariantRule: {
-      findMany: vi.fn(async () =>
-        (counts.ruled ?? []).map((variantGid) => ({ variantGid })),
-      ),
+      findMany: vi.fn(async (args: { where: { variantGid: { in: string[] } } }) => {
+        const rows = counts.reads
+          ? (reads.shift() ?? [])
+          : (counts.ruled ?? []).map((variantGid) => ({ variantGid }));
+        return rows.filter((row) => args.where.variantGid.in.includes(row.variantGid));
+      }),
       deleteMany: vi.fn(async () => ({ count: counts.deleted ?? 0 })),
       updateMany: vi.fn(async (args: UpdateArgs) => ({
         count: isLock(args) ? 0 : args.where ? (updates.shift() ?? 0) : 0,
       })),
       createMany: vi.fn(async () => ({ count: counts.created ?? 0 })),
     },
-    replenishmentLevelChange: { createMany: vi.fn(async () => ({ count: 0 })) },
+    replenishmentLevelChange: {
+      createMany: vi.fn(async (args: { data: Array<Record<string, unknown>> }) => ({
+        count: args.data.length,
+      })),
+    },
   };
   const db = {
     $transaction: vi.fn(async (run: (client: typeof tx) => Promise<unknown>) =>
@@ -154,5 +167,90 @@ describe("applyRuleChanges under concurrent saves", () => {
       minimumQuantity: 4,
     });
     expect(tx.replenishmentVariantRule.deleteMany).not.toHaveBeenCalled();
+  });
+});
+
+const LEVELS: Record<string, number | null> = {
+  minimumQuantity: null,
+  shelfLimitQuantity: null,
+  reorderPointQuantity: null,
+  safetyStockQuantity: null,
+  leadTimeDays: null,
+};
+
+function rule(variantGid: string, levels: Record<string, number | null>) {
+  return { variantGid, scopeKey: "SHOP", ...LEVELS, ...levels };
+}
+
+function historyRows(tx: ReturnType<typeof stub>["tx"]) {
+  return tx.replenishmentLevelChange.createMany.mock.calls.flatMap(
+    ([call]) => call.data,
+  );
+}
+
+describe("level history under concurrent saves", () => {
+  it("records nothing for a variant a clear-only save did not write, even if another save gave it a rule meanwhile", async () => {
+    // A has a rule; B has none. While the bulk save clears lead time,
+    // someone saves B's minimum from the row panel.
+    const { db, tx } = stub({
+      reads: [
+        [rule(A, { minimumQuantity: 3, leadTimeDays: 5 })],
+        [rule(A, { minimumQuantity: 3 }), rule(B, { minimumQuantity: 7 })],
+      ],
+      updated: [1],
+    });
+    const outcome = await applyRuleChanges(db, {
+      variantGids: [A, B],
+      scopeKey: "SHOP",
+      changes: { leadTimeDays: null },
+    });
+    expect(historyRows(tx)).toEqual([
+      expect.objectContaining({
+        variantGid: A,
+        beforeMinimumQuantity: 3,
+        beforeLeadTimeDays: 5,
+        afterMinimumQuantity: 3,
+        afterLeadTimeDays: null,
+      }),
+    ]);
+    expect(outcome.batchId).not.toBeNull();
+  });
+
+  it("shows the levels another save gave a rule it created after the read, not \"before: none\"", async () => {
+    // Neither had a rule when read. Another save created B with a minimum
+    // of 7, so the insert adds only A and the update covers both.
+    const { db, tx } = stub({
+      reads: [
+        [],
+        [rule(A, { safetyStockQuantity: 6 }), rule(B, { minimumQuantity: 7 })],
+        [
+          rule(A, { safetyStockQuantity: 6 }),
+          rule(B, { minimumQuantity: 7, safetyStockQuantity: 6 }),
+        ],
+      ],
+      live: [A, B],
+      created: 1,
+      updated: [2],
+    });
+    await applyRuleChanges(db, {
+      variantGids: [A, B],
+      scopeKey: "SHOP",
+      changes: { safetyStockQuantity: 6 },
+    });
+    expect(historyRows(tx)).toEqual([
+      expect.objectContaining({
+        variantGid: A,
+        beforeMinimumQuantity: null,
+        beforeSafetyStockQuantity: null,
+        afterSafetyStockQuantity: 6,
+      }),
+      expect.objectContaining({
+        variantGid: B,
+        beforeMinimumQuantity: 7,
+        beforeSafetyStockQuantity: null,
+        afterMinimumQuantity: 7,
+        afterSafetyStockQuantity: 6,
+      }),
+    ]);
   });
 });

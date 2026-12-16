@@ -77,14 +77,10 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
       Number.isSafeInteger(page) ? page : 1,
     );
     if (!found) throw new Response("Not found", { status: 404 });
-    const current = Math.min(
-      Math.max(1, Number.isSafeInteger(page) ? page : 1),
-      found.pages,
-    );
     return {
       kind: "save" as const,
       save: describeSave(found.save, timeZone),
-      page: current,
+      page: found.page,
       pages: found.pages,
       rows: found.changes.map((change) => ({
         variantGid: change.variantGid,
