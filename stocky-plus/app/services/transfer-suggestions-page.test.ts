@@ -25,10 +25,14 @@ const { service, context, listSyncedLocations, plan, page } = vi.hoisted(
       readTransferSuggestions: vi.fn(),
       startSuggestedTransfer: vi.fn(),
     },
-    context: { actor: null as unknown, db: { tenant: "shop-a" } },
+    context: {
+      actor: null as unknown,
+      admin: { graphql: () => undefined },
+      db: { tenant: "shop-a" },
+    },
     listSyncedLocations: vi.fn(),
     plan: {
-      planAllowsChanges: vi.fn(),
+      readPlanAccess: vi.fn(),
       requireActivePlanSnapshot: vi.fn(),
     },
     page: {
@@ -42,7 +46,7 @@ const { service, context, listSyncedLocations, plan, page } = vi.hoisted(
 vi.mock("./transfers/transfer-suggestions.server", () => service);
 vi.mock("./inventory-writes/locations.server", () => ({ listSyncedLocations }));
 vi.mock("./inventory-writes/plan-access.server", () => ({
-  planAllowsChanges: plan.planAllowsChanges,
+  readPlanAccess: plan.readPlanAccess,
 }));
 vi.mock("../billing/entitlements.server", () => ({
   requireActivePlanSnapshot: plan.requireActivePlanSnapshot,
@@ -54,6 +58,7 @@ vi.mock("./inventory-writes/actor.server", async () => {
   return {
     ...actual,
     requireAdminTenantWithActor: vi.fn(async () => ({
+      admin: context.admin,
       db: context.db,
       actor: context.actor,
       tenant: { myshopifyDomain: SHOP },
@@ -61,7 +66,10 @@ vi.mock("./inventory-writes/actor.server", async () => {
   };
 });
 vi.mock("../tenant/require-admin-tenant.server", () => ({
-  requireAdminTenant: vi.fn(async () => ({ db: context.db })),
+  requireAdminTenant: vi.fn(async () => ({
+    admin: context.admin,
+    db: context.db,
+  })),
 }));
 vi.mock("react-router", async () => {
   const actual =
@@ -79,6 +87,7 @@ vi.mock("react-router", async () => {
 import * as route from "../routes/app.transfers_.suggestions";
 import TransfersList from "../routes/app.transfers";
 import { STAFF_REQUIRED_MESSAGE } from "./inventory-writes/actor.server";
+import { PLAN_ENDED_MESSAGE } from "../billing/entitlements";
 
 const PATH = "/app/transfers/suggestions";
 
@@ -150,6 +159,7 @@ function render(
   data: Partial<{
     locations: typeof LOCATIONS;
     planActive: boolean;
+    planEnded: boolean;
     to: string | null;
     from: string | null;
     read: TransferSuggestionsRead | null;
@@ -159,6 +169,7 @@ function render(
   page.loaderData = {
     locations: LOCATIONS,
     planActive: true,
+    planEnded: false,
     to: null,
     from: null,
     read: null,
@@ -172,7 +183,10 @@ beforeEach(() => {
   vi.clearAllMocks();
   context.actor = STAFF;
   page.navigation = "idle";
-  plan.planAllowsChanges.mockResolvedValue(true);
+  plan.readPlanAccess.mockResolvedValue({
+    planActive: true,
+    planEnded: false,
+  });
   plan.requireActivePlanSnapshot.mockResolvedValue(undefined);
   listSyncedLocations.mockResolvedValue([
     { id: WAREHOUSE, name: "Warehouse", isActive: true },
@@ -189,11 +203,25 @@ describe("Suggested transfers: what the page reads", () => {
     expect(data).toEqual({
       locations: LOCATIONS,
       planActive: true,
+      planEnded: false,
       to: null,
       from: null,
       read: null,
     });
     expect(service.readTransferSuggestions).not.toHaveBeenCalled();
+  });
+
+  it("reads whether the plan has ended, for the banner, and lets an ended plan be read from Shopify again", async () => {
+    plan.readPlanAccess.mockResolvedValue({
+      planActive: false,
+      planEnded: true,
+    });
+
+    expect(await route.loader(get())).toMatchObject({
+      planActive: false,
+      planEnded: true,
+    });
+    expect(plan.readPlanAccess).toHaveBeenCalledWith(context.db, context.admin);
   });
 
   it("reads the suggestions for the location in the address", async () => {
@@ -308,6 +336,10 @@ describe("Suggested transfers: starting a draft", () => {
     await expect(route.action(post(draft))).rejects.toMatchObject({
       status: 402,
     });
+    expect(plan.requireActivePlanSnapshot).toHaveBeenCalledWith(
+      context.db,
+      context.admin,
+    );
     expect(service.startSuggestedTransfer).not.toHaveBeenCalled();
   });
 
@@ -543,6 +575,16 @@ describe("Suggested transfers: what the page shows", () => {
     );
     page.navigation = "submitting";
     expect(button(render(data))).toContain("disabled");
+  });
+
+  it("says that the plan has ended when that is why the buttons are locked", () => {
+    const ended = render({ planActive: false, planEnded: true });
+    expect(ended).toContain(PLAN_ENDED_MESSAGE);
+    expect(ended).toContain("Open Billing");
+
+    const none = render({ planActive: false });
+    expect(none).toContain("Choose a plan");
+    expect(none).not.toContain(PLAN_ENDED_MESSAGE);
   });
 
   it("says what was left out and when the list is only part of the picture", () => {

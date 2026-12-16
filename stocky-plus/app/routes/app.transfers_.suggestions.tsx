@@ -23,7 +23,7 @@ import {
 } from "../services/inventory-writes/actor.server";
 import { readFormId } from "../services/inventory-writes/form-values";
 import { listSyncedLocations } from "../services/inventory-writes/locations.server";
-import { planAllowsChanges } from "../services/inventory-writes/plan-access.server";
+import { readPlanAccess } from "../services/inventory-writes/plan-access.server";
 import { unitCount } from "../services/transfers/transfer-display";
 import {
   ANY_SOURCE,
@@ -46,16 +46,16 @@ const LEVELS_PATH = "/app/replenishment/levels";
 const ONE_SOURCE = "one";
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
-  const { db } = await requireAdminTenant({ request });
+  const { admin, db } = await requireAdminTenant({ request });
   const query = new URL(request.url).searchParams;
   const to = readFormId(query.get("to"));
   // "Any location" travels as a word of its own: an option with an empty
   // value submits its label.
   const named = readFormId(query.get("from"));
   const from = named === ANY_SOURCE ? null : named;
-  const [locations, planActive, read] = await Promise.all([
+  const [locations, { planActive, planEnded }, read] = await Promise.all([
     listSyncedLocations(db),
-    planAllowsChanges(db),
+    readPlanAccess(db, admin),
     to ? readTransferSuggestions(db, to, { sourceLocationId: from }) : null,
   ]);
   return {
@@ -63,6 +63,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
       .filter((location) => location.isActive)
       .map((location) => ({ id: location.id, name: location.name })),
     planActive,
+    planEnded,
     to,
     from,
     read,
@@ -70,8 +71,10 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
 };
 
 export const action = async ({ request }: ActionFunctionArgs) => {
-  const { tenant, db, actor } = await requireAdminTenantWithActor({ request });
-  await requireActivePlanSnapshot(db);
+  const { admin, tenant, db, actor } = await requireAdminTenantWithActor({
+    request,
+  });
+  await requireActivePlanSnapshot(db, admin);
   const form = await request.formData();
   if (form.get("intent") !== "draft") {
     return { error: "That action is not available." };
@@ -188,7 +191,7 @@ function SourceGroup({
 }
 
 export default function TransferSuggestions() {
-  const { locations, planActive, to, from, read } =
+  const { locations, planActive, planEnded, to, from, read } =
     useLoaderData<typeof loader>();
   const actionData = useActionData<typeof action>();
   // Nothing is submitted twice, and nothing at all without an active plan.
@@ -201,7 +204,9 @@ export default function TransferSuggestions() {
       <s-link slot="breadcrumb-actions" href="/app/transfers">
         Transfers
       </s-link>
-      {!planActive && <PlanRequiredBanner records="Transfers" />}
+      {!planActive && (
+        <PlanRequiredBanner records="Transfers" ended={planEnded} />
+      )}
       <ActionFeedback data={actionData} errorHeading="Transfer issue" />
 
       <s-section heading="Which location needs stock?">
