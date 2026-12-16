@@ -106,7 +106,7 @@ function withheld(line: StocktakeLineView): PageLine {
 }
 
 export const loader = async ({ request, params }: LoaderFunctionArgs) => {
-  const { db, tenant } = await requireAdminTenant({ request, params });
+  const { admin, db, tenant } = await requireAdminTenant({ request, params });
   const stocktakeId = readFormId(params.id);
   const stocktake = stocktakeId ? await getStocktake(db, stocktakeId) : null;
   if (!stocktake) throw new Response(NOT_FOUND, { status: 404 });
@@ -136,7 +136,7 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
     }),
     getStocktakeLedgerSummary(db, stocktake.id),
     listSyncedLocations(db),
-    readPlanAccess(db),
+    readPlanAccess(db, admin),
     readShopTimeZone(tenant),
     // What the differences are worth says what the differences are, so it
     // is withheld with them while a blind count is being counted.
@@ -185,7 +185,7 @@ export const action = async ({ request, params }: ActionFunctionArgs) => {
     request,
     params,
   });
-  await requireActivePlanSnapshot(db);
+  await requireActivePlanSnapshot(db, admin);
   const stocktakeId = readFormId(params.id);
   if (!stocktakeId) return { error: NOT_FOUND };
   const form = await request.formData();
