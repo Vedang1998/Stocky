@@ -4,11 +4,11 @@
 **Work unit:** PR 3 — Database enforcement
 **Branch:** `phase-1/tenant-enforcement`
 **Generator:** `scripts/tenant-enforcement/inventory.ts` (deterministic)
-**Content digest:** `62f302736738a838`
-**Merchant-owned tables:** 49
+**Content digest:** `457576f1a40d594f`
+**Merchant-owned tables:** 50
 **Bootstrap tables:** 2
 **Control/maintenance tables:** 4
-**Composite parent keys:** 49
+**Composite parent keys:** 50
 **Composite foreign keys:** 26
 
 > This file is mechanically generated. Do not edit by hand.
@@ -73,6 +73,7 @@
 | ReplenishmentWorksheetLine | `ReplenishmentWorksheetLine` | non-null in Prisma (no expand/backfill) | — | ReplenishmentWorksheet | — | — | `ReplenishmentWorksheetLine_shopId_id_key` (PR1) | `ReplenishmentWorksheetLine_shopId_id_key` | `ReplenishmentWorksheetLine_shopId_worksheetId_fkey` | zero-null + zero OPEN quarantine + parent/cross-domain match | yes (FORCE) | `trg_ReplenishmentWorksheetLine_shopId_immutable` | no | SELECT/INSERT/UPDATE/DELETE | non-null → composite key → composite FK → RLS → trigger | reverse RLS/policies only with incident auth; constraints forward-recover | db-isolation + RLS matrix |
 | DailyStockSnapshot | `DailyStockSnapshot` | non-null in Prisma (no expand/backfill) | — | — | DailyStockLevel | — | `DailyStockSnapshot_shopId_id_key` (PR1) | `DailyStockSnapshot_shopId_id_key` | — | zero-null + zero OPEN quarantine + parent/cross-domain match | yes (FORCE) | `trg_DailyStockSnapshot_shopId_immutable` | no | SELECT/INSERT/UPDATE/DELETE | non-null → composite key → composite FK → RLS → trigger | reverse RLS/policies only with incident auth; constraints forward-recover | db-isolation + RLS matrix |
 | DailyStockLevel | `DailyStockLevel` | non-null in Prisma (no expand/backfill) | — | DailyStockSnapshot | — | — | `DailyStockLevel_shopId_id_key` (PR1) | `DailyStockLevel_shopId_id_key` | `DailyStockLevel_shopId_localDate_fkey` | zero-null + zero OPEN quarantine + parent/cross-domain match | yes (FORCE) | `trg_DailyStockLevel_shopId_immutable` | no | SELECT/INSERT/UPDATE | non-null → composite key → composite FK → RLS → trigger | reverse RLS/policies only with incident auth; constraints forward-recover | db-isolation + RLS matrix |
+| ReplenishmentLevelChange | `ReplenishmentLevelChange` | non-null in Prisma (no expand/backfill) | — | — | — | — | `ReplenishmentLevelChange_shopId_id_key` (PR1) | `ReplenishmentLevelChange_shopId_id_key` | — | zero-null + zero OPEN quarantine + parent/cross-domain match | yes (FORCE) | `trg_ReplenishmentLevelChange_shopId_immutable` | no | SELECT/INSERT/UPDATE | non-null → composite key → composite FK → RLS → trigger | reverse RLS/policies only with incident auth; constraints forward-recover | db-isolation + RLS matrix |
 | StocktakeRecountEvent | `StocktakeRecountEvent` | non-null in Prisma (no expand/backfill) | — | Stocktake | — | — | `StocktakeRecountEvent_shopId_id_key` (PR1) | `StocktakeRecountEvent_shopId_id_key` | — | zero-null + zero OPEN quarantine + parent/cross-domain match | yes (FORCE) | `trg_StocktakeRecountEvent_shopId_immutable` | no | SELECT/INSERT/UPDATE | non-null → composite key → composite FK → RLS → trigger | reverse RLS/policies only with incident auth; constraints forward-recover | db-isolation + RLS matrix |
 | AdjustmentReason | `AdjustmentReason` | non-null in Prisma (no expand/backfill) | — | — | — | — | `AdjustmentReason_shopId_id_key` (PR1) | `AdjustmentReason_shopId_id_key` | — | zero-null + zero OPEN quarantine + parent/cross-domain match | yes (FORCE) | `trg_AdjustmentReason_shopId_immutable` | no | SELECT/INSERT/UPDATE/DELETE | non-null → composite key → composite FK → RLS → trigger | reverse RLS/policies only with incident auth; constraints forward-recover | db-isolation + RLS matrix |
 | SupplierSkuMapping | `SupplierSkuMapping` | nullable in Prisma (DB NOT NULL after enforcement) | — | Supplier | — | — | compatibility shopId idx only | `SupplierSkuMapping_shopId_id_key` | `SupplierSkuMapping_shopId_supplierId_fkey` | zero-null + zero OPEN quarantine + parent/cross-domain match | yes (FORCE) | `trg_SupplierSkuMapping_shopId_immutable` | no | SELECT/INSERT/UPDATE/DELETE | non-null → composite key → composite FK → RLS → trigger | reverse RLS/policies only with incident auth; constraints forward-recover | db-isolation + RLS matrix |
@@ -127,6 +128,7 @@
 | `ReplenishmentWorksheetLine_shopId_id_key` | `ReplenishmentWorksheetLine` | (shopId, id) |
 | `DailyStockSnapshot_shopId_id_key` | `DailyStockSnapshot` | (shopId, id) |
 | `DailyStockLevel_shopId_id_key` | `DailyStockLevel` | (shopId, id) |
+| `ReplenishmentLevelChange_shopId_id_key` | `ReplenishmentLevelChange` | (shopId, id) |
 | `StocktakeRecountEvent_shopId_id_key` | `StocktakeRecountEvent` | (shopId, id) |
 | `AdjustmentReason_shopId_id_key` | `AdjustmentReason` | (shopId, id) |
 | `SupplierSkuMapping_shopId_id_key` | `SupplierSkuMapping` | (shopId, id) |
@@ -212,6 +214,7 @@
 | `ReplenishmentWorksheetLine` | `ReplenishmentWorksheetLine_shopId_not_null` | `ReplenishmentWorksheetLine_shopId_fkey_shop` | `ReplenishmentWorksheetLine_shopId_id_key` | `ReplenishmentWorksheetLine_tenant_select`, `ReplenishmentWorksheetLine_tenant_insert`, `ReplenishmentWorksheetLine_tenant_update`, `ReplenishmentWorksheetLine_tenant_delete` | `trg_ReplenishmentWorksheetLine_shopId_immutable` |
 | `DailyStockSnapshot` | `DailyStockSnapshot_shopId_not_null` | `DailyStockSnapshot_shopId_fkey_shop` | `DailyStockSnapshot_shopId_id_key` | `DailyStockSnapshot_tenant_select`, `DailyStockSnapshot_tenant_insert`, `DailyStockSnapshot_tenant_update`, `DailyStockSnapshot_tenant_delete` | `trg_DailyStockSnapshot_shopId_immutable` |
 | `DailyStockLevel` | `DailyStockLevel_shopId_not_null` | `DailyStockLevel_shopId_fkey_shop` | `DailyStockLevel_shopId_id_key` | `DailyStockLevel_tenant_select`, `DailyStockLevel_tenant_insert`, `DailyStockLevel_tenant_update`, `DailyStockLevel_tenant_delete` | `trg_DailyStockLevel_shopId_immutable` |
+| `ReplenishmentLevelChange` | `ReplenishmentLevelChange_shopId_not_null` | `ReplenishmentLevelChange_shopId_fkey_shop` | `ReplenishmentLevelChange_shopId_id_key` | `ReplenishmentLevelChange_tenant_select`, `ReplenishmentLevelChange_tenant_insert`, `ReplenishmentLevelChange_tenant_update`, `ReplenishmentLevelChange_tenant_delete` | `trg_ReplenishmentLevelChange_shopId_immutable` |
 | `StocktakeRecountEvent` | `StocktakeRecountEvent_shopId_not_null` | `StocktakeRecountEvent_shopId_fkey_shop` | `StocktakeRecountEvent_shopId_id_key` | `StocktakeRecountEvent_tenant_select`, `StocktakeRecountEvent_tenant_insert`, `StocktakeRecountEvent_tenant_update`, `StocktakeRecountEvent_tenant_delete` | `trg_StocktakeRecountEvent_shopId_immutable` |
 | `AdjustmentReason` | `AdjustmentReason_shopId_not_null` | `AdjustmentReason_shopId_fkey_shop` | `AdjustmentReason_shopId_id_key` | `AdjustmentReason_tenant_select`, `AdjustmentReason_tenant_insert`, `AdjustmentReason_tenant_update`, `AdjustmentReason_tenant_delete` | `trg_AdjustmentReason_shopId_immutable` |
 | `SupplierSkuMapping` | `SupplierSkuMapping_shopId_not_null` | `SupplierSkuMapping_shopId_fkey_shop` | `SupplierSkuMapping_shopId_id_key` | `SupplierSkuMapping_tenant_select`, `SupplierSkuMapping_tenant_insert`, `SupplierSkuMapping_tenant_update`, `SupplierSkuMapping_tenant_delete` | `trg_SupplierSkuMapping_shopId_immutable` |
@@ -234,4 +237,4 @@
 
 ## Schema verification note
 
-Merchant coverage was compared to `app/tenant/models.ts` and `prisma/schema.prisma` on the PR 3 starting main. Count = **49**. Session, Shop, and the four tenant-backfill control tables are classified above and are **not** merchant-domain RLS targets.
+Merchant coverage was compared to `app/tenant/models.ts` and `prisma/schema.prisma` on the PR 3 starting main. Count = **50**. Session, Shop, and the four tenant-backfill control tables are classified above and are **not** merchant-domain RLS targets.
