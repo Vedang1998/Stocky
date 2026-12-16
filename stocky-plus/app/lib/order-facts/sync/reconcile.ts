@@ -64,6 +64,8 @@ type ReconcileResume = {
   after: string;
   /** Newest `updatedAt` read so far, for the watermark at the end. */
   newest: string | null;
+  /** Orders this job's attempts so far could not apply. */
+  missed: number;
 };
 
 /** The SyncCursor column holds at most this many characters. */
@@ -77,7 +79,10 @@ function parseResume(value: string | null, durableJobId: string): ReconcileResum
       parsed.job === durableJobId &&
       typeof parsed.query === "string" &&
       typeof parsed.after === "string" &&
-      (parsed.newest === null || typeof parsed.newest === "string")
+      (parsed.newest === null || typeof parsed.newest === "string") &&
+      typeof parsed.missed === "number" &&
+      Number.isSafeInteger(parsed.missed) &&
+      parsed.missed >= 0
     ) {
       return parsed as ReconcileResume;
     }
@@ -242,10 +247,39 @@ export async function runOrderFactsReconcileStep(input: {
     if (!page.hasNextPage) break;
   }
 
+  // The other job's read is usually over by the time the sweep is: each
+  // held-back order gets one more try before the sweep is called unfinished.
+  let waitingOnObservation = 0;
+  for (const listed of heldBack) {
+    const outcome = await applyListed(listed);
+    if (outcome === "applied") applied += 1;
+    else if (outcome === "incomplete") incomplete += 1;
+    else waitingOnObservation += 1;
+  }
+  // Orders an earlier attempt of this job could not apply: the run is not
+  // complete while any attempt left one, so the watermark stays behind them.
+  incomplete += resume?.missed ?? 0;
+
+  // A sweep left with nothing but held-back orders comes back for them, with
+  // no failure, health change or cursor. A sample never comes back and a job
+  // on its last attempt cannot: there a held-back order is plainly incomplete.
+  const comesBackForHeldOrders =
+    waitingOnObservation > 0 &&
+    incomplete === 0 &&
+    !hasNextPage &&
+    input.mode !== "sample" &&
+    !input.finalAttempt;
+  incomplete += waitingOnObservation;
   if (resumes) {
     const position: ReconcileResume | null =
       hasNextPage && after
-        ? { job: input.durableJobId, query, after, newest: maxExaminedUpdatedAt }
+        ? {
+            job: input.durableJobId,
+            query,
+            after,
+            newest: maxExaminedUpdatedAt,
+            missed: incomplete,
+          }
         : null;
     const value = position ? JSON.stringify(position) : null;
     if (value && value.length <= RESUME_MAX_LENGTH) {
@@ -268,26 +302,6 @@ export async function runOrderFactsReconcileStep(input: {
       });
     }
   }
-
-  // The other job's read is usually over by the time the sweep is: each
-  // held-back order gets one more try before the sweep is called unfinished.
-  let waitingOnObservation = 0;
-  for (const listed of heldBack) {
-    const outcome = await applyListed(listed);
-    if (outcome === "applied") applied += 1;
-    else if (outcome === "incomplete") incomplete += 1;
-    else waitingOnObservation += 1;
-  }
-  // A sweep left with nothing but held-back orders comes back for them, with
-  // no failure, health change or cursor. A sample never comes back and a job
-  // on its last attempt cannot: there a held-back order is plainly incomplete.
-  const comesBackForHeldOrders =
-    waitingOnObservation > 0 &&
-    incomplete === 0 &&
-    !hasNextPage &&
-    input.mode !== "sample" &&
-    !input.finalAttempt;
-  incomplete += waitingOnObservation;
 
   const completeSweep =
     input.mode !== "sample" && incomplete === 0 && !hasNextPage;

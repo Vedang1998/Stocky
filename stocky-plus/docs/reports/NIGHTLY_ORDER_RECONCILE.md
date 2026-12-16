@@ -39,8 +39,12 @@ order it read. Orders outside the window are not touched.
   if some orders could not be applied. Its watermark does not move, so the
   next night reads those orders again, and the order-facts health record
   shows them as incomplete meanwhile. One bad order therefore costs one pass
-  a night, not a retry of the whole pass. Other reconcile jobs keep their
-  retries.
+  a night, not a retry of the whole pass. This holds across attempts: the
+  saved position also counts the orders earlier attempts could not apply, so
+  a run is complete only when no attempt left one. An order that can never be
+  applied keeps the watermark where it is, so each night reads everything
+  changed since then, growing toward the whole window; health shows it until
+  it is fixed. Other reconcile jobs keep their retries.
 
 A shop is skipped for the pass (and tried again on the next one) when:
 

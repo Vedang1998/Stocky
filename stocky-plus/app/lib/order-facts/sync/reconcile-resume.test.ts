@@ -103,6 +103,33 @@ describe("reconcile across attempts", () => {
     expect(cursors.has(ORDER_FACTS_CURSOR_RECONCILE_RESUME)).toBe(false);
   });
 
+  it("keeps an order an earlier attempt could not apply: the run is incomplete and the watermark stays", async () => {
+    cursors.set(ORDER_FACTS_CURSOR_INCREMENTAL, "2026-11-30T00:00:00.000Z");
+    listing = orders(PER_ATTEMPT + 120);
+    failing = new Set([listing[4].id]);
+    const first = await step("job-1");
+    expect(first).toMatchObject({ status: "PARTIAL_FAILURE", reason: "window_pages_remaining" });
+    expect(first.coverage.incompleteGids).toBe(1);
+
+    const second = await step("job-1");
+    expect(second).toMatchObject({ status: "PARTIAL_FAILURE", reason: "reconcile_incomplete" });
+    expect(second.coverage.incompleteGids).toBe(1);
+    expect(second.coverage.watermarkPersisted).toBe(false);
+    expect(cursors.get(ORDER_FACTS_CURSOR_INCREMENTAL)).toBe("2026-11-30T00:00:00.000Z");
+    expect(cursors.has(ORDER_FACTS_CURSOR_RECONCILE_RESUME)).toBe(false);
+  });
+
+  it("ends the nightly run the same way when the unapplied order was in an earlier attempt", async () => {
+    cursors.set(ORDER_FACTS_CURSOR_INCREMENTAL, "2026-11-30T00:00:00.000Z");
+    listing = orders(PER_ATTEMPT + 120);
+    failing = new Set([listing[4].id]);
+    await step("job-1", { endAfterOnePass: true });
+    const second = await step("job-1", { endAfterOnePass: true });
+    expect(second.status).toBe("SUCCEEDED");
+    expect(second.coverage.incompleteGids).toBe(1);
+    expect(cursors.get(ORDER_FACTS_CURSOR_INCREMENTAL)).toBe("2026-11-30T00:00:00.000Z");
+  });
+
   it("starts from the top for another job, not from a position an earlier job left", async () => {
     listing = orders(PER_ATTEMPT + 10);
     await step("job-1");
