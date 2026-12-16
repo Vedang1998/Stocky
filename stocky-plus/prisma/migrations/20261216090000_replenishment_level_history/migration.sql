@@ -63,7 +63,7 @@ CREATE INDEX "ReplenishmentLevelChange_shopId_createdAt_idx" ON "ReplenishmentLe
 CREATE INDEX "ReplenishmentLevelChange_shopId_batchId_idx" ON "ReplenishmentLevelChange"("shopId", "batchId");
 
 -- CreateIndex
-CREATE INDEX "ReplenishmentLevelChange_shopId_variantGid_scopeKey_createdAt_idx" ON "ReplenishmentLevelChange"("shopId", "variantGid", "scopeKey", "createdAt");
+CREATE INDEX "ReplenishmentLevelChange_shopId_variantGid_scopeKey_created_idx" ON "ReplenishmentLevelChange"("shopId", "variantGid", "scopeKey", "createdAt");
 
 -- CreateIndex
 CREATE UNIQUE INDEX "ReplenishmentLevelChange_shopId_id_key" ON "ReplenishmentLevelChange"("shopId", "id");
