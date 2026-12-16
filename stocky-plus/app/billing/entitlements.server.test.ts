@@ -181,8 +181,8 @@ describe("requireActivePlanSnapshot", () => {
 
   describe("with an Admin API client, a plan whose recorded end has passed is read again first (R180-5)", () => {
     const endedAt = new Date(Date.now() - 1_000);
+    // Only the plan fields: the tenant scope binds the row (R227-1).
     const endedPlan = {
-      shop: SHOP_DOMAIN,
       subscriptionActive: true,
       subscriptionPlan: "growth",
       subscriptionEndsAt: endedAt,

@@ -285,10 +285,11 @@ async function storeIfUnchanged(
   expected: EntitlementSnapshot,
   next: EntitlementSnapshot,
 ): Promise<EntitlementSnapshot | null> {
-  const shop = db.authority.myshopifyDomain;
+  // No `shop` filter: the tenant scope binds the row by ownership, as the
+  // first read finds it. A raw-variant `shop` text would otherwise never
+  // match, and a renewed plan would stay refused (R227-1).
   const { count } = await db.shopSettings.updateMany({
     where: {
-      shop,
       subscriptionActive: expected.subscriptionActive,
       subscriptionPlan: expected.subscriptionPlan,
       subscriptionEndsAt: expected.subscriptionEndsAt,
@@ -300,7 +301,7 @@ async function storeIfUnchanged(
     "[billing] the stored plan changed while the gate read it again; keeping the stored plan",
     { shopId: db.authority.shopId },
   );
-  return readSnapshot(db, shop);
+  return readSnapshot(db, db.authority.myshopifyDomain);
 }
 
 /**
