@@ -187,7 +187,8 @@ function amount(n: number, limit: PlanLimitBreach["limit"]): string {
 
 /**
  * Why new work is refused for a shop over its plan's limits, in the words
- * the gate's 403 and the page banner both use.
+ * the gate's 403 and the page banner both use. It stays within the 200
+ * characters the error page shows (lib/route-error.ts, R228-5).
  */
 export function planLimitMessage(
   planName: string,
@@ -196,11 +197,14 @@ export function planLimitMessage(
   const over = breaches
     .map(
       (breach) =>
-        `${amount(breach.used, breach.limit)}, and the ${planName} plan includes ${counted.format(breach.allowed)}`,
+        `${amount(breach.used, breach.limit)} (${counted.format(breach.allowed)} included)`,
     )
-    .join("; it also has ");
-  const fixes = breaches.map((breach) => LIMIT_WORDS[breach.limit].fix);
-  return `This store has ${over}. Starting new work is paused until the store is within its plan: change the plan in Billing, or ${fixes.join(" or ")} in Shopify.`;
+    .join(", ");
+  const fix =
+    breaches.length === 1
+      ? `${LIMIT_WORDS[breaches[0].limit].fix} in Shopify`
+      : "reduce both in Shopify";
+  return `Over the ${planName} plan: ${over}. To start new work, change the plan in Billing, or ${fix}.`;
 }
 
 /**

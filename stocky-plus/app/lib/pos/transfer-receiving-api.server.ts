@@ -31,7 +31,7 @@ import {
   transferTotals,
 } from "../../services/transfers/transfer-quantities";
 import { PosApiError } from "./pos-api.server";
-import { requirePosPlan } from "./pos-plan.server";
+import { requirePosPlan, requirePosPlanToRead } from "./pos-plan.server";
 import { parseTransferReceiveBody, POS_TRANSFER_LIST_SIZE } from "./transfer-receiving-body";
 
 /** Shown when a transfer is received while the transfer-write kill switch is off. */
@@ -221,7 +221,7 @@ export async function listReceivableTransfers(
   deps: Pick<TransferReceivingDeps, "stock"> = {},
   limit: number = POS_TRANSFER_LIST_SIZE,
 ): Promise<PosTransferList> {
-  await requirePosPlan(db);
+  await requirePosPlanToRead(db);
   const rows = (await db.transferOrder.findMany({
     where: {
       status: "IN_TRANSIT",
@@ -315,7 +315,7 @@ export async function getTransferReceiveSheet(
   locationGid: string,
   deps: Pick<TransferReceivingDeps, "stock"> = {},
 ): Promise<PosTransferSheet> {
-  await requirePosPlan(db);
+  await requirePosPlanToRead(db);
   const transfer = await openTransfer(db, transferId, locationGid, true);
   return buildSheet(db, transfer, deps);
 }

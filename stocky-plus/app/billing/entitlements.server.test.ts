@@ -1,6 +1,6 @@
 import { Prisma } from "@prisma/client";
 import { UNSAFE_ErrorResponseImpl as ErrorResponseImpl } from "react-router";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { describeRouteError } from "../lib/route-error";
 import type { TenantDb } from "../tenant/tenant-db.server";
 import type {
@@ -12,10 +12,13 @@ import {
   getShopEntitlements,
   persistEntitlementSnapshot,
   refreshPlanSnapshotAfterAuth,
+  PLAN_REFUSAL_HEADER,
   requireActivePlanSnapshot,
   requireCapability,
+  requireCapabilityToStart,
 } from "./entitlements.server";
 import { PLAN_CATALOG_VERSION, findSelfServePlan } from "./plans";
+import { forgetPlanLimitCountsForTests } from "./plan-limits.server";
 
 const SHOP_DOMAIN = "fixture-shop.myshopify.com";
 const SHOP_ID = "shop_fixture_1";
@@ -126,6 +129,11 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+// Each test counts afresh: the answer is reused per shop for a minute.
+beforeEach(() => {
+  forgetPlanLimitCountsForTests();
+});
+
 describe("requireActivePlanSnapshot", () => {
   async function outcome(db: TenantDb): Promise<Response | "allowed"> {
     try {
@@ -221,7 +229,7 @@ describe("requireActivePlanSnapshot", () => {
       const response = await outcome(db);
       expect((response as Response).status).toBe(403);
       expect(await (response as Response).text()).toBe(
-        "This store has 3 active locations, and the Essentials plan includes 1. Starting new work is paused until the store is within its plan: change the plan in Billing, or deactivate a location in Shopify.",
+        "Over the Essentials plan: 3 active locations (1 included). To start new work, change the plan in Billing, or deactivate a location in Shopify.",
       );
     });
 
@@ -230,7 +238,7 @@ describe("requireActivePlanSnapshot", () => {
       const response = await outcome(db);
       expect((response as Response).status).toBe(403);
       expect(await (response as Response).text()).toBe(
-        "This store has 2 active locations, and the Essentials plan includes 1; it also has 2,501 active variants, and the Essentials plan includes 2,500. Starting new work is paused until the store is within its plan: change the plan in Billing, or deactivate a location or archive products in Shopify.",
+        "Over the Essentials plan: 2 active locations (1 included), 2,501 active variants (2,500 included). To start new work, change the plan in Billing, or reduce both in Shopify.",
       );
     });
 
@@ -439,6 +447,53 @@ describe("requireCapability", () => {
       ),
     );
     expect(response.status).toBe(403);
+  });
+});
+
+describe("requireCapabilityToStart (R228-1)", () => {
+  async function refusal(db: TenantDb) {
+    try {
+      await requireCapabilityToStart(db, onEssentials, "core.replenishment");
+      return "allowed";
+    } catch (thrown) {
+      if (thrown instanceof Response) return thrown;
+      throw thrown;
+    }
+  }
+
+  it("refuses an action while the shop is over its plan's limits, marked as such", async () => {
+    const { db } = fakeDb({});
+    (
+      db as unknown as {
+        shopifyLocationFact: { count: ReturnType<typeof vi.fn> };
+      }
+    ).shopifyLocationFact.count.mockResolvedValue(2);
+
+    const response = (await refusal(db)) as Response;
+    expect(response.status).toBe(403);
+    expect(response.headers.get(PLAN_REFUSAL_HEADER)).toBe("over_limit");
+    expect(await response.text()).toBe(
+      "Over the Essentials plan: 2 active locations (1 included). To start new work, change the plan in Billing, or deactivate a location in Shopify.",
+    );
+  });
+
+  it("allows it within the limits", async () => {
+    const { db } = fakeDb({});
+    expect(await refusal(db)).toBe("allowed");
+  });
+
+  it("refuses a capability the plan lacks before counting anything", async () => {
+    const { db } = fakeDb({});
+    await expect(
+      requireCapabilityToStart(db, onEssentials, "forecast.smart"),
+    ).rejects.toBeInstanceOf(Response);
+    expect(
+      (
+        db as unknown as {
+          shopifyLocationFact: { count: ReturnType<typeof vi.fn> };
+        }
+      ).shopifyLocationFact.count,
+    ).not.toHaveBeenCalled();
   });
 });
 

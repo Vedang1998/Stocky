@@ -2,11 +2,17 @@ import { useState } from "react";
 import type { ActionFunctionArgs, HeadersFunction, LoaderFunctionArgs } from "react-router";
 import { Form, useLoaderData, useNavigate } from "react-router";
 import { boundary } from "@shopify/shopify-app-react-router/server";
-import { getShopEntitlements, requireCapability } from "../billing/entitlements.server";
+import {
+  entitlementsOverLimit,
+  getShopEntitlements,
+  requireCapability,
+  requireCapabilityToStart,
+} from "../billing/entitlements.server";
 import {
   LineDetailModal,
   type LineDetailContext,
 } from "../components/replenishment/LineDetailModal";
+import { PlanRequiredBanner } from "../components/PlanRequiredBanner";
 import { OrderPanel } from "../components/replenishment/OrderPanel";
 import type {
   PreviewFormValues,
@@ -109,7 +115,10 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
   const { admin, tenant, db } = await requireAdminTenant({ request, params });
   const entitlements = await getShopEntitlements({ admin, db });
   requireCapability(entitlements, "core.replenishment");
-  const worksheet = await requireWorksheet(db, params.worksheetId);
+  const [worksheet, overLimit] = await Promise.all([
+    requireWorksheet(db, params.worksheetId),
+    entitlementsOverLimit(db, entitlements),
+  ]);
   const view = parseWorksheetView(new URL(request.url).searchParams);
   const selection = worksheet.settings?.selection ?? null;
 
@@ -147,6 +156,7 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
     : null;
 
   return {
+    overLimit,
     columns,
     worksheet: {
       id: worksheet.id,
@@ -216,7 +226,7 @@ export const action = async ({
 }: ActionFunctionArgs): Promise<WorksheetActionResult> => {
   const { admin, tenant, db, actor } = await requirePurchasingContext({ request, params });
   const entitlements = await getShopEntitlements({ admin, db });
-  requireCapability(entitlements, "core.replenishment");
+  await requireCapabilityToStart(db, entitlements, "core.replenishment");
   const worksheet = await requireWorksheet(db, params.worksheetId);
   const form = await request.formData();
   const intent = field(form, "intent");
@@ -419,8 +429,18 @@ function plural(count: number, one: string, many: string): string {
 
 export default function Worksheet() {
   const data = useLoaderData<typeof loader>();
-  const { worksheet, summary, view, lines, matching, pageCount, totals, columns, smartForecast } =
-    data;
+  const {
+    worksheet,
+    summary,
+    view,
+    lines,
+    matching,
+    pageCount,
+    totals,
+    columns,
+    smartForecast,
+    overLimit,
+  } = data;
   const navigate = useNavigate();
   const [selected, setSelected] = useState<WorksheetLine | null>(null);
 
@@ -464,6 +484,8 @@ export default function Worksheet() {
       <s-button slot="secondary-actions" href={`/app/replenishment?from=${worksheet.id}`}>
         Generate again
       </s-button>
+
+      {overLimit && <PlanRequiredBanner records="This worksheet" overLimit={overLimit} />}
 
       {!worksheet.readable && (
         <s-banner tone="warning" heading="This worksheet can't be recalculated">

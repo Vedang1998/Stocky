@@ -9,7 +9,13 @@ import {
   useSubmit,
 } from "react-router";
 import { boundary } from "@shopify/shopify-app-react-router/server";
-import { getShopEntitlements, requireCapability } from "../billing/entitlements.server";
+import {
+  entitlementsOverLimit,
+  getShopEntitlements,
+  requireCapability,
+  requireCapabilityToStart,
+} from "../billing/entitlements.server";
+import { PlanRequiredBanner } from "../components/PlanRequiredBanner";
 import { MethodPeriodFields } from "../components/replenishment/MethodPeriodFields";
 import { AnalyticsPrerequisiteError, requireShopCurrency } from "../lib/analytics/errors";
 import { localDateOf, requireShopTimeZone } from "../lib/analytics/shop-calendar";
@@ -51,14 +57,16 @@ const STORE_DETAILS_MISSING =
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   const { admin, tenant, db } = await requireAdminTenant({ request });
-  requireCapability(await getShopEntitlements({ admin, db }), "core.replenishment");
+  const entitlements = await getShopEntitlements({ admin, db });
+  requireCapability(entitlements, "core.replenishment");
 
-  const [profile, defaults, options, suppliers, worksheets] = await Promise.all([
+  const [profile, defaults, options, suppliers, worksheets, overLimit] = await Promise.all([
     readShopReportingProfile(tenant),
     getReplenishmentDefaults(db),
     loadSetupOptions(db),
     purchasingSources.listSuppliers(db),
     listWorksheets(db),
+    entitlementsOverLimit(db, entitlements),
   ]);
 
   // "Generate again" opens the form with an earlier worksheet's choices.
@@ -70,6 +78,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
 
   const supplierNames = new Map(suppliers.map((supplier) => [supplier.id, supplier.name]));
   return {
+    overLimit,
     form: source?.settings
       ? setupFormFromSettings(source.settings, defaults)
       : setupFormFromDefaults(defaults),
@@ -100,7 +109,11 @@ type ActionResult = { errors?: FieldErrors; formError?: string };
 
 export const action = async ({ request }: ActionFunctionArgs) => {
   const { admin, tenant, db } = await requireAdminTenant({ request });
-  requireCapability(await getShopEntitlements({ admin, db }), "core.replenishment");
+  await requireCapabilityToStart(
+    db,
+    await getShopEntitlements({ admin, db }),
+    "core.replenishment",
+  );
   const form = await request.formData();
 
   if (form.get("intent") === "delete") {
@@ -158,7 +171,7 @@ const METHOD_HELP: Record<ParityMethod, string> = {
 };
 
 export default function Replenishment() {
-  const { form, options, suppliers, storeDetailsMissing, worksheets } =
+  const { form, options, suppliers, storeDetailsMissing, worksheets, overLimit } =
     useLoaderData<typeof loader>();
   const result = useActionData<typeof action>() as ActionResult | undefined;
   const navigation = useNavigation();
@@ -175,6 +188,7 @@ export default function Replenishment() {
       <s-button slot="secondary-actions" href="/app/replenishment/settings">
         Settings
       </s-button>
+      {overLimit && <PlanRequiredBanner records="Your worksheets" overLimit={overLimit} />}
       {storeDetailsMissing && (
         <s-banner tone="warning" heading="Store details are still syncing">
           <s-paragraph>{STORE_DETAILS_MISSING}</s-paragraph>

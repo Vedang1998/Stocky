@@ -245,10 +245,16 @@ const NO_ACTIVE_PLAN_MESSAGE =
 const CAPABILITY_NOT_INCLUDED_MESSAGE =
   "Your current ProPo plan does not include this feature. You can change your plan from Billing.";
 
-function planRequired(message: string): Response {
+/** Header marking a 403 as an over-limit refusal (owner decision 4). */
+export const PLAN_REFUSAL_HEADER = "X-ProPo-Plan-Refusal";
+
+function planRequired(message: string, reason?: "over_limit"): Response {
   return new Response(message, {
     status: 403,
-    headers: { "Content-Type": "text/plain; charset=utf-8" },
+    headers: {
+      "Content-Type": "text/plain; charset=utf-8",
+      ...(reason ? { [PLAN_REFUSAL_HEADER]: reason } : {}),
+    },
   });
 }
 
@@ -332,7 +338,7 @@ export async function requireActivePlanSnapshot(
   }
   if (!limits) return;
   const overLimit = await planLimitRefusal(db, settings);
-  if (overLimit) throw planRequired(overLimit);
+  if (overLimit) throw planRequired(overLimit, "over_limit");
 }
 
 /**
@@ -368,4 +374,28 @@ export function requireCapability(
       ? CAPABILITY_NOT_INCLUDED_MESSAGE
       : NO_ACTIVE_PLAN_MESSAGE,
   );
+}
+
+/**
+ * The capability gate for an action that starts or changes work: as
+ * `requireCapability`, and also refused while the shop is over its plan's
+ * location or active variant limit (owner decision 4, R228-1). Loaders keep
+ * `requireCapability`, so the records stay readable.
+ */
+export async function requireCapabilityToStart(
+  db: TenantDb,
+  entitlements: ShopEntitlements,
+  capability: CapabilityKey,
+): Promise<void> {
+  requireCapability(entitlements, capability);
+  const overLimit = await entitlementsOverLimit(db, entitlements);
+  if (overLimit) throw planRequired(overLimit, "over_limit");
+}
+
+/** `planLimitRefusal` for a page that already read the shop's entitlements. */
+export function entitlementsOverLimit(
+  db: TenantDb,
+  entitlements: ShopEntitlements,
+): Promise<string | null> {
+  return planLimitRefusal(db, entitlementSnapshot(entitlements));
 }

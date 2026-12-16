@@ -15,9 +15,15 @@ const db = {
 
 import { requireActivePlanSnapshot } from "../../billing/entitlements.server";
 import { readPlanAccess } from "./plan-access.server";
+import { forgetPlanLimitCountsForTests } from "../../billing/plan-limits.server";
 
 const past = () => new Date(Date.now() - 1_000);
 const later = () => new Date(Date.now() + 86_400_000);
+
+// Each test counts afresh: the answer is reused per shop for a minute.
+beforeEach(() => {
+  forgetPlanLimitCountsForTests();
+});
 
 describe("readPlanAccess", () => {
   beforeEach(() => {
@@ -119,7 +125,7 @@ describe("readPlanAccess over the plan's limits (owner decision 4)", () => {
       planActive: false,
       planEnded: false,
       overLimit:
-        "This store has 2 active locations, and the Essentials plan includes 1. Starting new work is paused until the store is within its plan: change the plan in Billing, or deactivate a location in Shopify.",
+        "Over the Essentials plan: 2 active locations (1 included). To start new work, change the plan in Billing, or deactivate a location in Shopify.",
     });
   });
 
@@ -161,4 +167,34 @@ describe("pages and actions that check the stored plan", () => {
       expect(call).toMatch(/,\s*[\w.]*admin(?:,\s*\{[^}]*\})?\)$/);
     },
   );
+});
+
+describe("actions gated by a capability also check the plan's limits (R228-1)", () => {
+  const routesDir = join(__dirname, "..", "..", "routes");
+  // Each action's source, from its export to the next top-level export.
+  const actions = readdirSync(routesDir)
+    .filter((file) => file.endsWith(".tsx") || file.endsWith(".ts"))
+    .flatMap((file) => {
+      const source = readFileSync(join(routesDir, file), "utf8");
+      const start = source.search(/^export (?:const|async function) action\b/m);
+      if (start < 0) return [];
+      const rest = source.slice(start + 1);
+      const end = rest.search(/^export /m);
+      return [[file, end < 0 ? rest : rest.slice(0, end)] as const];
+    })
+    .filter(([, body]) => /requireCapability/.test(body));
+
+  it("are found", () => {
+    expect(actions.map(([file]) => file).sort()).toEqual([
+      "app.replenishment.tsx",
+      "app.replenishment_.$worksheetId.tsx",
+      "app.replenishment_.levels.tsx",
+      "app.replenishment_.settings.tsx",
+    ]);
+  });
+
+  it.each(actions)("%s uses requireCapabilityToStart", (_file, body) => {
+    expect(body).toContain("requireCapabilityToStart(");
+    expect(body).not.toMatch(/\brequireCapability\(/);
+  });
 });

@@ -62,7 +62,11 @@ describe("getPlanUsage", () => {
       monthlyPurchaseOrders: 7,
     });
     expect(locationCount).toHaveBeenCalledWith({
-      where: { existenceState: "LIVE", isActive: true },
+      where: {
+        existenceState: "LIVE",
+        isActive: true,
+        isFulfillmentService: false,
+      },
     });
     expect(variantCount).toHaveBeenCalledWith({ where: ACTIVE_VARIANTS });
     expect(purchaseOrderCount).toHaveBeenCalledWith({
@@ -114,7 +118,11 @@ describe("bounded counts", () => {
     await countActiveVariants(db, 15_001);
 
     expect(locationCount).toHaveBeenCalledWith({
-      where: { existenceState: "LIVE", isActive: true },
+      where: {
+        existenceState: "LIVE",
+        isActive: true,
+        isFulfillmentService: false,
+      },
       take: 6,
     });
     expect(variantCount).toHaveBeenCalledWith({

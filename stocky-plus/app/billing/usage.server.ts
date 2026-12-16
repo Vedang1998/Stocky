@@ -11,16 +11,22 @@ import {
 } from "./entitlements";
 
 /**
- * Active Shopify locations, from synced catalog facts. With `atMost`, counting
- * stops after that many rows, which is enough to tell whether a limit is
- * exceeded.
+ * Active Shopify locations, from synced catalog facts. Locations that a
+ * fulfillment service app owns (a 3PL or print-on-demand app) are not
+ * counted: the merchant cannot deactivate them (R228-3). With `atMost`,
+ * counting stops after that many rows, which is enough to tell whether a
+ * limit is exceeded.
  */
 export function countActiveLocations(
   db: TenantDb,
   atMost?: number,
 ): Promise<number> {
   return db.shopifyLocationFact.count({
-    where: { existenceState: "LIVE", isActive: true },
+    where: {
+      existenceState: "LIVE",
+      isActive: true,
+      isFulfillmentService: false,
+    },
     ...(atMost === undefined ? {} : { take: atMost }),
   });
 }

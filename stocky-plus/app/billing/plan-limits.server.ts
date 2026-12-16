@@ -16,12 +16,48 @@ const COUNTERS = {
 } as const;
 
 /**
- * The enforced limits this shop is over on `plan`, or an empty list. Each
- * count first stops just past the limit, so a shop within its plan never
- * counts its whole catalog; only a limit that is exceeded is counted in
- * full, for the message.
+ * How long one shop's answer is reused. Counting a large catalog takes a few
+ * hundred milliseconds (R228-4), and every gated page and action asks; a
+ * change in Shopify already waits for the catalog sync, so a minute more is
+ * no real delay. Per server process; the key carries the plan, so a plan
+ * change is counted again at once.
+ */
+export const PLAN_LIMIT_CACHE_MS = 60_000;
+const answers = new Map<
+  string,
+  { at: number; breaches: readonly PlanLimitBreach[] }
+>();
+
+/** Tests only: forget every cached answer. */
+export function forgetPlanLimitCountsForTests(): void {
+  answers.clear();
+}
+
+/**
+ * The enforced limits this shop is over on `plan`, or an empty list, reused
+ * for `PLAN_LIMIT_CACHE_MS`. Each count first stops just past the limit, so a
+ * shop within its plan never counts its whole catalog; only a limit that is
+ * exceeded is counted in full, for the message.
  */
 export async function findPlanLimitBreaches(
+  db: TenantDb,
+  plan: SelfServePlan,
+  now: number = Date.now(),
+): Promise<readonly PlanLimitBreach[]> {
+  const key = `${db.authority.shopId}:${plan.handle}`;
+  const cached = answers.get(key);
+  if (cached && now - cached.at < PLAN_LIMIT_CACHE_MS) return cached.breaches;
+  const breaches = await countPlanLimitBreaches(db, plan);
+  if (answers.size >= 1_000) {
+    for (const [stale, answer] of answers) {
+      if (now - answer.at >= PLAN_LIMIT_CACHE_MS) answers.delete(stale);
+    }
+  }
+  answers.set(key, { at: now, breaches });
+  return breaches;
+}
+
+async function countPlanLimitBreaches(
   db: TenantDb,
   plan: SelfServePlan,
 ): Promise<PlanLimitBreach[]> {

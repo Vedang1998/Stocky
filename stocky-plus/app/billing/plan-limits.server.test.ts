@@ -1,14 +1,19 @@
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { TenantDb } from "../tenant/tenant-db.server";
-import { findPlanLimitBreaches } from "./plan-limits.server";
+import {
+  findPlanLimitBreaches,
+  forgetPlanLimitCountsForTests,
+  PLAN_LIMIT_CACHE_MS,
+} from "./plan-limits.server";
 import { SELF_SERVE_PLANS, type SelfServePlan } from "./plans";
 
-function db(locations: number, variants: number) {
+function db(locations: number, variants: number, shopId = "shop-a") {
   const bounded = (total: number) =>
     vi.fn(async (args: { take?: number }) =>
       Math.min(total, args.take ?? Infinity),
     );
   return {
+    authority: { shopId },
     shopifyLocationFact: { count: bounded(locations) },
     shopifyVariantFact: { count: bounded(variants) },
   } as unknown as TenantDb & {
@@ -22,6 +27,10 @@ const growth = SELF_SERVE_PLANS.find(
 ) as SelfServePlan;
 
 describe("findPlanLimitBreaches", () => {
+  beforeEach(() => {
+    forgetPlanLimitCountsForTests();
+  });
+
   it("finds nothing at the limits and never counts past one over", async () => {
     const shop = db(5, 15_000);
     expect(await findPlanLimitBreaches(shop, growth)).toEqual([]);
@@ -47,5 +56,31 @@ describe("findPlanLimitBreaches", () => {
     } as SelfServePlan;
     expect(await findPlanLimitBreaches(shop, open)).toEqual([]);
     expect(shop.shopifyLocationFact.count).not.toHaveBeenCalled();
+  });
+
+  it("reuses a shop's answer for a minute, per shop and plan (R228-4)", async () => {
+    const shop = db(7, 1);
+    const pro = SELF_SERVE_PLANS.find(
+      (plan) => plan.handle === "pro",
+    ) as SelfServePlan;
+    const at = 1_000_000;
+
+    await findPlanLimitBreaches(shop, growth, at);
+    expect(
+      await findPlanLimitBreaches(shop, growth, at + PLAN_LIMIT_CACHE_MS - 1),
+    ).toEqual([{ limit: "locations", used: 7, allowed: 5 }]);
+    expect(shop.shopifyLocationFact.count).toHaveBeenCalledTimes(2);
+
+    // Another plan is counted at once.
+    expect(await findPlanLimitBreaches(shop, pro, at + 1)).toEqual([]);
+    expect(shop.shopifyLocationFact.count).toHaveBeenCalledTimes(3);
+
+    // Another shop never sees this shop's answer.
+    const other = db(1, 1, "shop-b");
+    expect(await findPlanLimitBreaches(other, growth, at + 1)).toEqual([]);
+
+    // After a minute the shop is counted again.
+    await findPlanLimitBreaches(shop, growth, at + PLAN_LIMIT_CACHE_MS);
+    expect(shop.shopifyLocationFact.count).toHaveBeenCalledTimes(5);
   });
 });

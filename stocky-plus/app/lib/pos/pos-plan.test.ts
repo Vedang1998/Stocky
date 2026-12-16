@@ -2,10 +2,12 @@ import { describe, expect, it, vi } from "vitest";
 
 const requireActivePlanSnapshot = vi.fn();
 vi.mock("../../billing/entitlements.server", () => ({
+  PLAN_REFUSAL_HEADER: "X-ProPo-Plan-Refusal",
   requireActivePlanSnapshot: (...args: unknown[]) => requireActivePlanSnapshot(...args),
 }));
 
-const { POS_NO_PLAN_MESSAGE, requirePosPlan } = await import("./pos-plan.server");
+const { POS_NO_PLAN_MESSAGE, POS_OVER_LIMIT_MESSAGE, requirePosPlan, requirePosPlanToRead } =
+  await import("./pos-plan.server");
 const { PosApiError } = await import("./pos-api.server");
 
 const db = {} as never;
@@ -36,6 +38,24 @@ describe("requirePosPlan", () => {
     expect(adminFor).not.toHaveBeenCalled();
     await expect(makeAdmin()).resolves.toBe(admin);
     expect(adminFor).toHaveBeenCalledWith("till.myshopify.com");
+  });
+
+  it("says the store is over its plan's limits, not that it has no plan (R228-2)", async () => {
+    requireActivePlanSnapshot.mockRejectedValueOnce(
+      new Response("Over the Essentials plan", {
+        status: 403,
+        headers: { "X-ProPo-Plan-Refusal": "over_limit" },
+      }),
+    );
+    const error = await requirePosPlan(db).catch((reason: unknown) => reason);
+    expect(error).toMatchObject({ status: 403, code: "forbidden", message: POS_OVER_LIMIT_MESSAGE });
+    expect(requireActivePlanSnapshot.mock.lastCall?.[2]).toEqual({ limits: true });
+  });
+
+  it("checks no limits for a list or sheet that only reads (R228-2)", async () => {
+    requireActivePlanSnapshot.mockResolvedValueOnce(undefined);
+    await requirePosPlanToRead(db);
+    expect(requireActivePlanSnapshot.mock.lastCall?.[2]).toEqual({ limits: false });
   });
 
   it("lets any other failure through", async () => {

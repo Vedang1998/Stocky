@@ -5,6 +5,7 @@ import { createElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
+import { forgetPlanLimitCountsForTests } from "../billing/plan-limits.server";
 
 const { db, enqueueCatalogSync, enqueueOrderFactsSync, loadLowStockPreview } =
   vi.hoisted(() => ({
@@ -89,6 +90,11 @@ async function post(fields: Record<string, string>): Promise<unknown> {
 }
 
 const WRITES: Record<string, string>[] = [{ intent: "syncCatalog" }];
+
+// Each test counts afresh: the answer is reused per shop for a minute.
+beforeEach(() => {
+  forgetPlanLimitCountsForTests();
+});
 
 describe("Home page plan gate (SEC-18)", () => {
   beforeEach(() => {
@@ -230,7 +236,9 @@ describe("Home page plan gate (SEC-18)", () => {
       expect(html).toContain(
         'heading="This store is over its ProPo plan&#x27;s limits"',
       );
-      expect(html).toContain("This store has 3 active locations");
+      expect(html).toContain(
+        "Over the Essentials plan: 3 active locations (1 included).",
+      );
     });
 
     it("may still sync the catalog, which brings the counts back down", async () => {

@@ -4,12 +4,15 @@
  * shop's own catalog only, the bounded count stops where asked, and a shop
  * over its plan cannot start new work while one within it can.
  */
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { PrismaClient } from "@prisma/client";
 import { issueTenantAuthority } from "../../authority.server";
 import { createTenantDb } from "../../tenant-db.server";
 import { requireActivePlanSnapshot } from "../../../billing/entitlements.server";
-import { findPlanLimitBreaches } from "../../../billing/plan-limits.server";
+import {
+  findPlanLimitBreaches,
+  forgetPlanLimitCountsForTests,
+} from "../../../billing/plan-limits.server";
 import { findSelfServePlan } from "../../../billing/plans";
 import {
   countActiveLocations,
@@ -29,6 +32,11 @@ const observed = {
   existenceObservedAt: new Date("2026-11-01T00:00:00Z"),
   sourceKind: "FULL_SYNC" as const,
 };
+
+// Each test counts afresh: the answer is reused per shop for a minute.
+beforeEach(() => {
+  forgetPlanLimitCountsForTests();
+});
 
 describe("plan limits on locations and active variants", () => {
   let migrationPrisma: PrismaClient;
@@ -100,7 +108,12 @@ describe("plan limits on locations and active variants", () => {
         };
   }
 
-  async function location(shopId: string, n: number, isActive: boolean) {
+  async function location(
+    shopId: string,
+    n: number,
+    isActive: boolean,
+    isFulfillmentService = false,
+  ) {
     await migrationPrisma.shopifyLocationFact.create({
       data: {
         shopId,
@@ -109,7 +122,7 @@ describe("plan limits on locations and active variants", () => {
         isActive,
         fulfillsOnlineOrders: true,
         shipsInventory: true,
-        isFulfillmentService: false,
+        isFulfillmentService,
         hasActiveInventory: true,
         existenceState: "LIVE",
         ...observed,
@@ -143,6 +156,8 @@ describe("plan limits on locations and active variants", () => {
     await location(shopAId, 1, true);
     await location(shopAId, 2, true);
     await location(shopAId, 3, false);
+    // Owned by a fulfillment service app: not counted (R228-3).
+    await location(shopAId, 4, true, true);
 
     // Shop B syncs the same Shopify ids and has more of everything.
     await product(shopBId, 101, "ACTIVE", ["LIVE", "LIVE", "LIVE"]);
@@ -198,7 +213,7 @@ describe("plan limits on locations and active variants", () => {
     const refused = await gate(dbA());
     expect(refused.status).toBe(403);
     expect(refused.text).toBe(
-      "This store has 2 active locations, and the Essentials plan includes 1. Starting new work is paused until the store is within its plan: change the plan in Billing, or deactivate a location in Shopify.",
+      "Over the Essentials plan: 2 active locations (1 included). To start new work, change the plan in Billing, or deactivate a location in Shopify.",
     );
     expect(await gate(dbB())).toEqual({ status: 200, text: "" });
 
