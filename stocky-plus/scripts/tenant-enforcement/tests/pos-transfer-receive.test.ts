@@ -470,6 +470,33 @@ describe("receiving a transfer at POS", () => {
       }
       expect((await lineOf(id, RED)).pendingReceiveQty).toBe(0);
     });
+
+    it("does not call any other failure a busy transfer: a count or a post that fails for another reason still fails", async () => {
+      const id = await shipped();
+      await scan(id, "5010001", 1);
+      const red = await lineOf(id, RED);
+      // Shop A's handle, except that every transaction it opens fails for another reason.
+      const broken = new Proxy(dbA, {
+        get(target, property) {
+          const value: unknown = Reflect.get(target, property, target);
+          if (typeof value !== "function") return value;
+          if (property !== "$transaction") return value.bind(target);
+          return async () => {
+            throw new Error("connection lost");
+          };
+        },
+      });
+
+      for (const body of [
+        { intent: "scan", code: "5010001", quantity: 2 },
+        { intent: "set", lineId: red.id, quantity: 2 },
+        { intent: "post" },
+      ]) {
+        await expect(receive(id, body, { db: broken }), body.intent).rejects.toThrow("connection lost");
+      }
+      expect((await lineOf(id, RED)).pendingReceiveQty).toBe(1);
+      expect(stockAt(101, 12)).toBe(0);
+    });
   });
 
   describe("posting the receipt", () => {

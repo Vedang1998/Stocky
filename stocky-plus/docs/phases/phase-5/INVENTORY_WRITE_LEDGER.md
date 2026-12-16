@@ -475,7 +475,10 @@ documents above are the record of what moved.
 - **A transfer that is busy for too long.** Every step that changes a
   transfer takes its lock, so a step can wait behind another request and run
   out of time (the database client's own limits: 2 seconds to start, 5 to
-  run). Its transaction is refused and saves nothing. The step is answered
+  run). A statement that is already waiting for the lock is not cut off at
+  those five seconds: it returns when the holder lets go, and the refusal
+  comes at the transaction's next statement or its commit. Its transaction
+  is refused and saves nothing. The step is answered
   in words instead of an error page: "This step did not finish in time, most
   often because the transfer was busy with another change. Reload to see
   where the transfer stands, then try again. Nothing is sent to Shopify
@@ -486,7 +489,11 @@ documents above are the record of what moved.
   transfer now stands. A step refused after its stock movement was sent, for
   instance the one that marks the transfer shipped, leaves the transfer as
   any interrupted step does: pressing again finishes it and sends nothing
-  twice. Any other failure is still an error. Transfers keep the default
+  twice. Each busy answer writes one line to the server log
+  (`warnTransferBusy`: the transfer, the step, the first line of the cause),
+  because the database client reports "no connection in time" with the same
+  code, and an exhausted pool must not show only as busy transfers. Any
+  other failure is still an error. Transfers keep the default
   limits: their lock is held for short writes, not for reads of every line
   as a count's is. `recordLimits` on the service options exists for tests.
 - **Draft.** Items are added by scanning or typing a SKU, barcode or variant

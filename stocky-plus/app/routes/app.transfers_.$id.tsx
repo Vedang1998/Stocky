@@ -45,6 +45,7 @@ import {
 import {
   isTransferBusy,
   TRANSFER_BUSY_MESSAGE,
+  warnTransferBusy,
 } from "../services/transfers/transfer-core.server";
 import {
   closeTransfer,
@@ -185,7 +186,9 @@ export const action = async (args: ActionFunctionArgs) => {
     return await changeTransfer(args);
   } catch (err) {
     if (!isTransferBusy(err)) throw err;
-    return refusedStep(TRANSFER_BUSY_MESSAGE, await copy.formData());
+    const form = await copy.formData();
+    warnTransferBusy(String(args.params.id), String(form.get("intent")), err);
+    return refusedStep(TRANSFER_BUSY_MESSAGE, form);
   }
 };
 

@@ -32,7 +32,10 @@ import {
   setTransferReceiveQuantity,
   setTransferRejectedQuantity,
 } from "../../../app/services/transfers/transfer-receiving.server";
-import { TRANSFER_BUSY_MESSAGE } from "../../../app/services/transfers/transfer-core.server";
+import {
+  isTransferBusy,
+  TRANSFER_BUSY_MESSAGE,
+} from "../../../app/services/transfers/transfer-core.server";
 import {
   getShopInTransitValue,
   getTransferInTransitValue,
@@ -3750,6 +3753,95 @@ describe("transfer workflow", () => {
       expect(await operations("TransferReceipt", id)).toHaveLength(1);
       expect(levels()).toMatchObject({ redDestination: 3 });
     });
+
+    /**
+     * The case "nothing is sent to Shopify twice" has to hold for: Shopify
+     * applied the movement, and the step that then moves the transfer on is
+     * refused for time. A statement already waiting for the lock is not cut
+     * off; it returns when the holder lets go, and the transaction is refused
+     * at its next statement or its commit. So the lock is held past the
+     * database client's own five seconds.
+     */
+    const PAST_THE_LIMIT_MS = 6_500;
+    /** Shopify applies the movement, then someone else's request holds the transfer. */
+    function holdAfterSending(id: string) {
+      let released: Promise<unknown> = Promise.resolve();
+      const options = enabled({
+        sendBatch: async (request) => {
+          const answer = await shopify.send(request);
+          const hold = holdTransfer(id, PAST_THE_LIMIT_MS);
+          released = hold.released;
+          await hold.held;
+          return answer;
+        },
+      });
+      return { options, released: () => released };
+    }
+
+    it("finishes a shipment whose last step ran out of time after Shopify took the stock, without sending it again", async () => {
+      const id = await draftTransfer();
+      const { options, released } = holdAfterSending(id);
+
+      const refused = await shipTransfer(dbA, null, STAFF, id, options).then(
+        () => null,
+        (err: unknown) => err,
+      );
+
+      await released();
+      expect(isTransferBusy(refused)).toBe(true);
+      expect(await load(id)).toMatchObject({ status: "DRAFT" });
+      expect(
+        (await operations("TransferShipment", id)).map((o) => o.status),
+      ).toEqual(["APPLIED"]);
+      expect(levels()).toMatchObject({ redSource: 6, whiteSource: 14 });
+      expect(shopify.requests).toHaveLength(1);
+
+      expect(await shipTransfer(dbA, null, STAFF, id, enabled())).toEqual({
+        ok: true,
+        alreadyDone: false,
+      });
+      expect(await load(id)).toMatchObject({ status: "IN_TRANSIT" });
+      expect(shopify.requests).toHaveLength(1);
+      expect(levels()).toMatchObject({ redSource: 6, whiteSource: 14 });
+    }, 30_000);
+
+    it("finishes a receipt whose last step ran out of time after Shopify added the stock, without adding it again", async () => {
+      const id = await shippedTransfer();
+      await scan(id, "RED-750", 3);
+      const sent = shopify.requests.length;
+      const { options, released } = holdAfterSending(id);
+
+      const refused = await postTransferReceipt(
+        dbA,
+        null,
+        RECEIVER,
+        id,
+        options,
+      ).then(
+        () => null,
+        (err: unknown) => err,
+      );
+
+      await released();
+      expect(isTransferBusy(refused)).toBe(true);
+      expect(levels()).toMatchObject({ redDestination: 3 });
+      expect(shopify.requests).toHaveLength(sent + 1);
+      // The units are in Shopify but the transfer still shows them as counted in.
+      expect(await lineOf(id, RED)).toMatchObject({
+        pendingReceiveQty: 3,
+        receivedQty: 0,
+      });
+
+      expect(
+        await postTransferReceipt(dbA, null, RECEIVER, id, enabled()),
+      ).toMatchObject({ ok: true, receivedUnits: 3 });
+      expect(await lineOf(id, RED)).toMatchObject({
+        pendingReceiveQty: 0,
+        receivedQty: 3,
+      });
+      expect(shopify.requests).toHaveLength(sent + 1);
+      expect(levels()).toMatchObject({ redDestination: 3 });
+    }, 30_000);
   });
 
   it("gives another shop no way to read, count in, receive or close a transfer", async () => {

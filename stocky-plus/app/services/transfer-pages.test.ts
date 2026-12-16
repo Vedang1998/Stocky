@@ -9,7 +9,7 @@
 import { createElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { Prisma } from "@prisma/client";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
 import { submitOnEnter } from "../lib/submit-on-enter";
 import type {
@@ -976,6 +976,11 @@ describe("Transfer page action", () => {
       Object.values({ ...drafts, ...receiving }) as Array<
         ReturnType<typeof vi.fn>
       >;
+    let warn: ReturnType<typeof vi.spyOn>;
+    beforeEach(() => {
+      warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    });
+    afterEach(() => warn.mockRestore());
 
     it.each(CHANGES)(
       "answers $intent with a message, not an error page, when it waited too long behind another change",
@@ -1014,10 +1019,36 @@ describe("Transfer page action", () => {
       }
     });
 
+    it("writes one line to the server log for the operator, with the transfer, the step and the cause", async () => {
+      drafts.shipTransfer.mockRejectedValue(
+        Object.assign(
+          new Error(
+            "Transaction API error: Unable to start a transaction in the given time.\n    at stack",
+          ),
+          { code: "P2028" },
+        ),
+      );
+
+      await act({ intent: "ship" });
+
+      expect(warn.mock.calls).toEqual([
+        [
+          "A transfer step ran out of time and was answered as busy",
+          {
+            transferId: ID,
+            step: "ship",
+            error:
+              "Transaction API error: Unable to start a transaction in the given time.",
+          },
+        ],
+      ]);
+    });
+
     it("does not call any other failure a busy transfer", async () => {
       drafts.shipTransfer.mockRejectedValue(new Error("connection lost"));
 
       await expect(act({ intent: "ship" })).rejects.toThrow("connection lost");
+      expect(warn).not.toHaveBeenCalled();
     });
   });
 

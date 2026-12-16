@@ -16,6 +16,7 @@ import {
   SHOPIFY_MANAGED_MESSAGE,
   TRANSFER_BUSY_MESSAGE,
   type TransferSettleOptions,
+  warnTransferBusy,
 } from "../../services/transfers/transfer-core.server";
 import {
   getTransfer,
@@ -375,6 +376,7 @@ export async function receiveTransferAtPos(
   // refused like any other, with the sheet as the transfer now stands.
   const busy = (err: unknown) => {
     if (!isTransferBusy(err)) throw err;
+    warnTransferBusy(transferId, `pos ${request.intent}`, err);
     return null;
   };
 

@@ -87,6 +87,25 @@ export const TRANSFER_BUSY_MESSAGE =
  */
 export const isTransferBusy = (err: unknown): boolean =>
   err instanceof InventoryDocumentBusyError || isTransactionTimeout(err);
+
+/**
+ * One line in the server log for a step answered as busy. The database
+ * client reports a transaction that could not get a connection in time with
+ * the same code as one that waited for a lock, so an exhausted pool would
+ * otherwise show to staff as a busy transfer and to the operator as nothing.
+ */
+export function warnTransferBusy(
+  transferId: string,
+  step: string,
+  err: unknown,
+): void {
+  const message = err instanceof Error ? err.message : String(err);
+  console.warn("A transfer step ran out of time and was answered as busy", {
+    transferId,
+    step,
+    error: message.trim().split("\n")[0],
+  });
+}
 export const LINE_NOT_FOUND_MESSAGE = "Transfer line not found";
 export const NOT_DRAFT_MESSAGE =
   "This transfer has already been shipped or cancelled. Its lines can no longer be changed.";
@@ -474,6 +493,7 @@ export async function settleTransferDocument(
     }
     if (err instanceof InventoryDocumentBusyError) {
       // The operation it was about to record was not recorded or sent.
+      warnTransferBusy(document.source.id, document.source.type, err);
       return { ok: false, error: TRANSFER_BUSY_MESSAGE };
     }
     if (err instanceof InventoryOperationValidationError) {
