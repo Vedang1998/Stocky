@@ -1350,6 +1350,12 @@ describe("purchase-order pages", () => {
       expect(html).toContain("Widget - Blue");
       expect(html).toContain("Barcode 0123456789012");
       expect(html).toContain(`name="accepted-${po.blueLineId}" value="10"`);
+      // A paying shop may receive extra units; only a lapsed one loses the
+      // choice (R237-5).
+      expect(html).toContain('name="allowOverReceipt"');
+      expect(html).not.toContain(
+        "Receiving more units than the order still expects needs an active plan.",
+      );
       expect(html).toContain("Receiving is turned off for this store");
       expect(result).toMatchObject({ ok: false, error: RECEIVING_OFF_MESSAGE });
       expect(refused).toMatch(
