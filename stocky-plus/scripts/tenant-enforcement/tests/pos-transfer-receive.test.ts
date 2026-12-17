@@ -5,7 +5,7 @@
  * posting, who may receive, the transfer switch, the plan gate and shop
  * isolation.
  */
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PrismaClient } from "@prisma/client";
 import { PosApiError } from "../../../app/lib/pos/pos-api.server";
 import { POS_NO_PLAN_MESSAGE } from "../../../app/lib/pos/pos-plan.server";
@@ -654,6 +654,8 @@ describe("receiving a transfer at POS", () => {
         },
       });
 
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+
       for (const body of [
         { intent: "scan", code: "5010001", quantity: 2 },
         { intent: "set", lineId: red.id, quantity: 2 },
@@ -665,6 +667,15 @@ describe("receiving a transfer at POS", () => {
         });
       }
       expect((await lineOf(id, RED)).pendingReceiveQty).toBe(0);
+      // One line each in the server log, for the operator.
+      const logged = warn.mock.calls;
+      warn.mockRestore();
+      expect(logged).toEqual(
+        ["pos scan", "pos set"].map((step) => [
+          "A transfer step ran out of time and was answered as busy",
+          { transferId: id, step, error: "Transaction API error" },
+        ]),
+      );
     });
 
     it("does not call any other failure a busy transfer: a count or a post that fails for another reason still fails", async () => {
