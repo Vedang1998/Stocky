@@ -4,9 +4,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { TenantDb } from "../../tenant/tenant-db.server";
 
 const findUnique = vi.fn();
+const updateMany = vi.fn(async () => ({ count: 1 }));
 const db = {
   authority: { shopId: "shop-a", myshopifyDomain: "shop-a.myshopify.com" },
-  shopSettings: { findUnique },
+  shopSettings: { findUnique, updateMany },
 } as unknown as TenantDb;
 
 import { requireActivePlanSnapshot } from "../../billing/entitlements.server";
@@ -94,6 +95,55 @@ describe("readPlanAccess", () => {
       expect(planActive).toBe(gate);
     },
   );
+
+  it("with an Admin API client, reads an ended plan from Shopify again and opens the forms for a renewal (R180-5)", async () => {
+    findUnique.mockResolvedValue({
+      subscriptionActive: true,
+      subscriptionPlan: "growth",
+      subscriptionEndsAt: past(),
+    });
+    const admin = {
+      graphql: vi.fn(async () => ({
+        json: async () => ({
+          data: {
+            currentAppInstallation: {
+              activeSubscriptions: [
+                {
+                  id: "gid://shopify/AppSubscription/1001",
+                  name: "Growth",
+                  status: "ACTIVE",
+                  trialDays: 0,
+                  currentPeriodEnd: later().toISOString(),
+                  createdAt: past().toISOString(),
+                  lineItems: [
+                    {
+                      plan: {
+                        pricingDetails: {
+                          __typename: "AppRecurringPricing",
+                          interval: "EVERY_30_DAYS",
+                          planHandle: "growth",
+                          price: { amount: "79.0", currencyCode: "USD" },
+                          discount: null,
+                        },
+                      },
+                    },
+                  ],
+                },
+              ],
+            },
+          },
+        }),
+      })),
+    };
+
+    expect(
+      await readPlanAccess(
+        db,
+        admin as unknown as Parameters<typeof readPlanAccess>[1],
+      ),
+    ).toEqual({ planActive: true, planEnded: false, canFinish: true });
+    expect(admin.graphql).toHaveBeenCalledTimes(1);
+  });
 
   it("passes on a failure to read the plan", async () => {
     findUnique.mockRejectedValue(new Error("connection lost"));
@@ -207,7 +257,7 @@ describe("pages and actions that check the stored plan", () => {
     .flatMap((file) =>
       (
         readFileSync(join(routesDir, file), "utf8").match(
-          /\b(?:requireActivePlanSnapshot|readPlanAccess|requirePlanFor)\((?!\s*"finish")[^)]*\)/g,
+          /\b(?:requireActivePlanSnapshot|readPlanAccess|readPlanSnapshot|requirePlanFor)\((?!\s*"finish")[^)]*\)/g,
         ) ?? []
       ).map((call) => [file, call]),
     );
