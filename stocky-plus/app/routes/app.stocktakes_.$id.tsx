@@ -11,7 +11,6 @@ import {
   useNavigation,
 } from "react-router";
 import { boundary } from "@shopify/shopify-app-react-router/server";
-import { requireActivePlanSnapshot } from "../billing/entitlements.server";
 import { ActionFeedback } from "../components/ActionFeedback";
 import { PlanRequiredBanner } from "../components/PlanRequiredBanner";
 import { isInventoryWriteEnabled } from "../lib/feature-flags.server";
@@ -32,7 +31,11 @@ import {
   readFormId,
 } from "../services/inventory-writes/form-values";
 import { listSyncedLocations } from "../services/inventory-writes/locations.server";
-import { readPlanAccess } from "../services/inventory-writes/plan-access.server";
+import {
+  readPlanAccess,
+  requirePlanFor,
+} from "../services/inventory-writes/plan-access.server";
+import { stocktakePlanStep } from "../services/inventory-writes/plan-steps";
 import { readShopTimeZone } from "../services/inventory-writes/shop-clock.server";
 import { formatShopTime } from "../services/inventory-writes/shop-time";
 import {
@@ -186,11 +189,14 @@ export const action = async ({ request, params }: ActionFunctionArgs) => {
     request,
     params,
   });
-  await requireActivePlanSnapshot(db, admin);
-  const stocktakeId = readFormId(params.id);
-  if (!stocktakeId) return { error: NOT_FOUND };
   const form = await request.formData();
   const intent = form.get("intent");
+  // Without an active plan a count already started can still be counted,
+  // completed or cancelled; anything else needs one.
+  const step = stocktakePlanStep(intent);
+  await requirePlanFor(step, db, admin);
+  const stocktakeId = readFormId(params.id);
+  if (!stocktakeId) return { error: NOT_FOUND };
   if (!actor) {
     // Refused like any other failed step of the page: the scan field takes
     // the next code and a pasted list is not lost.
@@ -513,10 +519,11 @@ export default function StocktakeCount() {
     writesEnabled,
   } = useLoaderData<typeof loader>();
   const actionData = useActionData<typeof action>();
-  // Nothing is submitted twice, and nothing at all without an active plan.
-  const locked = useNavigation().state !== "idle" || !planActive;
-  // Enter in a field submits too, so it is taken away with the buttons.
-  const onEnter = planActive ? submitOnEnter : undefined;
+  // Nothing is submitted twice. A plan that has lapsed locks nothing here:
+  // every step of this page finishes a count already started, which a shop
+  // may still do without one (owner decision 2026-12-11). Starting a count
+  // is on the list page and needs a plan.
+  const locked = useNavigation().state !== "idle";
   const [confirmingCancel, setConfirmingCancel] = useState(false);
 
   const open = stocktake.status === "IN_PROGRESS";
@@ -577,6 +584,11 @@ export default function StocktakeCount() {
         <PlanRequiredBanner
           records="This count"
           ended={planEnded}
+          finishing={
+            open
+              ? "This count has been started, so it can still be counted, completed or cancelled."
+              : undefined
+          }
           overLimit={overLimit}
         />
       )}
@@ -728,7 +740,7 @@ export default function StocktakeCount() {
       {open && (
         <s-section heading="Scan or enter items">
           <s-stack direction="block" gap="base">
-            <Form method="post" onKeyDown={onEnter} key={scannedAt ?? 0}>
+            <Form method="post" onKeyDown={submitOnEnter} key={scannedAt ?? 0}>
               <input type="hidden" name="intent" value="scan" />
               <s-stack direction="inline" gap="base" alignItems="end">
                 <s-text-field
@@ -915,7 +927,7 @@ export default function StocktakeCount() {
                         ) : open ? (
                           <Form
                             method="post"
-                            onKeyDown={onEnter}
+                            onKeyDown={submitOnEnter}
                             key={`${line.id}:${line.countedQty}:${line.recountRequestedAt ? "recount" : ""}`}
                           >
                             <input type="hidden" name="intent" value="count" />

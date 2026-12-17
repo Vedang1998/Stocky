@@ -22,7 +22,7 @@ import {
 } from "../../services/stocktakes/stocktake.server";
 import type { AdminGraphQLClient } from "../../services/shopify-gql.server";
 import { PosApiError } from "./pos-api.server";
-import { requirePosPlan, requirePosPlanToRead } from "./pos-plan.server";
+import { requirePosPlanFor } from "./pos-plan.server";
 import { parseCountBody } from "./stocktake-body";
 
 export type PosStocktakeEntry = {
@@ -121,7 +121,6 @@ export async function listCountableStocktakes(
   db: TenantDb,
   locationGid: string,
 ): Promise<PosStocktakeList> {
-  await requirePosPlanToRead(db);
   const { stocktakes, hasMore } = await listStocktakes(db, {
     view: "open",
     page: 1,
@@ -146,7 +145,6 @@ export async function getCountSheet(
   stocktakeId: string,
   locationGid: string,
 ): Promise<PosCountSheet> {
-  await requirePosPlanToRead(db);
   const stocktake = await openCount(db, stocktakeId, locationGid);
   const [progress, counted] = await Promise.all([
     progressOf(db, stocktake.id),
@@ -189,7 +187,9 @@ export async function countAtPos(
   deps: CountDeps,
 ): Promise<PosCountResponse> {
   const { db, actor } = context;
-  await requirePosPlan(db);
+  // Counting here only ever continues a count already started (`openCount`),
+  // which a shop may finish without an active plan.
+  await requirePosPlanFor("finish", db);
   if (!actor.shopifyUserId) {
     throw new PosApiError(403, "forbidden", STAFF_REQUIRED_MESSAGE);
   }

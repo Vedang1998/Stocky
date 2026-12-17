@@ -17,6 +17,8 @@ export type DestinationLocation = {
   isActive: boolean;
   /** Single-line postal address for documents; null when Shopify has none. */
   address: string | null;
+  /** ISO country code as Shopify gives it, for the paper documents print on. */
+  countryCode: string | null;
 };
 
 type LocationFactRow = {
@@ -34,7 +36,7 @@ type ShopifyLocationNode = {
   id: string;
   name: string;
   isActive: boolean;
-  address: { formatted: string[] } | null;
+  address: { formatted: string[]; countryCode: string | null } | null;
 };
 
 export function isLocationGid(value: string): boolean {
@@ -57,6 +59,7 @@ function fromFact(row: LocationFactRow): DestinationLocation {
       [row.provinceCode, row.zip].filter(Boolean).join(" "),
       row.countryCode,
     ]),
+    countryCode: row.countryCode,
   };
 }
 
@@ -76,6 +79,7 @@ async function readFromShopify(
             isActive
             address {
               formatted
+              countryCode
             }
           }
         }
@@ -87,6 +91,7 @@ async function readFromShopify(
     name: node.name,
     isActive: node.isActive,
     address: joinAddress(node.address?.formatted ?? []),
+    countryCode: node.address?.countryCode ?? null,
   }));
 }
 

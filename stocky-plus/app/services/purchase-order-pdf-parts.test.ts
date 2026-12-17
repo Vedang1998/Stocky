@@ -413,6 +413,65 @@ describe("Purchase order PDF in parts", () => {
   });
 });
 
+describe("Purchase order papers follow the country of the location the order is for", () => {
+  const pageSize = (document: ReturnType<typeof purchaseOrderDocument>) =>
+    (document.props as { children: { props: { size: string } } }).children.props
+      .size;
+  const at = (countryCode: string | null) =>
+    order([line()], {
+      location: {
+        gid: "gid://shopify/Location/1",
+        name: "Warehouse",
+        isActive: true,
+        address: "1 Dock Road",
+        countryCode,
+      },
+    });
+
+  it("prints the order for the supplier on A4 for a location in Germany and on US Letter for one in the United States", () => {
+    expect(pageSize(purchaseOrderDocument(reactPdf, at("DE"), "Shop"))).toBe(
+      "A4",
+    );
+    expect(pageSize(purchaseOrderDocument(reactPdf, at("US"), "Shop"))).toBe(
+      "LETTER",
+    );
+  });
+
+  it("prints the receiving sheet on the same paper as the order", () => {
+    expect(pageSize(receivingSheetDocument(reactPdf, at("DE"), "EUR"))).toBe(
+      "A4",
+    );
+    expect(pageSize(receivingSheetDocument(reactPdf, at("CA"), "CAD"))).toBe(
+      "LETTER",
+    );
+  });
+
+  it("stays on US Letter, as before, when the location has no country or is no longer a location of the shop", () => {
+    const gone = order([line()], { location: null });
+    for (const unknown of [at(null), gone]) {
+      expect(pageSize(purchaseOrderDocument(reactPdf, unknown, "Shop"))).toBe(
+        "LETTER",
+      );
+      expect(pageSize(receivingSheetDocument(reactPdf, unknown, "USD"))).toBe(
+        "LETTER",
+      );
+    }
+  });
+
+  it("prints every part of a long order on that paper", () => {
+    const long = { ...at("FR"), lines: manyLines(PDF_LINES_PER_PART + 1) };
+
+    for (const part of [1, 2]) {
+      expect(
+        pageSize(purchaseOrderDocument(reactPdf, long, "Shop", part)),
+      ).toBe("A4");
+      expect(
+        pageSize(receivingSheetDocument(reactPdf, long, "EUR", part)),
+      ).toBe("A4");
+    }
+  });
+});
+
 describe("Purchase order PDF routes", () => {
   const ROUTES = [
     ["supplier PDF", supplierLoader, "pdf", "PO-1001-v2"],

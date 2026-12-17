@@ -34,7 +34,7 @@ import {
   transferTotals,
 } from "../../services/transfers/transfer-quantities";
 import { PosApiError } from "./pos-api.server";
-import { requirePosPlan, requirePosPlanToRead } from "./pos-plan.server";
+import { requirePosPlanFor } from "./pos-plan.server";
 import {
   parseTransferReceiveBody,
   POS_TRANSFER_LIST_MAX,
@@ -236,7 +236,6 @@ export async function listReceivableTransfers(
   deps: Pick<TransferReceivingDeps, "stock"> = {},
   limit: number = POS_TRANSFER_LIST_SIZE,
 ): Promise<PosTransferList> {
-  await requirePosPlanToRead(db);
   const scan = Math.max(limit, POS_TRANSFER_SCAN_SIZE);
   const rows = (await db.transferOrder.findMany({
     where: {
@@ -357,7 +356,6 @@ export async function getTransferReceiveSheet(
   locationGid: string,
   deps: Pick<TransferReceivingDeps, "stock"> = {},
 ): Promise<PosTransferSheet> {
-  await requirePosPlanToRead(db);
   const transfer = await openTransfer(db, transferId, locationGid, true);
   return buildSheet(db, transfer, deps);
 }
@@ -395,7 +393,9 @@ export async function receiveTransferAtPos(
   deps: TransferReceivingDeps,
 ): Promise<PosTransferReceiveResponse> {
   const { db, actor } = context;
-  await requirePosPlan(db);
+  // Receiving here only ever works on a transfer already in transit
+  // (`openTransfer`), which a shop may finish without an active plan.
+  await requirePosPlanFor("finish", db);
   if (!actor.shopifyUserId) {
     throw new PosApiError(403, "forbidden", STAFF_REQUIRED_MESSAGE);
   }
