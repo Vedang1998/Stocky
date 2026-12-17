@@ -306,6 +306,53 @@ describe("partnerApiSubscriptionSource", () => {
     );
   });
 
+  it("refuses a cancelling plan whose end cannot be read (R210-3)", async () => {
+    const answers = [
+      activeSubscription({
+        cancelAtEndOfCycle: true,
+        currentBillingCycle: { endTime: "soon" },
+      }),
+      activeSubscription({
+        cancelAtEndOfCycle: true,
+        currentBillingCycle: null,
+        trialEndsAt: "not a time",
+      }),
+      activeSubscription({
+        cancelAtEndOfCycle: true,
+        currentBillingCycle: null,
+        trialEndsAt: null,
+      }),
+    ];
+    for (const answer of answers) {
+      const { source } = sourceReturning(() =>
+        jsonResponse({ data: { activeSubscription: answer } }),
+      );
+      expect((await failure(source.listSubscriptions())).code).toBe(
+        "malformed_response",
+      );
+    }
+  });
+
+  it("accepts a cancelling plan in its trial, ending at the trial end", async () => {
+    const { source } = sourceReturning(() =>
+      jsonResponse({
+        data: {
+          activeSubscription: activeSubscription({
+            cancelAtEndOfCycle: true,
+            currentBillingCycle: null,
+            trialEndsAt: "2026-12-20T00:00:00Z",
+          }),
+        },
+      }),
+    );
+    const [record] = await source.listSubscriptions();
+    expect(record).toMatchObject({
+      endsAtPeriodEnd: true,
+      currentPeriodEnd: null,
+      trialEndsAt: "2026-12-20T00:00:00Z",
+    });
+  });
+
   it("accepts a response with an item whose handle is null", async () => {
     const subscription = activeSubscription();
     const { source } = sourceReturning(() =>

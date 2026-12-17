@@ -306,7 +306,8 @@ each difference to Shopify through `settleInventoryDocument`.
   `InventoryDocumentBusyError` (`recordLimits` on a document), only for the
   transaction that records an operation: a transaction refused while an
   operation is being sent stays the executor's to report, because Shopify
-  may hold the change. Transfers do not pass limits or catch that error yet.
+  may hold the change. Transfers answer it in words too; see "A transfer
+  that is busy for too long" under Transfers.
 - **Partial failure.** Lines Shopify accepted stay accepted. The count stays
   in progress, shows which lines were refused and why, and a second press
   sends only what is still outstanding.
@@ -395,7 +396,17 @@ source type `InventoryAdjustment`, and the ledger is its history.
   has a name, unique in the shop whatever its capitals and never the name of a
   built-in reason or "Reversal" (the heading the history gives an undone
   adjustment), and the built-in code it counts as, because Shopify takes
-  no reason outside its list. The row keeps who added the reason and who
+  no reason outside its list. Characters that draw nothing (control
+  characters, zero-width spaces, the soft hyphen, direction marks and
+  overrides, fillers) are taken out of a name before it is stored, so a name
+  cannot be made to look like another one with them (SEC-27). The zero-width
+  joiner and non-joiner and the two emoji selectors stay in the stored name,
+  because emoji and some scripts are spelled with them, but only where they
+  follow something visible (not at the start of a name or after a space),
+  and are left out of the comparison (`nameKey`) instead. The comparison
+  also leaves no space behind where one of them stood, and reads a letter
+  and an accent that had something hidden between them as one letter.
+  Letters of another alphabet that look like Latin ones are not caught. The row keeps who added the reason and who
   changed it last (`createdByUserId`, `updatedByUserId`); a removed reason
   leaves no row, and its name stays on the adjustments recorded with it. An adjustment made with one records that code
   in `InventoryOperation.reason` and the name in
@@ -427,8 +438,7 @@ source type `InventoryAdjustment`, and the ledger is its history.
   period of more than 2,000 adjustments rather than returning part of it.
 - Gated by `FEATURE_ADJUSTMENT_WRITES`. While it is off nothing is recorded.
 
-Not built yet: merchant-defined reasons, attachments, and approval before an
-adjustment is applied.
+Not built yet: attachments, and approval before an adjustment is applied.
 
 ## Transfers
 
@@ -462,6 +472,30 @@ documents above are the record of what moved.
   changes those numbers takes the same lock. An operation that is already
   recorded is resumed without the check; it passed it when it was recorded.
   Cancelling settles the empty document, which no line number enters.
+- **A transfer that is busy for too long.** Every step that changes a
+  transfer takes its lock, so a step can wait behind another request and run
+  out of time (the database client's own limits: 2 seconds to start, 5 to
+  run). A statement that is already waiting for the lock is not cut off at
+  those five seconds: it returns when the holder lets go, and the refusal
+  comes at the transaction's next statement or its commit. Its transaction
+  is refused and saves nothing. The step is answered
+  in words instead of an error page: "This step did not finish in time, most
+  often because the transfer was busy with another change. Reload to see
+  where the transfer stands, then try again. Nothing is sent to Shopify
+  twice." `settleTransferDocument` answers it for the transaction that
+  records an operation (`InventoryDocumentBusyError`: nothing was recorded
+  or sent). The transfer page's action and the POS receiving endpoint answer
+  it for every other step (`isTransferBusy`), POS with the sheet as the
+  transfer now stands. A step refused after its stock movement was sent, for
+  instance the one that marks the transfer shipped, leaves the transfer as
+  any interrupted step does: pressing again finishes it and sends nothing
+  twice. Each busy answer writes one line to the server log
+  (`warnTransferBusy`: the transfer, the step, the first line of the cause),
+  because the database client reports "no connection in time" with the same
+  code, and an exhausted pool must not show only as busy transfers. Any
+  other failure is still an error. Transfers keep the default
+  limits: their lock is held for short writes, not for reads of every line
+  as a count's is. `recordLimits` on the service options exists for tests.
 - **Draft.** Items are added by scanning or typing a SKU, barcode or variant
   ID, or by pasting a list with an optional quantity per row (comma, tab or
   semicolon separated, up to 250 items, all or none, each refused row named).
@@ -470,6 +504,44 @@ documents above are the record of what moved.
   can be changed or the line removed. A line ships its quantity unless a
   smaller picked quantity is saved for it. Up to 1,000 lines of up to
   1,000,000 units.
+- **Suggested transfers** (feature F-083, PRD 3.12 "replenishment and
+  balancing suggestions"; page `/app/transfers/suggestions`,
+  `app/services/transfers/transfer-suggestions.ts` and
+  `transfer-suggestions.server.ts`). For one location the page lists the
+  items below the Minimum set for them there on the replenishment levels page
+  (`ReplenishmentVariantRule` with that location as its scope; a shop-wide
+  Minimum says nothing about one location and is not used). An item is short
+  when its synced `available` plus the units already coming is below the
+  Minimum; it is then filled to its shelf limit, or to the Minimum when it
+  has no shelf limit above it. "Already coming" is every unit on a draft to
+  the location, and on a transfer in transit the units shipped and not yet
+  in stock (received, rejected and returned ones excluded) plus the ones
+  still to ship. The units are taken from the one other active location that
+  can spare the most: its `available`, minus its own Minimum for the item,
+  minus what drafts and unshipped parts already take from it. One source per
+  item; a source that cannot cover the need gives what it can spare, and an
+  item no location can spare is listed apart as a candidate for a purchase
+  order. The merchant can also name the one location to take stock from; the
+  list is then everything that location can give, also for items another
+  location has more of. "Start a draft transfer" works the list out again on
+  the server and creates an ordinary draft from that source with up to 250
+  items; nothing the browser sends decides a quantity, and a line never asks
+  for more than the 1,000,000 units a line holds. The draft and its lines are
+  created by variant ID in one transaction (`createTransferWithItems`), so a
+  draft either exists with every line or not at all, and an item whose SKU
+  or barcode happens to equal another item's variant ID is not in the way.
+  The draft counts as coming from then on, so the same units are not
+  suggested twice. The page reads only: no stock changes and nothing is asked
+  of Shopify. Every read is held to a fixed number of rows, whatever the size
+  of the shop: 1,000 items with a Minimum at the location; the newest 2,000
+  open transfers and 20,000 of their lines for those items, read a hundred
+  transfers at a time until that budget is spent; and stock and Minimums at
+  up to 20 other locations, for the short items only. The page says so when
+  items or open transfers were left unread, and a shop with more than 20
+  other active locations names the one location to take from. Items that
+  cannot be judged (gone from the catalog, not tracked, no stock figure
+  synced for the location) are counted and left out. Starting a draft needs
+  an active plan and a named staff member, like creating any transfer.
 - **Shipping** needs a named staff member. Shopify's live `available` is read
   first at both locations. An item Shopify does not stock at the source or at
   the destination stops the shipment. A source with fewer units than the
@@ -640,13 +712,17 @@ sheet say how many units have not left the source (`toShipUnits`), and a
 scan of an item whose remaining units have not shipped is refused with "No
 more … can be received yet: N units have not left the source". A transfer
 whose shipped units are all received stays on the POS list while more is to
-ship.
+ship. It is listed after the transfers with units to receive or counted in,
+so it never takes the place of one of them on the list, on the first 20 rows
+or after "Show more transfers". The list is put in order from the 100
+transfers sent last (`POS_TRANSFER_SCAN_SIZE`); their line quantities are
+read 20 transfers at a time and folded into totals (`transferListTotals`),
+and no further once the list is full of transfers with units to receive.
 
-Not built yet: approval before a transfer ships, transfers suggested from
-replenishment or balancing, and a paper size the merchant picks (the size
-follows the location's country, see Papers). In-transit units are not shown
-as incoming at the destination in Shopify, because no Shopify transfer object
-exists.
+Not built yet: approval before a transfer ships, and a paper size the
+merchant picks (the size follows the location's country, see Papers).
+In-transit units are not shown as incoming at the destination in Shopify,
+because no Shopify transfer object exists.
 
 ## Times on the shop's clock
 
