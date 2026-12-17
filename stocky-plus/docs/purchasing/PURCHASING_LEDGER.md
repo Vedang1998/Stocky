@@ -232,6 +232,14 @@ characters of body) and asks them to attach the PDF. The app sends nothing;
 The PDFs use the built-in Helvetica font, which prints Latin-1 text only.
 Product names in other scripts need an embedded Unicode font, not added yet.
 
+Both PDFs are laid out for the standard paper of the country of the location
+the order is for, by the rule of the transfer papers
+(`app/lib/pdf/paper-size.ts`): US Letter in the United States, Canada, Mexico,
+the Philippines and ten more countries of the Americas, A4 everywhere else,
+and US Letter as before when the location has no country or is no longer a
+location of the shop. The supplier's copy follows the same location, so the
+shop prints both on the paper it has.
+
 An order of more than 250 printed lines (lines with units still ordered)
 prints both PDFs in parts of 250 lines, one request per part
 (`/pdf?part=2`), and the order page offers a link for each part. Every part
