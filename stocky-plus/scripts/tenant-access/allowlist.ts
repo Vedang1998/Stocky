@@ -150,6 +150,7 @@ const ENFORCEMENT_FILES = [
   // PR 3 correction adversarial suites (exact-file exceptions; disposable fixtures only)
   "scripts/tenant-enforcement/tests/helpers.ts",
   "scripts/tenant-enforcement/tests/partial-apply-recovery.test.ts",
+  "scripts/tenant-enforcement/tests/write-once-runtime-privileges.test.ts",
   "scripts/tenant-enforcement/tests/populated-concurrency.test.ts",
   "scripts/tenant-enforcement/tests/connected-identity.test.ts",
   "scripts/tenant-enforcement/tests/role-membership.test.ts",
@@ -186,6 +187,7 @@ const ENFORCEMENT_FILES = [
   "scripts/tenant-enforcement/tests/pos-transfer-receive.test.ts",
   "scripts/tenant-enforcement/tests/transfer-workflow.test.ts",
   "scripts/tenant-enforcement/tests/stocktake-transfer-ledger-race.test.ts",
+  "scripts/tenant-enforcement/tests/transfer-suggestions.test.ts",
 ] as const;
 
 function backfillExceptions(): AccessException[] {

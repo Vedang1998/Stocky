@@ -56,7 +56,12 @@ When no cost is entered for a line, the first of these that applies is used:
 Steps 1 and 2 apply only while the order is in the supplier's currency. If
 nothing applies the line is added at zero and reported to the caller as
 missing a cost; it is never guessed. A cost typed by the merchant is marked as
-a manual override and is not re-priced when the quantity changes. Minimum
+a manual override and is not re-priced when the quantity changes. A typed cost
+equal to the automatic one is not an override, except a 0 typed on a line with
+no cost: that records a free item as a manual cost of zero. On the order page
+a line with no cost shows "No cost" in the margin column; a manual cost of
+zero is a real cost and shows a 100% margin. A supplier cost or price tier of
+0 reads as no cost until the merchant types 0 on the line. Minimum
 order quantity and pack size are shown to the buyer but never applied
 automatically.
 
@@ -270,7 +275,7 @@ The actions of the supplier, purchase-order and receiving pages call
 after they resolve the tenant and before they read the form. A shop without
 an active plan gets a 403 and nothing is recorded. The pages, the documents
 and the exports stay readable; the pages that hold a form read
-`planAllowsChanges` and show a notice that links to Billing. The replenishment
+`readPlanAccess` and show a notice that links to Billing. The replenishment
 worksheet and the Buying Table carry their own plan checks.
 
 ## Tenant isolation

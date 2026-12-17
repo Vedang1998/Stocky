@@ -21,6 +21,10 @@ import {
   revenuePerDay,
   STOCK_STATUS_LABELS,
 } from "../../lib/replenishment/worksheet/describe";
+import {
+  CHOOSE_SUPPLIER_REFUSALS,
+  supplierChoice,
+} from "../../lib/replenishment/worksheet/choose-supplier";
 import { variantLabel } from "../../lib/replenishment/worksheet/labels";
 import type { WorksheetLine } from "../../lib/replenishment/worksheet/store.server";
 import { MethodPeriodFields } from "./MethodPeriodFields";
@@ -84,6 +88,54 @@ function WarningList({ warnings }: { warnings: Warning[] }) {
         ))}
       </s-unordered-list>
     </s-banner>
+  );
+}
+
+/**
+ * For a row with several suppliers and none preferred: order it from one of
+ * them. The row's suggestion is refigured with that supplier's minimum, pack
+ * size and lead time as saved on the worksheet.
+ */
+function ChooseSupplier({ line }: { line: WorksheetLine }) {
+  const choose = useFetcher<WorksheetActionResult>();
+  const result = choose.data?.intent === "chooseSupplier" ? choose.data : null;
+  return (
+    <s-stack direction="block" gap="base">
+      <s-heading>{line.supplierId ? "Change this row's supplier" : "Choose a supplier for this row"}</s-heading>
+      <s-text color="subdued">
+        This variant has several suppliers and none is preferred
+        {line.supplierId ? "" : ", so it can't be ordered yet"}. The choice applies to this
+        worksheet only, and can be changed until the row is on a purchase order. The suggestion
+        is refigured with that supplier&apos;s terms as saved on the worksheet.
+      </s-text>
+      <choose.Form method="post">
+        <input type="hidden" name="intent" value="chooseSupplier" />
+        <input type="hidden" name="lineId" value={line.id} />
+        <s-stack direction="inline" gap="base" alignItems="end">
+          <s-select label="Supplier" name="supplierId" value={line.supplierId ?? undefined}>
+            {line.detail.suppliers.map((supplier) => (
+              <s-option key={supplier.supplierId} value={supplier.supplierId}>
+                {supplier.supplierName}
+              </s-option>
+            ))}
+          </s-select>
+          <s-button type="submit" {...(choose.state !== "idle" ? { loading: true } : {})}>
+            Use this supplier
+          </s-button>
+        </s-stack>
+      </choose.Form>
+      {result && !result.ok && (
+        <s-banner tone="critical">
+          <s-paragraph>{result.message}</s-paragraph>
+        </s-banner>
+      )}
+      {result?.ok && (
+        <s-text color="subdued">
+          Supplier set to {result.supplierName ?? "the chosen supplier"}. Order quantity{" "}
+          {quantity(result.orderQuantity)}.
+        </s-text>
+      )}
+    </s-stack>
   );
 }
 
@@ -465,6 +517,11 @@ function LineDetail({
         )}
       </s-stack>
 
+      {supplierChoice(line) === "AVAILABLE" && <ChooseSupplier line={line} />}
+      {supplierChoice(line) === "SAVED_BEFORE_CHOICE" && line.supplierId == null && (
+        <s-text color="subdued">{CHOOSE_SUPPLIER_REFUSALS.SAVED_BEFORE_CHOICE}</s-text>
+      )}
+
       {previewDefaults && <Preview line={line} defaults={previewDefaults} />}
 
       <SmartForecastPanel line={line} worksheetId={context.worksheetId} />
@@ -487,7 +544,7 @@ export function LineDetailModal({
   return (
     <s-modal id={id} heading={line ? variantLabel(line) : "Row detail"} size="large">
       {line && (
-        <LineDetail key={line.id} line={line} context={context} previewDefaults={previewDefaults} />
+        <LineDetail key={`${line.id}:${line.supplierId ?? ""}`} line={line} context={context} previewDefaults={previewDefaults} />
       )}
       <s-button slot="secondary-actions" commandFor={id} command="--hide">
         Close

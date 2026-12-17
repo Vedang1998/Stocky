@@ -27,7 +27,7 @@ import {
   readFormId,
 } from "../services/inventory-writes/form-values";
 import { listSyncedLocations } from "../services/inventory-writes/locations.server";
-import { planAllowsChanges } from "../services/inventory-writes/plan-access.server";
+import { readPlanAccess } from "../services/inventory-writes/plan-access.server";
 import { readShopTimeZone } from "../services/inventory-writes/shop-clock.server";
 import { formatShopTime } from "../services/inventory-writes/shop-time";
 import { itemCount, staffText } from "../services/stocktakes/stocktake-display";
@@ -42,6 +42,11 @@ import {
   shipNextTransferShipment,
   shipTransfer,
 } from "../services/transfers/transfer.server";
+import {
+  isTransferBusy,
+  TRANSFER_BUSY_MESSAGE,
+  warnTransferBusy,
+} from "../services/transfers/transfer-core.server";
 import {
   closeTransfer,
   countInOutstandingUnits,
@@ -70,6 +75,7 @@ import {
   transferStatusBadge,
   unitCount,
 } from "../services/transfers/transfer-display";
+import { transferLabelsHref } from "../services/transfers/transfer-labels";
 import {
   MAX_ADDED_TRANSFER_ITEMS,
   MAX_REJECT_NOTE_LENGTH,
@@ -85,26 +91,32 @@ const LINE_NOT_FOUND = "Transfer line not found";
 const QUANTITY_LIMIT = MAX_TRANSFER_LINE_QUANTITY.toLocaleString("en-US");
 
 export const loader = async ({ request, params }: LoaderFunctionArgs) => {
-  const { db, tenant } = await requireAdminTenant({ request, params });
+  const { admin, db, tenant } = await requireAdminTenant({ request, params });
   const transferId = readFormId(params.id);
   const transfer = transferId ? await getTransfer(db, transferId) : null;
   if (!transfer) throw new Response(NOT_FOUND, { status: 404 });
 
   const query = new URL(request.url).searchParams;
   const filter = readTransferLineFilter(query.get("filter"));
-  const [lines, history, locations, planActive, timeZone, inTransitValue] =
-    await Promise.all([
-      getTransferLines(db, {
-        transfer,
-        filter,
-        page: readPageNumber(query.get("page")),
-      }),
-      getTransferHistory(db, transfer.id),
-      listSyncedLocations(db),
-      planAllowsChanges(db),
-      readShopTimeZone(tenant),
-      getTransferInTransitValue(db, transfer),
-    ]);
+  const [
+    lines,
+    history,
+    locations,
+    { planActive, planEnded },
+    timeZone,
+    inTransitValue,
+  ] = await Promise.all([
+    getTransferLines(db, {
+      transfer,
+      filter,
+      page: readPageNumber(query.get("page")),
+    }),
+    getTransferHistory(db, transfer.id),
+    listSyncedLocations(db),
+    readPlanAccess(db, admin),
+    readShopTimeZone(tenant),
+    getTransferInTransitValue(db, transfer),
+  ]);
   const locationName = (id: string) =>
     locations.find((location) => location.id === id)?.name ??
     "Location no longer in Shopify";
@@ -126,6 +138,7 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
           transfer.shipsInParts,
         ),
     planActive,
+    planEnded,
     timeZone,
     inTransitValue,
     writesEnabled: isInventoryWriteEnabled("transferWrites"),
@@ -147,27 +160,49 @@ const keptItems = (items: FormDataEntryValue | null) =>
     ? items
     : undefined;
 
-export const action = async ({ request, params }: ActionFunctionArgs) => {
+/**
+ * A step refused before it ran, answered like any other failed step of the
+ * page: the scan field takes the next code and a pasted list is not lost.
+ */
+const refusedStep = (error: string, form: FormData) => {
+  const intent = form.get("intent");
+  return {
+    error,
+    ...(intent === "addItem" || intent === "scan"
+      ? { scannedAt: Date.now() }
+      : {}),
+    ...(intent === "addItems" ? { items: keptItems(form.get("items")) } : {}),
+  };
+};
+
+/**
+ * A step that ran out of time, as one does that waits behind another request
+ * on the same transfer, is answered with a message and not an error page.
+ */
+export const action = async (args: ActionFunctionArgs) => {
+  // The form is read again for the answer; the step itself consumes it.
+  const copy = args.request.clone();
+  try {
+    return await changeTransfer(args);
+  } catch (err) {
+    if (!isTransferBusy(err)) throw err;
+    const form = await copy.formData();
+    warnTransferBusy(String(args.params.id), String(form.get("intent")), err);
+    return refusedStep(TRANSFER_BUSY_MESSAGE, form);
+  }
+};
+
+const changeTransfer = async ({ request, params }: ActionFunctionArgs) => {
   const { admin, db, actor } = await requireAdminTenantWithActor({
     request,
     params,
   });
-  await requireActivePlanSnapshot(db);
+  await requireActivePlanSnapshot(db, admin);
   const transferId = readFormId(params.id);
   if (!transferId) return { error: NOT_FOUND };
   const form = await request.formData();
   const intent = form.get("intent");
-  if (!actor) {
-    // Refused like any other failed step of the page: the scan field takes
-    // the next code and a pasted list is not lost.
-    return {
-      error: STAFF_REQUIRED_MESSAGE,
-      ...(intent === "addItem" || intent === "scan"
-        ? { scannedAt: Date.now() }
-        : {}),
-      ...(intent === "addItems" ? { items: keptItems(form.get("items")) } : {}),
-    };
-  }
+  if (!actor) return refusedStep(STAFF_REQUIRED_MESSAGE, form);
 
   if (intent === "addItem") {
     const scannedAt = Date.now();
@@ -583,6 +618,7 @@ export default function TransferDetail() {
     history,
     attention,
     planActive,
+    planEnded,
     timeZone,
     inTransitValue,
     writesEnabled,
@@ -652,7 +688,9 @@ export default function TransferDetail() {
         Transfers
       </s-link>
 
-      {!planActive && <PlanRequiredBanner records="This transfer" />}
+      {!planActive && (
+        <PlanRequiredBanner records="This transfer" ended={planEnded} />
+      )}
       {managedByShopify ? (
         <s-banner
           tone="info"
@@ -798,6 +836,14 @@ export default function TransferDetail() {
               >
                 Download transfer report (CSV)
               </s-button>
+              {transfer.status !== "CANCELLED" && (
+                <s-button
+                  href={transferLabelsHref(transfer.id)}
+                  variant="secondary"
+                >
+                  Print labels for these items
+                </s-button>
+              )}
             </s-stack>
           )}
         </s-stack>

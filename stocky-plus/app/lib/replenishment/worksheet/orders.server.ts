@@ -192,6 +192,7 @@ async function resolveDestination(
 async function linkLines(
   db: TenantDb,
   worksheetId: string,
+  supplierId: string,
   lines: readonly PendingLine[],
   order: DraftOrder,
 ): Promise<number> {
@@ -208,6 +209,9 @@ async function linkLines(
         where: {
           worksheetId,
           id: { in: ids.slice(i, i + LINK_BATCH) },
+          // A row whose quantity or supplier changed since it was read is
+          // not what went on this order, so it stays open.
+          supplierId,
           orderQuantity,
           purchaseOrderId: null,
         },
@@ -272,7 +276,7 @@ export async function createDraftOrders(
         source: "replenishment",
       });
 
-      const linked = await linkLines(db, worksheet.id, lines, order);
+      const linked = await linkLines(db, worksheet.id, supplierId, lines, order);
       created.push({
         supplierId,
         supplierName: lines[0].supplierName ?? "Supplier",

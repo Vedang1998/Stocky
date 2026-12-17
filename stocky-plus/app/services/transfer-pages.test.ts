@@ -9,7 +9,7 @@
 import { createElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { Prisma } from "@prisma/client";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
 import { submitOnEnter } from "../lib/submit-on-enter";
 import type {
@@ -174,6 +174,8 @@ import * as listRoute from "../routes/app.transfers";
 import * as detailRoute from "../routes/app.transfers_.$id";
 import { loader as exportLoader } from "../routes/app.transfers_.$id_.export";
 import { STAFF_REQUIRED_MESSAGE } from "./inventory-writes/actor.server";
+import { InventoryDocumentBusyError } from "./inventory-writes/errors";
+import { TRANSFER_BUSY_MESSAGE } from "./transfers/transfer-core.server";
 
 function post(
   path: string,
@@ -219,7 +221,7 @@ const CHANGES: Array<Record<string, string>> = [
   { intent: "cancel" },
   { intent: "scan", code: "RED-750" },
   { intent: "countIn", lineId: "line-1", quantity: "3" },
-  { intent: "reject", lineId: "line-1", quantity: "1", note: "Broken" },
+  { intent: "reject", lineId: "line-1", rejectedQty: "1", note: "Broken" },
   { intent: "countInAll" },
   { intent: "postReceipt" },
   { intent: "receiveAll" },
@@ -964,6 +966,90 @@ describe("Transfer page action", () => {
       error: STAFF_REQUIRED_MESSAGE,
     });
     expectNothingSaved();
+  });
+
+  describe("a step that runs out of time", () => {
+    /** What the database layer throws when a transaction waits past its limit. */
+    const timedOut = () =>
+      Object.assign(new Error("Transaction API error"), { code: "P2028" });
+    const everyStep = () =>
+      Object.values({ ...drafts, ...receiving }) as Array<
+        ReturnType<typeof vi.fn>
+      >;
+    let warn: ReturnType<typeof vi.spyOn>;
+    beforeEach(() => {
+      warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    });
+    afterEach(() => warn.mockRestore());
+
+    it.each(CHANGES)(
+      "answers $intent with a message, not an error page, when it waited too long behind another change",
+      async (fields) => {
+        for (const step of everyStep()) step.mockRejectedValue(timedOut());
+
+        expect(await act(fields)).toMatchObject({
+          error: TRANSFER_BUSY_MESSAGE,
+        });
+      },
+    );
+
+    it("answers the same way when the stock movement could not be recorded in time", async () => {
+      drafts.shipTransfer.mockRejectedValue(
+        new InventoryDocumentBusyError({ type: "TransferShipment", id: ID }),
+      );
+
+      expect(await act({ intent: "ship" })).toEqual({
+        error: TRANSFER_BUSY_MESSAGE,
+      });
+    });
+
+    it("hands a pasted list back and keeps the scan fields ready", async () => {
+      for (const step of everyStep()) step.mockRejectedValue(timedOut());
+      const items = "RED-750,6\nWHITE-750,12";
+
+      expect(await act({ intent: "addItems", items })).toEqual({
+        error: TRANSFER_BUSY_MESSAGE,
+        items,
+      });
+      for (const intent of ["addItem", "scan"]) {
+        expect(await act({ intent, code: "RED-750" }), intent).toEqual({
+          error: TRANSFER_BUSY_MESSAGE,
+          scannedAt: expect.any(Number),
+        });
+      }
+    });
+
+    it("writes one line to the server log for the operator, with the transfer, the step and the cause", async () => {
+      drafts.shipTransfer.mockRejectedValue(
+        Object.assign(
+          new Error(
+            "Transaction API error: Unable to start a transaction in the given time.\n    at stack",
+          ),
+          { code: "P2028" },
+        ),
+      );
+
+      await act({ intent: "ship" });
+
+      expect(warn.mock.calls).toEqual([
+        [
+          "A transfer step ran out of time and was answered as busy",
+          {
+            transferId: ID,
+            step: "ship",
+            error:
+              "Transaction API error: Unable to start a transaction in the given time.",
+          },
+        ],
+      ]);
+    });
+
+    it("does not call any other failure a busy transfer", async () => {
+      drafts.shipTransfer.mockRejectedValue(new Error("connection lost"));
+
+      await expect(act({ intent: "ship" })).rejects.toThrow("connection lost");
+      expect(warn).not.toHaveBeenCalled();
+    });
   });
 
   describe("adding one item", () => {
@@ -1836,6 +1922,10 @@ describe("Transfer page", () => {
     expect(html).toContain("Print pick list (PDF)");
     expect(html).toContain(`href="/app/transfers/${ID}/document"`);
     expect(html).toContain("Print transfer document (PDF)");
+    // The Labels page, filled with this transfer's items.
+    expect(html).toContain(
+      `<s-button href="/app/labels?transfer=${ID}" variant="secondary">Print labels for these items</s-button>`,
+    );
     expect(html).toMatch(
       /<s-text-field[^>]*label="Barcode or SKU"[^>]*name="code"/,
     );
@@ -1881,6 +1971,7 @@ describe("Transfer page", () => {
     // Nothing to print either.
     expect(empty).not.toContain("/document");
     expect(empty).not.toContain("/pick-list");
+    expect(empty).not.toContain("/app/labels");
   });
 
   it("offers one print button per part for a draft of more than 250 items", async () => {
@@ -2513,6 +2604,9 @@ describe("Transfer page", () => {
     expect(html).toContain("Finish putting stock back");
     expect(submitDisabled(html, "cancel")).toBe(false);
     expect([...page.formKeyHandlers.keys()]).toEqual(["cancel"]);
+    // Nothing of a cancelled transfer moves, so it has no labels to print.
+    expect(html).toContain(`href="/app/transfers/${ID}/document"`);
+    expect(html).not.toContain("/app/labels");
   });
 
   it("keeps the filter in page links and marks the view that is shown", async () => {
@@ -2797,7 +2891,11 @@ describe("Transfers without an active plan", () => {
 
     expect(context.db.shopSettings.findUnique).toHaveBeenCalledWith({
       where: { shop: SHOP },
-      select: { subscriptionActive: true, subscriptionEndsAt: true },
+      select: {
+        subscriptionActive: true,
+        subscriptionPlan: true,
+        subscriptionEndsAt: true,
+      },
     });
   });
 

@@ -335,6 +335,27 @@ ordered. N is 30, 60, 90 (default), 180 or 365.
 - When the stored order history starts less than N days ago, the page warns
   that a variant may have sold inside the period before the history begins.
 
+### 9.4.1 Sell-through
+
+One row per variant with inventory tracking turned on that either sold in the
+range or has units on hand now. A variant with neither is left out.
+
+| Figure | Definition |
+| --- | --- |
+| Net units sold | Net units in the range, as in section 2. A variant whose returns outweigh its orders counts as zero. |
+| On hand now | Units on hand across all locations, as Shopify reports them in the last sync. Negative on-hand counts as zero. |
+| Sell-through | Net units sold ÷ (net units sold + on hand now), shown as a percentage. Blank when both are zero. |
+
+- The total tile uses the same formula on the rows shown, so it follows the
+  filters and search.
+- On hand is current stock, not stock at the end of the range. When the range
+  ends before today the page warns that earlier ranges read too low for
+  variants restocked since; Stock on a past date shows earlier stock.
+- It is a measure of what was sold out of what was available, not a forecast
+  and not inventory turns. Turns need average stock over time, which is only
+  available from daily snapshots.
+- Open on every plan. No schema, job or write path.
+
 ### 9.5 Gross profit
 
 Shopify stores one cost per inventory item and no history of it. Gross profit
@@ -358,6 +379,33 @@ margin                  = estimated gross profit ÷ net revenue
   revenue of those same variants, not by all revenue.
 - Nothing but the cost of goods is subtracted. Where prices include tax, net
   revenue (§4) includes that tax and so does the profit.
+
+### 9.5.1 Forecast accuracy
+
+Tests the Stocky Parity "Last X days" forecast against what really sold. The
+date range is the period being predicted; the forecast sample is the X days
+immediately before it (7, 14, 30, 60 or 90; default 30).
+
+| Figure | Definition |
+| --- | --- |
+| Units in sample | Net units (section 2) in the X days before the range. Below zero counts as zero. |
+| Forecast | Units in sample ÷ X × the days in the range, rounded half up to whole units. |
+| Actual | Net units in the range. Below zero counts as zero. |
+| Error | Forecast − actual. Above zero the forecast was too high. |
+| Absolute % error | \|Error\| ÷ actual. Blank when nothing sold. |
+
+- One row per variant that sold in the sample or in the range.
+- **Weighted error** (tile) is the sum of the absolute errors ÷ the sum of actual
+  units. **Bias** is the sum of the errors ÷ the sum of actual units: above
+  zero, forecasts ran high. Both follow the filters and search, and are blank
+  when no units sold.
+- It scores the parity method only. Smart Forecast models are not tested here
+  and no forecast is stored: both sides are worked out from the order history
+  each time the page opens.
+- A range that has not ended yet warns that forecasts look too high. A sample
+  that starts before the imported order history warns that forecasts are too
+  low for the affected variants.
+- Open on every plan. No schema, job or write path.
 
 ### 9.6 Transfers
 
