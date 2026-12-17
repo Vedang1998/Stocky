@@ -1,7 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
 import type { TenantDb } from "../tenant/tenant-db.server";
 import type { SubscriptionRecord } from "./entitlements";
-import { getPlanUsage } from "./usage.server";
+import {
+  countActiveLocations,
+  countActiveVariants,
+  getPlanUsage,
+} from "./usage.server";
 
 const NOW = new Date("2026-11-10T00:00:00Z");
 
@@ -23,30 +27,48 @@ function subscription(
   };
 }
 
-function fakeDb(counts: { locations: number; purchaseOrders: number }) {
+function fakeDb(counts: {
+  locations: number;
+  variants?: number;
+  purchaseOrders: number;
+}) {
   const locationCount = vi.fn(async () => counts.locations);
+  const variantCount = vi.fn(async () => counts.variants ?? 0);
   const purchaseOrderCount = vi.fn(async () => counts.purchaseOrders);
   const db = {
     shopifyLocationFact: { count: locationCount },
+    shopifyVariantFact: { count: variantCount },
     purchaseOrder: { count: purchaseOrderCount },
   } as unknown as TenantDb;
-  return { db, locationCount, purchaseOrderCount };
+  return { db, locationCount, variantCount, purchaseOrderCount };
 }
 
+const ACTIVE_VARIANTS = {
+  existenceState: "LIVE",
+  product: { existenceState: "LIVE", status: "ACTIVE" },
+};
+
 describe("getPlanUsage", () => {
-  it("counts live active locations and POs created in the billing period", async () => {
-    const { db, locationCount, purchaseOrderCount } = fakeDb({
+  it("counts live active locations, variants of Active products and POs created in the billing period", async () => {
+    const { db, locationCount, variantCount, purchaseOrderCount } = fakeDb({
       locations: 2,
+      variants: 340,
       purchaseOrders: 7,
     });
 
     await expect(getPlanUsage(db, subscription(), NOW)).resolves.toEqual({
       locations: 2,
+      activeVariants: 340,
       monthlyPurchaseOrders: 7,
     });
     expect(locationCount).toHaveBeenCalledWith({
-      where: { existenceState: "LIVE", isActive: true },
+      where: {
+        existenceState: "LIVE",
+        isActive: true,
+        isFulfillmentService: false,
+      },
     });
+    expect(variantCount).toHaveBeenCalledWith({ where: ACTIVE_VARIANTS });
     expect(purchaseOrderCount).toHaveBeenCalledWith({
       where: {
         createdAt: {
@@ -62,6 +84,7 @@ describe("getPlanUsage", () => {
     const usage = await getPlanUsage(db, subscription(), NOW);
 
     expect(usage.locations).toBeNull();
+    expect(usage.activeVariants).toBeNull();
     expect(usage.monthlyPurchaseOrders).toBe(0);
   });
 
@@ -76,7 +99,35 @@ describe("getPlanUsage", () => {
       NOW,
     );
 
-    expect(usage).toEqual({ locations: 1, monthlyPurchaseOrders: null });
+    expect(usage).toEqual({
+      locations: 1,
+      activeVariants: null,
+      monthlyPurchaseOrders: null,
+    });
     expect(purchaseOrderCount).not.toHaveBeenCalled();
+  });
+});
+
+describe("bounded counts", () => {
+  it("stop after the given number of rows, so a limit check never counts the whole catalog", async () => {
+    const { db, locationCount, variantCount } = fakeDb({
+      locations: 1,
+      purchaseOrders: 0,
+    });
+    await countActiveLocations(db, 6);
+    await countActiveVariants(db, 15_001);
+
+    expect(locationCount).toHaveBeenCalledWith({
+      where: {
+        existenceState: "LIVE",
+        isActive: true,
+        isFulfillmentService: false,
+      },
+      take: 6,
+    });
+    expect(variantCount).toHaveBeenCalledWith({
+      where: ACTIVE_VARIANTS,
+      take: 15_001,
+    });
   });
 });

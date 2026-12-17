@@ -12,7 +12,6 @@ import {
   useNavigation,
 } from "react-router";
 import { boundary } from "@shopify/shopify-app-react-router/server";
-import { requireActivePlanSnapshot } from "../billing/entitlements.server";
 import { ActionFeedback } from "../components/ActionFeedback";
 import { PlanRequiredBanner } from "../components/PlanRequiredBanner";
 import { chosen } from "../lib/chosen-option";
@@ -48,7 +47,11 @@ import {
   STAFF_REQUIRED_MESSAGE,
 } from "../services/inventory-writes/actor.server";
 import { readFormId } from "../services/inventory-writes/form-values";
-import { readPlanAccess } from "../services/inventory-writes/plan-access.server";
+import {
+  readPlanAccess,
+  requirePlanFor,
+} from "../services/inventory-writes/plan-access.server";
+import { adjustmentPlanStep } from "../services/inventory-writes/plan-steps";
 import { readShopTimeZone } from "../services/inventory-writes/shop-clock.server";
 import { formatShopTime } from "../services/inventory-writes/shop-time";
 import type {
@@ -67,7 +70,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     timeZone,
   );
 
-  const [locations, { planActive, planEnded }, ownReasons, entries] =
+  const [locations, { planActive, planEnded, overLimit }, ownReasons, entries] =
     await Promise.all([
       fetchLocations(admin),
       readPlanAccess(db, admin),
@@ -89,6 +92,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     submissionId: randomUUID(),
     planActive,
     planEnded,
+    overLimit,
     timeZone,
     writesEnabled: isInventoryWriteEnabled("adjustmentWrites"),
     locations,
@@ -126,9 +130,12 @@ const text = (value: FormDataEntryValue | null): string =>
 
 export const action = async ({ request }: ActionFunctionArgs) => {
   const { admin, db, actor } = await requireAdminTenantWithActor({ request });
-  await requireActivePlanSnapshot(db, admin);
   const form = await request.formData();
   const intent = form.get("intent");
+  // Without an active plan an adjustment that stopped partway can still be
+  // finished; a new one, and a reversal, need a plan.
+  const step = adjustmentPlanStep(intent);
+  await requirePlanFor(step, db, admin);
 
   if (intent !== "submit" && intent !== "resume" && intent !== "reverse") {
     return { error: "That action is not available." };
@@ -248,11 +255,15 @@ function HistoryEntry({
   entry,
   locationName,
   timeZone,
+  busy,
   locked,
 }: {
   entry: AdjustmentHistoryEntry;
   locationName: (id: string | null) => string;
   timeZone: string | null;
+  /** A request is on its way; nothing is submitted twice. */
+  busy: boolean;
+  /** `busy`, or the shop has no active plan. */
   locked: boolean;
 }) {
   const [confirmingReversal, setConfirmingReversal] = useState(false);
@@ -323,10 +334,11 @@ function HistoryEntry({
             <input type="hidden" name="intent" value="resume" />
             <input type="hidden" name="operationId" value={entry.operationId} />
             <s-stack direction="inline" gap="small" alignItems="center">
+              {/* Open without a plan too: it finishes what is recorded. */}
               <s-button
                 type="submit"
                 variant="primary"
-                {...(locked ? { disabled: true } : {})}
+                {...(busy ? { disabled: true } : {})}
               >
                 Finish applying
               </s-button>
@@ -391,6 +403,7 @@ export default function Adjustments() {
     submissionId,
     planActive,
     planEnded,
+    overLimit,
     timeZone,
     writesEnabled,
     locations,
@@ -401,8 +414,10 @@ export default function Adjustments() {
   } = useLoaderData<typeof loader>();
   const actionData = useActionData<typeof action>();
   const navigation = useNavigation();
-  // Nothing is submitted twice, and nothing at all without an active plan.
-  const locked = navigation.state !== "idle" || !planActive;
+  // Nothing is submitted twice, and without an active plan nothing but
+  // "Finish applying" on an adjustment that stopped partway.
+  const busy = navigation.state !== "idle";
+  const locked = busy || !planActive;
 
   const values: Partial<FormValues> =
     (actionData && "values" in actionData ? actionData.values : undefined) ??
@@ -414,7 +429,16 @@ export default function Adjustments() {
   return (
     <s-page heading="Adjustments">
       {!planActive && (
-        <PlanRequiredBanner records="Adjustments" ended={planEnded} />
+        <PlanRequiredBanner
+          records="Adjustments"
+          ended={planEnded}
+          finishing={
+            history.some((entry) => entry.canResume)
+              ? "An adjustment that stopped partway can still be finished."
+              : undefined
+          }
+          overLimit={overLimit}
+        />
       )}
       {!writesEnabled && (
         <s-banner tone="warning" heading="Adjustments are switched off">
@@ -571,6 +595,7 @@ export default function Adjustments() {
                 entry={entry}
                 locationName={locationName}
                 timeZone={timeZone}
+                busy={busy}
                 locked={locked}
               />
             ))

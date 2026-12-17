@@ -61,7 +61,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   const [
     { stocktakes, hasMore },
     locations,
-    { planActive, planEnded },
+    { planActive, planEnded, overLimit },
     timeZone,
     choices,
   ] = await Promise.all([
@@ -81,6 +81,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     locations,
     planActive,
     planEnded,
+    overLimit,
     timeZone,
     choices,
     writesEnabled: isInventoryWriteEnabled("stocktakeInventoryWrites"),
@@ -190,6 +191,7 @@ export default function Stocktakes() {
     locations,
     planActive,
     planEnded,
+    overLimit,
     timeZone,
     choices,
     writesEnabled,
@@ -210,7 +212,11 @@ export default function Stocktakes() {
   return (
     <s-page heading="Stocktakes">
       {!planActive && (
-        <PlanRequiredBanner records="Stocktakes" ended={planEnded} />
+        <PlanRequiredBanner
+          records="Stocktakes"
+          ended={planEnded}
+          overLimit={overLimit}
+        />
       )}
       {!writesEnabled && (
         <s-banner

@@ -355,6 +355,22 @@ each difference to Shopify through `settleInventoryDocument`.
   country of the count's location, by the rule of the transfer papers. Printing reads only; it
   needs no active plan and no write switch. Requests count against the shop's
   allowance for printed documents (see Papers under Transfers).
+- **Labels for the units counted.** The count page links to the Labels page
+  (`/app/labels?stocktake=<id>`), which opens with one label queued for every
+  unit counted (`stocktake-labels.server.ts`): the units counted, never the
+  units expected, so a blind count gives nothing away. An item not counted
+  yet or counted as zero has none, and the link is offered only once an item
+  is counted above zero. An open count queues what is counted so far and the
+  page says so; a completed or a cancelled count keeps its labels. The Labels
+  page holds 200 items and 5,000 labels in one print run; a larger count is
+  cut into runs in the order of the count sheet, each run linking to the next
+  (`&from=200`) and reading only its own lines, by the rule of the labels for
+  a transfer (`app/lib/labels/print-run.ts` holds it for both). On a count
+  that is still being counted a later run can shift by the items counted in
+  between. A count of another shop, an unknown one and a link the page never
+  gave out are answered alike and queue nothing. Reads only: no plan, no
+  write switch, nothing asked of Shopify. The numbers can be changed on the
+  Labels page before printing.
 - Gated by `FEATURE_STOCKTAKE_INVENTORY_WRITES`. While it is off a count can
   be started and counted but not completed.
 - Counts started before this workflow keep the basis they were created with
@@ -752,22 +768,48 @@ sync.
 
 ## Plan gate
 
-Every action of the Stocktakes, Adjustments and Transfers pages calls
-`requireActivePlanSnapshot` (`app/billing/entitlements.server.ts`) before it
-reads the form, so a shop without an active plan gets a 403 and nothing is
-recorded or sent. That covers creating, editing, counting, shipping,
-receiving, completing, reversing, cancelling and finishing an unfinished
-step. The pages and their CSV reports stay readable: the loaders ask
-`readPlanAccess` (`plan-access.server.ts`), show a banner that links to
-Billing, disable every button that changes something and stop Enter from
-submitting. The ledger itself does not check the plan; the routes do.
+Every action of the Stocktakes, Adjustments and Transfers pages asks the plan
+rule before it does anything: `requirePlanFor(step, db, admin)`
+(`plan-access.server.ts`) on the transfer page, the count page and the
+Adjustments page, `requireActivePlanSnapshot` on the pages that only start
+something (the two lists, transfer suggestions, adjustment reasons). The pages
+and their CSV reports stay readable: the loaders ask `readPlanAccess`, show a
+banner that links to Billing, and disable every button that needs a plan. The
+ledger itself does not check the plan; the routes do.
 
-A lapsed plan therefore also stops work that is already under way, such as
-receiving a transfer that is in transit or putting cancelled stock back. Stock
-in Shopify stays as it was at the last confirmed step, and the page keeps
-saying what is unfinished until a plan is active again. Whether documents in
-flight should stay finishable after a plan lapses is a plan-policy decision
-that has not been made.
+A shop without an active plan can start nothing new, and can still finish
+what is already under way (owner decision 2026-12-11, decision 5). Which
+steps count as finishing is one list per page in
+`app/services/inventory-writes/plan-steps.ts`, named by the `intent` the form
+sends. The action reads it to choose the rule and the page reads it to leave
+those buttons open, so the two cannot disagree:
+
+- **Transfer page:** counting units in (`scan`, `countIn`, `reject`,
+  `countInAll`), posting the receipt (`postReceipt`, `receiveAll`), closing a
+  transfer short (`close`, returned or written off), and `cancel`, which ends
+  a draft and puts back whatever an interrupted shipment took out. Adding or
+  changing lines, picking, shipping and shipping the next part need a plan.
+- **Count page:** every step, since a count exists only once it is started:
+  counting, adding items, recounts, the review of stock that moved, completing
+  and cancelling. Starting a count is on the list page and needs a plan.
+- **Adjustments page:** "Finish applying" (`resume`), which sends only the
+  changes of a recorded adjustment that Shopify has not confirmed. A new
+  adjustment and a reversal need a plan.
+- **POS:** counting a count already started and receiving a transfer in
+  transit call `requirePosPlanFor("finish", db)`. Their lists and sheets only
+  read, and ask no plan, as the admin pages do.
+
+A step is a finishing step only when its name is exactly on the list; a
+missing or misspelled name needs a plan. The list does not decide whether a
+document is under way: each service still refuses a transfer that is not in
+transit, a count that is not open, or an adjustment with nothing left to
+send, and the staff, location and write-switch checks apply as before. Each
+finishing step taken without a plan is logged (`[billing] finishing a document
+without an active plan`, with the shop). `plan-steps.test.ts` pins the lists
+and every place in `app/` that lets a finishing step through.
+
+Receiving a purchase order, in the admin and at POS, still needs an active
+plan; that belongs to purchasing and is not changed here.
 
 ## Staff identity
 

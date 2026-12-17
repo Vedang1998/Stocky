@@ -21,7 +21,7 @@ import {
   type ReceivableLine,
 } from "../../services/purchasing/receiving.server";
 import type { AdminGraphQLClient } from "../../services/shopify-gql.server";
-import { requirePosPlan } from "./pos-plan.server";
+import { requirePosPlan, requirePosPlanToRead } from "./pos-plan.server";
 import { PosApiError } from "./pos-api.server";
 import { parseReceiptBody } from "./receiving-body";
 
@@ -189,7 +189,7 @@ export async function listReceivableOrders(
   search: string | null,
   deps: Pick<ReceivingDeps, "receivingEnabled"> = {},
 ): Promise<PosReceivingList> {
-  await requirePosPlan(db);
+  await requirePosPlanToRead(db);
   const list = await listPurchaseOrders(db, {
     view: "incoming",
     locationGid,
@@ -217,7 +217,7 @@ export async function getReceivingSheet(
   locationGid: string,
   deps: Pick<ReceivingDeps, "receivingEnabled"> = {},
 ): Promise<PosReceivingSheet> {
-  await requirePosPlan(db);
+  await requirePosPlanToRead(db);
   const po = await loadOrderAtLocation(db, purchaseOrderId, locationGid);
   return buildSheet(db, po, deps);
 }

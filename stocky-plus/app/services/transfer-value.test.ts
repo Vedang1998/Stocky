@@ -17,6 +17,7 @@ import {
   type InTransitValue,
 } from "./transfers/transfer-value";
 import {
+  IN_TRANSIT_LINE_LIMIT,
   getShopInTransitValue,
   getTransferInTransitValue,
   listTransferLineValues,
@@ -536,5 +537,18 @@ describe("Reading what the whole shop has in transit", () => {
     expect(await getShopInTransitValue(db, { lineLimit: 3 })).toMatchObject({
       units: 30,
     });
+  });
+
+  it("adds up to 10,000 lines when the list gives no limit of its own, and one line more is too many (SEC182-N2)", async () => {
+    expect(IN_TRANSIT_LINE_LIMIT).toBe(10_000);
+    const { db, findLines, countLines } = database([line("line-1", RED)]);
+
+    countLines.mockResolvedValueOnce(10_001);
+    expect(await getShopInTransitValue(db)).toBe("TOO_MANY_LINES");
+    expect(findLines).not.toHaveBeenCalled();
+
+    countLines.mockResolvedValueOnce(10_000);
+    expect(await getShopInTransitValue(db)).toMatchObject({ transferCount: 1 });
+    expect(findLines).toHaveBeenCalledTimes(1);
   });
 });

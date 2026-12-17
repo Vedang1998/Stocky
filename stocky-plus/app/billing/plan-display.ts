@@ -121,8 +121,12 @@ export function planTermRows(
     {
       key: "activeVariants",
       label: "Active variants",
-      value: capped(limits.activeVariants),
-      overLimit: false,
+      ...metered(
+        limits.activeVariants,
+        usage?.activeVariants,
+        "in use",
+        capped(limits.activeVariants),
+      ),
     },
     {
       key: "monthlyPurchaseOrders",

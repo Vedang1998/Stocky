@@ -3,9 +3,11 @@
  * print runs the Labels page can hold. Reads only.
  */
 import {
-  MAX_LABEL_VARIANTS,
-  MAX_LABELS_PER_REQUEST,
-} from "../../lib/labels/limits";
+  cutLabelRun,
+  LABEL_RUN_LIMITS,
+  readLabelRunStart,
+  type LabelRunLimits,
+} from "../../lib/labels/print-run";
 import type { TenantDb } from "../../tenant/tenant-db.server";
 import { readFormId } from "../inventory-writes/form-values";
 import type { TransferLabelSource } from "./transfer-labels";
@@ -29,12 +31,6 @@ interface LabelLineRow {
 
 const NO_SUCH_TRANSFER = "No transfer of this shop has those items.";
 
-/** `from` in the address: where the run starts. Null for anything but a whole number. */
-function readFrom(value: string | null): number | null {
-  if (value === null) return 0;
-  return /^\d{1,4}$/.test(value) ? Number(value) : null;
-}
-
 /**
  * The print run of labels a link to the Labels page asks for
  * (`?transfer=<id>&from=200`). A draft counts the units asked for; a transfer
@@ -45,13 +41,10 @@ export async function readTransferLabelRun(
   db: TenantDb,
   transferParam: string,
   fromParam: string | null,
-  limits: { variants: number; labels: number } = {
-    variants: MAX_LABEL_VARIANTS,
-    labels: MAX_LABELS_PER_REQUEST,
-  },
+  limits: LabelRunLimits = LABEL_RUN_LIMITS,
 ): Promise<TransferLabelRun> {
   const transferId = readFormId(transferParam);
-  const from = readFrom(fromParam);
+  const from = readLabelRunStart(fromParam);
   const transfer = transferId ? await getTransfer(db, transferId) : null;
   if (!transfer || from === null) {
     return { ok: false, message: NO_SUCH_TRANSFER };
@@ -96,30 +89,10 @@ export async function readTransferLabelRun(
   }
   if (from >= all.length) return { ok: false, message: NO_SUCH_TRANSFER };
 
-  const items: Array<{ variantId: string; count: number }> = [];
-  let labels = 0;
-  let capped = 0;
-  let index = from;
-  for (; index < all.length && items.length < limits.variants; index += 1) {
-    const [variantId, wanted] = all[index];
-    // An item with more units than a run holds gets a run of its own, cut at the limit.
-    const count = Math.min(wanted, limits.labels);
-    if (labels + count > limits.labels) break;
-    if (count < wanted) capped += 1;
-    items.push({ variantId, count });
-    labels += count;
-  }
+  const run = cutLabelRun(all.slice(from), from, all.length, limits);
   return {
     ok: true,
-    source: {
-      transferId: transfer.id,
-      draft,
-      first: from + 1,
-      last: index,
-      total: all.length,
-      next: index < all.length ? index : null,
-      capped,
-    },
-    items,
+    source: { transferId: transfer.id, draft, ...run.position },
+    items: run.items,
   };
 }
