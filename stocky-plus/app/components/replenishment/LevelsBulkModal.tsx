@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useFetcher } from "react-router";
+import { useChangesLocked } from "./changes-locked";
 import { MAX_LEAD_TIME_DAYS } from "../../lib/replenishment/form";
 import type { RuleChangeOutcome } from "../../lib/replenishment/rules.server";
 import { MAX_QUANTITY } from "../../lib/replenishment/types";
@@ -109,6 +110,7 @@ export function LevelsBulkModal({
   const result = fetcher.data?.intent === "setLevels" ? fetcher.data : null;
   const errors = result && !result.ok ? result.errors : {};
   const busy = fetcher.state !== "idle";
+  const locked = useChangesLocked();
 
   return (
     <s-modal id={id} heading="Set planning levels">
@@ -199,7 +201,7 @@ export function LevelsBulkModal({
           if (form instanceof HTMLFormElement) form.requestSubmit();
         }}
         {...(busy ? { loading: true } : {})}
-        {...(matching === 0 ? { disabled: true } : {})}
+        {...(matching === 0 || locked ? { disabled: true } : {})}
       >
         Apply to {count(matching, "variant", "variants")}
       </s-button>

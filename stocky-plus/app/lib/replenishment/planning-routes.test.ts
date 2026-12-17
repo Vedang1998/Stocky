@@ -49,10 +49,11 @@ import {
   action as levelsAction,
   loader as levelsLoader,
 } from "../../routes/app.replenishment_.levels";
-import {
+import SettingsPage, {
   action as settingsAction,
   loader as settingsLoader,
 } from "../../routes/app.replenishment_.settings";
+import { renderRoute } from "../../test-utils/render-route";
 import { PLAN_REFUSAL_HEADER } from "../../billing/entitlements.server";
 import { forgetPlanLimitCountsForTests } from "../../billing/plan-limits.server";
 
@@ -135,6 +136,12 @@ describe("replenishment settings page", () => {
     try {
       const data = await settingsLoader(get(SETTINGS));
       expect(data.overLimit).toContain("999 active locations");
+      // The form says so before it is sent (R228-15).
+      const page = await renderRoute(SettingsPage, data);
+      expect(page).toMatch(/<s-button[^>]*type="submit"[^>]*\sdisabled[^>]*>\s*Save settings/);
+      expect(await renderRoute(SettingsPage, { ...data, overLimit: null })).not.toMatch(
+        /<s-button[^>]*\sdisabled[^>]*>\s*Save settings/,
+      );
       const refused = await thrown(() => settingsAction(post(SETTINGS, VALID)));
       expect(refused.status).toBe(403);
       expect(refused.headers.get(PLAN_REFUSAL_HEADER)).toBe("over_limit");

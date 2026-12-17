@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useFetcher } from "react-router";
+import { useChangesLocked } from "./changes-locked";
 import { formatDecimal, MISSING_VALUE } from "../../lib/decimal-format";
 import { MAX_LEAD_TIME_DAYS } from "../../lib/replenishment/form";
 import type { VariantRuleValues } from "../../lib/replenishment/rules.server";
@@ -98,6 +99,7 @@ function WarningList({ warnings }: { warnings: Warning[] }) {
  */
 function ChooseSupplier({ line }: { line: WorksheetLine }) {
   const choose = useFetcher<WorksheetActionResult>();
+  const changesLocked = useChangesLocked();
   const result = choose.data?.intent === "chooseSupplier" ? choose.data : null;
   return (
     <s-stack direction="block" gap="base">
@@ -119,7 +121,11 @@ function ChooseSupplier({ line }: { line: WorksheetLine }) {
               </s-option>
             ))}
           </s-select>
-          <s-button type="submit" {...(choose.state !== "idle" ? { loading: true } : {})}>
+          <s-button
+            type="submit"
+            {...(changesLocked ? { disabled: true } : {})}
+            {...(choose.state !== "idle" ? { loading: true } : {})}
+          >
             Use this supplier
           </s-button>
         </s-stack>
@@ -142,6 +148,7 @@ function ChooseSupplier({ line }: { line: WorksheetLine }) {
 function Preview({ line, defaults }: { line: WorksheetLine; defaults: PreviewFormValues }) {
   const preview = useFetcher<WorksheetActionResult>();
   const apply = useFetcher<WorksheetActionResult>();
+  const changesLocked = useChangesLocked();
   const [method, setMethod] = useState<ParityMethod>(defaults.method);
 
   const result = preview.data?.intent === "preview" ? preview.data : null;
@@ -177,7 +184,11 @@ function Preview({ line, defaults }: { line: WorksheetLine; defaults: PreviewFor
             </s-select>
             <MethodPeriodFields method={method} values={defaults} errors={errors} />
           </s-grid>
-          <s-button type="submit" {...(preview.state !== "idle" ? { loading: true } : {})}>
+          <s-button
+            type="submit"
+            {...(changesLocked ? { disabled: true } : {})}
+            {...(preview.state !== "idle" ? { loading: true } : {})}
+          >
             Calculate
           </s-button>
         </s-stack>
@@ -198,7 +209,7 @@ function Preview({ line, defaults }: { line: WorksheetLine; defaults: PreviewFor
             </s-text>
             <Steps steps={suggestion.trace} />
             <WarningList warnings={suggestion.warnings} />
-            {suggestion.suggestedQuantity != null && !locked && (
+            {suggestion.suggestedQuantity != null && !locked && !changesLocked && (
               <s-stack direction="inline" gap="base" alignItems="center">
                 <s-button
                   variant="primary"
@@ -254,6 +265,7 @@ function LevelsForm({
   values: VariantRuleValues;
 }) {
   const save = useFetcher<LevelsActionResult>();
+  const changesLocked = useChangesLocked();
   const saved = save.data;
   const errors = saved && !saved.ok ? saved.errors : {};
 
@@ -292,7 +304,11 @@ function LevelsForm({
           field empty to not use it.
         </s-text>
         <s-stack direction="inline" gap="base" alignItems="center">
-          <s-button type="submit" {...(save.state !== "idle" ? { loading: true } : {})}>
+          <s-button
+            type="submit"
+            {...(changesLocked ? { disabled: true } : {})}
+            {...(save.state !== "idle" ? { loading: true } : {})}
+          >
             Save levels
           </s-button>
           {saved?.ok && save.state === "idle" && (
