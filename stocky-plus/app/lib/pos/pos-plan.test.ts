@@ -8,7 +8,13 @@ vi.mock("../../billing/entitlements.server", async () => ({
   requireActivePlanSnapshot: (...args: unknown[]) => requireActivePlanSnapshot(...args),
 }));
 
-const { POS_NO_PLAN_MESSAGE, requirePosPlan, requirePosPlanFor } = await import("./pos-plan.server");
+const {
+  POS_NO_PLAN_MESSAGE,
+  POS_OVER_LIMIT_MESSAGE,
+  requirePosPlan,
+  requirePosPlanFor,
+  requirePosPlanToRead,
+} = await import("./pos-plan.server");
 const { PosApiError } = await import("./pos-api.server");
 
 const db = {} as never;
@@ -41,6 +47,24 @@ describe("requirePosPlan", () => {
     expect(adminFor).toHaveBeenCalledWith("till.myshopify.com");
   });
 
+  it("says the store is over its plan's limits, not that it has no plan (R228-2)", async () => {
+    requireActivePlanSnapshot.mockRejectedValueOnce(
+      new Response("Over the Essentials plan", {
+        status: 403,
+        headers: { "X-ProPo-Plan-Refusal": "over_limit" },
+      }),
+    );
+    const error = await requirePosPlan(db).catch((reason: unknown) => reason);
+    expect(error).toMatchObject({ status: 403, code: "forbidden", message: POS_OVER_LIMIT_MESSAGE });
+    expect(requireActivePlanSnapshot.mock.lastCall?.[2]).toEqual({ limits: true });
+  });
+
+  it("checks no limits for a list or sheet that only reads (R228-2)", async () => {
+    requireActivePlanSnapshot.mockResolvedValueOnce(undefined);
+    await requirePosPlanToRead(db);
+    expect(requireActivePlanSnapshot.mock.lastCall?.[2]).toEqual({ limits: false });
+  });
+
   it("lets any other failure through", async () => {
     const failure = new Error("database down");
     requireActivePlanSnapshot.mockRejectedValueOnce(failure);
@@ -70,4 +94,27 @@ describe("requirePosPlanFor (owner decision 2026-12-11, 5)", () => {
     expect(error).toBeInstanceOf(PosApiError);
     expect(error).toMatchObject({ status: 403, message: POS_NO_PLAN_MESSAGE });
   });
+});
+
+describe("POS lists and sheets only read (R228-10)", () => {
+  const READS: Record<string, string[]> = {
+    "receiving-api.server.ts": ["listReceivableOrders", "getReceivingSheet"],
+    "stocktake-api.server.ts": ["listCountableStocktakes", "getCountSheet"],
+    "transfer-receiving-api.server.ts": ["listReceivableTransfers", "getTransferReceiveSheet"],
+  };
+
+  it.each(Object.entries(READS).flatMap(([file, names]) => names.map((name) => [file, name])))(
+    "%s %s uses requirePosPlanToRead",
+    async (file, name) => {
+      const { readFileSync } = await import("node:fs");
+      const { join } = await import("node:path");
+      const source = readFileSync(join(__dirname, file), "utf8");
+      const start = source.indexOf(`export async function ${name}(`);
+      expect(start).toBeGreaterThanOrEqual(0);
+      const next = source.indexOf("\nexport ", start + 1);
+      const body = source.slice(start, next < 0 ? undefined : next);
+      expect(body).toContain("await requirePosPlanToRead(db);");
+      expect(body).not.toMatch(/\brequirePosPlan\(/);
+    },
+  );
 });

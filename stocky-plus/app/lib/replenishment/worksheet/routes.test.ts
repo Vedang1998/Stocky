@@ -29,7 +29,12 @@ const mocks = vi.hoisted(() => ({
 const context = {
   admin: { graphql: vi.fn() },
   tenant: { shopId: "shop-a", myshopifyDomain: "shop-a.myshopify.com" },
-  db: { authority: { shopId: "shop-a" } },
+  db: {
+    authority: { shopId: "shop-a" },
+    // Within every plan's location and active variant limits.
+    shopifyLocationFact: { count: vi.fn(async () => 1) },
+    shopifyVariantFact: { count: vi.fn(async () => 1) },
+  },
 };
 
 vi.mock("../../../tenant/require-admin-tenant.server", () => ({

@@ -122,7 +122,7 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
     lines,
     ledger,
     locations,
-    { planActive, planEnded },
+    { planActive, planEnded, overLimit },
     timeZone,
     value,
     recounts,
@@ -169,6 +169,7 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
     recounts,
     planActive,
     planEnded,
+    overLimit,
     timeZone,
     writesEnabled: isInventoryWriteEnabled("stocktakeInventoryWrites"),
   };
@@ -506,6 +507,7 @@ export default function StocktakeCount() {
     value,
     planActive,
     planEnded,
+    overLimit,
     recounts,
     timeZone,
     writesEnabled,
@@ -572,7 +574,11 @@ export default function StocktakeCount() {
       </s-link>
 
       {!planActive && (
-        <PlanRequiredBanner records="This count" ended={planEnded} />
+        <PlanRequiredBanner
+          records="This count"
+          ended={planEnded}
+          overLimit={overLimit}
+        />
       )}
       {open && !writesEnabled && (
         <s-banner

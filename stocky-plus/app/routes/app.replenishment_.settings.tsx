@@ -1,7 +1,13 @@
 import type { ActionFunctionArgs, HeadersFunction, LoaderFunctionArgs } from "react-router";
 import { Form, useActionData, useLoaderData, useNavigation } from "react-router";
 import { boundary } from "@shopify/shopify-app-react-router/server";
-import { getShopEntitlements, requireCapability } from "../billing/entitlements.server";
+import {
+  entitlementsOverLimit,
+  getShopEntitlements,
+  requireCapability,
+  requireCapabilityToStart,
+} from "../billing/entitlements.server";
+import { PlanRequiredBanner } from "../components/PlanRequiredBanner";
 import { MAX_LEAD_TIME_DAYS, type FieldErrors } from "../lib/replenishment/form";
 import {
   DEFAULTABLE_METHODS,
@@ -21,9 +27,14 @@ import { requireAdminTenant } from "../tenant/require-admin-tenant.server";
 
 export const loader = async ({ request, params }: LoaderFunctionArgs) => {
   const { admin, db } = await requireAdminTenant({ request, params });
-  requireCapability(await getShopEntitlements({ admin, db }), "core.replenishment");
-  const defaults = await getReplenishmentDefaults(db);
+  const entitlements = await getShopEntitlements({ admin, db });
+  requireCapability(entitlements, "core.replenishment");
+  const [defaults, overLimit] = await Promise.all([
+    getReplenishmentDefaults(db),
+    entitlementsOverLimit(db, entitlements),
+  ]);
   return {
+    overLimit,
     methods: DEFAULTABLE_METHODS.map((value) => ({ value, label: PARITY_METHOD_LABELS[value] })),
     form: {
       defaultMethod: defaults.defaultMethod,
@@ -43,7 +54,11 @@ type ActionResult = { ok: true } | { ok: false; errors: FieldErrors };
 
 export const action = async ({ request, params }: ActionFunctionArgs) => {
   const { admin, db } = await requireAdminTenant({ request, params });
-  requireCapability(await getShopEntitlements({ admin, db }), "core.replenishment");
+  await requireCapabilityToStart(
+    db,
+    await getShopEntitlements({ admin, db }),
+    "core.replenishment",
+  );
   const parsed = parseDefaultsForm(await request.formData());
   if (!parsed.ok) return { ok: false, errors: parsed.errors } satisfies ActionResult;
   await saveReplenishmentDefaults(db, parsed.values);
@@ -51,7 +66,7 @@ export const action = async ({ request, params }: ActionFunctionArgs) => {
 };
 
 export default function ReplenishmentSettings() {
-  const { form, methods } = useLoaderData<typeof loader>();
+  const { form, methods, overLimit } = useLoaderData<typeof loader>();
   const result = useActionData<typeof action>() as ActionResult | undefined;
   const navigation = useNavigation();
   const errors = result && !result.ok ? result.errors : {};
@@ -62,6 +77,8 @@ export default function ReplenishmentSettings() {
       <s-link slot="breadcrumb-actions" href="/app/replenishment">
         Replenishment
       </s-link>
+
+      {overLimit && <PlanRequiredBanner records="Your settings" overLimit={overLimit} />}
 
       {result?.ok && (
         <s-banner tone="success" heading="Settings saved">

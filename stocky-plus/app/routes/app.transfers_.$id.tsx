@@ -102,7 +102,7 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
     lines,
     history,
     locations,
-    { planActive, planEnded },
+    { planActive, planEnded, overLimit },
     timeZone,
     inTransitValue,
   ] = await Promise.all([
@@ -139,6 +139,7 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
         ),
     planActive,
     planEnded,
+    overLimit,
     timeZone,
     inTransitValue,
     writesEnabled: isInventoryWriteEnabled("transferWrites"),
@@ -647,6 +648,7 @@ export default function TransferDetail() {
     attention,
     planActive,
     planEnded,
+    overLimit,
     timeZone,
     inTransitValue,
     writesEnabled,
@@ -717,7 +719,11 @@ export default function TransferDetail() {
       </s-link>
 
       {!planActive && (
-        <PlanRequiredBanner records="This transfer" ended={planEnded} />
+        <PlanRequiredBanner
+          records="This transfer"
+          ended={planEnded}
+          overLimit={overLimit}
+        />
       )}
       {managedByShopify ? (
         <s-banner
