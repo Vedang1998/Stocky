@@ -152,6 +152,11 @@ export type LineUpdateInput = {
   discountPercent: Prisma.Decimal | null;
   taxRatePercent: Prisma.Decimal | null;
   note: string | null;
+  /**
+   * The editor showed the cost read-only (stock had been received), so the
+   * posted cost is the figure it displayed, not one the merchant typed.
+   */
+  costShownReadOnly?: boolean;
 };
 
 export type ChargeInput = {
@@ -218,6 +223,7 @@ export function parseLineUpdateForm(form: FormReader): LineUpdateInput | null {
     discountPercent: form.percent("discountPercent", { label: "Discount" }),
     taxRatePercent: form.percent("taxRatePercent", { label: "Tax rate" }),
     note: form.text("note", { maxLength: 1000, label: "Line note" }),
+    costShownReadOnly: form.checkbox("costShownReadOnly"),
   };
   if (!form.ok || quantity === null) return null;
   return { quantity, ...input };
@@ -843,9 +849,22 @@ export async function updatePurchaseOrderLine(
     if ((line.note ?? null) !== input.note) data.note = input.note;
 
     // A posted cost equal to the current automatic cost is not an override, so
-    // a line the merchant never priced keeps following supplier pricing.
+    // a line the merchant never priced keeps following supplier pricing. The
+    // one exception is a 0 typed on a line that has no cost: the automatic
+    // figure there means "unknown", so the typed 0 records a free item. The
+    // cost box is blank on such a line until stock is received; then it is
+    // read-only and posts the figure back, with a marker saying so. Both the
+    // marker and the received stock rule that out, so that an editor opened
+    // before a receipt was reversed cannot record a free item either.
+    const confirmsZeroCost =
+      input.unitCost !== null &&
+      input.unitCost.isZero() &&
+      !input.costShownReadOnly &&
+      line.receivedQty === 0 &&
+      isMissingCost(line);
     const followsSupplierPricing =
       !line.manualCostOverride &&
+      !confirmsZeroCost &&
       (input.unitCost === null || input.unitCost.equals(line.unitCost));
     const manualCost = followsSupplierPricing ? null : input.unitCost;
     if (manualCost !== null) {

@@ -103,6 +103,7 @@ model Shop {
   purchaseOrderReceiptLines     PurchaseOrderReceiptLine[]
   replenishmentSettings ReplenishmentSettings[]
   replenishmentVariantRules ReplenishmentVariantRule[]
+  replenishmentLevelChanges ReplenishmentLevelChange[]
   replenishmentWorksheets ReplenishmentWorksheet[]
   replenishmentWorksheetLines ReplenishmentWorksheetLine[]
   dailyStockSnapshots DailyStockSnapshot[]
@@ -2805,6 +2806,39 @@ model ReplenishmentVariantRule {
   @@unique([shopId, id])
   @@unique([shopId, variantGid, scopeKey])
   @@index([shopId, scopeKey])
+}
+
+/// History of planning levels changed by a bulk "Set levels" save on a
+/// worksheet: one row per variant whose levels the save changed, with the
+/// levels before and after. Rows are only ever added; a trigger refuses
+/// every UPDATE and the app role has no DELETE. A variant with no levels
+/// before (or after) the save has all five "before" (or "after") fields null.
+model ReplenishmentLevelChange {
+  id                         String   @id @default(cuid())
+  shopId                     String
+  /// One bulk save: every row it wrote shares this id.
+  batchId                    String   @db.VarChar(64)
+  variantGid                 String   @db.VarChar(256)
+  scopeKey                   String   @db.VarChar(256)
+  beforeMinimumQuantity      Int?
+  beforeShelfLimitQuantity   Int?
+  beforeReorderPointQuantity Int?
+  beforeSafetyStockQuantity  Int?
+  beforeLeadTimeDays         Int?
+  afterMinimumQuantity       Int?
+  afterShelfLimitQuantity    Int?
+  afterReorderPointQuantity  Int?
+  afterSafetyStockQuantity   Int?
+  afterLeadTimeDays          Int?
+  byUserId                   String?  @db.VarChar(64)
+  createdAt                  DateTime @default(now())
+
+  shop Shop @relation(fields: [shopId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@unique([shopId, id])
+  @@index([shopId, createdAt])
+  @@index([shopId, batchId])
+  @@index([shopId, variantGid, scopeKey, createdAt])
 }
 
 enum ReplenishmentStockStatus {

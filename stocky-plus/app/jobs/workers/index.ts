@@ -9,6 +9,7 @@ import { assertCanonicalWriterCapacityAtStartup } from "./catalog-facts/capacity
 import { startPrivacyMaintenanceLoop } from "../../privacy/maintenance.server";
 import { startStrandedJobRecoveryLoop } from "./stranded-job-recovery";
 import { startDailyStockSnapshotLoop } from "./daily-stock-snapshots";
+import { startNightlyOrderReconcileLoop } from "./order-facts-nightly";
 
 async function main() {
   console.log("Starting Stocky++ workers...");
@@ -50,6 +51,7 @@ async function main() {
   startStrandedJobRecoveryLoop();
   startPrivacyMaintenanceLoop();
   startDailyStockSnapshotLoop();
+  startNightlyOrderReconcileLoop();
 
   console.log("Workers running. Press Ctrl+C to stop.");
 }
