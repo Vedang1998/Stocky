@@ -21,6 +21,7 @@ import {
   readPlanAccess,
   requirePlanFor,
 } from "../services/inventory-writes/plan-access.server";
+import { receiptPlanStep } from "../services/inventory-writes/plan-steps";
 import { requirePurchasingContext } from "../services/purchasing/actor.server";
 import { PurchasingError } from "../services/purchasing/errors";
 import { listLocations } from "../services/purchasing/locations.server";
@@ -71,13 +72,15 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
 
 export const action = async ({ request, params }: ActionFunctionArgs) => {
   const context = await requirePurchasingContext({ request, params });
+  const form = await request.formData();
   // Receiving finishes an order already sent or ordered, which a shop may do
   // without an active plan (owner decision 5); the receipt itself refuses an
-  // order that is not open for receiving.
-  await requirePlanFor("finish", context.db, context.admin, {
+  // order that is not open for receiving. Extra units need a plan (R237-1).
+  const step = receiptPlanStep(form.get("allowOverReceipt") !== null);
+  await requirePlanFor(step, context.db, context.admin, {
     document: "purchase order receipt",
   });
-  return receiveDelivery(context, params.id ?? "", await request.formData());
+  return receiveDelivery(context, params.id ?? "", form);
 };
 
 function labelsHref(
@@ -179,6 +182,7 @@ export default function ReceiveDelivery() {
               idempotencyKey={formKey}
               fieldErrors={failure?.fieldErrors ?? {}}
               orderHref={orderHref}
+              extraUnitsAllowed={planActive}
             />
           )}
         </s-stack>
@@ -205,12 +209,15 @@ function ReceiveForm({
   idempotencyKey,
   fieldErrors,
   orderHref,
+  extraUnitsAllowed,
 }: {
   lines: ReceivableLine[];
   fillAll: boolean;
   idempotencyKey: string;
   fieldErrors: Record<string, string>;
   orderHref: string;
+  /** Accepting more than the order expects needs a plan (R237-1). */
+  extraUnitsAllowed: boolean;
 }) {
   const navigation = useNavigation();
   const [counts, setCounts] = useState(() => initialCounts(lines, fillAll));
@@ -387,11 +394,18 @@ function ReceiveForm({
               error={fieldErrors.note}
             />
           </s-stack>
-          <s-checkbox
-            label="Allow more units than the order still expects"
-            name="allowOverReceipt"
-            details="Without this, a line that exceeds what is still expected is refused."
-          />
+          {extraUnitsAllowed ? (
+            <s-checkbox
+              label="Allow more units than the order still expects"
+              name="allowOverReceipt"
+              details="Without this, a line that exceeds what is still expected is refused."
+            />
+          ) : (
+            <s-text color="subdued">
+              Receiving more units than the order still expects needs an active
+              plan.
+            </s-text>
+          )}
           <s-stack direction="inline" gap="small-200" alignItems="center">
             <s-button
               type="submit"

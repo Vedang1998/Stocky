@@ -68,6 +68,16 @@ export const PURCHASE_ORDER_FINISH_STEPS: ReadonlySet<string> = new Set([
 ]);
 
 /**
+ * The plan rule for receiving a delivery on a purchase order, in the admin
+ * and at POS. Receiving what the order still expects finishes it; accepting
+ * more than that adds stock nobody ordered, so it is new work and needs a
+ * plan (R237-1). The admin form counts as asking for extra units whenever it
+ * sends the field at all, whatever its value.
+ */
+export const receiptPlanStep = (allowOverReceipt: boolean): PlanStep =>
+  allowOverReceipt ? "start" : "finish";
+
+/**
  * The plan rule for a step a form names. Anything that is not exactly one
  * of the finishing steps, a missing or misspelled name included, is `start`
  * and needs a plan.

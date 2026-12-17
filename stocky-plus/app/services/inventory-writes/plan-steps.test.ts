@@ -14,6 +14,7 @@ import {
   TRANSFER_FINISH_STEPS,
   adjustmentPlanStep,
   purchaseOrderPlanStep,
+  receiptPlanStep,
   stocktakePlanStep,
   transferPlanStep,
 } from "./plan-steps";
@@ -113,6 +114,11 @@ describe("steps a lapsed plan may still take", () => {
     expect(purchaseOrderPlanStep(intent)).toBe("start");
   });
 
+  it("receives what the order still expects as finishing, and extra units as new work (R237-1)", () => {
+    expect(receiptPlanStep(false)).toBe("finish");
+    expect(receiptPlanStep(true)).toBe("start");
+  });
+
   it("lets each listed step through as a finishing step", () => {
     for (const intent of TRANSFER_FINISH_STEPS) {
       expect(transferPlanStep(intent), intent).toBe("finish");
@@ -154,12 +160,10 @@ describe("where the plan check is skipped for a finishing step (R222-2)", () => 
     expect(files.length).toBeGreaterThan(300);
   });
 
-  it("names the finishing step outright only where a count already started is counted, a transfer in transit is received, or a purchase order already sent or ordered is received", () => {
+  it("names the finishing step outright only at POS, in the one call that counts and the one that receives, each of which works on a count already started or a transfer in transit", () => {
     expect(callsOf(/\brequire(?:Pos)?PlanFor\(\s*["'`]finish["'`]/g)).toEqual({
-      "lib/pos/receiving-api.server.ts": 1,
       "lib/pos/stocktake-api.server.ts": 1,
       "lib/pos/transfer-receiving-api.server.ts": 1,
-      "routes/app.purchase-orders_.$id_.receive.tsx": 1,
     });
   });
 
@@ -169,6 +173,11 @@ describe("where the plan check is skipped for a finishing step (R222-2)", () => 
     });
     expect(callsOf(/\bpurchaseOrderPlanStep\(/g)).toEqual({
       "routes/app.purchase-orders_.$id.tsx": 1,
+    });
+    // Receiving a delivery: finishing, unless it accepts extra units (R237-1).
+    expect(callsOf(/\breceiptPlanStep\(/g)).toEqual({
+      "lib/pos/receiving-api.server.ts": 1,
+      "routes/app.purchase-orders_.$id_.receive.tsx": 1,
     });
     expect(callsOf(/\btransferPlanStep\(/g)).toEqual({
       "routes/app.transfers_.$id.tsx": 1,
@@ -190,12 +199,12 @@ describe("where the plan check is skipped for a finishing step (R222-2)", () => 
 
     expect(firstArguments.sort()).toEqual([
       "lib/pos/pos-plan.server.ts: step",
-      'lib/pos/receiving-api.server.ts: "finish"',
+      "lib/pos/receiving-api.server.ts: step",
       'lib/pos/stocktake-api.server.ts: "finish"',
       'lib/pos/transfer-receiving-api.server.ts: "finish"',
       "routes/app.adjustments.tsx: step",
       "routes/app.purchase-orders_.$id.tsx: step",
-      'routes/app.purchase-orders_.$id_.receive.tsx: "finish"',
+      "routes/app.purchase-orders_.$id_.receive.tsx: step",
       "routes/app.stocktakes_.$id.tsx: step",
       "routes/app.transfers_.$id.tsx: step",
     ]);

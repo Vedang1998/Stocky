@@ -90,6 +90,13 @@ const WRITES: Write[] = [
       currency: "USD",
     },
   },
+  // Extra units are new work (R237-1): asking for them at all needs a plan.
+  ...["on", "", "off"].map((allowOverReceipt) => ({
+    name: `receive a delivery with allowOverReceipt=${JSON.stringify(allowOverReceipt)}`,
+    route: () => import("../routes/app.purchase-orders_.$id_.receive"),
+    params: { id: "po-1" },
+    fields: { idempotencyKey: "key-3", allowOverReceipt },
+  })),
   ...[
     "delete",
     "markSent",

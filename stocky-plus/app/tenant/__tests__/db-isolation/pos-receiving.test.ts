@@ -5,6 +5,7 @@
  * isolation.
  */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { POS_NO_PLAN_MESSAGE } from "../../../lib/pos/pos-plan.server";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { PosApiError } from "../../../lib/pos/pos-api.server";
 import {
@@ -554,6 +555,25 @@ describe("receiving at POS", () => {
       expect(result.outcome).toBe("posted");
       expect(stock(BLUE_ITEM)).toBe(8);
       expect(await prisma.purchaseOrderReceipt.count()).toBe(1);
+    });
+
+    it("refuses units beyond what the order expects without an active plan (R237-1)", async () => {
+      const po = await orderedPo();
+      await setPlan(false);
+
+      const error = await apiError(
+        receiveAtPos(
+          contextFor(dbA),
+          po.id,
+          WAREHOUSE,
+          { ...body([{ lineItemId: po.lineId(BLUE), acceptedQty: 5000 }]), allowOverReceipt: true },
+          deps(enabled()),
+        ),
+      );
+
+      expect(error).toMatchObject({ status: 403, code: "forbidden", message: POS_NO_PLAN_MESSAGE });
+      expect(stock(BLUE_ITEM)).toBe(4);
+      expect(await prisma.purchaseOrderReceipt.count()).toBe(0);
     });
 
     it("still refuses to receive a draft without an active plan, and writes nothing", async () => {

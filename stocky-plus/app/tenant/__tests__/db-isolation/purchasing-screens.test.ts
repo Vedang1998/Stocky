@@ -1584,6 +1584,15 @@ describe("purchase-order pages", () => {
                 notes: "changed without a plan",
               }),
             ),
+          // Extra units are new work (R237-1).
+          () =>
+            receiveRoute.action(
+              actionArgs(receivePath, params, {
+                idempotencyKey: "screens-no-plan-extra",
+                [`accepted-${po.blueLineId}`]: "5000",
+                allowOverReceipt: "on",
+              }),
+            ),
         ];
 
         for (const page of pages) expect(page).toContain(PLAN_REQUIRED_HEADING);
@@ -1595,6 +1604,10 @@ describe("purchase-order pages", () => {
         );
         expect(pages[2]).toContain(
           "This order has been placed, so its deliveries can still be received.",
+        );
+        expect(pages[2]).not.toContain('name="allowOverReceipt"');
+        expect(pages[2]).toContain(
+          "Receiving more units than the order still expects needs an active plan.",
         );
         for (const write of writes) {
           await expect(write()).rejects.toMatchObject({ status: 403 });

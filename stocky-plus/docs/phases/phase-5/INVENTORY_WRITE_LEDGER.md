@@ -799,7 +799,9 @@ and every place in `app/` that lets a finishing step through.
 
 Receiving a purchase order accepts only an order that is sent, ordered or
 partly received and not archived (`receivingDenial`), so a draft cannot be
-received without a plan. The log line names the document (`purchase order
+received without a plan. Accepting more units than the order still expects
+(`allowOverReceipt`) is new stock nobody ordered, so it needs a plan
+(`receiptPlanStep`, R237-1); without one the admin form does not offer it. The log line names the document (`purchase order
 receipt`, `purchase order`) where the caller passes one.
 
 ## Staff identity
