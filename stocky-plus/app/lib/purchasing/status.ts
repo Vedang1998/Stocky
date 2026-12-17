@@ -181,6 +181,34 @@ export function receivingDenial(state: LifecycleState): string | null {
 }
 
 /**
+ * What can still be done to an order without an active plan (owner decision
+ * 5), as one sentence for the plan banner: receive what is still to come,
+ * and close or cancel it, the steps the purchase order page lets through.
+ * Undefined when none of them is open.
+ */
+export function finishingWithoutPlan(
+  permissions: {
+    receivingDenial: string | null;
+    actions: readonly PurchaseOrderAction[];
+  },
+  totals: { remainingUnits: number },
+): string | undefined {
+  const receivable =
+    permissions.receivingDenial === null && totals.remainingUnits > 0;
+  const ending = permissions.actions.includes("close")
+    ? "closed"
+    : permissions.actions.includes("cancel")
+      ? "cancelled"
+      : null;
+  if (receivable) {
+    return ending
+      ? `Deliveries on this order can still be received, and it can be ${ending}.`
+      : "Deliveries on this order can still be received.";
+  }
+  return ending ? `This order can still be ${ending}.` : undefined;
+}
+
+/**
  * Status once received quantities have changed. Receiving moves an open order
  * to PARTIAL or RECEIVED and reversing a receipt moves it back; draft, closed
  * and cancelled orders keep their status.

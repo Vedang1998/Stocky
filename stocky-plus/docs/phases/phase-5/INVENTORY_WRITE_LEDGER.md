@@ -779,9 +779,14 @@ those buttons open, so the two cannot disagree:
 - **Adjustments page:** "Finish applying" (`resume`), which sends only the
   changes of a recorded adjustment that Shopify has not confirmed. A new
   adjustment and a reversal need a plan.
-- **POS:** counting a count already started and receiving a transfer in
-  transit call `requirePosPlanFor("finish", db)`. Their lists and sheets only
-  read, and ask no plan, as the admin pages do.
+- **Purchase order page:** finishing a receipt Shopify has not confirmed
+  (`resumeReceipt`), closing a received order short (`close`) and `cancel`
+  (only while nothing was received). Receiving a delivery, on its own page,
+  is always a finishing step. Editing, sending, ordering, duplicating,
+  archiving and reversing a receipt need a plan.
+- **POS:** counting a count already started, receiving a transfer in transit
+  and receiving a purchase order call `requirePosPlanFor("finish", db)`.
+  Their lists and sheets only read, and ask no plan, as the admin pages do.
 
 A step is a finishing step only when its name is exactly on the list; a
 missing or misspelled name needs a plan. The list does not decide whether a
@@ -792,8 +797,10 @@ finishing step taken without a plan is logged (`[billing] finishing a document
 without an active plan`, with the shop). `plan-steps.test.ts` pins the lists
 and every place in `app/` that lets a finishing step through.
 
-Receiving a purchase order, in the admin and at POS, still needs an active
-plan; that belongs to purchasing and is not changed here.
+Receiving a purchase order accepts only an order that is sent, ordered or
+partly received and not archived (`receivingDenial`), so a draft cannot be
+received without a plan. The log line names the document (`purchase order
+receipt`, `purchase order`) where the caller passes one.
 
 ## Staff identity
 

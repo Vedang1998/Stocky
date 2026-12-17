@@ -76,15 +76,16 @@ describe("pages with the plan banner", () => {
   });
 
   it.each(pages.map(({ file, source }) => [file, source]))(
-    "%s tells a shop whose plan ended that it ended",
+    "%s tells a shop over its plan's limits why, and a shop whose plan ended that it ended",
     (_file, source) => {
-      const banners = source.match(/<PlanRequiredBanner[^>]*>/g) ?? [];
+      const banners = source.match(/<PlanRequiredBanner[\s\S]*?\/>/g) ?? [];
       for (const banner of banners) {
+        // Without the reason an over-limit shop with an active plan is told
+        // it has no plan (R228-13, R232-6).
+        expect(banner).toContain("overLimit={overLimit}");
         // A page behind requireCapability refuses a shop without a plan
         // outright, so its banner only ever explains the plan's limits.
-        if (source.includes("requireCapability(")) {
-          expect(banner).toContain("overLimit={overLimit}");
-        } else {
+        if (!source.includes("requireCapability(")) {
           expect(banner).toContain("ended={planEnded}");
         }
       }

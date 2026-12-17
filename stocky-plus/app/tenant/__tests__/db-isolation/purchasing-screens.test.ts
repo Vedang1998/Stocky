@@ -1534,7 +1534,7 @@ describe("purchase-order pages", () => {
       expect(await prisma.purchaseOrder.count()).toBe(1);
     });
 
-    it("tells a shop with no plan that changes are unavailable, and refuses them", async () => {
+    it("tells a shop with no plan that changes are unavailable, refuses them, and still lets it receive an order already placed", async () => {
       const po = await purchaseOrder({ ordered: true });
       const { supplierId, poNumber } =
         await prisma.purchaseOrder.findUniqueOrThrow({ where: { id: po.id } });
@@ -1584,20 +1584,35 @@ describe("purchase-order pages", () => {
                 notes: "changed without a plan",
               }),
             ),
-          () =>
-            receiveRoute.action(
-              actionArgs(receivePath, params, {
-                idempotencyKey: "screens-no-plan-receipt",
-                [`accepted-${po.blueLineId}`]: "1",
-              }),
-            ),
         ];
 
         for (const page of pages) expect(page).toContain(PLAN_REQUIRED_HEADING);
         expect(pages[1]).toContain(`Purchase order ${poNumber}`);
+        // The order is placed, so the banner says it can still be received
+        // (owner decision 5).
+        expect(pages[1]).toContain(
+          "Deliveries on this order can still be received, and it can be cancelled.",
+        );
+        expect(pages[2]).toContain(
+          "This order has been placed, so its deliveries can still be received.",
+        );
         for (const write of writes) {
           await expect(write()).rejects.toMatchObject({ status: 403 });
         }
+        const info = vi.spyOn(console, "info").mockImplementation(() => {});
+        const received = await receiveRoute.action(
+          actionArgs(receivePath, params, {
+            idempotencyKey: "screens-no-plan-receipt",
+            [`accepted-${po.blueLineId}`]: "1",
+          }),
+        );
+        // Past the plan gate: the receiving write switch, off in this
+        // test, is what answers.
+        expect(received).toMatchObject({
+          ok: false,
+          error: RECEIVING_OFF_MESSAGE,
+        });
+        info.mockRestore();
       });
 
       expect(await prisma.purchaseOrder.count()).toBe(1);

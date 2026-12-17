@@ -11,14 +11,16 @@ import {
   useNavigation,
 } from "react-router";
 import { boundary } from "@shopify/shopify-app-react-router/server";
-import { requireActivePlanSnapshot } from "../billing/entitlements.server";
 import { PlanRequiredBanner } from "../components/PlanRequiredBanner";
 import { isInventoryWriteEnabled } from "../lib/feature-flags.server";
 import { RECEIVING_OFF_MESSAGE } from "../lib/po-display";
 import { findScannedLine, readCount } from "../lib/purchasing/receiving-scan";
 import { STATUS_LABELS, STATUS_TONES } from "../lib/purchasing/status";
 import { submitOnEnter } from "../lib/submit-on-enter";
-import { readPlanAccess } from "../services/inventory-writes/plan-access.server";
+import {
+  readPlanAccess,
+  requirePlanFor,
+} from "../services/inventory-writes/plan-access.server";
 import { requirePurchasingContext } from "../services/purchasing/actor.server";
 import { PurchasingError } from "../services/purchasing/errors";
 import { listLocations } from "../services/purchasing/locations.server";
@@ -69,7 +71,12 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
 
 export const action = async ({ request, params }: ActionFunctionArgs) => {
   const context = await requirePurchasingContext({ request, params });
-  await requireActivePlanSnapshot(context.db, context.admin);
+  // Receiving finishes an order already sent or ordered, which a shop may do
+  // without an active plan (owner decision 5); the receipt itself refuses an
+  // order that is not open for receiving.
+  await requirePlanFor("finish", context.db, context.admin, {
+    document: "purchase order receipt",
+  });
   return receiveDelivery(context, params.id ?? "", await request.formData());
 };
 
@@ -110,6 +117,11 @@ export default function ReceiveDelivery() {
         <PlanRequiredBanner
           records="Purchase orders"
           ended={planEnded}
+          finishing={
+            worksheet.denial === null
+              ? "This order has been placed, so its deliveries can still be received."
+              : undefined
+          }
           overLimit={overLimit}
         />
       )}
