@@ -23,7 +23,7 @@ type Variant = { shopifyVariantId: string; title: string };
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   const { admin, db } = await requireAdminTenant({ request });
-  const [components, variants, { planActive, planEnded }] = await Promise.all([
+  const [components, variants, { planActive, planEnded, overLimit }] = await Promise.all([
     db.bomComponent.findMany({
       where: {},
       orderBy: { bundleVariantId: "asc" },
@@ -37,7 +37,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     }) as Promise<Variant[]>,
     readPlanAccess(db, admin),
   ]);
-  return { ...serializeDecimals({ components, variants }), planActive, planEnded };
+  return { ...serializeDecimals({ components, variants }), planActive, planEnded, overLimit };
 };
 
 type ActionResult = { ok: true } | { ok: false; errors: BundleComponentErrors };
@@ -90,7 +90,7 @@ export const action = async ({ request }: ActionFunctionArgs): Promise<ActionRes
 };
 
 export default function Bundles() {
-  const { components, variants, planActive, planEnded } = useLoaderData<typeof loader>();
+  const { components, variants, planActive, planEnded, overLimit } = useLoaderData<typeof loader>();
   const result = useActionData<typeof action>();
   const errors = result && !result.ok ? result.errors : {};
 
@@ -106,7 +106,9 @@ export default function Bundles() {
 
   return (
     <s-page heading="Bundles / Bill of Materials">
-      {!planActive && <PlanRequiredBanner records="Bundles" ended={planEnded} />}
+      {!planActive && (
+        <PlanRequiredBanner records="Bundles" ended={planEnded} overLimit={overLimit} />
+      )}
       <s-section heading="Map a component">
         <s-paragraph>
           When a bundle sells, each of its components is counted as sold too,
