@@ -6,7 +6,15 @@
  * in-memory Shopify double from the ledger suite. Plain ship, receive and
  * cancel are covered in stocktake-transfer-ledger.test.ts.
  */
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import type { PrismaClient } from "@prisma/client";
 import type { ExecuteInventoryOperationOptions } from "../../../app/services/inventory-writes/execute.server";
 import type { ReadLevelQuantities } from "../../../app/services/inventory-writes/shopify-levels.server";
@@ -3700,13 +3708,29 @@ describe("transfer workflow", () => {
       const id = await draftTransfer();
       const { held, released } = holdTransfer(id, HOLD_MS);
       await held;
+      const warn = vi
+        .spyOn(console, "warn")
+        .mockImplementation(() => undefined);
 
       const shipped = await shipTransfer(dbA, null, STAFF, id, {
         ...enabled(),
         recordLimits: IMPATIENT,
       });
+      const logged = warn.mock.calls;
+      warn.mockRestore();
 
       expect(shipped).toEqual(BUSY);
+      // One line in the server log, for the operator.
+      expect(logged).toEqual([
+        [
+          "A transfer step ran out of time and was answered as busy",
+          {
+            transferId: id,
+            step: "TransferShipment",
+            error: expect.any(String),
+          },
+        ],
+      ]);
       expect(await operations("TransferShipment", id)).toEqual([]);
       expect(shopify.requests).toHaveLength(0);
       await released;
