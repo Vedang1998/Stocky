@@ -18,6 +18,7 @@ import type {
   PreviewFormValues,
   WorksheetActionResult,
 } from "../components/replenishment/types";
+import { ChangesLockedContext } from "../components/replenishment/changes-locked";
 import { ColumnsModal } from "../components/replenishment/ColumnsModal";
 import { LevelsBulkModal } from "../components/replenishment/LevelsBulkModal";
 import { WorksheetTable } from "../components/replenishment/WorksheetTable";
@@ -429,6 +430,17 @@ function plural(count: number, one: string, many: string): string {
 }
 
 export default function Worksheet() {
+  // Over the plan's limits every action here is refused, so its forms are
+  // disabled (R228-15).
+  const { overLimit } = useLoaderData<typeof loader>();
+  return (
+    <ChangesLockedContext.Provider value={overLimit != null}>
+      <WorksheetPage />
+    </ChangesLockedContext.Provider>
+  );
+}
+
+function WorksheetPage() {
   const data = useLoaderData<typeof loader>();
   const {
     worksheet,

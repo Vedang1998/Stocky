@@ -1,4 +1,5 @@
 import { useFetcher } from "react-router";
+import { useChangesLocked } from "./changes-locked";
 import type { ReactNode } from "react";
 import { formatDecimal, MISSING_VALUE } from "../../lib/decimal-format";
 import { variantLabel } from "../../lib/replenishment/worksheet/labels";
@@ -71,6 +72,7 @@ function SortableHeader({
 
 function QuantityCell({ line }: { line: WorksheetLine }) {
   const fetcher = useFetcher<WorksheetActionResult>();
+  const locked = useChangesLocked();
   const result = fetcher.data?.intent === "setQuantity" ? fetcher.data : null;
 
   if (line.purchaseOrderId) {
@@ -95,6 +97,7 @@ function QuantityCell({ line }: { line: WorksheetLine }) {
         max={MAX_QUANTITY}
         step={1}
         value={String(line.orderQuantity)}
+        {...(locked ? { disabled: true } : {})}
         error={result && !result.ok ? result.message : undefined}
         onChange={(event) => {
           const value = event.currentTarget.value.trim();
@@ -107,6 +110,7 @@ function QuantityCell({ line }: { line: WorksheetLine }) {
           <s-button
             variant="tertiary"
             accessibilityLabel={`Return ${variantLabel(line)} to the suggested quantity`}
+            {...(locked ? { disabled: true } : {})}
             onClick={() => save("")}
           >
             Use suggestion

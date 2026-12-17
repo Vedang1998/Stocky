@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useFetcher } from "react-router";
+import { useChangesLocked } from "./changes-locked";
 import { formatMoney } from "../../lib/decimal-format";
 import type { OrderGroup } from "../../lib/replenishment/worksheet/orders.server";
 import type { WorksheetActionResult } from "./types";
@@ -39,6 +40,7 @@ export function OrderPanel({
 
   const result = fetcher.data?.intent === "createOrders" ? fetcher.data : null;
   const busy = fetcher.state !== "idle";
+  const locked = useChangesLocked();
   const changedLines = result?.ok
     ? result.orders.reduce((count, order) => count + order.changedLines, 0)
     : 0;
@@ -148,7 +150,7 @@ export function OrderPanel({
                     <s-table-cell>
                       <s-button
                         accessibilityLabel={`Create a draft purchase order for ${group.supplierName}`}
-                        {...(busy || !locationGid ? { disabled: true } : {})}
+                        {...(busy || locked || !locationGid ? { disabled: true } : {})}
                         {...(busy && submitted.includes(group.supplierId) ? { loading: true } : {})}
                         onClick={() => create([group.supplierId])}
                       >
@@ -163,7 +165,7 @@ export function OrderPanel({
             {groups.length > 1 && (
               <s-button
                 variant="primary"
-                {...(busy || !locationGid ? { disabled: true } : {})}
+                {...(busy || locked || !locationGid ? { disabled: true } : {})}
                 onClick={() => create(groups.map((group) => group.supplierId))}
               >
                 Create all {groups.length} draft purchase orders
