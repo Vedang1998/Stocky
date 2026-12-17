@@ -72,6 +72,12 @@ vi.mock("../tenant/require-admin-tenant.server", () => ({
 }));
 
 /** The shop's own reasons; none unless a test adds some. */
+const usage = vi.hoisted(() => ({
+  countActiveLocations: vi.fn(),
+  countActiveVariants: vi.fn(),
+}));
+vi.mock("../billing/usage.server", () => usage);
+
 const ownReasons = vi.hoisted(() => ({ listOwnAdjustmentReasons: vi.fn() }));
 vi.mock("./adjustments/adjustment-reasons.server", () => ownReasons);
 
@@ -99,6 +105,8 @@ vi.mock("react-router", async () => {
 import * as route from "../routes/app.adjustments";
 import { loader as exportLoader } from "../routes/app.adjustments_.export";
 import { STAFF_REQUIRED_MESSAGE } from "./inventory-writes/actor.server";
+import { PLAN_REFUSAL_HEADER } from "../billing/entitlements.server";
+import { forgetPlanLimitCountsForTests } from "../billing/plan-limits.server";
 
 function post(fields: Record<string, string>): ActionFunctionArgs {
   return {
@@ -1066,6 +1074,89 @@ describe("Adjustments without an active plan", () => {
     expect(response.status).toBe(200);
     expect(await response.text()).toContain("RED-75");
     expect(context.db.shopSettings.findUnique).not.toHaveBeenCalled();
+  });
+});
+
+describe("Adjustments for a shop over its plan's limits (owner decisions 4 and 5)", () => {
+  // Essentials includes one location; this shop has two.
+  beforeEach(() => {
+    forgetPlanLimitCountsForTests();
+    context.db.shopSettings.findUnique.mockResolvedValue({
+      subscriptionActive: true,
+      subscriptionPlan: "essentials",
+      subscriptionEndsAt: null,
+    });
+    usage.countActiveLocations.mockResolvedValue(2);
+    usage.countActiveVariants.mockResolvedValue(10);
+  });
+
+  const attempt = async (fields: Record<string, string>): Promise<unknown> => {
+    try {
+      return await route.action(post(fields));
+    } catch (thrown) {
+      return thrown;
+    }
+  };
+
+  it("refuses a new adjustment and a reversal, and says the shop is over its limits (R232-5)", async () => {
+    for (const intent of ["submit", "reverse"]) {
+      const refusal = await attempt({ ...FORM, intent, operationId: "op-1" });
+      expect(refusal, intent).toBeInstanceOf(Response);
+      expect((refusal as Response).status, intent).toBe(403);
+      expect(
+        (refusal as Response).headers.get(PLAN_REFUSAL_HEADER),
+        intent,
+      ).toBe("over_limit");
+    }
+
+    expect(service.submitAdjustment).not.toHaveBeenCalled();
+    expect(service.reverseAdjustment).not.toHaveBeenCalled();
+  });
+
+  it("still finishes applying an adjustment that stopped partway, without counting the limits (R232-5)", async () => {
+    service.resumeAdjustment.mockResolvedValue({ ok: true });
+
+    expect(
+      await attempt({ ...FORM, intent: "resume", operationId: "op-1" }),
+    ).toEqual({ ok: true, notice: "Shopify has now confirmed every change." });
+
+    expect(service.resumeAdjustment).toHaveBeenCalledTimes(1);
+    expect(usage.countActiveLocations).not.toHaveBeenCalled();
+    expect(usage.countActiveVariants).not.toHaveBeenCalled();
+  });
+
+  it("shows the over-limit banner, says what can still be finished, and leaves only Finish applying open (R232-6)", async () => {
+    isInventoryWriteEnabled.mockReturnValue(true);
+    service.listAdjustments.mockResolvedValue([
+      entry({ status: "RETRY_PENDING", canResume: true, canReverse: false }),
+    ]);
+
+    const data = await route.loader(get("/app/adjustments"));
+    expect(data).toMatchObject({ planActive: false, planEnded: false });
+
+    page.loaderData = data;
+    page.actionData = undefined;
+    const html = renderToStaticMarkup(createElement(route.default));
+
+    expect(html).toContain(
+      'heading="This store is over its ProPo plan&#x27;s limits"',
+    );
+    expect(html).not.toContain(
+      'heading="An active ProPo plan is needed to make changes"',
+    );
+    expect(html).toContain(
+      "Adjustments can still be viewed and exported. An adjustment that stopped partway can still be finished.",
+    );
+    const buttons = html.match(/<s-button[^>]*type="submit"[^>]*>[^<]*/g) ?? [];
+    const changes = buttons.filter((button) =>
+      button.includes('variant="primary"'),
+    );
+    expect(changes).toHaveLength(2);
+    for (const button of changes) {
+      expect(button.includes('disabled="true"'), button).toBe(
+        !button.endsWith(">Finish applying"),
+      );
+    }
   });
 });
 
