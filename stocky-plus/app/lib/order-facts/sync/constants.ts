@@ -133,6 +133,14 @@ export const ORDER_FACTS_OBSERVATION_WAIT_WEBHOOK_RETRY_MS =
 export const ORDER_FACTS_OBSERVATION_WAIT_REASON =
   "order_observation_in_flight" as const;
 /**
+ * Why an order a listing named was not written: the read by id returned an
+ * older state of the order than the listing announced (a lagging read,
+ * SEC205-N1). The reconcile sweep holds such an order back and comes for it
+ * again, as it does for an order another job is still reading.
+ */
+export const ORDER_FACTS_READ_OLDER_THAN_LISTED_REASON =
+  "order_read_older_than_listed" as const;
+/**
  * A reconcile sweep that is left with only held-back orders comes back the
  * way a webhook job does: once no read that held it back can still be open.
  */
