@@ -97,24 +97,35 @@ describe("requirePosPlanFor (owner decision 2026-12-11, 5)", () => {
 });
 
 describe("POS lists and sheets only read (R228-10)", () => {
-  const READS: Record<string, string[]> = {
-    "receiving-api.server.ts": ["listReceivableOrders", "getReceivingSheet"],
-    "stocktake-api.server.ts": ["listCountableStocktakes", "getCountSheet"],
-    "transfer-receiving-api.server.ts": ["listReceivableTransfers", "getTransferReceiveSheet"],
-  };
+  /** The function's own source, up to the next export of its file. */
+  async function bodyOf(file: string, name: string): Promise<string> {
+    const { readFileSync } = await import("node:fs");
+    const { join } = await import("node:path");
+    const source = readFileSync(join(__dirname, file), "utf8");
+    const start = source.indexOf(`export async function ${name}(`);
+    expect(start).toBeGreaterThanOrEqual(0);
+    const next = source.indexOf("\nexport ", start + 1);
+    return source.slice(start, next < 0 ? undefined : next);
+  }
 
-  it.each(Object.entries(READS).flatMap(([file, names]) => names.map((name) => [file, name])))(
-    "%s %s uses requirePosPlanToRead",
-    async (file, name) => {
-      const { readFileSync } = await import("node:fs");
-      const { join } = await import("node:path");
-      const source = readFileSync(join(__dirname, file), "utf8");
-      const start = source.indexOf(`export async function ${name}(`);
-      expect(start).toBeGreaterThanOrEqual(0);
-      const next = source.indexOf("\nexport ", start + 1);
-      const body = source.slice(start, next < 0 ? undefined : next);
+  it.each(["listReceivableOrders", "getReceivingSheet"])(
+    "receiving-api.server.ts %s uses requirePosPlanToRead",
+    async (name) => {
+      const body = await bodyOf("receiving-api.server.ts", name);
       expect(body).toContain("await requirePosPlanToRead(db);");
       expect(body).not.toMatch(/\brequirePosPlan\(/);
     },
   );
+
+  // A count already started and a transfer already shipped can be finished
+  // at the till without an active plan (owner decision 5), so the lists and
+  // sheets that lead to those two steps ask for no plan at all.
+  it.each([
+    ["stocktake-api.server.ts", "listCountableStocktakes"],
+    ["stocktake-api.server.ts", "getCountSheet"],
+    ["transfer-receiving-api.server.ts", "listReceivableTransfers"],
+    ["transfer-receiving-api.server.ts", "getTransferReceiveSheet"],
+  ])("%s %s asks for no plan", async (file, name) => {
+    expect(await bodyOf(file, name)).not.toMatch(/requirePosPlan/);
+  });
 });

@@ -8,7 +8,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PrismaClient } from "@prisma/client";
 import { PosApiError } from "../../../app/lib/pos/pos-api.server";
-import { POS_NO_PLAN_MESSAGE } from "../../../app/lib/pos/pos-plan.server";
 import {
   getTransferReceiveSheet,
   listReceivableTransfers,
@@ -961,19 +960,33 @@ describe("receiving a transfer at POS", () => {
       expect((await lineOf(id, RED)).pendingReceiveQty).toBe(0);
     });
 
-    it("needs an active plan for the list, the sheet and every write", async () => {
+    it("still lists, opens, counts in and posts a transfer already in transit without an active plan", async () => {
       const id = await shipped();
       await setPlan(false);
 
-      for (const call of [
-        () => listReceivableTransfers(dbA, DESTINATION),
-        () => getTransferReceiveSheet(dbA, id, DESTINATION),
-        () => receive(id, { intent: "scan", code: "5010001" }),
-        () => receive(id, { intent: "post" }),
-      ]) {
-        const error = await apiError(call());
-        expect(error).toMatchObject({ status: 403, message: POS_NO_PLAN_MESSAGE });
-      }
+      const list = await listReceivableTransfers(dbA, DESTINATION, { stock: enabled() });
+      const sheet = await getTransferReceiveSheet(dbA, id, DESTINATION, { stock: enabled() });
+      expect(list.transfers.map((entry) => entry.id)).toEqual([id]);
+      expect(sheet).toMatchObject({ completed: false });
+
+      expect(await scan(id, "5010001", 4)).toMatchObject({ ok: true, scanned: { countedIn: 4, outstanding: 0 } });
+      expect(await scan(id, "5010002", 6)).toMatchObject({ ok: true });
+      expect(await receive(id, { intent: "post" })).toMatchObject({
+        ok: true,
+        posted: { receivedUnits: 10, completed: true, alreadyDone: false },
+      });
+      expect(stockAt(101, 12)).toBe(4);
+      expect(stockAt(102, 12)).toBe(6);
+      expect((await load(id)).status).toBe("RECEIVED");
+    });
+
+    it("still needs a signed-in staff member, and a transfer in transit, without an active plan", async () => {
+      const id = await shipped();
+      const notShipped = await draft();
+      await setPlan(false);
+
+      expect((await apiError(receive(id, { intent: "scan", code: "5010001" }, { staff: null }))).status).toBe(403);
+      expect((await apiError(scan(notShipped, "5010001"))).status).toBe(409);
       expect((await lineOf(id, RED)).pendingReceiveQty).toBe(0);
     });
 
