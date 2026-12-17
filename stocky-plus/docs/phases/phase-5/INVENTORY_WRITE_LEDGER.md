@@ -355,6 +355,22 @@ each difference to Shopify through `settleInventoryDocument`.
   country of the count's location, by the rule of the transfer papers. Printing reads only; it
   needs no active plan and no write switch. Requests count against the shop's
   allowance for printed documents (see Papers under Transfers).
+- **Labels for the units counted.** The count page links to the Labels page
+  (`/app/labels?stocktake=<id>`), which opens with one label queued for every
+  unit counted (`stocktake-labels.server.ts`): the units counted, never the
+  units expected, so a blind count gives nothing away. An item not counted
+  yet or counted as zero has none, and the link is offered only once an item
+  is counted above zero. An open count queues what is counted so far and the
+  page says so; a completed or a cancelled count keeps its labels. The Labels
+  page holds 200 items and 5,000 labels in one print run; a larger count is
+  cut into runs in the order of the count sheet, each run linking to the next
+  (`&from=200`) and reading only its own lines, by the rule of the labels for
+  a transfer (`app/lib/labels/print-run.ts` holds it for both). On a count
+  that is still being counted a later run can shift by the items counted in
+  between. A count of another shop, an unknown one and a link the page never
+  gave out are answered alike and queue nothing. Reads only: no plan, no
+  write switch, nothing asked of Shopify. The numbers can be changed on the
+  Labels page before printing.
 - Gated by `FEATURE_STOCKTAKE_INVENTORY_WRITES`. While it is off a count can
   be started and counted but not completed.
 - Counts started before this workflow keep the basis they were created with
