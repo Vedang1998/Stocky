@@ -345,6 +345,15 @@ function renderList(loaderData: Record<string, unknown>, actionData?: unknown) {
   return renderToStaticMarkup(createElement(listRoute.default));
 }
 
+/** Runs a step and hands back what it answered or threw. */
+const attempt = async (run: () => Promise<unknown>): Promise<unknown> => {
+  try {
+    return await run();
+  } catch (thrown) {
+    return thrown;
+  }
+};
+
 beforeEach(() => {
   vi.clearAllMocks();
   context.actor = STAFF;
@@ -1981,14 +1990,6 @@ describe("Stocktakes without an active plan", () => {
   const PLAN_BANNER =
     'heading="An active ProPo plan is needed to make changes"';
 
-  const attempt = async (run: () => Promise<unknown>): Promise<unknown> => {
-    try {
-      return await run();
-    } catch (thrown) {
-      return thrown;
-    }
-  };
-
   /** Every submit button with its label; "Find" only searches the count. */
   function submitButtons(html: string) {
     const buttons = html.match(/<s-button[^>]*type="submit"[^>]*>[^<]*/g) ?? [];
@@ -2204,14 +2205,6 @@ describe("Stocktakes for a shop over its plan's limits (owner decisions 4 and 5)
     });
     usage.countActiveLocations.mockResolvedValue(2);
     usage.countActiveVariants.mockResolvedValue(10);
-  };
-
-  const attempt = async (run: () => Promise<unknown>): Promise<unknown> => {
-    try {
-      return await run();
-    } catch (thrown) {
-      return thrown;
-    }
   };
 
   it("refuses starting a count, and a step the count page does not have, and says the shop is over its limits (R232-5)", async () => {
