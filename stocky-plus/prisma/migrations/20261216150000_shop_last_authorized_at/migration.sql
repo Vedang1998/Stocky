@@ -1,0 +1,22 @@
+-- Time of the last authorization Shopify verified for a shop (security
+-- attack test, OPEN-17 (a), risk R-206).
+-- Additive only: one new nullable column, null for every existing row.
+-- "Shop"."lastAuthorizedAt" is set each time the app receives a new access
+-- token for the shop (afterAuth), which Shopify grants only while the app is
+-- installed there. An app/uninstalled delivery that Shopify triggered before
+-- that time belongs to an earlier install and no longer switches the shop
+-- off. Until now only a reinstall the app had itself seen (the shop switched
+-- off, then on again) was known; when the first uninstall never arrived, a
+-- late copy still switched the reinstalled shop off.
+--
+-- Grants on "Shop" are column-level for the sync control-plane role: the
+-- column is in CONTROL_PLANE_SHOP_COLUMNS, and `sync:roles:provision` must
+-- run after this migration and before the app serves requests, as after any
+-- migration that adds a "Shop" column.
+--
+-- Rollback: drop the column. A late uninstall for a shop that was never
+-- switched off here is then honoured again until the merchant next opens
+-- the app, as before this migration.
+
+-- AlterTable
+ALTER TABLE "Shop" ADD COLUMN "lastAuthorizedAt" TIMESTAMP(3);
