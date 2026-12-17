@@ -64,6 +64,7 @@ import {
   MAX_COUNTED_QUANTITY,
   MAX_ITEM_LIST_LENGTH,
 } from "../services/stocktakes/stocktake-limits";
+import { stocktakeLabelsHref } from "../services/stocktakes/stocktake-labels";
 import { differenceValueLine } from "../services/stocktakes/stocktake-value";
 import { getStocktakeDifferenceValue } from "../services/stocktakes/stocktake-value.server";
 import {
@@ -680,6 +681,14 @@ export default function StocktakeCount() {
             >
               Download count sheet (CSV)
             </s-button>
+            {progress.countedAboveZeroCount > 0 && (
+              <s-button
+                href={stocktakeLabelsHref(stocktake.id)}
+                variant="secondary"
+              >
+                Print labels for the units counted
+              </s-button>
+            )}
             {sheetParts.length <= MAX_SHEET_PART_BUTTONS &&
               sheetParts.map((part) => (
                 <s-button

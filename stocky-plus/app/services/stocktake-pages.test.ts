@@ -272,6 +272,7 @@ const line = (extra: Partial<StocktakeLineView> = {}): StocktakeLineView => ({
 const PROGRESS: StocktakeProgress = {
   lineCount: 3,
   countedCount: 2,
+  countedAboveZeroCount: 2,
   uncountedCount: 1,
   zeroFilledCount: 0,
   differenceCount: 1,
@@ -2512,6 +2513,39 @@ describe("Recounts on the count page", () => {
       )?.[0];
       expect(button, label).toContain('disabled="true"');
     }
+  });
+});
+
+describe("Printing labels from the count page", () => {
+  const LABELS_BUTTON =
+    '<s-button href="/app/labels?stocktake=st-1" variant="secondary">Print labels for the units counted</s-button>';
+
+  it("links to the Labels page filled with the units counted", async () => {
+    expect(await renderCount()).toContain(LABELS_BUTTON);
+  });
+
+  it.each(["COMPLETED", "CANCELLED"] as const)(
+    "keeps the link once the count is %s",
+    async (status) => {
+      reads.getStocktake.mockResolvedValue(header({ status }));
+
+      expect(await renderCount()).toContain(LABELS_BUTTON);
+    },
+  );
+
+  it("offers no labels while no item is counted above zero", async () => {
+    reads.getStocktakeProgress.mockResolvedValue({
+      ...PROGRESS,
+      countedAboveZeroCount: 0,
+    });
+
+    expect(await renderCount()).not.toContain("/app/labels");
+  });
+
+  it("keeps the link without an active plan: printing labels changes nothing", async () => {
+    context.db.shopSettings.findUnique.mockResolvedValue(null);
+
+    expect(await renderCount()).toContain(LABELS_BUTTON);
   });
 });
 

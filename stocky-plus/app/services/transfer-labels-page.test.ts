@@ -14,15 +14,19 @@ import type { TransferLabelSource } from "./transfers/transfer-labels";
 const ID = "clxtransfer0001abc123";
 const variant = (n: number) => `gid://shopify/ProductVariant/${n}`;
 
-const { products, transferLabels, context, page } = vi.hoisted(() => ({
-  products: { listLabelLocations: vi.fn(), loadLabelProducts: vi.fn() },
-  transferLabels: { readTransferLabelRun: vi.fn() },
-  context: { db: { tenant: "shop-a" } },
-  page: { loaderData: {} as unknown },
-}));
+const { products, transferLabels, stocktakeLabels, context, page } = vi.hoisted(
+  () => ({
+    products: { listLabelLocations: vi.fn(), loadLabelProducts: vi.fn() },
+    transferLabels: { readTransferLabelRun: vi.fn() },
+    stocktakeLabels: { readStocktakeLabelRun: vi.fn() },
+    context: { db: { tenant: "shop-a" } },
+    page: { loaderData: {} as unknown },
+  }),
+);
 
 vi.mock("./labels/label-products.server", () => products);
 vi.mock("./transfers/transfer-labels.server", () => transferLabels);
+vi.mock("./stocktakes/stocktake-labels.server", () => stocktakeLabels);
 vi.mock("../tenant/require-admin-tenant.server", () => ({
   requireAdminTenant: vi.fn(async () => ({ db: context.db })),
 }));
@@ -123,7 +127,9 @@ describe("Labels page opened for a transfer", () => {
       missing: 0,
       problem: null,
       source: SOURCE,
+      countSource: null,
     });
+    expect(stocktakeLabels.readStocktakeLabelRun).not.toHaveBeenCalled();
   });
 
   it("counts the items that are no longer in the catalog instead of queueing labels for them", async () => {
@@ -226,7 +232,7 @@ describe("Labels page opened for a transfer", () => {
 
     expect(html).not.toContain("Labels for a transfer");
     expect(html).toContain(
-      "open this page from a receipt or a transfer to fill it in for you.",
+      "open this page from a receipt, a transfer or a count to fill it in for you.",
     );
   });
 });
