@@ -1,11 +1,14 @@
 import { describe, expect, it, vi } from "vitest";
 
 const requireActivePlanSnapshot = vi.fn();
-vi.mock("../../billing/entitlements.server", () => ({
+vi.mock("../../billing/entitlements.server", async () => ({
+  ...(await vi.importActual<typeof import("../../billing/entitlements.server")>(
+    "../../billing/entitlements.server",
+  )),
   requireActivePlanSnapshot: (...args: unknown[]) => requireActivePlanSnapshot(...args),
 }));
 
-const { POS_NO_PLAN_MESSAGE, requirePosPlan } = await import("./pos-plan.server");
+const { POS_NO_PLAN_MESSAGE, requirePosPlan, requirePosPlanFor } = await import("./pos-plan.server");
 const { PosApiError } = await import("./pos-api.server");
 
 const db = {} as never;
@@ -42,5 +45,29 @@ describe("requirePosPlan", () => {
     const failure = new Error("database down");
     requireActivePlanSnapshot.mockRejectedValueOnce(failure);
     await expect(requirePosPlan(db)).rejects.toBe(failure);
+  });
+});
+
+describe("requirePosPlanFor (owner decision 2026-12-11, 5)", () => {
+  it("lets staff finish a document in progress without an active plan", async () => {
+    vi.spyOn(console, "info").mockImplementation(() => {});
+    requireActivePlanSnapshot.mockClear();
+    const findUnique = vi.fn(async () => ({ subscriptionActive: false, subscriptionPlan: null, subscriptionEndsAt: null }));
+    const shopDb = {
+      authority: { shopId: "shop-till", myshopifyDomain: "till.myshopify.com" },
+      shopSettings: { findUnique },
+    } as never;
+    const adminFor = vi.fn();
+
+    await expect(requirePosPlanFor("finish", shopDb, adminFor)).resolves.toBeUndefined();
+    expect(requireActivePlanSnapshot).not.toHaveBeenCalled();
+    expect(adminFor).not.toHaveBeenCalled();
+  });
+
+  it("still refuses to start new work without a plan, as a POS error", async () => {
+    requireActivePlanSnapshot.mockRejectedValueOnce(new Response("no plan", { status: 403 }));
+    const error = await requirePosPlanFor("start", db).catch((reason: unknown) => reason);
+    expect(error).toBeInstanceOf(PosApiError);
+    expect(error).toMatchObject({ status: 403, message: POS_NO_PLAN_MESSAGE });
   });
 });

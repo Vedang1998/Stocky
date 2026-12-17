@@ -1,4 +1,7 @@
-import { requireActivePlanSnapshot } from "../../billing/entitlements.server";
+import {
+  requirePlanFor,
+  type PlanStep,
+} from "../../services/inventory-writes/plan-access.server";
 import type { AdminGraphQLClient } from "../../services/shopify-gql.server";
 import type { TenantDb } from "../../tenant/tenant-db.server";
 import { PosApiError } from "./pos-api.server";
@@ -20,8 +23,21 @@ export async function requirePosPlan(
   db: TenantDb,
   adminFor: (shopDomain: string) => Promise<AdminGraphQLClient> = offlineAdmin,
 ): Promise<void> {
+  await requirePosPlanFor("start", db, adminFor);
+}
+
+/**
+ * `requirePosPlan` for one kind of change: `finish` lets staff complete a
+ * document already in progress without an active plan (owner decision
+ * 2026-12-11, see `requirePlanFor`).
+ */
+export async function requirePosPlanFor(
+  step: PlanStep,
+  db: TenantDb,
+  adminFor: (shopDomain: string) => Promise<AdminGraphQLClient> = offlineAdmin,
+): Promise<void> {
   try {
-    await requireActivePlanSnapshot(db, () =>
+    await requirePlanFor(step, db, () =>
       adminFor(db.authority.myshopifyDomain),
     );
   } catch (error) {
