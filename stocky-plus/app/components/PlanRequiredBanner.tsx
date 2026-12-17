@@ -14,11 +14,27 @@ export function PlanRequiredBanner({
   records,
   ended = false,
   finishing,
+  overLimit = null,
 }: {
   records: string;
   ended?: boolean;
   finishing?: string;
+  /** The over-limit reason from `readPlanAccess` (owner decision 4). */
+  overLimit?: string | null;
 }) {
+  if (overLimit) {
+    return (
+      <s-banner
+        tone="warning"
+        heading="This store is over its ProPo plan's limits"
+      >
+        <s-paragraph>
+          {overLimit} {records} can still be viewed and exported. {finishing}{" "}
+          <s-link href="/app/billing">Open Billing</s-link>
+        </s-paragraph>
+      </s-banner>
+    );
+  }
   if (ended) {
     return (
       <s-banner tone="warning" heading="Your ProPo plan's end date has passed">

@@ -1,4 +1,5 @@
 import {
+  planLimitRefusal,
   readPlanSnapshot,
   requireActivePlanSnapshot,
   snapshotAllowsChanges,
@@ -18,6 +19,11 @@ export interface PlanAccess {
    * here so pages unlock their finishing steps from the same answer.
    */
   canFinish: true;
+  /**
+   * Why new work is refused although the plan is active: the shop is over its
+   * plan's location or active variant limit (owner decision 4), or null.
+   */
+  overLimit: string | null;
 }
 
 /**
@@ -39,14 +45,18 @@ export type PlanStep = (typeof PLAN_STEPS)[number];
  * A finishing step without an active plan is logged. Any step value other
  * than `finish` (a misspelled or missing step from a form) is treated as
  * `start`, so only an exact `finish` skips the plan check (R222-1).
+ * `start` also refuses a shop over its plan's limits (owner decision 4);
+ * `limits: false` skips that check, for a step that only reads. `finish`
+ * skips it too.
  */
 export async function requirePlanFor(
   step: PlanStep,
   db: TenantDb,
   admin?: PlanReadAdmin,
+  { limits = true }: { limits?: boolean } = {},
 ): Promise<void> {
   if (step !== "finish") {
-    await requireActivePlanSnapshot(db, admin);
+    await requireActivePlanSnapshot(db, admin, { limits });
     return;
   }
   const settings = await readPlanSnapshot(db);
@@ -71,9 +81,12 @@ export async function readPlanAccess(
 ): Promise<PlanAccess> {
   const settings = await readPlanSnapshot(db, admin);
   const now = new Date();
+  const allowed = snapshotAllowsChanges(settings, now);
+  const overLimit = allowed ? await planLimitRefusal(db, settings) : null;
   return {
-    planActive: snapshotAllowsChanges(settings, now),
+    planActive: allowed && overLimit === null,
     planEnded: snapshotHasEnded(settings, now),
     canFinish: true,
+    overLimit,
   };
 }

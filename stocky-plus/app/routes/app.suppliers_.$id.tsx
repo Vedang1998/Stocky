@@ -58,20 +58,25 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
   const active = supplier.status === "ACTIVE";
 
   const find = (url.searchParams.get("find") ?? "").trim().slice(0, 100);
-  const [profile, { planActive, planEnded }, events, matches, vendors] =
-    await Promise.all([
-      readShopProfile(admin),
-      readPlanAccess(db, admin),
-      listPurchasingEvents(
-        db,
-        { subjectType: "SUPPLIER", subjectId: supplier.id },
-        HISTORY_LENGTH,
-      ),
-      active && find
-        ? searchVariants(db, find)
-        : { variants: [], hasMore: false },
-      active ? listCatalogVendors(db) : [],
-    ]);
+  const [
+    profile,
+    { planActive, planEnded, overLimit },
+    events,
+    matches,
+    vendors,
+  ] = await Promise.all([
+    readShopProfile(admin),
+    readPlanAccess(db, admin),
+    listPurchasingEvents(
+      db,
+      { subjectType: "SUPPLIER", subjectId: supplier.id },
+      HISTORY_LENGTH,
+    ),
+    active && find
+      ? searchVariants(db, find)
+      : { variants: [], hasMore: false },
+    active ? listCatalogVendors(db) : [],
+  ]);
   const linked = await linkedVariantGids(
     db,
     supplier.id,
@@ -82,6 +87,7 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
     supplier,
     planActive,
     planEnded,
+    overLimit,
     history: events.map((event) => ({
       id: event.id,
       text: describePurchasingEvent(event.action, event.details),
@@ -121,6 +127,7 @@ export default function SupplierDetail() {
     supplier,
     planActive,
     planEnded,
+    overLimit,
     history,
     productSearch,
     vendors,
@@ -147,7 +154,11 @@ export default function SupplierDetail() {
         Suppliers
       </s-link>
       {!planActive && (
-        <PlanRequiredBanner records="Suppliers" ended={planEnded} />
+        <PlanRequiredBanner
+          records="Suppliers"
+          ended={planEnded}
+          overLimit={overLimit}
+        />
       )}
 
       <ActionFeedback data={actionData} errorHeading="Supplier not updated" />

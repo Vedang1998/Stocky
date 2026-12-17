@@ -3,8 +3,9 @@
  */
 import { createElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
+import { forgetPlanLimitCountsForTests } from "../billing/plan-limits.server";
 
 const { db, enqueueCatalogSync, enqueueOrderFactsSync, loadLowStockPreview } =
   vi.hoisted(() => ({
@@ -17,6 +18,9 @@ const { db, enqueueCatalogSync, enqueueOrderFactsSync, loadLowStockPreview } =
       purchaseOrder: { count: vi.fn(async () => 0) },
       supplier: { count: vi.fn(async () => 0) },
       shopifyVariantCache: { count: vi.fn(async () => 0) },
+      // Within every plan's location and active variant limits.
+      shopifyLocationFact: { count: vi.fn(async () => 1) },
+      shopifyVariantFact: { count: vi.fn(async () => 1) },
     },
     enqueueCatalogSync: vi.fn(),
     enqueueOrderFactsSync: vi.fn(),
@@ -86,6 +90,11 @@ async function post(fields: Record<string, string>): Promise<unknown> {
 }
 
 const WRITES: Record<string, string>[] = [{ intent: "syncCatalog" }];
+
+// Each test counts afresh: the answer is reused per shop for a minute.
+beforeEach(() => {
+  forgetPlanLimitCountsForTests();
+});
 
 describe("Home page plan gate (SEC-18)", () => {
   beforeEach(() => {
@@ -203,6 +212,41 @@ describe("Home page plan gate (SEC-18)", () => {
       expect(html).toContain(`heading="${heading}"`);
     },
   );
+
+  describe("a shop over its plan's limits (owner decision 4)", () => {
+    beforeEach(() => {
+      db.shopSettings.findUnique.mockResolvedValue({
+        subscriptionActive: true,
+        subscriptionPlan: "essentials",
+        subscriptionEndsAt: null,
+      });
+      db.shopifyLocationFact.count.mockResolvedValue(3);
+    });
+    afterEach(() => {
+      db.shopifyLocationFact.count.mockResolvedValue(1);
+    });
+
+    it("shows why new work is paused and keeps the sync open", async () => {
+      page.loaderData = await load();
+      const { default: Dashboard } = await import("../routes/app._index");
+
+      const html = renderToStaticMarkup(createElement(Dashboard));
+
+      expect(page.loaderData).toMatchObject({ planActive: true });
+      expect(html).toContain(
+        'heading="This store is over its ProPo plan&#x27;s limits"',
+      );
+      expect(html).toContain(
+        "Over the Essentials plan: 3 active locations (1 included).",
+      );
+    });
+
+    it("may still sync the catalog, which brings the counts back down", async () => {
+      expect(await post(WRITES[0])).toEqual({ synced: true });
+      expect(enqueueCatalogSync).toHaveBeenCalledTimes(1);
+      expect(db.shopifyLocationFact.count).not.toHaveBeenCalled();
+    });
+  });
 
   it("hands Home a few low-stock lines with a readable name, not the alert table", async () => {
     db.shopSettings.findUnique.mockResolvedValue({ subscriptionActive: true });

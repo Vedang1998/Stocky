@@ -151,6 +151,8 @@ describe("where the plan check is skipped for a finishing step (R222-2)", () => 
     );
 
     expect(firstArguments.sort()).toEqual([
+      // requirePosPlan and requirePosPlanToRead: both name "start".
+      'lib/pos/pos-plan.server.ts: "start"',
       'lib/pos/pos-plan.server.ts: "start"',
       "lib/pos/pos-plan.server.ts: step",
       'lib/pos/stocktake-api.server.ts: "finish"',

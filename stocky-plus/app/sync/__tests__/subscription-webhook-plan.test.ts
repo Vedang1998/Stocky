@@ -56,7 +56,9 @@ describe("app_subscriptions/update refreshes the stored plan", () => {
   beforeEach(async () => {
     await resetControlPlanePrismaForTests();
     vi.restoreAllMocks();
-    await prisma.shopSettings.deleteMany({ where: { shop: SHOP } });
+    await prisma.shopSettings.deleteMany({
+      where: { shop: { in: [SHOP, SHOP.toUpperCase()] } },
+    });
     await prisma.shop.deleteMany({ where: { myshopifyDomain: SHOP } });
   });
 
@@ -239,6 +241,71 @@ describe("app_subscriptions/update refreshes the stored plan", () => {
     expect(await stored()).toEqual({
       subscriptionActive: false,
       subscriptionPlan: null,
+      subscriptionEndsAt: null,
+    });
+  });
+
+  it("keeps a plan stored while the gate was reading an ended plan again, rather than its older read (R212-1)", async () => {
+    const tenant = await shopOnGrowth();
+    await prisma.shopSettings.update({
+      where: { shop: SHOP },
+      data: { subscriptionEndsAt: new Date(Date.now() - 1_000) },
+    });
+    vi.spyOn(console, "info").mockImplementation(() => {});
+    // The gate's read answers "no plan" only after a webhook delivery has
+    // stored the renewed plan, so its answer is older than the stored row.
+    const staleRead = adminWithNoSubscription();
+    const admin = {
+      graphql: async (...args: Parameters<AdminGraphQLClient["graphql"]>) => {
+        await prisma.shopSettings.update({
+          where: { shop: SHOP },
+          data: { subscriptionEndsAt: null },
+        });
+        return staleRead.graphql(...args);
+      },
+    } as unknown as AdminGraphQLClient;
+
+    expect(await gateStatus(tenant, admin)).toBe(200);
+    expect(
+      await prisma.shopSettings.findUniqueOrThrow({
+        where: { shop: SHOP },
+        select: {
+          subscriptionActive: true,
+          subscriptionPlan: true,
+          subscriptionEndsAt: true,
+        },
+      }),
+    ).toEqual({
+      subscriptionActive: true,
+      subscriptionPlan: "growth",
+      subscriptionEndsAt: null,
+    });
+  });
+
+  it("stores a renewed plan on a settings row whose shop text is not normalised (R227-1)", async () => {
+    const tenant = await shopOnGrowth();
+    // A row the gate finds by ownership, with a raw-variant shop text.
+    await prisma.shopSettings.update({
+      where: { shop: SHOP },
+      data: {
+        shop: SHOP.toUpperCase(),
+        subscriptionEndsAt: new Date(Date.now() - 1_000),
+      },
+    });
+
+    expect(await gateStatus(tenant, adminWithGrowth())).toBe(200);
+    expect(
+      await prisma.shopSettings.findUniqueOrThrow({
+        where: { shop: SHOP.toUpperCase() },
+        select: {
+          subscriptionActive: true,
+          subscriptionPlan: true,
+          subscriptionEndsAt: true,
+        },
+      }),
+    ).toEqual({
+      subscriptionActive: true,
+      subscriptionPlan: "growth",
       subscriptionEndsAt: null,
     });
   });

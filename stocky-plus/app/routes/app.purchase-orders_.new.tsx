@@ -33,7 +33,7 @@ import { requireAdminTenant } from "../tenant/require-admin-tenant.server";
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   const { admin, db } = await requireAdminTenant({ request });
-  const [suppliers, locations, profile, { planActive, planEnded }] =
+  const [suppliers, locations, profile, { planActive, planEnded, overLimit }] =
     await Promise.all([
       listSupplierOptions(db),
       listLocations(db, admin),
@@ -47,6 +47,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     shopCurrency: profile.currencyCode,
     planActive,
     planEnded,
+    overLimit,
     selectedSupplierId:
       suppliers.find((supplier) => supplier.id === requestedSupplier)?.id ??
       suppliers[0]?.id ??
@@ -121,6 +122,7 @@ export default function NewPurchaseOrder() {
     shopCurrency,
     planActive,
     planEnded,
+    overLimit,
     selectedSupplierId,
     creationKey,
   } = useLoaderData<typeof loader>();
@@ -136,7 +138,11 @@ export default function NewPurchaseOrder() {
         Purchase orders
       </s-link>
       {!planActive && (
-        <PlanRequiredBanner records="Purchase orders" ended={planEnded} />
+        <PlanRequiredBanner
+          records="Purchase orders"
+          ended={planEnded}
+          overLimit={overLimit}
+        />
       )}
       <ActionFeedback
         data={actionData}

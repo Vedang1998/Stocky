@@ -4,6 +4,7 @@ import {
   currentMonthlyBillingPeriod,
   entitlementSnapshot,
   hasCapability,
+  planLimitMessage,
   resolveEntitlements,
   selectActiveSubscription,
   snapshotAllowsChanges,
@@ -469,5 +470,35 @@ describe("currentMonthlyBillingPeriod", () => {
         now,
       ),
     ).toBeNull();
+  });
+});
+
+describe("planLimitMessage (owner decision 4)", () => {
+  it("says what the store has, what the plan includes, and how to fix it", () => {
+    expect(
+      planLimitMessage("Growth", [
+        { limit: "activeVariants", used: 15_001, allowed: 15_000 },
+      ]),
+    ).toBe(
+      "Over the Growth plan: 15,001 active variants (15,000 included). To start new work, change the plan in Billing, or archive products in Shopify.",
+    );
+  });
+
+  it("fits the 200 characters the error page shows, for every plan (R228-5)", () => {
+    for (const plan of SELF_SERVE_PLANS) {
+      const message = planLimitMessage(plan.displayName, [
+        { limit: "locations", used: 999, allowed: 15 },
+        { limit: "activeVariants", used: 9_999_999, allowed: 50_000 },
+      ]);
+      expect(message.length).toBeLessThanOrEqual(200);
+    }
+  });
+
+  it("uses the singular for one", () => {
+    expect(
+      planLimitMessage("Essentials", [
+        { limit: "activeVariants", used: 1, allowed: 0 },
+      ]),
+    ).toContain("Over the Essentials plan: 1 active variant (0 included).");
   });
 });

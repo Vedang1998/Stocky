@@ -31,6 +31,7 @@ const {
   receiving,
   reads,
   values,
+  usage,
   context,
   listSyncedLocations,
   isInventoryWriteEnabled,
@@ -68,6 +69,7 @@ const {
     getShopInTransitValue: vi.fn(),
     listTransferLineValues: vi.fn(),
   },
+  usage: { countActiveLocations: vi.fn(), countActiveVariants: vi.fn() },
   context: {
     actor: null as unknown,
     db: {
@@ -109,6 +111,8 @@ vi.mock("./transfers/transfer-read.server", async () => {
 });
 
 vi.mock("./transfers/transfer-value.server", () => values);
+// What a plan's limits are counted from; only a shop on a named plan is counted.
+vi.mock("../billing/usage.server", () => usage);
 
 vi.mock("./inventory-writes/locations.server", () => ({ listSyncedLocations }));
 
@@ -173,6 +177,8 @@ vi.mock("react-router", async () => {
 import * as listRoute from "../routes/app.transfers";
 import * as detailRoute from "../routes/app.transfers_.$id";
 import { loader as exportLoader } from "../routes/app.transfers_.$id_.export";
+import { PLAN_REFUSAL_HEADER } from "../billing/entitlements.server";
+import { forgetPlanLimitCountsForTests } from "../billing/plan-limits.server";
 import { STAFF_REQUIRED_MESSAGE } from "./inventory-writes/actor.server";
 import { InventoryDocumentBusyError } from "./inventory-writes/errors";
 import { TRANSFER_FINISH_STEPS } from "./inventory-writes/plan-steps";
@@ -1040,6 +1046,45 @@ describe("Transfer page action", () => {
             step: "ship",
             error:
               "Transaction API error: Unable to start a transaction in the given time.",
+          },
+        ],
+      ]);
+    });
+
+    it("names every step of the page in that line by the step's own name", async () => {
+      for (const fields of CHANGES) {
+        for (const step of everyStep()) step.mockRejectedValue(timedOut());
+        warn.mockClear();
+
+        await act(fields);
+
+        expect(warn.mock.calls, fields.intent).toEqual([
+          [
+            "A transfer step ran out of time and was answered as busy",
+            expect.objectContaining({ transferId: ID, step: fields.intent }),
+          ],
+        ]);
+      }
+    });
+
+    it("writes no text as typed to the log: a step the page does not have and an address that is no transfer id are both called unknown", async () => {
+      // The plan is read before the step is looked at, and that read can run out of time too.
+      context.db.shopSettings.findUnique.mockRejectedValue(timedOut());
+      const typed = "ship\u001b[2K" + "x".repeat(5_000);
+
+      expect(
+        await detailRoute.action(
+          post("/app/transfers/typed", { intent: typed }, { id: typed }),
+        ),
+      ).toEqual({ error: TRANSFER_BUSY_MESSAGE });
+
+      expect(warn.mock.calls).toEqual([
+        [
+          "A transfer step ran out of time and was answered as busy",
+          {
+            transferId: "unknown",
+            step: "unknown",
+            error: "Transaction API error",
           },
         ],
       ]);
@@ -2945,6 +2990,75 @@ describe("Transfers without an active plan", () => {
       info.mockRestore();
     });
   }
+
+  describe("a shop with a plan, over that plan's limits (owner decisions 4 and 5)", () => {
+    // Essentials includes one location; this shop has two.
+    const OVER_LIMIT = {
+      subscriptionActive: true,
+      subscriptionPlan: "essentials",
+      subscriptionEndsAt: null,
+    };
+    const overLimit = () => {
+      forgetPlanLimitCountsForTests();
+      context.db.shopSettings.findUnique.mockResolvedValue(OVER_LIMIT);
+      usage.countActiveLocations.mockResolvedValue(2);
+      usage.countActiveVariants.mockResolvedValue(10);
+    };
+
+    it("refuses everything that starts or changes a draft, or ships stock, and says the shop is over its limits", async () => {
+      overLimit();
+
+      for (const fields of STARTING) {
+        const refusal = await attempt(() => act(fields));
+        expect(refusal, fields.intent).toBeInstanceOf(Response);
+        expect((refusal as Response).status, fields.intent).toBe(403);
+        expect(
+          (refusal as Response).headers.get(PLAN_REFUSAL_HEADER),
+          fields.intent,
+        ).toBe("over_limit");
+      }
+      expectNothingSaved();
+    });
+
+    it("still counts in, receives, closes and cancels a transfer already under way, without counting the limits", async () => {
+      for (const fields of FINISHING) {
+        vi.clearAllMocks();
+        overLimit();
+        for (const write of everyWrite()) {
+          write.mockResolvedValue({ ok: false, error: "Answered by the step" });
+        }
+
+        expect(await attempt(() => act(fields)), fields.intent).toMatchObject({
+          error: "Answered by the step",
+        });
+        expect(
+          usage.countActiveLocations,
+          fields.intent,
+        ).not.toHaveBeenCalled();
+      }
+    });
+
+    it("shows a transfer in transit under the over-limit banner, says what can still be done, and opens only what finishes it", async () => {
+      overLimit();
+      inTransit([shippedLine({ pendingReceiveQty: 2 })]);
+
+      const html = await renderDetail();
+
+      expect(html).toContain(
+        'heading="This store is over its ProPo plan&#x27;s limits"',
+      );
+      expect(html).not.toContain(PLAN_BANNER);
+      expect(html).toContain(
+        "This transfer can still be viewed and exported. This transfer has shipped, so it can still be received and closed.",
+      );
+      expect(page.formKeyHandlers.size).toBeGreaterThan(3);
+      for (const intent of page.formKeyHandlers.keys()) {
+        expect(submitDisabled(html, intent), intent).toBe(
+          !TRANSFER_FINISH_STEPS.has(intent),
+        );
+      }
+    });
+  });
 
   it("asks for the plan snapshot of the signed-in shop before the change", async () => {
     drafts.cancelTransfer.mockResolvedValue({ ok: true, alreadyDone: false });

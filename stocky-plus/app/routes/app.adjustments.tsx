@@ -70,7 +70,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     timeZone,
   );
 
-  const [locations, { planActive, planEnded }, ownReasons, entries] =
+  const [locations, { planActive, planEnded, overLimit }, ownReasons, entries] =
     await Promise.all([
       fetchLocations(admin),
       readPlanAccess(db, admin),
@@ -92,6 +92,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     submissionId: randomUUID(),
     planActive,
     planEnded,
+    overLimit,
     timeZone,
     writesEnabled: isInventoryWriteEnabled("adjustmentWrites"),
     locations,
@@ -402,6 +403,7 @@ export default function Adjustments() {
     submissionId,
     planActive,
     planEnded,
+    overLimit,
     timeZone,
     writesEnabled,
     locations,
@@ -435,6 +437,7 @@ export default function Adjustments() {
               ? "An adjustment that stopped partway can still be finished."
               : undefined
           }
+          overLimit={overLimit}
         />
       )}
       {!writesEnabled && (
