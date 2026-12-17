@@ -10,13 +10,15 @@ import {
   hasCapability,
   NO_PLAN_SNAPSHOT,
   PLAN_ENDED_MESSAGE,
+  planLimitMessage,
   resolveEntitlements,
   snapshotAllowsChanges,
   snapshotHasEnded,
   type EntitlementSnapshot,
   type ShopEntitlements,
 } from "./entitlements";
-import type { CapabilityKey } from "./plans";
+import { findPlanLimitBreaches } from "./plan-limits.server";
+import { findSelfServePlan, type CapabilityKey } from "./plans";
 import { subscriptionSourceFor } from "./subscription-source.server";
 
 export {
@@ -38,6 +40,19 @@ export async function getShopEntitlements({
   admin: AdminGraphQLClient;
   db: TenantDb;
 }): Promise<ShopEntitlements> {
+  const entitlements = await readShopEntitlements({ admin, db });
+  await persistEntitlementSnapshot(db, entitlementSnapshot(entitlements));
+  return entitlements;
+}
+
+/** `getShopEntitlements` without storing the result. */
+async function readShopEntitlements({
+  admin,
+  db,
+}: {
+  admin: AdminGraphQLClient;
+  db: TenantDb;
+}): Promise<ShopEntitlements> {
   const source = subscriptionSourceFor(admin);
   const entitlements = resolveEntitlements(await source.listSubscriptions());
 
@@ -53,8 +68,6 @@ export async function getShopEntitlements({
       },
     );
   }
-
-  await persistEntitlementSnapshot(db, entitlementSnapshot(entitlements));
   return entitlements;
 }
 
@@ -243,10 +256,16 @@ const NO_ACTIVE_PLAN_MESSAGE =
 const CAPABILITY_NOT_INCLUDED_MESSAGE =
   "Your current ProPo plan does not include this feature. You can change your plan from Billing.";
 
-function planRequired(message: string): Response {
+/** Header marking a 403 as an over-limit refusal (owner decision 4). */
+export const PLAN_REFUSAL_HEADER = "X-ProPo-Plan-Refusal";
+
+function planRequired(message: string, reason?: "over_limit"): Response {
   return new Response(message, {
     status: 403,
-    headers: { "Content-Type": "text/plain; charset=utf-8" },
+    headers: {
+      "Content-Type": "text/plain; charset=utf-8",
+      ...(reason ? { [PLAN_REFUSAL_HEADER]: reason } : {}),
+    },
   });
 }
 
@@ -260,6 +279,38 @@ export type PlanReadAdmin =
 
 /** How long a page or a change waits for Shopify to re-read an ended plan. */
 export const ENDED_PLAN_READ_TIMEOUT_MS = 5_000;
+
+/**
+ * Store what the gate's read found only if the stored plan is still the
+ * ended one that read started from (R212-1). A webhook or another read can
+ * store a newer plan while this one waits on Shopify, and a read that finishes
+ * after its time limit still lands here, so a plain write could replace a
+ * newer plan with an older answer. When the row changed, the stored plan
+ * stands and is returned instead.
+ */
+async function storeIfUnchanged(
+  db: TenantDb,
+  expected: EntitlementSnapshot,
+  next: EntitlementSnapshot,
+): Promise<EntitlementSnapshot | null> {
+  // No `shop` filter: the tenant scope binds the row by ownership, as the
+  // first read finds it. A raw-variant `shop` text would otherwise never
+  // match, and a renewed plan would stay refused (R227-1).
+  const { count } = await db.shopSettings.updateMany({
+    where: {
+      subscriptionActive: expected.subscriptionActive,
+      subscriptionPlan: expected.subscriptionPlan,
+      subscriptionEndsAt: expected.subscriptionEndsAt,
+    },
+    data: next,
+  });
+  if (count > 0) return next;
+  console.info(
+    "[billing] the stored plan changed while the gate read it again; keeping the stored plan",
+    { shopId: db.authority.shopId },
+  );
+  return readSnapshot(db, db.authority.myshopifyDomain);
+}
 
 /**
  * The stored plan the snapshot gate and the plan banners decide on.
@@ -285,14 +336,16 @@ export async function readPlanSnapshot(
       subscriptionEndsAt: true,
     },
   });
-  if (!admin || !snapshotHasEnded(stored)) return stored;
+  if (!admin || !stored || !snapshotHasEnded(stored)) return stored;
   try {
-    const entitlements = await readPlanWithTimeout({
-      admin: typeof admin === "function" ? admin() : admin,
-      db,
-      timeoutMs: ENDED_PLAN_READ_TIMEOUT_MS,
-    });
-    return entitlementSnapshot(entitlements);
+    return await withTimeout(
+      Promise.resolve(typeof admin === "function" ? admin() : admin)
+        .then((client) => readShopEntitlements({ admin: client, db }))
+        .then((entitlements) =>
+          storeIfUnchanged(db, stored, entitlementSnapshot(entitlements)),
+        ),
+      ENDED_PLAN_READ_TIMEOUT_MS,
+    );
   } catch (error) {
     console.error(
       "[billing] reading an ended plan again failed:",
@@ -309,16 +362,45 @@ export async function readPlanSnapshot(
  * an active plan whose recorded end has not passed (`snapshotAllowsChanges`).
  * Actions must call it too; hiding a form is not a gate. Pass `admin` so a
  * plan whose recorded end has passed is read again first (R180-5).
+ *
+ * It also refuses a shop over its plan's location or active variant limit
+ * (owner decision 4, `planLimitRefusal`). `limits: false` skips only that
+ * check, for an action that helps the shop get back within its plan, such
+ * as a catalog sync.
  */
 export async function requireActivePlanSnapshot(
   db: TenantDb,
   admin?: PlanReadAdmin,
+  { limits = true }: { limits?: boolean } = {},
 ): Promise<void> {
   const settings = await readPlanSnapshot(db, admin);
-  if (snapshotAllowsChanges(settings)) return;
-  throw planRequired(
-    settings?.subscriptionActive ? PLAN_ENDED_MESSAGE : NO_ACTIVE_PLAN_MESSAGE,
-  );
+  if (!snapshotAllowsChanges(settings)) {
+    throw planRequired(
+      settings?.subscriptionActive
+        ? PLAN_ENDED_MESSAGE
+        : NO_ACTIVE_PLAN_MESSAGE,
+    );
+  }
+  if (!limits) return;
+  const overLimit = await planLimitRefusal(db, settings);
+  if (overLimit) throw planRequired(overLimit, "over_limit");
+}
+
+/**
+ * Why a shop whose stored plan allows changes still cannot start new work:
+ * it is over its plan's location or active variant limit (owner decision 4),
+ * or null. A stored plan the catalog does not know has no limits to check.
+ */
+export async function planLimitRefusal(
+  db: TenantDb,
+  settings: EntitlementSnapshot | null,
+): Promise<string | null> {
+  const plan = findSelfServePlan(settings?.subscriptionPlan);
+  if (!plan) return null;
+  const breaches = await findPlanLimitBreaches(db, plan);
+  return breaches.length > 0
+    ? planLimitMessage(plan.displayName, breaches)
+    : null;
 }
 
 /**
@@ -337,4 +419,28 @@ export function requireCapability(
       ? CAPABILITY_NOT_INCLUDED_MESSAGE
       : NO_ACTIVE_PLAN_MESSAGE,
   );
+}
+
+/**
+ * The capability gate for an action that starts or changes work: as
+ * `requireCapability`, and also refused while the shop is over its plan's
+ * location or active variant limit (owner decision 4, R228-1). Loaders keep
+ * `requireCapability`, so the records stay readable.
+ */
+export async function requireCapabilityToStart(
+  db: TenantDb,
+  entitlements: ShopEntitlements,
+  capability: CapabilityKey,
+): Promise<void> {
+  requireCapability(entitlements, capability);
+  const overLimit = await entitlementsOverLimit(db, entitlements);
+  if (overLimit) throw planRequired(overLimit, "over_limit");
+}
+
+/** `planLimitRefusal` for a page that already read the shop's entitlements. */
+export function entitlementsOverLimit(
+  db: TenantDb,
+  entitlements: ShopEntitlements,
+): Promise<string | null> {
+  return planLimitRefusal(db, entitlementSnapshot(entitlements));
 }

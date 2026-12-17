@@ -53,7 +53,13 @@ describe("pages with the plan banner", () => {
     (_file, source) => {
       const banners = source.match(/<PlanRequiredBanner[^>]*>/g) ?? [];
       for (const banner of banners) {
-        expect(banner).toContain("ended={planEnded}");
+        // A page behind requireCapability refuses a shop without a plan
+        // outright, so its banner only ever explains the plan's limits.
+        if (source.includes("requireCapability(")) {
+          expect(banner).toContain("overLimit={overLimit}");
+        } else {
+          expect(banner).toContain("ended={planEnded}");
+        }
       }
     },
   );

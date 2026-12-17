@@ -30,7 +30,6 @@ function entitlementsFor(overrides: Partial<SubscriptionRecord> = {}): ShopEntit
 function dbWithOrdersThisPeriod(purchaseOrders: number) {
   const count = vi.fn(async () => purchaseOrders);
   const db = {
-    shopifyLocationFact: { count: vi.fn(async () => 1) },
     purchaseOrder: { count },
   } as unknown as TenantDb;
   return { db, count };

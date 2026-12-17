@@ -102,7 +102,7 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
     lines,
     history,
     locations,
-    { planActive, planEnded },
+    { planActive, planEnded, overLimit },
     timeZone,
     inTransitValue,
   ] = await Promise.all([
@@ -139,6 +139,7 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
         ),
     planActive,
     planEnded,
+    overLimit,
     timeZone,
     inTransitValue,
     writesEnabled: isInventoryWriteEnabled("transferWrites"),
@@ -175,6 +176,30 @@ const refusedStep = (error: string, form: FormData) => {
   };
 };
 
+/** The steps of this page, by the name its forms send. */
+const STEPS = new Set([
+  "addItem",
+  "addItems",
+  "setQuantity",
+  "pick",
+  "remove",
+  "ship",
+  "shipsInParts",
+  "shipNext",
+  "cancel",
+  "scan",
+  "countIn",
+  "reject",
+  "countInAll",
+  "postReceipt",
+  "receiveAll",
+  "close",
+]);
+
+/** A step as the server log names it: one of this page's own, never text as typed. */
+const loggedStep = (intent: FormDataEntryValue | null): string =>
+  typeof intent === "string" && STEPS.has(intent) ? intent : "unknown";
+
 /**
  * A step that ran out of time, as one does that waits behind another request
  * on the same transfer, is answered with a message and not an error page.
@@ -187,7 +212,11 @@ export const action = async (args: ActionFunctionArgs) => {
   } catch (err) {
     if (!isTransferBusy(err)) throw err;
     const form = await copy.formData();
-    warnTransferBusy(String(args.params.id), String(form.get("intent")), err);
+    warnTransferBusy(
+      readFormId(args.params.id) ?? "unknown",
+      loggedStep(form.get("intent")),
+      err,
+    );
     return refusedStep(TRANSFER_BUSY_MESSAGE, form);
   }
 };
@@ -619,6 +648,7 @@ export default function TransferDetail() {
     attention,
     planActive,
     planEnded,
+    overLimit,
     timeZone,
     inTransitValue,
     writesEnabled,
@@ -689,7 +719,11 @@ export default function TransferDetail() {
       </s-link>
 
       {!planActive && (
-        <PlanRequiredBanner records="This transfer" ended={planEnded} />
+        <PlanRequiredBanner
+          records="This transfer"
+          ended={planEnded}
+          overLimit={overLimit}
+        />
       )}
       {managedByShopify ? (
         <s-banner

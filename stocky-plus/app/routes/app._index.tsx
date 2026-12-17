@@ -21,6 +21,7 @@ import { useRevalidateWhile } from "../lib/use-revalidate-while";
 import { readCatalogSyncStatus } from "../sync/sync-status.server";
 import { planSummary } from "../billing/plan-display";
 import {
+  planLimitRefusal,
   readPlanSnapshot,
   requireActivePlanSnapshot,
   snapshotAllowsChanges,
@@ -58,11 +59,17 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
 
   // One clock for the plan card, the gate and the banner.
   const now = new Date();
+  const planActive = snapshotAllowsChanges(settings, now);
+  // Over the plan's location or active variant limit (owner decision 4).
+  // Home's only action, a catalog sync, stays open then: it is how the
+  // counts come back down after the merchant archives or deactivates.
+  const overLimit = planActive ? await planLimitRefusal(db, settings) : null;
 
   return {
     plan: planSummary(settings, now),
-    planActive: snapshotAllowsChanges(settings, now),
+    planActive,
     planEnded: snapshotHasEnded(settings, now),
+    overLimit,
     lowStock: {
       hasWorksheet: lowStock.worksheet !== null,
       generatedAt: lowStock.worksheet?.generatedAt.toISOString() ?? null,
@@ -95,8 +102,10 @@ const SYNC_REFRESH = { intervalMs: 5000, maxMs: 15 * 60 * 1000 };
 
 export const action = async ({ request }: ActionFunctionArgs) => {
   const { admin, tenant, db } = await requireAdminTenant({ request });
-  // Every action here starts work or changes a record (SEC-18).
-  await requireActivePlanSnapshot(db, admin);
+  // Every action here starts work or changes a record (SEC-18). A shop over
+  // its plan's limits may still sync: the sync is what brings the counts
+  // back within the plan (owner decision 4).
+  await requireActivePlanSnapshot(db, admin, { limits: false });
   const form = await request.formData();
   const intent = form.get("intent") as string;
 
@@ -118,6 +127,7 @@ export default function Dashboard() {
     plan,
     planActive,
     planEnded,
+    overLimit,
     lowStock,
     openPOs,
     supplierCount,
@@ -136,8 +146,12 @@ export default function Dashboard() {
 
   return (
     <s-page heading="Home">
-      {!planActive && (
-        <PlanRequiredBanner records="Your ProPo records" ended={planEnded} />
+      {(!planActive || overLimit) && (
+        <PlanRequiredBanner
+          records="Your ProPo records"
+          ended={planEnded}
+          overLimit={overLimit}
+        />
       )}
       {syncStatus.attention && (
         <SyncAttentionBanner attention={syncStatus.attention} />

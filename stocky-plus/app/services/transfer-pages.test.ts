@@ -1044,6 +1044,45 @@ describe("Transfer page action", () => {
       ]);
     });
 
+    it("names every step of the page in that line by the step's own name", async () => {
+      for (const fields of CHANGES) {
+        for (const step of everyStep()) step.mockRejectedValue(timedOut());
+        warn.mockClear();
+
+        await act(fields);
+
+        expect(warn.mock.calls, fields.intent).toEqual([
+          [
+            "A transfer step ran out of time and was answered as busy",
+            expect.objectContaining({ transferId: ID, step: fields.intent }),
+          ],
+        ]);
+      }
+    });
+
+    it("writes no text as typed to the log: a step the page does not have and an address that is no transfer id are both called unknown", async () => {
+      // The plan is read before the step is looked at, and that read can run out of time too.
+      context.db.shopSettings.findUnique.mockRejectedValue(timedOut());
+      const typed = "ship\u001b[2K" + "x".repeat(5_000);
+
+      expect(
+        await detailRoute.action(
+          post("/app/transfers/typed", { intent: typed }, { id: typed }),
+        ),
+      ).toEqual({ error: TRANSFER_BUSY_MESSAGE });
+
+      expect(warn.mock.calls).toEqual([
+        [
+          "A transfer step ran out of time and was answered as busy",
+          {
+            transferId: "unknown",
+            step: "unknown",
+            error: "Transaction API error",
+          },
+        ],
+      ]);
+    });
+
     it("does not call any other failure a busy transfer", async () => {
       drafts.shipTransfer.mockRejectedValue(new Error("connection lost"));
 
