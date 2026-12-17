@@ -21,7 +21,8 @@ import {
   type ReceivableLine,
 } from "../../services/purchasing/receiving.server";
 import type { AdminGraphQLClient } from "../../services/shopify-gql.server";
-import { requirePosPlan, requirePosPlanToRead } from "./pos-plan.server";
+import { requirePosPlanFor } from "./pos-plan.server";
+import { receiptPlanStep } from "../../services/inventory-writes/plan-steps";
 import { PosApiError } from "./pos-api.server";
 import { parseReceiptBody } from "./receiving-body";
 
@@ -189,7 +190,6 @@ export async function listReceivableOrders(
   search: string | null,
   deps: Pick<ReceivingDeps, "receivingEnabled"> = {},
 ): Promise<PosReceivingList> {
-  await requirePosPlanToRead(db);
   const list = await listPurchaseOrders(db, {
     view: "incoming",
     locationGid,
@@ -217,7 +217,6 @@ export async function getReceivingSheet(
   locationGid: string,
   deps: Pick<ReceivingDeps, "receivingEnabled"> = {},
 ): Promise<PosReceivingSheet> {
-  await requirePosPlanToRead(db);
   const po = await loadOrderAtLocation(db, purchaseOrderId, locationGid);
   return buildSheet(db, po, deps);
 }
@@ -249,11 +248,15 @@ export async function receiveAtPos(
   deps: ReceivingDeps,
 ): Promise<PosReceiptResponse> {
   const { db, actor } = context;
-  await requirePosPlan(db);
   if (!actor.shopifyUserId) {
     throw new PosApiError(403, "forbidden", STAFF_REQUIRED_MESSAGE);
   }
   const input = parseReceiptBody(body, purchaseOrderId);
+  // Receiving finishes an order already sent or ordered, which a shop may do
+  // without an active plan (owner decision 5); the receipt itself refuses an
+  // order that is not open for receiving. Extra units need a plan (R237-1).
+  const step = receiptPlanStep(input.allowOverReceipt === true);
+  await requirePosPlanFor(step, db, undefined, { document: "purchase order receipt" });
   const po = await loadOrderAtLocation(db, purchaseOrderId, locationGid);
 
   const admin = await deps.adminFor(context.shop.myshopifyDomain);

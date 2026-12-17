@@ -9,9 +9,12 @@ import { join, relative } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   ADJUSTMENT_FINISH_STEPS,
+  PURCHASE_ORDER_FINISH_STEPS,
   STOCKTAKE_FINISH_STEPS,
   TRANSFER_FINISH_STEPS,
   adjustmentPlanStep,
+  purchaseOrderPlanStep,
+  receiptPlanStep,
   stocktakePlanStep,
   transferPlanStep,
 } from "./plan-steps";
@@ -51,6 +54,33 @@ describe("steps a lapsed plan may still take", () => {
     expect(adjustmentPlanStep("reverse")).toBe("start");
   });
 
+  it("on a purchase order: finishing a receipt, closing it short and cancelling, and nothing else", () => {
+    expect([...PURCHASE_ORDER_FINISH_STEPS].sort()).toEqual([
+      "cancel",
+      "close",
+      "resumeReceipt",
+    ]);
+  });
+
+  it.each([
+    ["saveDetails"],
+    ["addLine"],
+    ["importLines"],
+    ["saveLine"],
+    ["removeLine"],
+    ["cancelUnits"],
+    ["saveCharges"],
+    ["markSent"],
+    ["markOrdered"],
+    ["archive"],
+    ["unarchive"],
+    ["delete"],
+    ["duplicate"],
+    ["reverseReceipt"],
+  ])("needs a plan for %s on a purchase order", (intent) => {
+    expect(purchaseOrderPlanStep(intent)).toBe("start");
+  });
+
   it.each([
     ["addItem"],
     ["addItems"],
@@ -81,6 +111,12 @@ describe("steps a lapsed plan may still take", () => {
     expect(transferPlanStep(intent)).toBe("start");
     expect(stocktakePlanStep(intent)).toBe("start");
     expect(adjustmentPlanStep(intent)).toBe("start");
+    expect(purchaseOrderPlanStep(intent)).toBe("start");
+  });
+
+  it("receives what the order still expects as finishing, and extra units as new work (R237-1)", () => {
+    expect(receiptPlanStep(false)).toBe("finish");
+    expect(receiptPlanStep(true)).toBe("start");
   });
 
   it("lets each listed step through as a finishing step", () => {
@@ -92,6 +128,9 @@ describe("steps a lapsed plan may still take", () => {
     }
     for (const intent of ADJUSTMENT_FINISH_STEPS) {
       expect(adjustmentPlanStep(intent), intent).toBe("finish");
+    }
+    for (const intent of PURCHASE_ORDER_FINISH_STEPS) {
+      expect(purchaseOrderPlanStep(intent), intent).toBe("finish");
     }
   });
 });
@@ -128,9 +167,17 @@ describe("where the plan check is skipped for a finishing step (R222-2)", () => 
     });
   });
 
-  it("works the step out from the form only on the transfer page, the count page and the adjustments page, each from its own list", () => {
+  it("works the step out from the form only on the transfer page, the count page, the adjustments page and the purchase order page, each from its own list", () => {
     expect(callsOf(/\badjustmentPlanStep\(/g)).toEqual({
       "routes/app.adjustments.tsx": 1,
+    });
+    expect(callsOf(/\bpurchaseOrderPlanStep\(/g)).toEqual({
+      "routes/app.purchase-orders_.$id.tsx": 1,
+    });
+    // Receiving a delivery: finishing, unless it accepts extra units (R237-1).
+    expect(callsOf(/\breceiptPlanStep\(/g)).toEqual({
+      "lib/pos/receiving-api.server.ts": 1,
+      "routes/app.purchase-orders_.$id_.receive.tsx": 1,
     });
     expect(callsOf(/\btransferPlanStep\(/g)).toEqual({
       "routes/app.transfers_.$id.tsx": 1,
@@ -151,13 +198,13 @@ describe("where the plan check is skipped for a finishing step (R222-2)", () => 
     );
 
     expect(firstArguments.sort()).toEqual([
-      // requirePosPlan and requirePosPlanToRead: both name "start".
-      'lib/pos/pos-plan.server.ts: "start"',
-      'lib/pos/pos-plan.server.ts: "start"',
       "lib/pos/pos-plan.server.ts: step",
+      "lib/pos/receiving-api.server.ts: step",
       'lib/pos/stocktake-api.server.ts: "finish"',
       'lib/pos/transfer-receiving-api.server.ts: "finish"',
       "routes/app.adjustments.tsx: step",
+      "routes/app.purchase-orders_.$id.tsx: step",
+      "routes/app.purchase-orders_.$id_.receive.tsx: step",
       "routes/app.stocktakes_.$id.tsx: step",
       "routes/app.transfers_.$id.tsx: step",
     ]);

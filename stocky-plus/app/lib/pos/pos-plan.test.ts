@@ -8,26 +8,20 @@ vi.mock("../../billing/entitlements.server", async () => ({
   requireActivePlanSnapshot: (...args: unknown[]) => requireActivePlanSnapshot(...args),
 }));
 
-const {
-  POS_NO_PLAN_MESSAGE,
-  POS_OVER_LIMIT_MESSAGE,
-  requirePosPlan,
-  requirePosPlanFor,
-  requirePosPlanToRead,
-} = await import("./pos-plan.server");
+const { POS_NO_PLAN_MESSAGE, POS_OVER_LIMIT_MESSAGE, requirePosPlanFor } = await import("./pos-plan.server");
 const { PosApiError } = await import("./pos-api.server");
 
 const db = {} as never;
 
-describe("requirePosPlan", () => {
+describe("requirePosPlanFor(\"start\")", () => {
   it("passes when the shop has an active plan", async () => {
     requireActivePlanSnapshot.mockResolvedValueOnce(undefined);
-    await expect(requirePosPlan(db)).resolves.toBeUndefined();
+    await expect(requirePosPlanFor("start", db)).resolves.toBeUndefined();
   });
 
   it("turns the plain-text 403 into a POS error that carries a POS-readable message", async () => {
     requireActivePlanSnapshot.mockRejectedValueOnce(new Response("no plan", { status: 403 }));
-    const error = await requirePosPlan(db).catch((reason: unknown) => reason);
+    const error = await requirePosPlanFor("start", db).catch((reason: unknown) => reason);
     expect(error).toBeInstanceOf(PosApiError);
     expect(error).toMatchObject({ status: 403, code: "forbidden", message: POS_NO_PLAN_MESSAGE });
   });
@@ -38,7 +32,7 @@ describe("requirePosPlan", () => {
     const adminFor = vi.fn(async () => admin);
     const shopDb = { authority: { myshopifyDomain: "till.myshopify.com" } } as never;
 
-    await requirePosPlan(shopDb, adminFor);
+    await requirePosPlanFor("start", shopDb, adminFor);
 
     const [gateDb, makeAdmin] = requireActivePlanSnapshot.mock.lastCall as [unknown, () => Promise<unknown>];
     expect(gateDb).toBe(shopDb);
@@ -54,21 +48,15 @@ describe("requirePosPlan", () => {
         headers: { "X-ProPo-Plan-Refusal": "over_limit" },
       }),
     );
-    const error = await requirePosPlan(db).catch((reason: unknown) => reason);
+    const error = await requirePosPlanFor("start", db).catch((reason: unknown) => reason);
     expect(error).toMatchObject({ status: 403, code: "forbidden", message: POS_OVER_LIMIT_MESSAGE });
     expect(requireActivePlanSnapshot.mock.lastCall?.[2]).toEqual({ limits: true });
-  });
-
-  it("checks no limits for a list or sheet that only reads (R228-2)", async () => {
-    requireActivePlanSnapshot.mockResolvedValueOnce(undefined);
-    await requirePosPlanToRead(db);
-    expect(requireActivePlanSnapshot.mock.lastCall?.[2]).toEqual({ limits: false });
   });
 
   it("lets any other failure through", async () => {
     const failure = new Error("database down");
     requireActivePlanSnapshot.mockRejectedValueOnce(failure);
-    await expect(requirePosPlan(db)).rejects.toBe(failure);
+    await expect(requirePosPlanFor("start", db)).rejects.toBe(failure);
   });
 });
 
@@ -86,6 +74,22 @@ describe("requirePosPlanFor (owner decision 2026-12-11, 5)", () => {
     await expect(requirePosPlanFor("finish", shopDb, adminFor)).resolves.toBeUndefined();
     expect(requireActivePlanSnapshot).not.toHaveBeenCalled();
     expect(adminFor).not.toHaveBeenCalled();
+  });
+
+  it("names the document being finished in the log line", async () => {
+    const info = vi.spyOn(console, "info").mockImplementation(() => {});
+    const findUnique = vi.fn(async () => null);
+    const shopDb = {
+      authority: { shopId: "shop-till", myshopifyDomain: "till.myshopify.com" },
+      shopSettings: { findUnique },
+    } as never;
+
+    await requirePosPlanFor("finish", shopDb, vi.fn(), { document: "purchase order receipt" });
+
+    expect(info).toHaveBeenCalledWith("[billing] finishing a document without an active plan", {
+      shopId: "shop-till",
+      document: "purchase order receipt",
+    });
   });
 
   it("still refuses to start new work without a plan, as a POS error", async () => {
@@ -108,19 +112,13 @@ describe("POS lists and sheets only read (R228-10)", () => {
     return source.slice(start, next < 0 ? undefined : next);
   }
 
-  it.each(["listReceivableOrders", "getReceivingSheet"])(
-    "receiving-api.server.ts %s uses requirePosPlanToRead",
-    async (name) => {
-      const body = await bodyOf("receiving-api.server.ts", name);
-      expect(body).toContain("await requirePosPlanToRead(db);");
-      expect(body).not.toMatch(/\brequirePosPlan\(/);
-    },
-  );
-
-  // A count already started and a transfer already shipped can be finished
-  // at the till without an active plan (owner decision 5), so the lists and
-  // sheets that lead to those two steps ask for no plan at all.
+  // A count already started, a transfer already shipped and a purchase order
+  // already sent or ordered can be finished at the till without an active
+  // plan (owner decision 5), so the lists and sheets that lead to those
+  // steps ask for no plan at all.
   it.each([
+    ["receiving-api.server.ts", "listReceivableOrders"],
+    ["receiving-api.server.ts", "getReceivingSheet"],
     ["stocktake-api.server.ts", "listCountableStocktakes"],
     ["stocktake-api.server.ts", "getCountSheet"],
     ["transfer-receiving-api.server.ts", "listReceivableTransfers"],

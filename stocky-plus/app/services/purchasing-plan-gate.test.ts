@@ -1,6 +1,7 @@
 /**
  * The purchasing and bundle actions refuse a shop without an active plan on
- * the server, before they read the form or reach a service.
+ * the server, before they reach a service. Steps that finish a purchase
+ * order already under way are let through (owner decision 5).
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ActionFunctionArgs } from "react-router";
@@ -89,18 +90,27 @@ const WRITES: Write[] = [
       currency: "USD",
     },
   },
-  {
-    name: "change a purchase order",
-    route: () => import("../routes/app.purchase-orders_.$id"),
-    params: { id: "po-1" },
-    fields: { intent: "delete", version: "1" },
-  },
-  {
-    name: "receive a delivery",
+  // Extra units are new work (R237-1): asking for them at all needs a plan.
+  ...["on", "", "off"].map((allowOverReceipt) => ({
+    name: `receive a delivery with allowOverReceipt=${JSON.stringify(allowOverReceipt)}`,
     route: () => import("../routes/app.purchase-orders_.$id_.receive"),
     params: { id: "po-1" },
-    fields: { idempotencyKey: "key-2" },
-  },
+    fields: { idempotencyKey: "key-3", allowOverReceipt },
+  })),
+  ...[
+    "delete",
+    "markSent",
+    "markOrdered",
+    "duplicate",
+    "reverseReceipt",
+    "saveDetails",
+    "addLine",
+    "cancelUnits",
+    "saveCharges",
+    // Not a step of the page: a misspelt or missing step is not finishing.
+    "Close",
+    "",
+  ].map((intent) => purchaseOrderStep(intent)),
   {
     name: "add a bundle component",
     route: () => import("../routes/app.bundles"),
@@ -118,6 +128,32 @@ const WRITES: Write[] = [
     params: {},
     fields: { intent: "delete", id: "component-1" },
   },
+];
+
+function purchaseOrderStep(intent: string): Write {
+  return {
+    name: `change a purchase order (${JSON.stringify(intent)})`,
+    route: () => import("../routes/app.purchase-orders_.$id"),
+    params: { id: "po-1" },
+    fields: { intent, version: "1", receiptId: "receipt-1" },
+  };
+}
+
+/**
+ * Steps that finish an order already sent or ordered: receiving a delivery,
+ * finishing a receipt Shopify has not confirmed, closing short, cancelling.
+ * The services behind them refuse an order in the wrong status.
+ */
+const FINISHING: Write[] = [
+  {
+    name: "receive a delivery",
+    route: () => import("../routes/app.purchase-orders_.$id_.receive"),
+    params: { id: "po-1" },
+    fields: { idempotencyKey: "key-2" },
+  },
+  ...["resumeReceipt", "close", "cancel"].map((intent) =>
+    purchaseOrderStep(intent),
+  ),
 ];
 
 async function post(write: Write): Promise<unknown> {
@@ -169,15 +205,45 @@ describe("purchasing and bundle plan gate", () => {
     );
   }
 
-  it.each(WRITES)("lets a shop with an active plan $name", async (write) => {
-    db.shopSettings.findUnique.mockResolvedValue({ subscriptionActive: true });
+  for (const snapshot of [{ subscriptionActive: false }, null]) {
+    it.each(FINISHING)(
+      `lets a shop $name when the plan snapshot is ${JSON.stringify(snapshot)}`,
+      async (write) => {
+        const info = vi.spyOn(console, "info").mockImplementation(() => {});
+        db.shopSettings.findUnique.mockResolvedValue(snapshot);
 
-    const result = await post(write);
+        const result = await post(write);
 
-    expect(
-      result instanceof Response && result.status === 403,
-      "refused with 403",
-    ).toBe(false);
-    expect(reached()).toBeGreaterThan(0);
-  });
+        expect(
+          result instanceof Response && result.status === 403,
+          "refused with 403",
+        ).toBe(false);
+        expect(reached()).toBe(1);
+        expect(info).toHaveBeenCalledWith(
+          "[billing] finishing a document without an active plan",
+          expect.objectContaining({
+            shopId: "shop-no-plan",
+            document: expect.stringMatching(/^purchase order/),
+          }),
+        );
+      },
+    );
+  }
+
+  it.each([...WRITES, ...FINISHING])(
+    "lets a shop with an active plan $name",
+    async (write) => {
+      db.shopSettings.findUnique.mockResolvedValue({
+        subscriptionActive: true,
+      });
+
+      const result = await post(write);
+
+      expect(
+        result instanceof Response && result.status === 403,
+        "refused with 403",
+      ).toBe(false);
+      expect(reached()).toBeGreaterThan(0);
+    },
+  );
 });

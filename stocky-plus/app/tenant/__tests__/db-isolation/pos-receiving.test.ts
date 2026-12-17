@@ -4,10 +4,10 @@
  * may receive, which location, retries, the receiving switch and shop
  * isolation.
  */
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { POS_NO_PLAN_MESSAGE } from "../../../lib/pos/pos-plan.server";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { PosApiError } from "../../../lib/pos/pos-api.server";
-import { POS_NO_PLAN_MESSAGE } from "../../../lib/pos/pos-plan.server";
 import {
   getReceivingSheet,
   listReceivableOrders,
@@ -531,42 +531,81 @@ describe("receiving at POS", () => {
 
   describe("the plan gate", () => {
     afterEach(async () => {
+      vi.restoreAllMocks();
       await setPlan(true);
     });
 
-    it("refuses every receiving call for a shop without an active plan, and writes nothing", async () => {
+    it("lets a shop without an active plan receive an order already placed (owner decision 5)", async () => {
+      const po = await orderedPo();
+      await setPlan(false);
+      vi.spyOn(console, "info").mockImplementation(() => {});
+
+      const list = await listReceivableOrders(dbA, WAREHOUSE, null, { receivingEnabled: () => true });
+      const sheet = await getReceivingSheet(dbA, po.id, WAREHOUSE, { receivingEnabled: () => true });
+      const result = await receiveAtPos(
+        contextFor(dbA),
+        po.id,
+        WAREHOUSE,
+        body([{ lineItemId: po.lineId(BLUE), acceptedQty: 4 }]),
+        deps(enabled()),
+      );
+
+      expect(list.orders.map((order) => order.id)).toEqual([po.id]);
+      expect(sheet.denial).toBeNull();
+      expect(result.outcome).toBe("posted");
+      expect(stock(BLUE_ITEM)).toBe(8);
+      expect(await prisma.purchaseOrderReceipt.count()).toBe(1);
+    });
+
+    it("refuses units beyond what the order expects without an active plan (R237-1)", async () => {
       const po = await orderedPo();
       await setPlan(false);
 
-      for (const call of [
-        () => listReceivableOrders(dbA, WAREHOUSE, null, { receivingEnabled: () => true }),
-        () => getReceivingSheet(dbA, po.id, WAREHOUSE, { receivingEnabled: () => true }),
-        () =>
-          receiveAtPos(
-            contextFor(dbA),
-            po.id,
-            WAREHOUSE,
-            body([{ lineItemId: po.lineId(BLUE), acceptedQty: 4 }]),
-            deps(enabled()),
-          ),
-      ]) {
-        const error = await apiError(call());
-        expect(error).toMatchObject({ status: 403, code: "forbidden", message: POS_NO_PLAN_MESSAGE });
-      }
+      const error = await apiError(
+        receiveAtPos(
+          contextFor(dbA),
+          po.id,
+          WAREHOUSE,
+          { ...body([{ lineItemId: po.lineId(BLUE), acceptedQty: 5000 }]), allowOverReceipt: true },
+          deps(enabled()),
+        ),
+      );
 
+      expect(error).toMatchObject({ status: 403, code: "forbidden", message: POS_NO_PLAN_MESSAGE });
       expect(stock(BLUE_ITEM)).toBe(4);
       expect(await prisma.purchaseOrderReceipt.count()).toBe(0);
     });
 
-    it("works again once the plan is active", async () => {
-      const po = await orderedPo();
+    it("still refuses to receive a draft without an active plan, and writes nothing", async () => {
+      const supplier = await createSupplier(dbA, BUYER, supplierProfile("Draft Supply"));
+      const draft = await createPurchaseOrderDraft(
+        dbA,
+        BUYER,
+        {
+          supplierId: supplier.id,
+          locationGid: WAREHOUSE,
+          lines: [{ variantGid: BLUE, quantity: 3, unitCost: new Prisma.Decimal("2.50") }],
+        },
+        { today: TODAY },
+      );
+      const lineId = (await loadPurchaseOrder(dbA, draft.id)).lineItems[0]!.id;
       await setPlan(false);
-      await apiError(getReceivingSheet(dbA, po.id, WAREHOUSE, { receivingEnabled: () => true }));
-      await setPlan(true);
+      vi.spyOn(console, "info").mockImplementation(() => {});
 
-      const sheet = await getReceivingSheet(dbA, po.id, WAREHOUSE, { receivingEnabled: () => true });
+      const error = await apiError(
+        receiveAtPos(
+          contextFor(dbA),
+          draft.id,
+          WAREHOUSE,
+          body([{ lineItemId: lineId, acceptedQty: 3 }]),
+          deps(enabled()),
+        ),
+      );
 
-      expect(sheet.order.id).toBe(po.id);
+      expect(error.status).toBe(409);
+      expect(stock(BLUE_ITEM)).toBe(4);
+      expect(await prisma.purchaseOrderReceipt.count()).toBe(0);
     });
+
   });
 });
