@@ -2,9 +2,12 @@ import { isInventoryWriteEnabled } from "../../lib/feature-flags.server";
 import type { TenantDb } from "../../tenant/tenant-db.server";
 import type { AdminGraphQLClient } from "../shopify-gql.server";
 import {
+  InventoryDocumentBusyError,
   InventoryDocumentClosedError,
   InventoryOperationConflictError,
   InventoryOperationValidationError,
+  isTransactionTimeout,
+  type TransactionLimits,
 } from "../inventory-writes/errors";
 import type { ExecuteInventoryOperationOptions } from "../inventory-writes/execute.server";
 import {
@@ -73,6 +76,36 @@ export type TransferMovementResult =
   { ok: true; alreadyDone: boolean } | TransferMovementFailure;
 
 export const TRANSFER_NOT_FOUND_MESSAGE = "Transfer not found";
+export const TRANSFER_BUSY_MESSAGE =
+  "This step did not finish in time, most often because the transfer was busy with another change. Reload to see where the transfer stands, then try again. Nothing is sent to Shopify twice.";
+
+/**
+ * Whether a step on a transfer ran out of time, as one does that waits for
+ * the transfer's lock behind another request. Its transaction was refused,
+ * so what it was about to save is treated as not saved; every step is safe
+ * to repeat.
+ */
+export const isTransferBusy = (err: unknown): boolean =>
+  err instanceof InventoryDocumentBusyError || isTransactionTimeout(err);
+
+/**
+ * One line in the server log for a step answered as busy. The database
+ * client reports a transaction that could not get a connection in time with
+ * the same code as one that waited for a lock, so an exhausted pool would
+ * otherwise show to staff as a busy transfer and to the operator as nothing.
+ */
+export function warnTransferBusy(
+  transferId: string,
+  step: string,
+  err: unknown,
+): void {
+  const message = err instanceof Error ? err.message : String(err);
+  console.warn("A transfer step ran out of time and was answered as busy", {
+    transferId,
+    step,
+    error: message.trim().split("\n")[0],
+  });
+}
 export const LINE_NOT_FOUND_MESSAGE = "Transfer line not found";
 export const NOT_DRAFT_MESSAGE =
   "This transfer has already been shipped or cancelled. Its lines can no longer be changed.";
@@ -407,11 +440,18 @@ export const asRead =
 export type SettleOutcome =
   { ok: true; settle: SettleResult } | { ok: false; error: string };
 
+export interface TransferSettleOptions extends ExecuteInventoryOperationOptions {
+  /** Time limits of the transaction that records an operation under the transfer's lock; the database's own when absent. */
+  recordLimits?: TransactionLimits;
+}
+
 /**
  * Settle a leg's document, recording new operations only while the transfer
  * is still in `whileIn`. `stillAsRead`, when given, is asked under the transfer's
  * lock, in the transaction that records an operation, whether the transfer
  * still stands as the document was built from; if not, nothing is recorded.
+ * Nothing is recorded either when that transaction runs out of time waiting
+ * for the lock; the caller is told the transfer was busy.
  */
 export async function settleTransferDocument(
   db: TenantDb,
@@ -419,7 +459,7 @@ export async function settleTransferDocument(
   actor: InventoryActor,
   document: InventoryDocument,
   whileIn: TransferStatus,
-  options: ExecuteInventoryOperationOptions,
+  options: TransferSettleOptions,
   stillAsRead?: (tx: TenantDb) => Promise<boolean>,
 ): Promise<SettleOutcome> {
   try {
@@ -432,6 +472,7 @@ export async function settleTransferDocument(
           ...document,
           actor,
           note: null,
+          recordLimits: options.recordLimits,
           holdOpen: async (tx) =>
             (await lockTransferIn(tx, document.source.id, whileIn)) &&
             (!stillAsRead || (await stillAsRead(tx))),
@@ -449,6 +490,11 @@ export async function settleTransferDocument(
         error:
           "This transfer was changed while its stock was being moved. Reload the page to see where it stands, then try again.",
       };
+    }
+    if (err instanceof InventoryDocumentBusyError) {
+      // The operation it was about to record was not recorded or sent.
+      warnTransferBusy(document.source.id, document.source.type, err);
+      return { ok: false, error: TRANSFER_BUSY_MESSAGE };
     }
     if (err instanceof InventoryOperationValidationError) {
       return { ok: false, error: err.message };
