@@ -83,9 +83,13 @@ jobs:
       run:
         working-directory: stocky-plus
 
+    # Both service images are the Docker Official Images, taken from Docker's
+    # mirror on Amazon ECR Public instead of Docker Hub: same repositories,
+    # same tags, same digests. Docker Hub refused anonymous pulls from the
+    # runners on 2026-12-16 and every database job failed before its tests.
     services: &ci_services
       postgres:
-        image: postgres:16-alpine
+        image: public.ecr.aws/docker/library/postgres:16-alpine
         env:
           POSTGRES_USER: stocky
           POSTGRES_PASSWORD: stocky
@@ -98,7 +102,7 @@ jobs:
           --health-timeout 5s
           --health-retries 5
       redis:
-        image: redis:7-alpine
+        image: public.ecr.aws/docker/library/redis:7-alpine
         ports:
           - 6379:6379
         options: >-

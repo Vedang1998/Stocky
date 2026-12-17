@@ -927,6 +927,61 @@ describe("purchasing ledger", () => {
       expect(await edit(5, null)).toEqual(["3.50", false]);
     });
 
+    it("records a 0 typed on a line with no cost as a manual cost of zero", async () => {
+      const { id, missingCostVariantGids } = await draft(await acme(), [
+        { variantGid: UNCOSTED, quantity: 2 },
+      ]);
+      expect(missingCostVariantGids).toEqual([UNCOSTED]);
+      const lineId = (await loadPurchaseOrder(dbA, id)).lineItems[0]!.id;
+      const edit = async (quantity: number, unitCost: string | null) => {
+        await updatePurchaseOrderLine(dbA, STAFF, id, await versionOf(id), lineId, {
+          quantity,
+          unitCost: unitCost === null ? null : decimal(unitCost),
+          discountPercent: null,
+          taxRatePercent: null,
+          note: null,
+        });
+        const line = (await loadPurchaseOrder(dbA, id)).lineItems[0]!;
+        return [line.unitCost.toFixed(2), line.manualCostOverride];
+      };
+
+      // A quantity change with the cost box left blank keeps the line flagged.
+      expect(await edit(3, null)).toEqual(["0.00", false]);
+      // Typing 0 confirms the item is free.
+      expect(await edit(3, "0")).toEqual(["0.00", true]);
+      // Clearing the box goes back to "no cost known".
+      expect(await edit(3, null)).toEqual(["0.00", false]);
+    });
+
+    it("does not take a 0 shown in a read-only cost box for a typed one", async () => {
+      const { id } = await draft(await acme(), [{ variantGid: UNCOSTED, quantity: 5 }]);
+      const lineId = (await loadPurchaseOrder(dbA, id)).lineItems[0]!.id;
+      const edit = async (quantity: number, costShownReadOnly: boolean) => {
+        await updatePurchaseOrderLine(dbA, STAFF, id, await versionOf(id), lineId, {
+          quantity,
+          unitCost: decimal("0"),
+          discountPercent: null,
+          taxRatePercent: null,
+          note: null,
+          costShownReadOnly,
+        });
+        const line = (await loadPurchaseOrder(dbA, id)).lineItems[0]!;
+        return [line.orderedQty, line.unitCost.toFixed(2), line.manualCostOverride];
+      };
+
+      // An editor opened while stock was received posts its read-only 0 with
+      // the marker; after the receipt is reversed the line is back to nothing
+      // received, and the save must still leave it without a cost.
+      expect(await edit(5, true)).toEqual([5, "0.00", false]);
+
+      // With stock received, the read-only 0 posted back on a quantity change
+      // is accepted and changes nothing about the cost, marker or not.
+      await transitionPurchaseOrder(dbA, STAFF, id, await versionOf(id), "markOrdered");
+      await receiveUnits(id, UNCOSTED, 2, "PARTIAL");
+      expect(await edit(6, true)).toEqual([6, "0.00", false]);
+      expect(await edit(7, false)).toEqual([7, "0.00", false]);
+    });
+
     it("changes the version for document changes but not for an internal line note", async () => {
       const { id } = await draft(await acme(), [{ variantGid: WIDGET, quantity: 10, unitCost: decimal("3.00") }]);
       const lineId = (await loadPurchaseOrder(dbA, id)).lineItems[0]!.id;
