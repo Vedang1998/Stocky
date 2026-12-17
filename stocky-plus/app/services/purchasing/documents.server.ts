@@ -23,6 +23,7 @@ import {
   pdfPart,
   pdfPartCount,
 } from "../../lib/pdf/parts";
+import { paperSizeForCountry, type PaperSize } from "../../lib/pdf/paper-size";
 import { formatDay } from "../../lib/purchasing/display";
 import { STATUS_LABELS } from "../../lib/purchasing/status";
 import { CHARGE_KIND_LABELS } from "../../lib/purchasing/totals";
@@ -31,6 +32,15 @@ import type {
   PurchaseOrderLineView,
   PurchaseOrderView,
 } from "./purchase-order-view.server";
+
+/**
+ * The paper both documents of an order print on: the standard paper of the
+ * country of the location the order is for, where the receiving sheet is
+ * used. US Letter, as before, when that country is not known.
+ */
+function paperSize(order: PurchaseOrderView): PaperSize {
+  return paperSizeForCountry(order.location?.countryCode);
+}
 
 /** Units the supplier is asked to ship: ordered less cancelled. */
 function orderedUnits(line: PurchaseOrderLineView): number {
@@ -128,7 +138,7 @@ export function purchaseOrderDocument(
     { title, author: shopName ?? undefined },
     h(
       Page,
-      { size: "LETTER", style: PDF_STYLES.page },
+      { size: paperSize(order), style: PDF_STYLES.page },
       h(Text, { style: PDF_STYLES.title }, title),
       h(
         Text,
@@ -293,7 +303,7 @@ export function receivingSheetDocument(
     { title },
     h(
       Page,
-      { size: "LETTER", style: PDF_STYLES.page },
+      { size: paperSize(order), style: PDF_STYLES.page },
       h(Text, { style: PDF_STYLES.title }, title),
       h(
         Text,

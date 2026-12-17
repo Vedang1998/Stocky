@@ -155,6 +155,58 @@ export const NO_PLAN_SNAPSHOT: Readonly<EntitlementSnapshot> = {
 export const PLAN_ENDED_MESSAGE =
   "Your ProPo plan was set to end with its billing period, which has passed. Open Billing to check your plan.";
 
+/** An enforced plan limit the shop is over (owner decision 4). */
+export interface PlanLimitBreach {
+  limit: "locations" | "activeVariants";
+  used: number;
+  allowed: number;
+}
+
+const LIMIT_WORDS: Record<
+  PlanLimitBreach["limit"],
+  { one: string; many: string; fix: string }
+> = {
+  locations: {
+    one: "active location",
+    many: "active locations",
+    fix: "deactivate a location",
+  },
+  activeVariants: {
+    one: "active variant",
+    many: "active variants",
+    fix: "archive products",
+  },
+};
+
+const counted = new Intl.NumberFormat("en-US");
+
+function amount(n: number, limit: PlanLimitBreach["limit"]): string {
+  const words = LIMIT_WORDS[limit];
+  return `${counted.format(n)} ${n === 1 ? words.one : words.many}`;
+}
+
+/**
+ * Why new work is refused for a shop over its plan's limits, in the words
+ * the gate's 403 and the page banner both use. It stays within the 200
+ * characters the error page shows (lib/route-error.ts, R228-5).
+ */
+export function planLimitMessage(
+  planName: string,
+  breaches: readonly PlanLimitBreach[],
+): string {
+  const over = breaches
+    .map(
+      (breach) =>
+        `${amount(breach.used, breach.limit)} (${counted.format(breach.allowed)} included)`,
+    )
+    .join(", ");
+  const fix =
+    breaches.length === 1
+      ? `${LIMIT_WORDS[breaches[0].limit].fix} in Shopify`
+      : "reduce both in Shopify";
+  return `Over the ${planName} plan: ${over}. To start new work, change the plan in Billing, or ${fix}.`;
+}
+
 /**
  * When a subscription set to stop at the end of its cycle stops: the end of
  * the billing period, or of the trial when Shopify reports no period yet.
@@ -211,6 +263,8 @@ export function snapshotHasEnded(
 export interface PlanUsage {
   /** Active Shopify locations from synced catalog facts. */
   locations: number | null;
+  /** Variants of Active products, from synced catalog facts. */
+  activeVariants: number | null;
   /** Purchase orders created in the current 30-day billing period. */
   monthlyPurchaseOrders: number | null;
 }

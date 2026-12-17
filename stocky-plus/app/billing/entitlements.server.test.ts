@@ -1,6 +1,6 @@
 import { Prisma } from "@prisma/client";
 import { UNSAFE_ErrorResponseImpl as ErrorResponseImpl } from "react-router";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { describeRouteError } from "../lib/route-error";
 import type { TenantDb } from "../tenant/tenant-db.server";
 import type {
@@ -9,13 +9,17 @@ import type {
   SubscriptionRecord,
 } from "./entitlements";
 import {
+  ENDED_PLAN_READ_TIMEOUT_MS,
   getShopEntitlements,
   persistEntitlementSnapshot,
   refreshPlanSnapshotAfterAuth,
+  PLAN_REFUSAL_HEADER,
   requireActivePlanSnapshot,
   requireCapability,
+  requireCapabilityToStart,
 } from "./entitlements.server";
 import { PLAN_CATALOG_VERSION, findSelfServePlan } from "./plans";
+import { forgetPlanLimitCountsForTests } from "./plan-limits.server";
 
 const SHOP_DOMAIN = "fixture-shop.myshopify.com";
 const SHOP_ID = "shop_fixture_1";
@@ -24,15 +28,20 @@ function fakeDb(shopSettings: {
   findUnique?: ReturnType<typeof vi.fn>;
   create?: ReturnType<typeof vi.fn>;
   update?: ReturnType<typeof vi.fn>;
+  updateMany?: ReturnType<typeof vi.fn>;
 }) {
   const delegate = {
     findUnique: shopSettings.findUnique ?? vi.fn(async () => null),
     create: shopSettings.create ?? vi.fn(async () => ({})),
     update: shopSettings.update ?? vi.fn(async () => ({})),
+    updateMany: shopSettings.updateMany ?? vi.fn(async () => ({ count: 1 })),
   };
   const db = {
     authority: { shopId: SHOP_ID, myshopifyDomain: SHOP_DOMAIN },
     shopSettings: delegate,
+    // One active location and one active variant: within every plan.
+    shopifyLocationFact: { count: vi.fn(async () => 1) },
+    shopifyVariantFact: { count: vi.fn(async () => 1) },
   } as unknown as TenantDb;
   return { db, shopSettings: delegate };
 }
@@ -123,6 +132,11 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+// Each test counts afresh: the answer is reused per shop for a minute.
+beforeEach(() => {
+  forgetPlanLimitCountsForTests();
+});
+
 describe("requireActivePlanSnapshot", () => {
   async function outcome(db: TenantDb): Promise<Response | "allowed"> {
     try {
@@ -176,14 +190,108 @@ describe("requireActivePlanSnapshot", () => {
     expect(await outcome(before.db)).toBe("allowed");
   });
 
+  describe("plan limits (owner decision 4, 2026-12-16: block new work)", () => {
+    function essentialsDb(counts: { locations: number; variants: number }) {
+      const made = fakeDb({
+        findUnique: vi.fn(async () => ({
+          subscriptionActive: true,
+          subscriptionPlan: "essentials",
+          subscriptionEndsAt: null,
+        })),
+      });
+      const facts = made.db as unknown as {
+        shopifyLocationFact: { count: ReturnType<typeof vi.fn> };
+        shopifyVariantFact: { count: ReturnType<typeof vi.fn> };
+      };
+      facts.shopifyLocationFact.count.mockImplementation(
+        async (args: { take?: number }) =>
+          Math.min(counts.locations, args.take ?? Infinity),
+      );
+      facts.shopifyVariantFact.count.mockImplementation(
+        async (args: { take?: number }) =>
+          Math.min(counts.variants, args.take ?? Infinity),
+      );
+      return { ...made, facts };
+    }
+
+    it("allows a shop exactly at its limits, counting no further than one past each", async () => {
+      const { db, facts } = essentialsDb({ locations: 1, variants: 2_500 });
+      expect(await outcome(db)).toBe("allowed");
+      expect(facts.shopifyLocationFact.count).toHaveBeenCalledTimes(1);
+      expect(facts.shopifyLocationFact.count.mock.calls[0][0]).toMatchObject({
+        take: 2,
+      });
+      expect(facts.shopifyVariantFact.count).toHaveBeenCalledTimes(1);
+      expect(facts.shopifyVariantFact.count.mock.calls[0][0]).toMatchObject({
+        take: 2_501,
+      });
+    });
+
+    it("refuses a shop over its location limit with the full count", async () => {
+      const { db } = essentialsDb({ locations: 3, variants: 10 });
+      const response = await outcome(db);
+      expect((response as Response).status).toBe(403);
+      expect(await (response as Response).text()).toBe(
+        "Over the Essentials plan: 3 active locations (1 included). To start new work, change the plan in Billing, or deactivate a location in Shopify.",
+      );
+    });
+
+    it("names both limits when the shop is over both", async () => {
+      const { db } = essentialsDb({ locations: 2, variants: 2_501 });
+      const response = await outcome(db);
+      expect((response as Response).status).toBe(403);
+      expect(await (response as Response).text()).toBe(
+        "Over the Essentials plan: 2 active locations (1 included), 2,501 active variants (2,500 included). To start new work, change the plan in Billing, or reduce both in Shopify.",
+      );
+    });
+
+    it("does not count anything for a shop without an active plan", async () => {
+      const { db, shopSettings, facts } = essentialsDb({
+        locations: 9,
+        variants: 9,
+      });
+      shopSettings.findUnique.mockResolvedValue({
+        subscriptionActive: false,
+        subscriptionPlan: null,
+        subscriptionEndsAt: null,
+      });
+      expect(((await outcome(db)) as Response).status).toBe(403);
+      expect(facts.shopifyLocationFact.count).not.toHaveBeenCalled();
+      expect(facts.shopifyVariantFact.count).not.toHaveBeenCalled();
+    });
+
+    it("checks no limits for a stored plan the catalog does not know", async () => {
+      const { db, shopSettings, facts } = essentialsDb({
+        locations: 9,
+        variants: 99_999,
+      });
+      shopSettings.findUnique.mockResolvedValue({
+        subscriptionActive: true,
+        subscriptionPlan: "Some retired plan",
+        subscriptionEndsAt: null,
+      });
+      expect(await outcome(db)).toBe("allowed");
+      expect(facts.shopifyLocationFact.count).not.toHaveBeenCalled();
+    });
+  });
+
   describe("with an Admin API client, a plan whose recorded end has passed is read again first (R180-5)", () => {
-    function endedDb() {
+    const endedAt = new Date(Date.now() - 1_000);
+    // Only the plan fields: the tenant scope binds the row (R227-1).
+    const endedPlan = {
+      subscriptionActive: true,
+      subscriptionPlan: "growth",
+      subscriptionEndsAt: endedAt,
+    };
+
+    function endedDb(updateMany?: ReturnType<typeof vi.fn>) {
       return fakeDb({
         findUnique: vi.fn(async () => ({
           subscriptionActive: true,
           subscriptionPlan: "growth",
-          subscriptionEndsAt: new Date(Date.now() - 1_000),
+          subscriptionEndsAt: endedAt,
         })),
+        updateMany,
       });
     }
 
@@ -206,8 +314,8 @@ describe("requireActivePlanSnapshot", () => {
 
       expect(await gate(db, admin)).toBe("allowed");
       expect(admin.graphql).toHaveBeenCalled();
-      expect(shopSettings.update).toHaveBeenCalledWith({
-        where: { shop: SHOP_DOMAIN },
+      expect(shopSettings.updateMany).toHaveBeenCalledWith({
+        where: endedPlan,
         data: {
           subscriptionActive: true,
           subscriptionPlan: "growth",
@@ -224,8 +332,8 @@ describe("requireActivePlanSnapshot", () => {
       expect(await (response as Response).text()).toBe(
         "An active ProPo plan is required for this feature. You can choose a plan from Billing.",
       );
-      expect(shopSettings.update).toHaveBeenCalledWith({
-        where: { shop: SHOP_DOMAIN },
+      expect(shopSettings.updateMany).toHaveBeenCalledWith({
+        where: endedPlan,
         data: {
           subscriptionActive: false,
           subscriptionPlan: null,
@@ -248,10 +356,57 @@ describe("requireActivePlanSnapshot", () => {
       expect(await (response as Response).text()).toContain(
         "set to end with its billing period",
       );
-      expect(shopSettings.update).not.toHaveBeenCalled();
+      expect(shopSettings.updateMany).not.toHaveBeenCalled();
       expect(error).toHaveBeenCalledWith(
         "[billing] reading an ended plan again failed:",
         "Error: Shopify unavailable",
+        { shopId: SHOP_ID },
+      );
+    });
+
+    it("stops waiting for Shopify after the time limit and decides on the stored plan", async () => {
+      vi.useFakeTimers();
+      try {
+        const error = vi.spyOn(console, "error").mockImplementation(() => {});
+        const { db, shopSettings } = endedDb();
+        const admin = { graphql: vi.fn(() => new Promise(() => {})) };
+
+        let settled = false;
+        const decided = gate(db, admin).finally(() => {
+          settled = true;
+        });
+        await vi.advanceTimersByTimeAsync(ENDED_PLAN_READ_TIMEOUT_MS - 1);
+        expect(settled).toBe(false);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(settled).toBe(true);
+
+        const response = await decided;
+        expect((response as Response).status).toBe(403);
+        expect(shopSettings.updateMany).not.toHaveBeenCalled();
+        expect(error).toHaveBeenCalledWith(
+          "[billing] reading an ended plan again failed:",
+          `Error: timed out after ${ENDED_PLAN_READ_TIMEOUT_MS} ms`,
+          { shopId: SHOP_ID },
+        );
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("keeps the stored plan when it changed while Shopify was read (R212-1)", async () => {
+      const info = vi.spyOn(console, "info").mockImplementation(() => {});
+      const updateMany = vi.fn(async () => ({ count: 0 }));
+      const { db, shopSettings } = endedDb(updateMany);
+
+      const response = await gate(db, fakeAdmin([]));
+      expect((response as Response).status).toBe(403);
+      expect(await (response as Response).text()).toContain(
+        "set to end with its billing period",
+      );
+      expect(updateMany).toHaveBeenCalledTimes(1);
+      expect(shopSettings.update).not.toHaveBeenCalled();
+      expect(info).toHaveBeenCalledWith(
+        "[billing] the stored plan changed while the gate read it again; keeping the stored plan",
         { shopId: SHOP_ID },
       );
     });
@@ -351,6 +506,53 @@ describe("requireCapability", () => {
       ),
     );
     expect(response.status).toBe(403);
+  });
+});
+
+describe("requireCapabilityToStart (R228-1)", () => {
+  async function refusal(db: TenantDb) {
+    try {
+      await requireCapabilityToStart(db, onEssentials, "core.replenishment");
+      return "allowed";
+    } catch (thrown) {
+      if (thrown instanceof Response) return thrown;
+      throw thrown;
+    }
+  }
+
+  it("refuses an action while the shop is over its plan's limits, marked as such", async () => {
+    const { db } = fakeDb({});
+    (
+      db as unknown as {
+        shopifyLocationFact: { count: ReturnType<typeof vi.fn> };
+      }
+    ).shopifyLocationFact.count.mockResolvedValue(2);
+
+    const response = (await refusal(db)) as Response;
+    expect(response.status).toBe(403);
+    expect(response.headers.get(PLAN_REFUSAL_HEADER)).toBe("over_limit");
+    expect(await response.text()).toBe(
+      "Over the Essentials plan: 2 active locations (1 included). To start new work, change the plan in Billing, or deactivate a location in Shopify.",
+    );
+  });
+
+  it("allows it within the limits", async () => {
+    const { db } = fakeDb({});
+    expect(await refusal(db)).toBe("allowed");
+  });
+
+  it("refuses a capability the plan lacks before counting anything", async () => {
+    const { db } = fakeDb({});
+    await expect(
+      requireCapabilityToStart(db, onEssentials, "forecast.smart"),
+    ).rejects.toBeInstanceOf(Response);
+    expect(
+      (
+        db as unknown as {
+          shopifyLocationFact: { count: ReturnType<typeof vi.fn> };
+        }
+      ).shopifyLocationFact.count,
+    ).not.toHaveBeenCalled();
   });
 });
 

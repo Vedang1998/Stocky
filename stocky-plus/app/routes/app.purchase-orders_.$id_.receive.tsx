@@ -34,7 +34,7 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
   const { admin, db } = await requireAdminTenant({ request, params });
   const purchaseOrderId = params.id ?? "";
 
-  const [po, worksheet, locations, { planActive, planEnded }] =
+  const [po, worksheet, locations, { planActive, planEnded, overLimit }] =
     await Promise.all([
       loadPurchaseOrder(db, purchaseOrderId),
       getReceivingWorksheet(db, purchaseOrderId),
@@ -59,6 +59,7 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
     worksheet,
     planActive,
     planEnded,
+    overLimit,
     fillAll: new URL(request.url).searchParams.get("fill") === "all",
     receivingEnabled: isInventoryWriteEnabled("receiptWrites"),
     // One key per rendered form: submitting it twice records one receipt.
@@ -87,6 +88,7 @@ export default function ReceiveDelivery() {
     worksheet,
     planActive,
     planEnded,
+    overLimit,
     fillAll,
     receivingEnabled,
     idempotencyKey,
@@ -105,7 +107,11 @@ export default function ReceiveDelivery() {
         Purchase order {order.poNumber}
       </s-link>
       {!planActive && (
-        <PlanRequiredBanner records="Purchase orders" ended={planEnded} />
+        <PlanRequiredBanner
+          records="Purchase orders"
+          ended={planEnded}
+          overLimit={overLimit}
+        />
       )}
 
       {failure && (
