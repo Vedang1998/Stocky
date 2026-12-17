@@ -23,7 +23,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   const { admin, db } = await requireAdminTenant({ request });
   const [profile, { planActive, planEnded }] = await Promise.all([
     readShopProfile(admin),
-    readPlanAccess(db),
+    readPlanAccess(db, admin),
   ]);
   return {
     values: emptySupplierProfile(profile.currencyCode),
@@ -35,7 +35,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
 
 export const action = async ({ request }: ActionFunctionArgs) => {
   const context = await requirePurchasingContext({ request });
-  await requireActivePlanSnapshot(context.db);
+  await requireActivePlanSnapshot(context.db, context.admin);
   return createSupplierFromForm(context, await request.formData());
 };
 

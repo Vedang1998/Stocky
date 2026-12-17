@@ -40,12 +40,13 @@ import {
   unitCount,
 } from "../services/transfers/transfer-display";
 import { MAX_TRANSFER_NOTES_LENGTH } from "../services/transfers/transfer-quantities";
+import { SUGGESTIONS_PATH } from "../services/transfers/transfer-suggestions";
 import { shopInTransitLine } from "../services/transfers/transfer-value";
 import { getShopInTransitValue } from "../services/transfers/transfer-value.server";
 import { SYNC_CATALOG_HINT } from "../lib/sync-copy";
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
-  const { db, tenant } = await requireAdminTenant({ request });
+  const { admin, db, tenant } = await requireAdminTenant({ request });
   const params = new URL(request.url).searchParams;
   const view = readTransferListView(params.get("view"));
   const page = readPageNumber(params.get("page"));
@@ -59,7 +60,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   ] = await Promise.all([
     listTransfers(db, { view, page }),
     listSyncedLocations(db),
-    readPlanAccess(db),
+    readPlanAccess(db, admin),
     readShopTimeZone(tenant),
     // Over every transfer in transit, not only the ones on this page. One
     // sentence must not keep the list from opening (SEC182-N1).
@@ -94,8 +95,10 @@ const text = (value: FormDataEntryValue | null): string =>
   typeof value === "string" ? value : "";
 
 export const action = async ({ request }: ActionFunctionArgs) => {
-  const { tenant, db, actor } = await requireAdminTenantWithActor({ request });
-  await requireActivePlanSnapshot(db);
+  const { admin, tenant, db, actor } = await requireAdminTenantWithActor({
+    request,
+  });
+  await requireActivePlanSnapshot(db, admin);
   const form = await request.formData();
   if (form.get("intent") !== "create") {
     return { error: "That action is not available." };
@@ -266,6 +269,13 @@ export default function Transfers() {
                   until the transfer is shipped.
                 </s-text>
               </s-stack>
+              <s-paragraph>
+                Not sure what to move?{" "}
+                <s-link href={SUGGESTIONS_PATH}>
+                  See which items a location is short of
+                </s-link>{" "}
+                and which location can spare them.
+              </s-paragraph>
             </s-stack>
           </Form>
         )}

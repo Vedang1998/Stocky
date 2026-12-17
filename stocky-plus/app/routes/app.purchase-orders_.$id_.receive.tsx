@@ -39,7 +39,7 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
       loadPurchaseOrder(db, purchaseOrderId),
       getReceivingWorksheet(db, purchaseOrderId),
       listLocations(db, admin),
-      readPlanAccess(db),
+      readPlanAccess(db, admin),
     ]).catch((error: unknown) => {
       if (error instanceof PurchasingError && error.code === "not_found") {
         throw new Response("Purchase order not found", { status: 404 });
@@ -68,7 +68,7 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
 
 export const action = async ({ request, params }: ActionFunctionArgs) => {
   const context = await requirePurchasingContext({ request, params });
-  await requireActivePlanSnapshot(context.db);
+  await requireActivePlanSnapshot(context.db, context.admin);
   return receiveDelivery(context, params.id ?? "", await request.formData());
 };
 

@@ -7,10 +7,9 @@ import type {
 import { getControlPlanePrisma } from "../../../sync/control-plane-db.server";
 import { computeSyncHealth } from "../../../sync/health.server";
 import {
-  ORDER_FACTS_CURSOR_INCREMENTAL,
-  ORDER_FACTS_CURSOR_SWEEP,
   ORDER_FACTS_HEALTH_DOMAIN,
   ORDER_FACTS_SYNC_DOMAIN,
+  type OrderFactsCursorDomain,
 } from "./constants";
 import {
   defaultDScratchRoot,
@@ -76,7 +75,7 @@ export async function countOpenOrderFactsIssues(
 
 export async function readOrderFactsCursor(input: {
   shopId: string;
-  domain: typeof ORDER_FACTS_CURSOR_INCREMENTAL | typeof ORDER_FACTS_CURSOR_SWEEP;
+  domain: OrderFactsCursorDomain;
   prisma?: PrismaClient;
 }): Promise<string | null> {
   const prisma = input.prisma ?? getControlPlanePrisma();
@@ -90,7 +89,7 @@ export async function readOrderFactsCursor(input: {
 
 export async function persistOrderFactsCursor(input: {
   shopId: string;
-  domain: typeof ORDER_FACTS_CURSOR_INCREMENTAL | typeof ORDER_FACTS_CURSOR_SWEEP;
+  domain: OrderFactsCursorDomain;
   cursorValue: string;
   prisma?: PrismaClient;
 }): Promise<void> {
@@ -105,6 +104,17 @@ export async function persistOrderFactsCursor(input: {
       cursorValue: input.cursorValue,
     },
     update: { cursorValue: input.cursorValue },
+  });
+}
+
+export async function clearOrderFactsCursor(input: {
+  shopId: string;
+  domain: OrderFactsCursorDomain;
+  prisma?: PrismaClient;
+}): Promise<void> {
+  const prisma = input.prisma ?? getControlPlanePrisma();
+  await prisma.syncCursor.deleteMany({
+    where: { shopId: input.shopId, syncDomain: input.domain },
   });
 }
 
