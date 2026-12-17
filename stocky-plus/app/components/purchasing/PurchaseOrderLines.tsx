@@ -168,6 +168,7 @@ export function PurchaseOrderLineEditor({
                 readOnly={priceLocked}
                 error={fieldErrors.unitCost}
               />
+              {priceLocked ? <input type="hidden" name="costShownReadOnly" value="on" /> : null}
               <s-number-field
                 label="Discount %"
                 name="discountPercent"
