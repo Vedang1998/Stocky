@@ -920,10 +920,11 @@ describe("Adjustments without an active plan", () => {
   }
 
   for (const snapshot of [{ subscriptionActive: false }, null]) {
-    it(`refuses every change with 403 when the plan snapshot is ${JSON.stringify(snapshot)}`, async () => {
+    it(`refuses a new adjustment and a reversal with 403 when the plan snapshot is ${JSON.stringify(snapshot)}`, async () => {
       context.db.shopSettings.findUnique.mockResolvedValue(snapshot);
 
-      for (const intent of ["submit", "resume", "reverse"]) {
+      // "Resume" and no step at all are not the finishing step.
+      for (const intent of ["submit", "reverse", "Resume", ""]) {
         const refusal = await attempt({ ...FORM, intent, operationId: "op-1" });
         expect(refusal, intent).toBeInstanceOf(Response);
         expect((refusal as Response).status, intent).toBe(403);
@@ -933,9 +934,27 @@ describe("Adjustments without an active plan", () => {
       expect(service.resumeAdjustment).not.toHaveBeenCalled();
       expect(service.reverseAdjustment).not.toHaveBeenCalled();
     });
+
+    it(`still finishes applying an adjustment that stopped partway when the plan snapshot is ${JSON.stringify(snapshot)}`, async () => {
+      context.db.shopSettings.findUnique.mockResolvedValue(snapshot);
+      service.resumeAdjustment.mockResolvedValue({ ok: true });
+      const info = vi.spyOn(console, "info").mockImplementation(() => {});
+
+      expect(
+        await attempt({ ...FORM, intent: "resume", operationId: "op-1" }),
+      ).toEqual({
+        ok: true,
+        notice: "Shopify has now confirmed every change.",
+      });
+
+      expect(service.resumeAdjustment).toHaveBeenCalledTimes(1);
+      expect(service.submitAdjustment).not.toHaveBeenCalled();
+      expect(service.reverseAdjustment).not.toHaveBeenCalled();
+      info.mockRestore();
+    });
   }
 
-  it("still shows the history, says why nothing can be changed and locks every form", async () => {
+  it("still shows the history, says why nothing new can be changed, and leaves only Finish applying open", async () => {
     context.db.shopSettings.findUnique.mockResolvedValue(null);
     isInventoryWriteEnabled.mockReturnValue(true);
     service.listAdjustments.mockResolvedValue([
@@ -951,15 +970,36 @@ describe("Adjustments without an active plan", () => {
     const html = renderToStaticMarkup(createElement(route.default));
 
     expect(html).toContain(PLAN_BANNER);
+    expect(html).toContain(
+      "An adjustment that stopped partway can still be finished.",
+    );
     expect(html).toContain('href="/app/billing"');
     expect(html).toContain("Red wine");
+    const buttons = html.match(/<s-button[^>]*type="submit"[^>]*>[^<]*/g) ?? [];
+    const finish = buttons.filter((button) =>
+      button.endsWith(">Finish applying"),
+    );
+    expect(finish).toHaveLength(1);
+    expect(finish[0]).not.toContain("disabled");
     const { changes, periodFilter } = submitButtons(html);
     expect(changes).toHaveLength(2);
-    for (const button of changes) {
-      expect(button).toContain('disabled="true"');
-    }
+    expect(
+      changes.filter((button) => button.includes('disabled="true"')),
+    ).toHaveLength(1);
     expect(periodFilter).toHaveLength(1);
     expect(periodFilter[0]).not.toContain("disabled");
+  });
+
+  it("does not say an adjustment can be finished when none stopped partway", async () => {
+    context.db.shopSettings.findUnique.mockResolvedValue(null);
+    service.listAdjustments.mockResolvedValue([entry()]);
+
+    page.loaderData = await route.loader(get("/app/adjustments"));
+    page.actionData = undefined;
+    const html = renderToStaticMarkup(createElement(route.default));
+
+    expect(html).toContain(PLAN_BANNER);
+    expect(html).not.toContain("can still be finished");
   });
 
   it("says the plan's end date has passed once the stored end has passed, from the loader to the page (R211-2)", async () => {

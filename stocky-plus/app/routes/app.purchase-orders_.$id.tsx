@@ -71,7 +71,7 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
   });
 
   const find = (url.searchParams.get("find") ?? "").trim().slice(0, 100);
-  const [{ planActive, planEnded }, receipts, events, matches] =
+  const [{ planActive, planEnded, overLimit }, receipts, events, matches] =
     await Promise.all([
       readPlanAccess(db, admin),
       listPurchaseOrderReceipts(db, order.id),
@@ -90,6 +90,7 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
     order,
     planActive,
     planEnded,
+    overLimit,
     receipts,
     history: events.map((event) => ({
       id: event.id,
@@ -176,6 +177,7 @@ export default function PurchaseOrderDetail() {
     order,
     planActive,
     planEnded,
+    overLimit,
     receipts,
     history,
     productSearch,
@@ -224,7 +226,11 @@ export default function PurchaseOrderDetail() {
         Purchase orders
       </s-link>
       {!planActive && (
-        <PlanRequiredBanner records="Purchase orders" ended={planEnded} />
+        <PlanRequiredBanner
+          records="Purchase orders"
+          ended={planEnded}
+          overLimit={overLimit}
+        />
       )}
 
       <ActionFeedback

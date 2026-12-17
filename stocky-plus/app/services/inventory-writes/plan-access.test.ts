@@ -4,9 +4,14 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { TenantDb } from "../../tenant/tenant-db.server";
 
 const findUnique = vi.fn();
+const updateMany = vi.fn(async () => ({ count: 1 }));
+const locationCount = vi.fn();
+const variantCount = vi.fn();
 const db = {
   authority: { shopId: "shop-a", myshopifyDomain: "shop-a.myshopify.com" },
-  shopSettings: { findUnique },
+  shopSettings: { findUnique, updateMany },
+  shopifyLocationFact: { count: locationCount },
+  shopifyVariantFact: { count: variantCount },
 } as unknown as TenantDb;
 
 import { requireActivePlanSnapshot } from "../../billing/entitlements.server";
@@ -16,9 +21,15 @@ import {
   readPlanAccess,
   requirePlanFor,
 } from "./plan-access.server";
+import { forgetPlanLimitCountsForTests } from "../../billing/plan-limits.server";
 
 const past = () => new Date(Date.now() - 1_000);
 const later = () => new Date(Date.now() + 86_400_000);
+
+// Each test counts afresh: the answer is reused per shop for a minute.
+beforeEach(() => {
+  forgetPlanLimitCountsForTests();
+});
 
 describe("readPlanAccess", () => {
   beforeEach(() => {
@@ -60,6 +71,7 @@ describe("readPlanAccess", () => {
         planActive,
         planEnded,
         canFinish: true,
+        overLimit: null,
       });
       expect(findUnique).toHaveBeenCalledWith({
         where: { shop: "shop-a.myshopify.com" },
@@ -95,10 +107,106 @@ describe("readPlanAccess", () => {
     },
   );
 
+  it("with an Admin API client, reads an ended plan from Shopify again and opens the forms for a renewal (R180-5)", async () => {
+    findUnique.mockResolvedValue({
+      subscriptionActive: true,
+      subscriptionPlan: "growth",
+      subscriptionEndsAt: past(),
+    });
+    locationCount.mockResolvedValue(1);
+    variantCount.mockResolvedValue(10);
+    const admin = {
+      graphql: vi.fn(async () => ({
+        json: async () => ({
+          data: {
+            currentAppInstallation: {
+              activeSubscriptions: [
+                {
+                  id: "gid://shopify/AppSubscription/1001",
+                  name: "Growth",
+                  status: "ACTIVE",
+                  trialDays: 0,
+                  currentPeriodEnd: later().toISOString(),
+                  createdAt: past().toISOString(),
+                  lineItems: [
+                    {
+                      plan: {
+                        pricingDetails: {
+                          __typename: "AppRecurringPricing",
+                          interval: "EVERY_30_DAYS",
+                          planHandle: "growth",
+                          price: { amount: "79.0", currencyCode: "USD" },
+                          discount: null,
+                        },
+                      },
+                    },
+                  ],
+                },
+              ],
+            },
+          },
+        }),
+      })),
+    };
+
+    expect(
+      await readPlanAccess(
+        db,
+        admin as unknown as Parameters<typeof readPlanAccess>[1],
+      ),
+    ).toEqual({
+      planActive: true,
+      planEnded: false,
+      canFinish: true,
+      overLimit: null,
+    });
+    expect(admin.graphql).toHaveBeenCalledTimes(1);
+  });
+
   it("passes on a failure to read the plan", async () => {
     findUnique.mockRejectedValue(new Error("connection lost"));
 
     await expect(readPlanAccess(db)).rejects.toThrow("connection lost");
+  });
+});
+
+describe("readPlanAccess over the plan's limits (owner decision 4)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("closes the forms with the reason while the plan itself is active", async () => {
+    findUnique.mockResolvedValue({
+      subscriptionActive: true,
+      subscriptionPlan: "essentials",
+      subscriptionEndsAt: null,
+    });
+    locationCount.mockResolvedValue(2);
+    variantCount.mockResolvedValue(10);
+
+    expect(await readPlanAccess(db)).toEqual({
+      planActive: false,
+      planEnded: false,
+      canFinish: true,
+      overLimit:
+        "Over the Essentials plan: 2 active locations (1 included). To start new work, change the plan in Billing, or deactivate a location in Shopify.",
+    });
+  });
+
+  it("counts nothing when the plan already refuses changes", async () => {
+    findUnique.mockResolvedValue({
+      subscriptionActive: true,
+      subscriptionPlan: "essentials",
+      subscriptionEndsAt: past(),
+    });
+
+    expect(await readPlanAccess(db)).toEqual({
+      planActive: false,
+      planEnded: true,
+      canFinish: true,
+      overLimit: null,
+    });
+    expect(locationCount).not.toHaveBeenCalled();
   });
 });
 
@@ -207,7 +315,7 @@ describe("pages and actions that check the stored plan", () => {
     .flatMap((file) =>
       (
         readFileSync(join(routesDir, file), "utf8").match(
-          /\b(?:requireActivePlanSnapshot|readPlanAccess|requirePlanFor)\((?!\s*"finish")[^)]*\)/g,
+          /\b(?:requireActivePlanSnapshot|readPlanAccess|readPlanSnapshot|requirePlanFor)\((?!\s*"finish")[^)]*\)/g,
         ) ?? []
       ).map((call) => [file, call]),
     );
@@ -219,7 +327,37 @@ describe("pages and actions that check the stored plan", () => {
   it.each(calls)(
     "%s passes its Admin API client, so an ended plan is read again (R180-5): %s",
     (_file, call) => {
-      expect(call).toMatch(/,\s*[\w.]*admin\)$/);
+      expect(call).toMatch(/,\s*[\w.]*admin(?:,\s*\{[^}]*\})?\)$/);
     },
   );
+});
+
+describe("actions gated by a capability also check the plan's limits (R228-1)", () => {
+  const routesDir = join(__dirname, "..", "..", "routes");
+  // Each action's source, from its export to the next top-level export.
+  const actions = readdirSync(routesDir)
+    .filter((file) => file.endsWith(".tsx") || file.endsWith(".ts"))
+    .flatMap((file) => {
+      const source = readFileSync(join(routesDir, file), "utf8");
+      const start = source.search(/^export (?:const|async function) action\b/m);
+      if (start < 0) return [];
+      const rest = source.slice(start + 1);
+      const end = rest.search(/^export /m);
+      return [[file, end < 0 ? rest : rest.slice(0, end)] as const];
+    })
+    .filter(([, body]) => /requireCapability/.test(body));
+
+  it("are found", () => {
+    expect(actions.map(([file]) => file).sort()).toEqual([
+      "app.replenishment.tsx",
+      "app.replenishment_.$worksheetId.tsx",
+      "app.replenishment_.levels.tsx",
+      "app.replenishment_.settings.tsx",
+    ]);
+  });
+
+  it.each(actions)("%s uses requireCapabilityToStart", (_file, body) => {
+    expect(body).toContain("requireCapabilityToStart(");
+    expect(body).not.toMatch(/\brequireCapability\(/);
+  });
 });

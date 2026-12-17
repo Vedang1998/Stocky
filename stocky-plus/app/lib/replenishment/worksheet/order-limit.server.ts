@@ -3,7 +3,7 @@
  * creates orders so a request is refused whole rather than part-way through.
  */
 import { checkLimit, type ShopEntitlements } from "../../../billing/entitlements.server";
-import { getPlanUsage } from "../../../billing/usage.server";
+import { countMonthlyPurchaseOrders } from "../../../billing/usage.server";
 import type { TenantDb } from "../../../tenant/tenant-db.server";
 
 export type OrderAllowance = { allowed: true } | { allowed: false; message: string };
@@ -22,17 +22,12 @@ export async function checkPurchaseOrderAllowance(
   if (entitlements.state !== "active") return NO_ACTIVE_PLAN;
   if (entitlements.plan.limits.monthlyPurchaseOrders === null) return { allowed: true };
 
-  const usage = await getPlanUsage(db, entitlements.subscription, now);
+  const used = await countMonthlyPurchaseOrders(db, entitlements.subscription, now);
   // Annual subscriptions have no monthly period to count against, so the
   // allowance cannot be measured and is not enforced.
-  if (usage.monthlyPurchaseOrders === null) return { allowed: true };
+  if (used === null) return { allowed: true };
 
-  const check = checkLimit(
-    entitlements,
-    "monthlyPurchaseOrders",
-    usage.monthlyPurchaseOrders,
-    requested,
-  );
+  const check = checkLimit(entitlements, "monthlyPurchaseOrders", used, requested);
   if (check.allowed) return { allowed: true };
   if (check.reason === "no_active_plan") return NO_ACTIVE_PLAN;
 

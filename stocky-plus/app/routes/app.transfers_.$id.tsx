@@ -11,7 +11,6 @@ import {
   useNavigation,
 } from "react-router";
 import { boundary } from "@shopify/shopify-app-react-router/server";
-import { requireActivePlanSnapshot } from "../billing/entitlements.server";
 import { ActionFeedback } from "../components/ActionFeedback";
 import { PlanRequiredBanner } from "../components/PlanRequiredBanner";
 import { isInventoryWriteEnabled } from "../lib/feature-flags.server";
@@ -27,7 +26,14 @@ import {
   readFormId,
 } from "../services/inventory-writes/form-values";
 import { listSyncedLocations } from "../services/inventory-writes/locations.server";
-import { readPlanAccess } from "../services/inventory-writes/plan-access.server";
+import {
+  readPlanAccess,
+  requirePlanFor,
+} from "../services/inventory-writes/plan-access.server";
+import {
+  TRANSFER_FINISH_STEPS,
+  transferPlanStep,
+} from "../services/inventory-writes/plan-steps";
 import { readShopTimeZone } from "../services/inventory-writes/shop-clock.server";
 import { formatShopTime } from "../services/inventory-writes/shop-time";
 import { itemCount, staffText } from "../services/stocktakes/stocktake-display";
@@ -102,7 +108,7 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
     lines,
     history,
     locations,
-    { planActive, planEnded },
+    { planActive, planEnded, overLimit },
     timeZone,
     inTransitValue,
   ] = await Promise.all([
@@ -139,6 +145,7 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
         ),
     planActive,
     planEnded,
+    overLimit,
     timeZone,
     inTransitValue,
     writesEnabled: isInventoryWriteEnabled("transferWrites"),
@@ -225,11 +232,14 @@ const changeTransfer = async ({ request, params }: ActionFunctionArgs) => {
     request,
     params,
   });
-  await requireActivePlanSnapshot(db, admin);
-  const transferId = readFormId(params.id);
-  if (!transferId) return { error: NOT_FOUND };
   const form = await request.formData();
   const intent = form.get("intent");
+  // Without an active plan a transfer already under way can still be counted
+  // in, closed or cancelled; every other step needs one.
+  const step = transferPlanStep(intent);
+  await requirePlanFor(step, db, admin);
+  const transferId = readFormId(params.id);
+  if (!transferId) return { error: NOT_FOUND };
   if (!actor) return refusedStep(STAFF_REQUIRED_MESSAGE, form);
 
   if (intent === "addItem") {
@@ -647,14 +657,24 @@ export default function TransferDetail() {
     attention,
     planActive,
     planEnded,
+    overLimit,
     timeZone,
     inTransitValue,
     writesEnabled,
   } = useLoaderData<typeof loader>();
   const actionData = useActionData<typeof action>();
-  // Nothing is submitted twice, and nothing at all without an active plan.
-  const locked = useNavigation().state !== "idle" || !planActive;
+  const busy = useNavigation().state !== "idle";
+  // Nothing is submitted twice, and without an active plan nothing new is
+  // started. A transfer already under way can still be counted in, closed
+  // or cancelled without one (owner decision 2026-12-11): the steps the
+  // action lets through stay open here.
+  const stepOpen = (step: string) =>
+    planActive || TRANSFER_FINISH_STEPS.has(step);
+  const lockedFor = (step: string) => busy || !stepOpen(step);
+  const locked = busy || !planActive;
   // Enter in a field submits too, so it is taken away with the buttons.
+  const enterFor = (step: string) =>
+    stepOpen(step) ? submitOnEnter : undefined;
   const onEnter = planActive ? submitOnEnter : undefined;
   const [confirming, setConfirming] = useState<
     "cancel" | "RETURNED" | "WRITTEN_OFF" | null
@@ -717,7 +737,18 @@ export default function TransferDetail() {
       </s-link>
 
       {!planActive && (
-        <PlanRequiredBanner records="This transfer" ended={planEnded} />
+        <PlanRequiredBanner
+          records="This transfer"
+          ended={planEnded}
+          finishing={
+            inTransit
+              ? "This transfer has shipped, so it can still be received and closed."
+              : draft
+                ? "This draft can still be cancelled."
+                : undefined
+          }
+          overLimit={overLimit}
+        />
       )}
       {managedByShopify ? (
         <s-banner
@@ -941,7 +972,11 @@ export default function TransferDetail() {
       {receivable && (
         <s-section heading="Receive items">
           <s-stack direction="block" gap="base">
-            <Form method="post" onKeyDown={onEnter} key={scannedAt ?? 0}>
+            <Form
+              method="post"
+              onKeyDown={enterFor("scan")}
+              key={scannedAt ?? 0}
+            >
               <input type="hidden" name="intent" value="scan" />
               <s-stack direction="inline" gap="base" alignItems="end">
                 <s-text-field
@@ -960,7 +995,7 @@ export default function TransferDetail() {
                 <s-button
                   type="submit"
                   variant="primary"
-                  {...disabledWhen(locked)}
+                  {...disabledWhen(lockedFor("scan"))}
                 >
                   Count in
                 </s-button>
@@ -976,7 +1011,7 @@ export default function TransferDetail() {
                 <s-button
                   type="submit"
                   variant="secondary"
-                  {...disabledWhen(locked)}
+                  {...disabledWhen(lockedFor("countInAll"))}
                 >
                   Count in all {unitCount(totals.outstandingUnits)} still to
                   come
@@ -1136,8 +1171,8 @@ export default function TransferDetail() {
                           label={`Units of ${line.title} counted in`}
                           value={line.pendingReceiveQty}
                           max={line.shipQty}
-                          locked={locked}
-                          onEnter={onEnter}
+                          locked={lockedFor("countIn")}
+                          onEnter={enterFor("countIn")}
                         />
                       ) : (
                         line.pendingReceiveQty
@@ -1147,7 +1182,7 @@ export default function TransferDetail() {
                       {receivable ? (
                         <Form
                           method="post"
-                          onKeyDown={onEnter}
+                          onKeyDown={enterFor("reject")}
                           key={`reject:${line.rejectedQty}:${line.rejectNote ?? ""}`}
                         >
                           <input type="hidden" name="intent" value="reject" />
@@ -1172,7 +1207,7 @@ export default function TransferDetail() {
                             <s-button
                               type="submit"
                               variant="secondary"
-                              {...disabledWhen(locked)}
+                              {...disabledWhen(lockedFor("reject"))}
                             >
                               Save
                             </s-button>
@@ -1368,7 +1403,7 @@ export default function TransferDetail() {
                     type="submit"
                     variant="primary"
                     tone="critical"
-                    {...disabledWhen(locked)}
+                    {...disabledWhen(lockedFor("cancel"))}
                   >
                     Cancel transfer
                   </s-button>
@@ -1460,7 +1495,7 @@ export default function TransferDetail() {
               <s-button
                 type="submit"
                 variant="primary"
-                {...disabledWhen(locked || !writesEnabled)}
+                {...disabledWhen(lockedFor("cancel") || !writesEnabled)}
               >
                 Finish putting stock back
               </s-button>
@@ -1483,7 +1518,9 @@ export default function TransferDetail() {
                   <s-button
                     type="submit"
                     variant="primary"
-                    {...disabledWhen(locked || !writesEnabled)}
+                    {...disabledWhen(
+                      lockedFor("postReceipt") || !writesEnabled,
+                    )}
                   >
                     Post receipt
                   </s-button>
@@ -1501,7 +1538,7 @@ export default function TransferDetail() {
                   <s-button
                     type="submit"
                     variant="primary"
-                    {...disabledWhen(locked || !writesEnabled)}
+                    {...disabledWhen(lockedFor("receiveAll") || !writesEnabled)}
                   >
                     Receive all {unitCount(totals.outstandingUnits)}
                   </s-button>
@@ -1539,7 +1576,7 @@ export default function TransferDetail() {
                 <s-button
                   type="submit"
                   variant="primary"
-                  {...disabledWhen(locked)}
+                  {...disabledWhen(lockedFor("close"))}
                 >
                   Finish transfer
                 </s-button>
@@ -1567,7 +1604,8 @@ export default function TransferDetail() {
                   variant="primary"
                   tone="critical"
                   {...disabledWhen(
-                    locked || (confirming === "RETURNED" && !writesEnabled),
+                    lockedFor("close") ||
+                      (confirming === "RETURNED" && !writesEnabled),
                   )}
                 >
                   Close transfer
