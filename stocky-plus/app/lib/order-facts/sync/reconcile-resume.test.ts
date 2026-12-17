@@ -10,6 +10,8 @@ const cursors = new Map<string, string>();
 const queries: Array<{ query: string; after: string | null }> = [];
 let listing: Array<{ id: string; updatedAt: string }> = [];
 let failing = new Set<string>();
+/** Orders whose read by id is older than their listing, and for how many reads. */
+let lagging = new Map<string, number>();
 
 vi.mock("./control-plane", () => ({
   assertShopProcessingEnabled: vi.fn(async () => undefined),
@@ -41,17 +43,25 @@ vi.mock("./window-read", () => ({
 
 vi.mock("./apply-nominated", () => ({
   nominatedReceipt: vi.fn(() => "receipt"),
-  applyNominatedOrderGid: vi.fn(async ({ shopifyGid }: { shopifyGid: string }) => ({
-    status: failing.has(shopifyGid) ? "unreadable" : "applied",
-  })),
+  applyNominatedOrderGid: vi.fn(async ({ shopifyGid }: { shopifyGid: string }) => {
+    const lagsFor = lagging.get(shopifyGid) ?? 0;
+    if (lagsFor > 0) {
+      lagging.set(shopifyGid, lagsFor - 1);
+      return { status: "incomplete", reason: "order_read_older_than_listed" };
+    }
+    return { status: failing.has(shopifyGid) ? "unreadable" : "applied" };
+  }),
 }));
 
 import {
   ORDER_FACTS_CURSOR_INCREMENTAL,
   ORDER_FACTS_CURSOR_RECONCILE_RESUME,
   ORDER_FACTS_MAX_WINDOW_PAGES,
+  ORDER_FACTS_OBSERVATION_WAIT_RECONCILE_RETRY_MS,
+  ORDER_FACTS_READ_OLDER_THAN_LISTED_REASON,
   ORDER_FACTS_WINDOW_PAGE_SIZE,
 } from "./constants";
+import { applyNominatedOrderGid } from "./apply-nominated";
 import { runOrderFactsReconcileStep } from "./reconcile";
 
 const NOW = new Date("2026-12-16T09:00:00Z");
@@ -82,6 +92,8 @@ beforeEach(() => {
   cursors.clear();
   queries.length = 0;
   failing = new Set();
+  lagging = new Map();
+  vi.mocked(applyNominatedOrderGid).mockClear();
 });
 
 describe("reconcile across attempts", () => {
@@ -168,5 +180,83 @@ describe("nightly run", () => {
     failing = new Set([listing[0].id]);
     const result = await step("job-1");
     expect(result).toMatchObject({ status: "PARTIAL_FAILURE", reason: "reconcile_incomplete" });
+  });
+});
+
+describe("an order whose read by id is older than its listing (SEC205-N1)", () => {
+  const WATERMARK = "2026-11-30T00:00:00.000Z";
+
+  it("is named by the reason the applicator gives for it", () => {
+    expect(ORDER_FACTS_READ_OLDER_THAN_LISTED_REASON).toBe("order_read_older_than_listed");
+  });
+
+  it("tells the applicator the time the listing gave for each order", async () => {
+    listing = orders(2);
+    await step("job-1");
+    expect(vi.mocked(applyNominatedOrderGid).mock.calls.map(([input]) => input.listedUpdatedAt)).toEqual(
+      listing.map((listed) => listed.updatedAt),
+    );
+  });
+
+  it("is not counted as applied: the sweep comes back for it and the watermark stays until it is read as listed", async () => {
+    cursors.set(ORDER_FACTS_CURSOR_INCREMENTAL, WATERMARK);
+    listing = orders(3);
+    // Stale when the sweep reaches it, and still stale on the try at the end of the pass.
+    lagging.set(listing[1].id, 2);
+
+    const waiting = await step("job-1");
+
+    expect(waiting).toMatchObject({
+      status: "CONTINUE",
+      backoffMs: ORDER_FACTS_OBSERVATION_WAIT_RECONCILE_RETRY_MS,
+      reason: ORDER_FACTS_READ_OLDER_THAN_LISTED_REASON,
+    });
+    expect(waiting.coverage).toMatchObject({ appliedGids: 2, incompleteGids: 1, watermarkPersisted: false });
+    expect(cursors.get(ORDER_FACTS_CURSOR_INCREMENTAL)).toBe(WATERMARK);
+
+    const finished = await step("job-1");
+
+    expect(finished.status).toBe("SUCCEEDED");
+    expect(finished.coverage).toMatchObject({ appliedGids: 3, incompleteGids: 0 });
+    expect(cursors.get(ORDER_FACTS_CURSOR_INCREMENTAL)).toBe(listing.at(-1)!.updatedAt);
+  });
+
+  it("is applied in the same pass when the read has caught up by the end of it", async () => {
+    listing = orders(3);
+    lagging.set(listing[0].id, 1);
+
+    const result = await step("job-1");
+
+    expect(result.status).toBe("SUCCEEDED");
+    expect(result.coverage).toMatchObject({ appliedGids: 3, incompleteGids: 0 });
+    // Read once in its place and once more after the last order.
+    expect(vi.mocked(applyNominatedOrderGid).mock.calls.map(([input]) => input.shopifyGid)).toEqual([
+      listing[0].id,
+      listing[1].id,
+      listing[2].id,
+      listing[0].id,
+    ]);
+  });
+
+  it("leaves the run incomplete, with the watermark behind it, when the job has no attempt left", async () => {
+    cursors.set(ORDER_FACTS_CURSOR_INCREMENTAL, WATERMARK);
+    listing = orders(2);
+    lagging.set(listing[1].id, 2);
+
+    const result = await step("job-1", { finalAttempt: true });
+
+    expect(result).toMatchObject({ status: "PARTIAL_FAILURE", reason: "reconcile_incomplete" });
+    expect(result.coverage.incompleteGids).toBe(1);
+    expect(cursors.get(ORDER_FACTS_CURSOR_INCREMENTAL)).toBe(WATERMARK);
+  });
+
+  it("is still plainly incomplete, not held back, when an order cannot be applied for another reason", async () => {
+    listing = orders(2);
+    failing = new Set([listing[0].id]);
+
+    const result = await step("job-1");
+
+    expect(result).toMatchObject({ status: "PARTIAL_FAILURE", reason: "reconcile_incomplete" });
+    expect(vi.mocked(applyNominatedOrderGid)).toHaveBeenCalledTimes(2);
   });
 });
