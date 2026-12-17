@@ -12,6 +12,8 @@ let listing: Array<{ id: string; updatedAt: string }> = [];
 let failing = new Set<string>();
 /** Orders whose read by id is older than their listing, and for how many reads. */
 let lagging = new Map<string, number>();
+/** Orders another job is still reading. */
+let busy = new Set<string>();
 
 vi.mock("./control-plane", () => ({
   assertShopProcessingEnabled: vi.fn(async () => undefined),
@@ -44,6 +46,10 @@ vi.mock("./window-read", () => ({
 vi.mock("./apply-nominated", () => ({
   nominatedReceipt: vi.fn(() => "receipt"),
   applyNominatedOrderGid: vi.fn(async ({ shopifyGid }: { shopifyGid: string }) => {
+    if (busy.has(shopifyGid)) {
+      const { OrderObservationInFlightError } = await import("./apply-composition");
+      throw new OrderObservationInFlightError("another job is reading this order");
+    }
     const lagsFor = lagging.get(shopifyGid) ?? 0;
     if (lagsFor > 0) {
       lagging.set(shopifyGid, lagsFor - 1);
@@ -57,6 +63,7 @@ import {
   ORDER_FACTS_CURSOR_INCREMENTAL,
   ORDER_FACTS_CURSOR_RECONCILE_RESUME,
   ORDER_FACTS_MAX_WINDOW_PAGES,
+  ORDER_FACTS_OBSERVATION_WAIT_REASON,
   ORDER_FACTS_OBSERVATION_WAIT_RECONCILE_RETRY_MS,
   ORDER_FACTS_READ_OLDER_THAN_LISTED_REASON,
   ORDER_FACTS_WINDOW_PAGE_SIZE,
@@ -93,6 +100,7 @@ beforeEach(() => {
   queries.length = 0;
   failing = new Set();
   lagging = new Map();
+  busy = new Set();
   vi.mocked(applyNominatedOrderGid).mockClear();
 });
 
@@ -236,6 +244,23 @@ describe("an order whose read by id is older than its listing (SEC205-N1)", () =
       listing[2].id,
       listing[0].id,
     ]);
+  });
+
+  it("says it waits for another job's read when one order is under one and another is lagging (SEC234-N2)", async () => {
+    listing = orders(3);
+    busy = new Set([listing[0].id]);
+    lagging.set(listing[1].id, 2);
+
+    const waiting = await step("job-1");
+
+    // The lagging-read reason is given only when nothing else is waited for.
+    expect(waiting).toMatchObject({
+      status: "CONTINUE",
+      backoffMs: ORDER_FACTS_OBSERVATION_WAIT_RECONCILE_RETRY_MS,
+      reason: ORDER_FACTS_OBSERVATION_WAIT_REASON,
+    });
+    expect(ORDER_FACTS_OBSERVATION_WAIT_REASON).toBe("order_observation_in_flight");
+    expect(waiting.coverage).toMatchObject({ appliedGids: 1, incompleteGids: 2, watermarkPersisted: false });
   });
 
   it("leaves the run incomplete, with the watermark behind it, when the job has no attempt left", async () => {
