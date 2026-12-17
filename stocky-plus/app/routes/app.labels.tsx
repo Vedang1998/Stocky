@@ -76,8 +76,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   let problem: string | null = null;
   // The items of a transfer (`?transfer=<id>`) or the items counted on a
   // count (`?stocktake=<id>`), when the link names no items itself.
-  let source: TransferLabelSource | null = null;
-  let countSource: StocktakeLabelSource | null = null;
+  let source: LabelSource | null = null;
   let wanted: Array<{ variantId: string; count: number }> | null = null;
   if (itemsParam) {
     const parsed = parseLabelItems(itemsParam);
@@ -86,29 +85,19 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     } else {
       wanted = parsed.items;
     }
-  } else if (transferParam !== null) {
-    const run = await readTransferLabelRun(
-      db,
-      transferParam,
-      query.get("from"),
-    );
-    if (!run.ok) {
+  } else {
+    const from = query.get("from");
+    const run =
+      transferParam !== null
+        ? await readTransferLabelRun(db, transferParam, from)
+        : stocktakeParam !== null
+          ? await readStocktakeLabelRun(db, stocktakeParam, from)
+          : null;
+    if (run && !run.ok) {
       problem = run.message;
-    } else {
+    } else if (run) {
       wanted = run.items;
       source = run.source;
-    }
-  } else if (stocktakeParam !== null) {
-    const run = await readStocktakeLabelRun(
-      db,
-      stocktakeParam,
-      query.get("from"),
-    );
-    if (!run.ok) {
-      problem = run.message;
-    } else {
-      wanted = run.items;
-      countSource = run.source;
     }
   }
   if (wanted) {
@@ -123,17 +112,15 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     }));
     missing = loaded.missing.length;
   }
-  return { locations, initial, missing, problem, source, countSource };
+  return { locations, initial, missing, problem, source };
 };
 
+type LabelSource = TransferLabelSource | StocktakeLabelSource;
+
 /** What the page says above a queue that a transfer or a count filled. */
-function sourceBanner(
-  source: TransferLabelSource | null,
-  countSource: StocktakeLabelSource | null,
-) {
-  if (source) {
+function sourceBanner(source: LabelSource) {
+  if ("transferId" in source) {
     return {
-      key: `transfer:${source.transferId}:${source.first}`,
       heading: "Labels for a transfer",
       text: transferLabelSourceText(source, MAX_LABELS_PER_REQUEST),
       next: nextTransferLabelRun(source),
@@ -143,19 +130,15 @@ function sourceBanner(
       },
     };
   }
-  if (countSource) {
-    return {
-      key: `count:${countSource.stocktakeId}:${countSource.first}`,
-      heading: "Labels for a count",
-      text: stocktakeLabelSourceText(countSource, MAX_LABELS_PER_REQUEST),
-      next: nextStocktakeLabelRun(countSource),
-      back: {
-        href: `/app/stocktakes/${countSource.stocktakeId}`,
-        text: "Back to the count",
-      },
-    };
-  }
-  return null;
+  return {
+    heading: "Labels for a count",
+    text: stocktakeLabelSourceText(source, MAX_LABELS_PER_REQUEST),
+    next: nextStocktakeLabelRun(source),
+    back: {
+      href: `/app/stocktakes/${source.stocktakeId}`,
+      text: "Back to the count",
+    },
+  };
 }
 
 function parseJson(text: string | null): unknown {
@@ -205,14 +188,19 @@ function PrintSheet({
 
 /** A link to another print run starts the page again with that run's queue. */
 export default function LabelsPage() {
-  const { source, countSource } = useLoaderData<typeof loader>();
-  return <Labels key={sourceBanner(source, countSource)?.key ?? "own"} />;
+  const { source } = useLoaderData<typeof loader>();
+  const document = source
+    ? "transferId" in source
+      ? source.transferId
+      : source.stocktakeId
+    : null;
+  return <Labels key={source ? `${document}:${source.first}` : "own"} />;
 }
 
 function Labels() {
-  const { locations, initial, missing, problem, source, countSource } =
+  const { locations, initial, missing, problem, source } =
     useLoaderData<typeof loader>();
-  const filledFrom = sourceBanner(source, countSource);
+  const filledFrom = source ? sourceBanner(source) : null;
   const lookup = useFetcher<typeof lookupLoader>();
   const hasCamera = useDeviceCamera();
   const fieldRef = useRef<ComponentRef<"s-search-field">>(null);

@@ -127,7 +127,6 @@ describe("Labels page opened for a transfer", () => {
       missing: 0,
       problem: null,
       source: SOURCE,
-      countSource: null,
     });
     expect(stocktakeLabels.readStocktakeLabelRun).not.toHaveBeenCalled();
   });

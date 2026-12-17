@@ -101,15 +101,12 @@ describe("The labels a count asks for", () => {
     }
   });
 
-  it("has no labels for a count with no units counted, says so, and reads no lines", async () => {
-    const db = shop("IN_PROGRESS");
-
-    expect(await run(db)).toEqual({
+  it("has no labels for a count with no units counted, and says so", async () => {
+    expect(await run(shop("IN_PROGRESS"))).toEqual({
       ok: false,
       message:
         "No units have been counted on that count, so it has none to label.",
     });
-    expect(db.stocktakeLineItem.findMany).not.toHaveBeenCalled();
   });
 
   it("answers a count the shop does not have and a link it never gave out the same way, without reading lines", async () => {
@@ -122,7 +119,7 @@ describe("The labels a count asks for", () => {
     expect(none.stocktakeLineItem.count).not.toHaveBeenCalled();
 
     const db = shop("COMPLETED", [counted(1, 2)]);
-    for (const from of ["x", "-1", "1.5", "12345678", " 1", "1"]) {
+    for (const from of ["x", "-1", "1.5", "12345678", " 1"]) {
       expect(await run(db, from)).toEqual(refusal);
     }
     expect(await readStocktakeLabelRun(db, "   ", null)).toEqual(refusal);
@@ -133,6 +130,9 @@ describe("The labels a count asks for", () => {
       refusal,
     );
     expect(db.stocktakeLineItem.findMany).not.toHaveBeenCalled();
+
+    // Past the last counted item: read, found empty, refused the same way.
+    expect(await run(db, "1")).toEqual(refusal);
   });
 });
 

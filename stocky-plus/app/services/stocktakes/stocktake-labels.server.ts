@@ -43,7 +43,16 @@ export async function readStocktakeLabelRun(
     return { ok: false, message: NO_SUCH_COUNT };
   }
   const where = { stocktakeId: stocktake.id, countedQty: { gt: 0 } };
-  const total = (await db.stocktakeLineItem.count({ where })) as number;
+  const [total, rows] = await Promise.all([
+    db.stocktakeLineItem.count({ where }) as Promise<number>,
+    db.stocktakeLineItem.findMany({
+      where,
+      select: { shopifyVariantId: true, countedQty: true },
+      orderBy: { id: "asc" },
+      skip: from,
+      take: limits.variants,
+    }) as Promise<Array<{ shopifyVariantId: string; countedQty: number }>>,
+  ]);
   if (total === 0) {
     return {
       ok: false,
@@ -51,15 +60,8 @@ export async function readStocktakeLabelRun(
         "No units have been counted on that count, so it has none to label.",
     };
   }
-  if (from >= total) return { ok: false, message: NO_SUCH_COUNT };
+  if (rows.length === 0) return { ok: false, message: NO_SUCH_COUNT };
 
-  const rows = (await db.stocktakeLineItem.findMany({
-    where,
-    select: { shopifyVariantId: true, countedQty: true },
-    orderBy: { id: "asc" },
-    skip: from,
-    take: limits.variants,
-  })) as Array<{ shopifyVariantId: string; countedQty: number }>;
   const run = cutLabelRun(
     rows.map((row) => [row.shopifyVariantId, row.countedQty]),
     from,

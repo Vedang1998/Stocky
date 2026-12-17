@@ -80,7 +80,6 @@ function render(loaderData: Record<string, unknown>) {
     missing: 0,
     problem: null,
     source: null,
-    countSource: null,
     ...loaderData,
   };
   return renderToStaticMarkup(createElement(labelsRoute.default));
@@ -127,8 +126,7 @@ describe("Labels page opened for a count", () => {
       ],
       missing: 0,
       problem: null,
-      source: null,
-      countSource: SOURCE,
+      source: SOURCE,
     });
     expect(transferLabels.readTransferLabelRun).not.toHaveBeenCalled();
   });
@@ -166,7 +164,7 @@ describe("Labels page opened for a count", () => {
 
     expect(data).toMatchObject({
       initial: [],
-      countSource: null,
+      source: null,
       problem: "No count of this shop has those items.",
     });
     expect(products.loadLabelProducts).not.toHaveBeenCalled();
@@ -195,14 +193,14 @@ describe("Labels page opened for a count", () => {
       ),
     ).toMatchObject({
       initial: [{ product: { variantGid: variant(1) }, count: 3 }],
-      countSource: null,
+      source: null,
     });
     expect(
       await labelsRoute.loader(get(`/app/labels?transfer=x&stocktake=${ID}`)),
-    ).toMatchObject({ source: null, countSource: null });
+    ).toMatchObject({ source: null });
     expect(await labelsRoute.loader(get("/app/labels"))).toMatchObject({
       initial: [],
-      countSource: null,
+      source: null,
       problem: null,
     });
     expect(stocktakeLabels.readStocktakeLabelRun).not.toHaveBeenCalled();
@@ -211,7 +209,7 @@ describe("Labels page opened for a count", () => {
   it("says above the queue what was counted, and links back to the count", () => {
     const html = render({
       initial: [{ product: product(1, "Red wine"), count: 6 }],
-      countSource: SOURCE,
+      source: SOURCE,
     });
 
     expect(html).toContain('heading="Labels for a count"');
@@ -228,7 +226,7 @@ describe("Labels page opened for a count", () => {
   });
 
   it("says the labels are for what is counted so far on a count that is still open", () => {
-    const html = render({ countSource: { ...SOURCE, open: true } });
+    const html = render({ source: { ...SOURCE, open: true } });
 
     expect(html).toContain(
       "One label is queued for every unit counted on this count so far.",
@@ -238,7 +236,7 @@ describe("Labels page opened for a count", () => {
   it("offers the next print run of a count with more counted items than one run holds", () => {
     const html = render({
       initial: [{ product: product(1, "Red wine"), count: 6 }],
-      countSource: { ...SOURCE, last: 200, total: 340, next: 200 },
+      source: { ...SOURCE, last: 200, total: 340, next: 200 },
     });
 
     expect(html).toContain("This print run holds items 1 to 200 of 340.");
