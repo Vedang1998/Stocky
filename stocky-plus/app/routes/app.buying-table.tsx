@@ -14,7 +14,13 @@ import {
   useNavigation,
 } from "react-router";
 import { boundary } from "@shopify/shopify-app-react-router/server";
-import type { AbcMetric, SupplierSkuMapping } from "@prisma/client";
+import type {
+  AbcMetric,
+  ForecastOverride,
+  ShopifyVariantCache,
+  SupplierSkuMapping,
+  VariantAbcClass,
+} from "@prisma/client";
 import { ActionFeedback } from "../components/ActionFeedback";
 import { requireAdminTenant } from "../tenant/require-admin-tenant.server";
 import { PLAN_ENDED_MESSAGE } from "../billing/entitlements";
@@ -25,7 +31,15 @@ import {
   fetchLocations,
 } from "../services/shopify-gql.server";
 import { applySupplierRules } from "../lib/replenishment";
-import { computeForecast } from "../services/forecasting.server";
+import { AnalyticsPrerequisiteError } from "../lib/analytics/errors";
+import { localDateOf, requireShopTimeZone } from "../lib/analytics/shop-calendar";
+import {
+  computeForecast,
+  forecastWindow,
+  loadForecastDemand,
+} from "../services/forecasting.server";
+import type { SampleWindow } from "../lib/replenishment/types";
+import { readShopReportingProfile } from "../tenant/bootstrap.server";
 import { requirePurchasingContext } from "../services/purchasing/actor.server";
 import { PurchasingError } from "../services/purchasing/errors";
 import {
@@ -83,79 +97,109 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   const supplierNotFound =
     !supplier && requestedSupplierId !== "" && requestedSupplierId !== NO_VENDOR;
 
+  let salesUnavailable = false;
   if (supplier && subscriptionActive) {
     const mappings = await db.supplierSkuMapping.findMany({
       where: { supplierId: supplier.id },
       take: 50,
     });
+    const variantGids = mappings.map((m: SupplierSkuMapping) => m.shopifyVariantId);
 
-    for (const mapping of mappings) {
-      const [cache, abc, override, forecast] = await Promise.all([
-        db.shopifyVariantCache.findUnique({
-          where: {
-            shop_shopifyVariantId: {
-              shop,
-              shopifyVariantId: mapping.shopifyVariantId,
-            },
-          },
+    if (variantGids.length > 0) {
+      const [settings, overrides, caches, abcClasses, profile] = await Promise.all([
+        db.shopSettings.findUnique({ where: { shop } }),
+        db.forecastOverride.findMany({
+          where: { variantId: { in: variantGids }, locationId },
         }),
-        db.variantAbcClass.findUnique({
-          where: {
-            shop_shopifyVariantId_locationId_metric: {
-              shop,
-              shopifyVariantId: mapping.shopifyVariantId,
-              locationId: "all",
-              metric,
-            },
-          },
+        db.shopifyVariantCache.findMany({
+          where: { shopifyVariantId: { in: variantGids } },
         }),
-        db.forecastOverride.findUnique({
-          where: {
-            shop_variantId_locationId: {
-              shop,
-              variantId: mapping.shopifyVariantId,
-              locationId,
-            },
-          },
+        db.variantAbcClass.findMany({
+          where: { shopifyVariantId: { in: variantGids }, locationId: "all", metric },
         }),
-        computeForecast(db, {
-          variantId: mapping.shopifyVariantId,
-          locationId,
-          leadTimeDays: supplier.leadTimeDays ?? undefined,
-        }),
+        readShopReportingProfile(tenant),
       ]);
+      const overrideFor = new Map(
+        (overrides as ForecastOverride[]).map((o) => [o.variantId, o]),
+      );
+      const cacheFor = new Map(
+        (caches as ShopifyVariantCache[]).map((c) => [c.shopifyVariantId, c]),
+      );
+      const abcFor = new Map(
+        (abcClasses as VariantAbcClass[]).map((a) => [a.shopifyVariantId, a.abcClass]),
+      );
 
-      // Prefer a live Shopify inventory read over the local snapshot when possible.
-      let currentStock = forecast.onHand;
-      if (cache?.inventoryItemId) {
-        try {
-          currentStock = await fetchInventoryLevels(
-            admin,
-            cache.inventoryItemId,
-            locationId,
-          );
-        } catch {
-          // Fall back to the snapshot value on API errors.
-        }
+      let timeZone: string | null = null;
+      try {
+        timeZone = requireShopTimeZone(profile.ianaTimezone);
+      } catch (error) {
+        if (!(error instanceof AnalyticsPrerequisiteError)) throw error;
+        salesUnavailable = true;
       }
 
-      rows.push({
-        mappingId: mapping.id,
-        variantId: mapping.shopifyVariantId,
-        vendorSku: mapping.vendorSku,
-        moq: mapping.moq,
-        packSize: mapping.packSize,
-        title: cache?.title ?? mapping.shopifyVariantId,
-        imageUrl: cache?.imageUrl ?? null,
-        abcClass: abc?.abcClass ?? null,
-        currentStock,
-        incoming: forecast.incoming,
-        velocity: forecast.dailySalesVelocity,
-        outOfStockDays: forecast.outOfStockDays,
-        reorderPoint: forecast.reorderPoint,
-        suggestedToBuy: forecast.toBuy,
-        hasOverride: Boolean(override),
-      });
+      if (timeZone) {
+        const today = localDateOf(new Date(), timeZone);
+        const lookbackDays = settings?.defaultLookbackDays ?? 30;
+        const windows = new Map<string, SampleWindow>(
+          variantGids.map((gid: string) => [
+            gid,
+            forecastWindow(today, lookbackDays, overrideFor.get(gid)),
+          ]),
+        );
+        const demand = await loadForecastDemand(db, {
+          variantGids,
+          windows: [...windows.values()],
+          locationId,
+          timeZone,
+          installedAt: profile.installedAt,
+        });
+
+        for (const mapping of mappings) {
+          const variantId = mapping.shopifyVariantId;
+          const cache = cacheFor.get(variantId);
+          const forecast = await computeForecast(db, {
+            variantId,
+            locationId,
+            window: windows.get(variantId)!,
+            demand,
+            leadTimeDays: supplier.leadTimeDays ?? undefined,
+            safetyStock: settings?.defaultSafetyStock ?? 0,
+            targetDaysOfStock: settings?.targetDaysOfStock ?? 14,
+          });
+
+          // Prefer a live Shopify inventory read over the local snapshot when possible.
+          let currentStock = forecast.onHand;
+          if (cache?.inventoryItemId) {
+            try {
+              currentStock = await fetchInventoryLevels(
+                admin,
+                cache.inventoryItemId,
+                locationId,
+              );
+            } catch {
+              // Fall back to the snapshot value on API errors.
+            }
+          }
+
+          rows.push({
+            mappingId: mapping.id,
+            variantId,
+            vendorSku: mapping.vendorSku,
+            moq: mapping.moq,
+            packSize: mapping.packSize,
+            title: cache?.title ?? variantId,
+            imageUrl: cache?.imageUrl ?? null,
+            abcClass: abcFor.get(variantId) ?? null,
+            currentStock,
+            incoming: forecast.incoming,
+            velocity: forecast.dailySalesVelocity,
+            outOfStockDays: forecast.outOfStockDays,
+            reorderPoint: forecast.reorderPoint,
+            suggestedToBuy: forecast.toBuy,
+            hasOverride: overrideFor.has(variantId),
+          });
+        }
+      }
     }
   }
 
@@ -170,6 +214,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     gated: !subscriptionActive,
     planEnded,
     overLimit,
+    salesUnavailable,
     // The page's part of the key that lets a second press of Create open the same draft.
     creationKey: crypto.randomUUID(),
   };
@@ -420,6 +465,7 @@ export default function BuyingTable() {
     gated,
     planEnded,
     overLimit,
+    salesUnavailable,
     creationKey,
   } = useLoaderData<typeof loader>();
   const actionData = useActionData<typeof action>();
@@ -468,6 +514,15 @@ export default function BuyingTable() {
             : "Not saved"
         }
       />
+      {salesUnavailable ? (
+        <s-banner tone="warning" heading="Sales are not ready yet">
+          <s-paragraph>
+            Your store&apos;s time zone has not synced from Shopify yet, and the
+            Buying Table needs it to count sales by day. Try again in a few
+            minutes.
+          </s-paragraph>
+        </s-banner>
+      ) : null}
       <s-section heading="Filters">
         <Form method="get">
           <s-stack direction="inline" gap="base">
@@ -508,7 +563,7 @@ export default function BuyingTable() {
         </s-section>
       )}
 
-      {supplierId && rows.length === 0 && (
+      {supplierId && rows.length === 0 && !salesUnavailable && (
         <s-section>
           <s-banner tone="warning" heading="No products linked to this supplier">
             <s-paragraph>
@@ -530,6 +585,10 @@ export default function BuyingTable() {
             <input type="hidden" name="locationId" value={locationId} />
             <input type="hidden" name="creationKey" value={creationKey} />
             <s-stack direction="block" gap="base">
+              <s-paragraph>
+                Sales per day counts sales at every location, as worksheets
+                do. Incoming counts open purchase orders for this location.
+              </s-paragraph>
               <s-table>
                 <s-table-header-row>
                   <s-table-header>Product</s-table-header>

@@ -62,6 +62,19 @@ The existing Buying Table used to force both rules on every draft purchase
 order. It now orders the quantities entered and applies a rule only when its
 box is ticked on that order.
 
+### Buying Table sales and incoming
+
+The Buying Table reads sales the way worksheets do: net units from stored
+Shopify orders across the whole store, over shop calendar days. Its default
+sales period is the shop's lookback days ending yesterday; a product's own
+sales period counts both of its days. It used to read the legacy daily sales
+rows, which the order webhooks store under the location `default`, so every
+real location showed zero sales per day (issue 100). Incoming counts only
+open purchase orders delivering to the chosen location, or every location
+when the store has none to choose. While the shop's time zone has not synced
+the page says sales are not ready instead of showing zeros. ABC still comes
+from the shop-wide legacy run (`locationId` `all`).
+
 ## Stock health
 
 `computeStockHealth` gives days of stock, the expected sell-out date, the
