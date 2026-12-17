@@ -32,6 +32,7 @@ export const CONTROL_PLANE_SHOP_COLUMNS = [
   "processingDisabledAt",
   "uninstalledAt",
   "reinstalledAt",
+  "lastAuthorizedAt",
   "createdAt",
   "updatedAt",
 ] as const;

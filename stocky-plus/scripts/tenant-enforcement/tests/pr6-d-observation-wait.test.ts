@@ -997,6 +997,155 @@ describe("order jobs that meet another job's open read of the same order", () =>
       expect(await receiptCount(key, busyGid)).toBe(1);
     });
 
+    it("does not store a read that is older than its listing, comes back, and writes the listed state once the read has caught up (SEC205-N1)", async () => {
+      const key = "reconcile-lagging-read";
+      const gid = "gid://shopify/Order/reconcile-lagging";
+      const quietGid = "gid://shopify/Order/reconcile-current-quiet";
+      const listedIso = "2026-01-19T00:00:00Z";
+      const fact = async () =>
+        (
+          await queryForShop<{
+            displayFulfillmentStatus: string | null;
+            shopifyUpdatedAt: Date | null;
+          }>(
+            shopAId,
+            `SELECT "displayFulfillmentStatus", "shopifyUpdatedAt"
+               FROM "ShopifyOrderFact" WHERE "shopifyGid" = $1`,
+            [gid],
+          )
+        )[0];
+      const listed = [
+        { ...listedOrder(gid), updatedAt: listedIso },
+        listedOrder(quietGid),
+      ];
+      const store = standardStore(gid);
+      const issuesBefore = await issueCount();
+      const cursorBefore = await sweepCursor();
+
+      // The listing already names the order's new time; the read by id still
+      // returns the state before it (unfulfilled, a day older).
+      const lagging = createOrderFactsAdmin({
+        stores: { [gid]: store, [quietGid]: standardStore(quietGid) },
+        listed,
+      });
+      const waiting = await runSweep({ key, admin: lagging });
+
+      expect(waiting, JSON.stringify(waiting)).toMatchObject({
+        status: "CONTINUE",
+        backoffMs: ORDER_FACTS_OBSERVATION_WAIT_RECONCILE_RETRY_MS,
+        reason: "order_read_older_than_listed",
+      });
+      expect(waiting.coverage).toMatchObject({
+        appliedGids: 1,
+        incompleteGids: 1,
+        watermarkPersisted: false,
+      });
+      // Nothing of the older state is stored, under any receipt, and the
+      // sweep's own read is closed. The other order is written as usual.
+      expect(await factCount(gid)).toBe(0);
+      expect(await receiptCount(key, gid)).toBe(0);
+      expect(await activeObservationCount(gid)).toBe(0);
+      expect(await factCount(quietGid)).toBe(1);
+      expect(await issueCount()).toBe(issuesBefore);
+      expect((await sweepCursor())?.updatedAt).toEqual(cursorBefore?.updatedAt);
+
+      const caughtUp = createOrderFactsAdmin({
+        stores: {
+          [gid]: {
+            ...store,
+            header: {
+              ...store.header,
+              updatedAt: listedIso,
+              displayFulfillmentStatus: "FULFILLED",
+            },
+          },
+          [quietGid]: standardStore(quietGid),
+        },
+        listed,
+      });
+      const finished = await runSweep({ key, admin: caughtUp });
+
+      expect(finished.status, JSON.stringify(finished)).toBe("SUCCEEDED");
+      expect(await fact()).toMatchObject({
+        displayFulfillmentStatus: "FULFILLED",
+        shopifyUpdatedAt: new Date(listedIso),
+      });
+      expect(await receiptCount(key, gid)).toBe(1);
+      expect(await receiptCount(key, quietGid)).toBe(1);
+      expect((await sweepCursor())?.cursorValue).toBe(listedIso);
+    });
+
+    it("writes a read that is newer than its listing, as before", async () => {
+      const key = "reconcile-read-ahead";
+      const gid = "gid://shopify/Order/reconcile-read-ahead";
+      const store = standardStore(gid);
+      const newerIso = "2026-01-19T00:00:00Z";
+      const admin = createOrderFactsAdmin({
+        stores: {
+          [gid]: { ...store, header: { ...store.header, updatedAt: newerIso } },
+        },
+        listed: [listedOrder(gid)],
+      });
+
+      const finished = await runSweep({ key, admin });
+
+      expect(finished.status, JSON.stringify(finished)).toBe("SUCCEEDED");
+      expect(await factCount(gid)).toBe(1);
+      expect(await receiptCount(key, gid)).toBe(1);
+    });
+
+    it("writes a read at the same instant as its listing, though the two times are spelled with different offsets (SEC234-N1)", async () => {
+      const key = "reconcile-same-instant";
+      const gid = "gid://shopify/Order/reconcile-same-instant";
+      const store = standardStore(gid);
+      const admin = createOrderFactsAdmin({
+        stores: {
+          [gid]: {
+            ...store,
+            header: { ...store.header, updatedAt: "2026-01-19T00:00:00Z" },
+          },
+        },
+        // The same instant; compared as text it would sort after the read.
+        listed: [
+          { ...listedOrder(gid), updatedAt: "2026-01-19T05:00:00+05:00" },
+        ],
+      });
+
+      const finished = await runSweep({ key, admin });
+
+      expect(finished.status, JSON.stringify(finished)).toBe("SUCCEEDED");
+      expect(await factCount(gid)).toBe(1);
+      expect(await receiptCount(key, gid)).toBe(1);
+    });
+
+    it("holds back a read that is older than its listing, though as text its time sorts after the listing's (SEC234-N1)", async () => {
+      const key = "reconcile-older-other-offset";
+      const gid = "gid://shopify/Order/reconcile-older-other-offset";
+      const store = standardStore(gid);
+      const admin = createOrderFactsAdmin({
+        stores: {
+          [gid]: {
+            ...store,
+            header: { ...store.header, updatedAt: "2026-01-18T10:00:00Z" },
+          },
+        },
+        // 20:00 UTC, ten hours after the read.
+        listed: [
+          { ...listedOrder(gid), updatedAt: "2026-01-18T08:00:00-12:00" },
+        ],
+      });
+
+      const waiting = await runSweep({ key, admin });
+
+      expect(waiting, JSON.stringify(waiting)).toMatchObject({
+        status: "CONTINUE",
+        reason: "order_read_older_than_listed",
+      });
+      expect(await factCount(gid)).toBe(0);
+      expect(await receiptCount(key, gid)).toBe(0);
+      expect(await activeObservationCount(gid)).toBe(0);
+    });
+
     it("finishes in the same pass when the other read ends before the sweep does", async () => {
       const key = "reconcile-wait-same-pass";
       const busyGid = "gid://shopify/Order/reconcile-same-pass-busy";

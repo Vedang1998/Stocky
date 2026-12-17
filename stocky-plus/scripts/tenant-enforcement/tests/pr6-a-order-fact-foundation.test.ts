@@ -623,7 +623,8 @@ describe.sequential("PR6-A order / refund fact foundation", () => {
       expect(restored.ok).toBe(true);
       const role =
         process.env.STOCKY_CONTROL_PLANE_ROLE?.trim() || "stocky_control_plane";
-      expect(CONTROL_PLANE_SHOP_COLUMNS).toHaveLength(9);
+      expect(CONTROL_PLANE_SHOP_COLUMNS).toHaveLength(10);
+      expect(CONTROL_PLANE_SHOP_COLUMNS).toContain("lastAuthorizedAt");
       expect(CONTROL_PLANE_SHOP_SELECT_ONLY_COLUMNS).toEqual([
         "ianaTimezone",
         "currencyCode",

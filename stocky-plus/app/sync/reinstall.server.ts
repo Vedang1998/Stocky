@@ -1,8 +1,13 @@
 /**
  * Verified reinstall reactivation — only when disabled reason was UNINSTALLED.
  * A shop on operator hold stays off, but the reinstall is recorded.
+ *
+ * Every verified authorization is also noted on the shop row
+ * (`lastAuthorizedAt`), whether or not anything is reactivated: it proves
+ * the app was installed at that time, and the uninstall handler ignores an
+ * app/uninstalled that Shopify triggered before it (OPEN-17 (a)).
  */
-import type { Shop } from "@prisma/client";
+import type { PrismaClient, Shop } from "@prisma/client";
 import { normalizeShopDomain } from "../tenant/shop-domain";
 import { getControlPlanePrisma } from "./control-plane-db.server";
 import { SyncControlPlaneError } from "./errors";
@@ -28,6 +33,11 @@ export type ReactivateShopResult = {
 export async function reactivateShopAfterVerifiedReinstall(input: {
   verifiedDomain: string;
   shopId?: string;
+  /**
+   * When Shopify verified the authorization. The caller reads the clock
+   * before its own work, so the time is not later than it has to be.
+   */
+  authorizedAt?: Date;
 }): Promise<ReactivateShopResult> {
   const prisma = getControlPlanePrisma();
   const norm = normalizeShopDomain(input.verifiedDomain);
@@ -64,6 +74,15 @@ export async function reactivateShopAfterVerifiedReinstall(input: {
 
   if (!shop) {
     throw new SyncControlPlaneError("shop_missing", "Shop row missing");
+  }
+
+  // Not for a shop that is being erased: its row is on its way out.
+  if (shop.processingDisabledReason !== "REDACTED") {
+    await recordVerifiedAuthorization(
+      prisma,
+      shop.id,
+      input.authorizedAt ?? new Date(),
+    );
   }
 
   if (shop.processingEnabled) {
@@ -142,4 +161,31 @@ export async function reactivateShopAfterVerifiedReinstall(input: {
   });
 
   return { shop: updated, reactivated: true };
+}
+
+/**
+ * Notes on the shop row that Shopify verified an authorization at `at`. The
+ * time only moves forward. A failure is logged and does not stop the
+ * reactivation: without the time, a late uninstall is honoured as it was
+ * before the column existed.
+ */
+async function recordVerifiedAuthorization(
+  prisma: PrismaClient,
+  shopId: string,
+  at: Date,
+): Promise<void> {
+  try {
+    await prisma.shop.updateMany({
+      where: {
+        id: shopId,
+        OR: [{ lastAuthorizedAt: null }, { lastAuthorizedAt: { lt: at } }],
+      },
+      data: { lastAuthorizedAt: at },
+    });
+  } catch (error) {
+    console.error(
+      "Could not record the verified authorization time:",
+      error instanceof Error ? `${error.name}: ${error.message}` : typeof error,
+    );
+  }
 }
