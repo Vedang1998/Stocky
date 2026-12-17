@@ -8,12 +8,15 @@
 import type { TenantDb } from "../../tenant/tenant-db.server";
 import type { PosTenantContext } from "../../tenant/require-pos-tenant.server";
 import { STAFF_REQUIRED_MESSAGE } from "../../services/inventory-writes/actor.server";
-import type { ExecuteInventoryOperationOptions } from "../../services/inventory-writes/execute.server";
 import type { AdminGraphQLClient } from "../../services/shopify-gql.server";
 import {
   isSwitchedOn,
+  isTransferBusy,
   NOT_IN_TRANSIT_MESSAGE,
   SHOPIFY_MANAGED_MESSAGE,
+  TRANSFER_BUSY_MESSAGE,
+  type TransferSettleOptions,
+  warnTransferBusy,
 } from "../../services/transfers/transfer-core.server";
 import {
   getTransfer,
@@ -32,7 +35,11 @@ import {
 } from "../../services/transfers/transfer-quantities";
 import { PosApiError } from "./pos-api.server";
 import { requirePosPlan, requirePosPlanToRead } from "./pos-plan.server";
-import { parseTransferReceiveBody, POS_TRANSFER_LIST_SIZE } from "./transfer-receiving-body";
+import {
+  parseTransferReceiveBody,
+  POS_TRANSFER_LIST_MAX,
+  POS_TRANSFER_LIST_SIZE,
+} from "./transfer-receiving-body";
 
 /** Shown when a transfer is received while the transfer-write kill switch is off. */
 export const POS_TRANSFERS_OFF_MESSAGE =
@@ -120,7 +127,7 @@ export type PosTransferReceiveResponse =
 
 export type TransferReceivingDeps = {
   adminFor: (shopDomain: string) => Promise<AdminGraphQLClient>;
-  stock?: ExecuteInventoryOperationOptions;
+  stock?: TransferSettleOptions;
 };
 
 const switchedOn = (deps: Pick<TransferReceivingDeps, "stock">) =>
@@ -215,6 +222,14 @@ async function transferListTotals(
   return totals;
 }
 
+/**
+ * The most transfers in transit the list is put in order from, the latest
+ * sent first. Whether a transfer has units to receive depends on its lines,
+ * which a database filter cannot add up, so the order is made here, from
+ * totals that are folded one batch of transfers at a time.
+ */
+export const POS_TRANSFER_SCAN_SIZE = POS_TRANSFER_LIST_MAX;
+
 export async function listReceivableTransfers(
   db: TenantDb,
   locationGid: string,
@@ -222,6 +237,7 @@ export async function listReceivableTransfers(
   limit: number = POS_TRANSFER_LIST_SIZE,
 ): Promise<PosTransferList> {
   await requirePosPlanToRead(db);
+  const scan = Math.max(limit, POS_TRANSFER_SCAN_SIZE);
   const rows = (await db.transferOrder.findMany({
     where: {
       status: "IN_TRANSIT",
@@ -235,14 +251,41 @@ export async function listReceivableTransfers(
       shipsInParts: true,
     },
     orderBy: [{ shippedAt: "desc" }, { id: "desc" }],
-    take: limit + 1,
+    // One more than is put in order, to know whether more exist.
+    take: scan + 1,
   })) as Array<{
     id: string;
     sourceLocationId: string;
     shippedAt: Date | null;
     shipsInParts: boolean;
   }>;
-  const page = rows.slice(0, limit);
+  const scanned = rows.slice(0, scan);
+  // A transfer sent in parts stays in transit between shipments with nothing
+  // to receive. Those go after the transfers someone can act on now, so they
+  // never take the place of one of them on the list. Each group keeps the
+  // latest sent first. The totals are read one batch of transfers at a time,
+  // and no further once the list is full of transfers with units to receive.
+  const totalsById = new Map<string, ReturnType<typeof transferTotals>>();
+  const withWork: typeof scanned = [];
+  const waiting: typeof scanned = [];
+  for (
+    let start = 0;
+    start < scanned.length && withWork.length < limit;
+    start += LIST_TOTALS_BATCH
+  ) {
+    const batch = scanned.slice(start, start + LIST_TOTALS_BATCH);
+    for (const [id, totals] of await transferListTotals(db, batch)) {
+      totalsById.set(id, totals);
+    }
+    for (const row of batch) {
+      const totals = totalsById.get(row.id);
+      const hasWork =
+        totals !== undefined &&
+        (totals.outstandingUnits > 0 || totals.countedInUnits > 0);
+      (hasWork ? withWork : waiting).push(row);
+    }
+  }
+  const page = [...withWork, ...waiting].slice(0, limit);
   const sources = page.length
     ? ((await db.shopifyLocationFact.findMany({
         where: {
@@ -253,7 +296,6 @@ export async function listReceivableTransfers(
       })) as Array<{ shopifyGid: string; name: string }>)
     : [];
   const sourceName = new Map(sources.map((row) => [row.shopifyGid, row.name]));
-  const totalsById = await transferListTotals(db, page);
   return {
     receivingEnabled: switchedOn(deps),
     hasMore: rows.length > limit,
@@ -369,13 +411,21 @@ export async function receiveTransferAtPos(
   });
   // Confirming a finished transfer sends nothing, so the switch does not matter.
   if (open.status !== "RECEIVED" && !switchedOn(deps)) return refuse(POS_TRANSFERS_OFF_MESSAGE);
+  // A step that ran out of time behind another request on the transfer is
+  // refused like any other, with the sheet as the transfer now stands.
+  const busy = (err: unknown) => {
+    if (!isTransferBusy(err)) throw err;
+    warnTransferBusy(transferId, `pos ${request.intent}`, err);
+    return null;
+  };
 
   if (request.intent === "scan") {
     const result = await recordTransferReceiptScan(db, {
       transferId,
       code: request.code,
       quantity: request.quantity,
-    });
+    }).catch(busy);
+    if (!result) return refuse(TRANSFER_BUSY_MESSAGE);
     if (!result.ok) return refuse(result.error);
     return {
       ok: true,
@@ -394,7 +444,8 @@ export async function receiveTransferAtPos(
       lineId: request.lineId,
       quantity: request.quantity,
       transferId,
-    });
+    }).catch(busy);
+    if (!result) return refuse(TRANSFER_BUSY_MESSAGE);
     if (!result.ok) return refuse(result.error);
     return {
       ok: true,
@@ -411,7 +462,8 @@ export async function receiveTransferAtPos(
     actor,
     transferId,
     deps.stock ?? {},
-  );
+  ).catch(busy);
+  if (!result) return refuse(TRANSFER_BUSY_MESSAGE);
   if (!result.ok) {
     const detail = result.problems.length
       ? ` ${result.problems.map((problem) => problem.message).join(" ")}`

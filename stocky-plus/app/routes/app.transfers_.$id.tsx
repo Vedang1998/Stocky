@@ -43,6 +43,11 @@ import {
   shipTransfer,
 } from "../services/transfers/transfer.server";
 import {
+  isTransferBusy,
+  TRANSFER_BUSY_MESSAGE,
+  warnTransferBusy,
+} from "../services/transfers/transfer-core.server";
+import {
   closeTransfer,
   countInOutstandingUnits,
   postTransferReceipt,
@@ -156,7 +161,67 @@ const keptItems = (items: FormDataEntryValue | null) =>
     ? items
     : undefined;
 
-export const action = async ({ request, params }: ActionFunctionArgs) => {
+/**
+ * A step refused before it ran, answered like any other failed step of the
+ * page: the scan field takes the next code and a pasted list is not lost.
+ */
+const refusedStep = (error: string, form: FormData) => {
+  const intent = form.get("intent");
+  return {
+    error,
+    ...(intent === "addItem" || intent === "scan"
+      ? { scannedAt: Date.now() }
+      : {}),
+    ...(intent === "addItems" ? { items: keptItems(form.get("items")) } : {}),
+  };
+};
+
+/** The steps of this page, by the name its forms send. */
+const STEPS = new Set([
+  "addItem",
+  "addItems",
+  "setQuantity",
+  "pick",
+  "remove",
+  "ship",
+  "shipsInParts",
+  "shipNext",
+  "cancel",
+  "scan",
+  "countIn",
+  "reject",
+  "countInAll",
+  "postReceipt",
+  "receiveAll",
+  "close",
+]);
+
+/** A step as the server log names it: one of this page's own, never text as typed. */
+const loggedStep = (intent: FormDataEntryValue | null): string =>
+  typeof intent === "string" && STEPS.has(intent) ? intent : "unknown";
+
+/**
+ * A step that ran out of time, as one does that waits behind another request
+ * on the same transfer, is answered with a message and not an error page.
+ */
+export const action = async (args: ActionFunctionArgs) => {
+  // The form is read again for the answer; the step itself consumes it.
+  const copy = args.request.clone();
+  try {
+    return await changeTransfer(args);
+  } catch (err) {
+    if (!isTransferBusy(err)) throw err;
+    const form = await copy.formData();
+    warnTransferBusy(
+      readFormId(args.params.id) ?? "unknown",
+      loggedStep(form.get("intent")),
+      err,
+    );
+    return refusedStep(TRANSFER_BUSY_MESSAGE, form);
+  }
+};
+
+const changeTransfer = async ({ request, params }: ActionFunctionArgs) => {
   const { admin, db, actor } = await requireAdminTenantWithActor({
     request,
     params,
@@ -166,17 +231,7 @@ export const action = async ({ request, params }: ActionFunctionArgs) => {
   if (!transferId) return { error: NOT_FOUND };
   const form = await request.formData();
   const intent = form.get("intent");
-  if (!actor) {
-    // Refused like any other failed step of the page: the scan field takes
-    // the next code and a pasted list is not lost.
-    return {
-      error: STAFF_REQUIRED_MESSAGE,
-      ...(intent === "addItem" || intent === "scan"
-        ? { scannedAt: Date.now() }
-        : {}),
-      ...(intent === "addItems" ? { items: keptItems(form.get("items")) } : {}),
-    };
-  }
+  if (!actor) return refusedStep(STAFF_REQUIRED_MESSAGE, form);
 
   if (intent === "addItem") {
     const scannedAt = Date.now();

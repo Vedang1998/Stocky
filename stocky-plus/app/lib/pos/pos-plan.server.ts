@@ -1,7 +1,8 @@
+import { PLAN_REFUSAL_HEADER } from "../../billing/entitlements.server";
 import {
-  PLAN_REFUSAL_HEADER,
-  requireActivePlanSnapshot,
-} from "../../billing/entitlements.server";
+  requirePlanFor,
+  type PlanStep,
+} from "../../services/inventory-writes/plan-access.server";
 import type { AdminGraphQLClient } from "../../services/shopify-gql.server";
 import type { TenantDb } from "../../tenant/tenant-db.server";
 import { PosApiError } from "./pos-api.server";
@@ -22,18 +23,37 @@ export const POS_OVER_LIMIT_MESSAGE =
  * Staff at the till cannot open Billing, so a plan whose recorded end has
  * passed is read from Shopify again here (R180-5), with an offline Admin API
  * client made only for that read.
+ */
+export async function requirePosPlan(
+  db: TenantDb,
+  adminFor: (shopDomain: string) => Promise<AdminGraphQLClient> = offlineAdmin,
+): Promise<void> {
+  await requirePosPlanFor("start", db, adminFor);
+}
+
+/** The POS plan gate for a list or sheet that only reads (R228-2). */
+export function requirePosPlanToRead(db: TenantDb): Promise<void> {
+  return requirePosPlanFor("start", db, offlineAdmin, { limits: false });
+}
+
+/**
+ * `requirePosPlan` for one kind of change: `finish` lets staff complete a
+ * document already in progress without an active plan (owner decision
+ * 2026-12-11, see `requirePlanFor`).
  *
  * A shop over its plan's limits is told so, not that it has no plan
  * (R228-2). `limits: false` skips that check, for the lists and sheets that
  * only read.
  */
-export async function requirePosPlan(
+export async function requirePosPlanFor(
+  step: PlanStep,
   db: TenantDb,
   adminFor: (shopDomain: string) => Promise<AdminGraphQLClient> = offlineAdmin,
   { limits = true }: { limits?: boolean } = {},
 ): Promise<void> {
   try {
-    await requireActivePlanSnapshot(
+    await requirePlanFor(
+      step,
       db,
       () => adminFor(db.authority.myshopifyDomain),
       { limits },
@@ -50,11 +70,6 @@ export async function requirePosPlan(
     }
     throw error;
   }
-}
-
-/** The POS plan gate for a list or sheet that only reads (R228-2). */
-export function requirePosPlanToRead(db: TenantDb): Promise<void> {
-  return requirePosPlan(db, offlineAdmin, { limits: false });
 }
 
 async function offlineAdmin(shopDomain: string): Promise<AdminGraphQLClient> {

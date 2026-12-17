@@ -9,6 +9,7 @@ import type {
   SubscriptionRecord,
 } from "./entitlements";
 import {
+  ENDED_PLAN_READ_TIMEOUT_MS,
   getShopEntitlements,
   persistEntitlementSnapshot,
   refreshPlanSnapshotAfterAuth,
@@ -27,11 +28,13 @@ function fakeDb(shopSettings: {
   findUnique?: ReturnType<typeof vi.fn>;
   create?: ReturnType<typeof vi.fn>;
   update?: ReturnType<typeof vi.fn>;
+  updateMany?: ReturnType<typeof vi.fn>;
 }) {
   const delegate = {
     findUnique: shopSettings.findUnique ?? vi.fn(async () => null),
     create: shopSettings.create ?? vi.fn(async () => ({})),
     update: shopSettings.update ?? vi.fn(async () => ({})),
+    updateMany: shopSettings.updateMany ?? vi.fn(async () => ({ count: 1 })),
   };
   const db = {
     authority: { shopId: SHOP_ID, myshopifyDomain: SHOP_DOMAIN },
@@ -273,13 +276,22 @@ describe("requireActivePlanSnapshot", () => {
   });
 
   describe("with an Admin API client, a plan whose recorded end has passed is read again first (R180-5)", () => {
-    function endedDb() {
+    const endedAt = new Date(Date.now() - 1_000);
+    // Only the plan fields: the tenant scope binds the row (R227-1).
+    const endedPlan = {
+      subscriptionActive: true,
+      subscriptionPlan: "growth",
+      subscriptionEndsAt: endedAt,
+    };
+
+    function endedDb(updateMany?: ReturnType<typeof vi.fn>) {
       return fakeDb({
         findUnique: vi.fn(async () => ({
           subscriptionActive: true,
           subscriptionPlan: "growth",
-          subscriptionEndsAt: new Date(Date.now() - 1_000),
+          subscriptionEndsAt: endedAt,
         })),
+        updateMany,
       });
     }
 
@@ -302,8 +314,8 @@ describe("requireActivePlanSnapshot", () => {
 
       expect(await gate(db, admin)).toBe("allowed");
       expect(admin.graphql).toHaveBeenCalled();
-      expect(shopSettings.update).toHaveBeenCalledWith({
-        where: { shop: SHOP_DOMAIN },
+      expect(shopSettings.updateMany).toHaveBeenCalledWith({
+        where: endedPlan,
         data: {
           subscriptionActive: true,
           subscriptionPlan: "growth",
@@ -320,8 +332,8 @@ describe("requireActivePlanSnapshot", () => {
       expect(await (response as Response).text()).toBe(
         "An active ProPo plan is required for this feature. You can choose a plan from Billing.",
       );
-      expect(shopSettings.update).toHaveBeenCalledWith({
-        where: { shop: SHOP_DOMAIN },
+      expect(shopSettings.updateMany).toHaveBeenCalledWith({
+        where: endedPlan,
         data: {
           subscriptionActive: false,
           subscriptionPlan: null,
@@ -344,10 +356,57 @@ describe("requireActivePlanSnapshot", () => {
       expect(await (response as Response).text()).toContain(
         "set to end with its billing period",
       );
-      expect(shopSettings.update).not.toHaveBeenCalled();
+      expect(shopSettings.updateMany).not.toHaveBeenCalled();
       expect(error).toHaveBeenCalledWith(
         "[billing] reading an ended plan again failed:",
         "Error: Shopify unavailable",
+        { shopId: SHOP_ID },
+      );
+    });
+
+    it("stops waiting for Shopify after the time limit and decides on the stored plan", async () => {
+      vi.useFakeTimers();
+      try {
+        const error = vi.spyOn(console, "error").mockImplementation(() => {});
+        const { db, shopSettings } = endedDb();
+        const admin = { graphql: vi.fn(() => new Promise(() => {})) };
+
+        let settled = false;
+        const decided = gate(db, admin).finally(() => {
+          settled = true;
+        });
+        await vi.advanceTimersByTimeAsync(ENDED_PLAN_READ_TIMEOUT_MS - 1);
+        expect(settled).toBe(false);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(settled).toBe(true);
+
+        const response = await decided;
+        expect((response as Response).status).toBe(403);
+        expect(shopSettings.updateMany).not.toHaveBeenCalled();
+        expect(error).toHaveBeenCalledWith(
+          "[billing] reading an ended plan again failed:",
+          `Error: timed out after ${ENDED_PLAN_READ_TIMEOUT_MS} ms`,
+          { shopId: SHOP_ID },
+        );
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("keeps the stored plan when it changed while Shopify was read (R212-1)", async () => {
+      const info = vi.spyOn(console, "info").mockImplementation(() => {});
+      const updateMany = vi.fn(async () => ({ count: 0 }));
+      const { db, shopSettings } = endedDb(updateMany);
+
+      const response = await gate(db, fakeAdmin([]));
+      expect((response as Response).status).toBe(403);
+      expect(await (response as Response).text()).toContain(
+        "set to end with its billing period",
+      );
+      expect(updateMany).toHaveBeenCalledTimes(1);
+      expect(shopSettings.update).not.toHaveBeenCalled();
+      expect(info).toHaveBeenCalledWith(
+        "[billing] the stored plan changed while the gate read it again; keeping the stored plan",
         { shopId: SHOP_ID },
       );
     });

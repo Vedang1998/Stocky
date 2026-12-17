@@ -230,6 +230,7 @@ describe("plan limits on locations and active variants", () => {
     expect(access).toEqual({
       planActive: false,
       planEnded: false,
+      canFinish: true,
       overLimit: refused.text,
     });
     expect((await readPlanAccess(dbB())).planActive).toBe(true);

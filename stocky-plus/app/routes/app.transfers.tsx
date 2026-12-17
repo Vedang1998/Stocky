@@ -40,6 +40,7 @@ import {
   unitCount,
 } from "../services/transfers/transfer-display";
 import { MAX_TRANSFER_NOTES_LENGTH } from "../services/transfers/transfer-quantities";
+import { SUGGESTIONS_PATH } from "../services/transfers/transfer-suggestions";
 import { shopInTransitLine } from "../services/transfers/transfer-value";
 import { getShopInTransitValue } from "../services/transfers/transfer-value.server";
 import { SYNC_CATALOG_HINT } from "../lib/sync-copy";
@@ -274,6 +275,13 @@ export default function Transfers() {
                   until the transfer is shipped.
                 </s-text>
               </s-stack>
+              <s-paragraph>
+                Not sure what to move?{" "}
+                <s-link href={SUGGESTIONS_PATH}>
+                  See which items a location is short of
+                </s-link>{" "}
+                and which location can spare them.
+              </s-paragraph>
             </s-stack>
           </Form>
         )}

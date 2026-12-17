@@ -258,6 +258,7 @@ export const action = async ({
         variantGids,
         scopeKey: worksheet.scopeKey,
         changes: parsed.changes,
+        byUserId: actor.type === "STAFF" ? actor.id : null,
       });
       return { intent, ok: true, variants: variantGids.length, outcome };
     } catch (error) {
