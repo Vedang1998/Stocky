@@ -53,17 +53,19 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   // value submits its label.
   const named = readFormId(query.get("from"));
   const from = named === ANY_SOURCE ? null : named;
-  const [locations, { planActive, planEnded }, read] = await Promise.all([
-    listSyncedLocations(db),
-    readPlanAccess(db, admin),
-    to ? readTransferSuggestions(db, to, { sourceLocationId: from }) : null,
-  ]);
+  const [locations, { planActive, planEnded, overLimit }, read] =
+    await Promise.all([
+      listSyncedLocations(db),
+      readPlanAccess(db, admin),
+      to ? readTransferSuggestions(db, to, { sourceLocationId: from }) : null,
+    ]);
   return {
     locations: locations
       .filter((location) => location.isActive)
       .map((location) => ({ id: location.id, name: location.name })),
     planActive,
     planEnded,
+    overLimit,
     to,
     from,
     read,
@@ -191,7 +193,7 @@ function SourceGroup({
 }
 
 export default function TransferSuggestions() {
-  const { locations, planActive, planEnded, to, from, read } =
+  const { locations, planActive, planEnded, overLimit, to, from, read } =
     useLoaderData<typeof loader>();
   const actionData = useActionData<typeof action>();
   // Nothing is submitted twice, and nothing at all without an active plan.
@@ -205,7 +207,11 @@ export default function TransferSuggestions() {
         Transfers
       </s-link>
       {!planActive && (
-        <PlanRequiredBanner records="Transfers" ended={planEnded} />
+        <PlanRequiredBanner
+          records="Transfers"
+          ended={planEnded}
+          overLimit={overLimit}
+        />
       )}
       <ActionFeedback data={actionData} errorHeading="Transfer issue" />
 

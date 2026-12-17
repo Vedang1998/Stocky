@@ -47,13 +47,13 @@ export type PlanStep = (typeof PLAN_STEPS)[number];
  * `start`, so only an exact `finish` skips the plan check (R222-1).
  * `start` also refuses a shop over its plan's limits (owner decision 4);
  * `limits: false` skips that check, for a step that only reads. `finish`
- * skips it too.
+ * skips it too. `document` names what is being finished in that log line.
  */
 export async function requirePlanFor(
   step: PlanStep,
   db: TenantDb,
   admin?: PlanReadAdmin,
-  { limits = true }: { limits?: boolean } = {},
+  { limits = true, document }: { limits?: boolean; document?: string } = {},
 ): Promise<void> {
   if (step !== "finish") {
     await requireActivePlanSnapshot(db, admin, { limits });
@@ -63,6 +63,7 @@ export async function requirePlanFor(
   if (!snapshotAllowsChanges(settings)) {
     console.info("[billing] finishing a document without an active plan", {
       shopId: db.authority.shopId,
+      document,
     });
   }
 }
