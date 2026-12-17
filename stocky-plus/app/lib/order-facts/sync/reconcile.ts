@@ -10,7 +10,9 @@ import {
 } from "./apply-composition";
 import {
   ORDER_FACTS_CURSOR_INCREMENTAL,
+  ORDER_FACTS_CURSOR_RECONCILE_RESUME,
   ORDER_FACTS_CURSOR_SWEEP,
+  ORDER_FACTS_INCREMENTAL_OVERLAP_MS,
   ORDER_FACTS_MAX_WINDOW_PAGES,
   ORDER_FACTS_OBSERVATION_WAIT_REASON,
   ORDER_FACTS_OBSERVATION_WAIT_RECONCILE_RETRY_MS,
@@ -19,6 +21,7 @@ import {
 } from "./constants";
 import {
   assertShopProcessingEnabled,
+  clearOrderFactsCursor,
   persistOrderFactsCoverageHealth,
   persistOrderFactsCursor,
   readOrderFactsCursor,
@@ -51,6 +54,51 @@ function windowStartIso(now: Date): string {
   ).toISOString();
 }
 
+/** Where an attempt of one job stopped in its listing. */
+type ReconcileResume = {
+  /** The job the position belongs to; another job starts from the top. */
+  job: string;
+  /** The listing query, kept so the next attempt pages the same listing. */
+  query: string;
+  /** GraphQL cursor of the last page read. */
+  after: string;
+  /** Newest `updatedAt` read so far, for the watermark at the end. */
+  newest: string | null;
+  /** Orders this job's attempts so far could not apply. */
+  missed: number;
+};
+
+/** The SyncCursor column holds at most this many characters. */
+const RESUME_MAX_LENGTH = 512;
+
+function parseResume(value: string | null, durableJobId: string): ReconcileResume | null {
+  if (!value) return null;
+  try {
+    const parsed = JSON.parse(value) as Partial<ReconcileResume>;
+    if (
+      parsed.job === durableJobId &&
+      typeof parsed.query === "string" &&
+      typeof parsed.after === "string" &&
+      (parsed.newest === null || typeof parsed.newest === "string") &&
+      typeof parsed.missed === "number" &&
+      Number.isSafeInteger(parsed.missed) &&
+      parsed.missed >= 0
+    ) {
+      return parsed as ReconcileResume;
+    }
+  } catch {
+    // An unreadable position is treated as none: the job starts over.
+  }
+  return null;
+}
+
+function overlapped(watermark: string): string {
+  const at = Date.parse(watermark);
+  return Number.isNaN(at)
+    ? watermark
+    : new Date(at - ORDER_FACTS_INCREMENTAL_OVERLAP_MS).toISOString();
+}
+
 export async function runOrderFactsReconcileStep(input: {
   db: OrderFactsTxnHost;
   admin: OrderAdminReadClient;
@@ -69,6 +117,13 @@ export async function runOrderFactsReconcileStep(input: {
   configuredWorstCaseConcurrentCanonicalTransactions?: number;
   /** The job has no attempt after this one, so a wait cannot be continued. */
   finalAttempt?: boolean;
+  /**
+   * End the job once the listing has been read through, even if some orders
+   * could not be applied: they stay behind the unchanged watermark, so the
+   * next run reads them again, and the health record shows them meanwhile.
+   * Used by the nightly run, so one bad order does not repeat the whole pass.
+   */
+  endAfterOnePass?: boolean;
 }): Promise<OrderFactsReconcileStepResult> {
   await assertShopProcessingEnabled(input.shopId);
   const now = input.now ?? new Date();
@@ -78,21 +133,39 @@ export async function runOrderFactsReconcileStep(input: {
   });
   const ignoreIncrementalWatermark =
     input.mode === "quarantine_recovery" || input.mode === "window_sweep";
-  const query = historyWindowQuery({
-    windowStartIso: windowStartIso(now),
-    updatedAtGte: ignoreIncrementalWatermark
-      ? null
-      : (input.updatedAtGte ?? storedIncrementalCursor),
-  });
+  const overlappedWatermark =
+    storedIncrementalCursor && input.mode === "incremental"
+      ? overlapped(storedIncrementalCursor)
+      : storedIncrementalCursor;
+  // A sample reads one page and never continues; every other mode picks up
+  // where this job's previous attempt ran out of pages.
+  const resumes = input.mode !== "sample" && input.pageAfter == null;
+  const resume = resumes
+    ? parseResume(
+        await readOrderFactsCursor({
+          shopId: input.shopId,
+          domain: ORDER_FACTS_CURSOR_RECONCILE_RESUME,
+        }),
+        input.durableJobId,
+      )
+    : null;
+  const query =
+    resume?.query ??
+    historyWindowQuery({
+      windowStartIso: windowStartIso(now),
+      updatedAtGte: ignoreIncrementalWatermark
+        ? null
+        : (input.updatedAtGte ?? overlappedWatermark),
+    });
 
-  let after = input.pageAfter ?? null;
+  let after = input.pageAfter ?? resume?.after ?? null;
   let scanned = 0;
   let applied = 0;
   let incomplete = 0;
   let behindWatermarkExamined = 0;
   let pages = 0;
   let lastGraphQlCursor: string | null = null;
-  let maxExaminedUpdatedAt: string | null = null;
+  let maxExaminedUpdatedAt: string | null = resume?.newest ?? null;
   let hasNextPage = true;
   const heldBack: Array<{ id: string; updatedAt: string }> = [];
 
@@ -183,6 +256,10 @@ export async function runOrderFactsReconcileStep(input: {
     else if (outcome === "incomplete") incomplete += 1;
     else waitingOnObservation += 1;
   }
+  // Orders an earlier attempt of this job could not apply: the run is not
+  // complete while any attempt left one, so the watermark stays behind them.
+  incomplete += resume?.missed ?? 0;
+
   // A sweep left with nothing but held-back orders comes back for them, with
   // no failure, health change or cursor. A sample never comes back and a job
   // on its last attempt cannot: there a held-back order is plainly incomplete.
@@ -193,6 +270,38 @@ export async function runOrderFactsReconcileStep(input: {
     input.mode !== "sample" &&
     !input.finalAttempt;
   incomplete += waitingOnObservation;
+  if (resumes) {
+    const position: ReconcileResume | null =
+      hasNextPage && after
+        ? {
+            job: input.durableJobId,
+            query,
+            after,
+            newest: maxExaminedUpdatedAt,
+            missed: incomplete,
+          }
+        : null;
+    const value = position ? JSON.stringify(position) : null;
+    if (value && value.length <= RESUME_MAX_LENGTH) {
+      await persistOrderFactsCursor({
+        shopId: input.shopId,
+        domain: ORDER_FACTS_CURSOR_RECONCILE_RESUME,
+        cursorValue: value,
+      });
+    } else if (resume || position) {
+      if (position) {
+        console.warn(
+          `Order reconcile position for job ${input.durableJobId} is too long to keep; the next attempt starts over.`,
+        );
+      }
+      // Read through (or a position too long to keep): the next attempt,
+      // if any, starts from the top.
+      await clearOrderFactsCursor({
+        shopId: input.shopId,
+        domain: ORDER_FACTS_CURSOR_RECONCILE_RESUME,
+      });
+    }
+  }
 
   const completeSweep =
     input.mode !== "sample" && incomplete === 0 && !hasNextPage;
@@ -249,6 +358,9 @@ export async function runOrderFactsReconcileStep(input: {
         quarantineOpenCount: input.mode === "quarantine_recovery" ? 1 : 0,
       },
     });
+    if (input.endAfterOnePass && !hasNextPage) {
+      return { status: "SUCCEEDED", coverage };
+    }
     return {
       status: "PARTIAL_FAILURE",
       reason: hasNextPage ? "window_pages_remaining" : "reconcile_incomplete",

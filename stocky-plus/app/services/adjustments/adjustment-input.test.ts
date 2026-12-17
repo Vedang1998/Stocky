@@ -171,6 +171,149 @@ describe("the shop's own reasons", () => {
     );
   });
 
+  it("stores a name without the characters that draw nothing", () => {
+    // Zero-width space, soft hyphen, right-to-left override, word joiner, a
+    // direction mark and a Hangul filler: none of them shows on a page.
+    expect(
+      normalizeReasonName(
+        "Sent\u200b to\u00ad pho\u202eto\u2060 st\u200eud\u3164io",
+      ),
+    ).toBe("Sent to photo studio");
+    // A NUL or half a character the database would refuse outright.
+    expect(normalizeReasonName("Photo\u0000 shoot\ud83d")).toBe("Photo shoot");
+    expect(normalizeReasonName("\udc00Photo shoot")).toBe("Photo shoot");
+    // No doubled or leading space is left where one was taken out.
+    expect(normalizeReasonName("\u200b Sent \u200b to studio \u2060")).toBe(
+      "Sent to studio",
+    );
+  });
+
+  it("keeps the joiners and emoji selectors a name is spelled with", () => {
+    // A woman mechanic is three code points joined by a zero-width joiner; the
+    // warning sign is drawn as an emoji because of the selector after it.
+    expect(normalizeReasonName("\u{1f469}\u200d\u{1f527} Repair")).toBe(
+      "\u{1f469}\u200d\u{1f527} Repair",
+    );
+    expect(normalizeReasonName("\u26a0\ufe0f Damaged in store")).toBe(
+      "\u26a0\ufe0f Damaged in store",
+    );
+    // Persian spells some words with a zero-width non-joiner.
+    expect(
+      normalizeReasonName("\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645"),
+    ).toBe("\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645");
+  });
+
+  it("stores no name that is made of nothing one can see", () => {
+    expect(normalizeReasonName("\u200d")).toBe("");
+    expect(normalizeReasonName(" \ufe0f \u200c\u200b ")).toBe("");
+    expect(normalizeReasonName("\u0000")).toBe("");
+  });
+
+  it("treats names that differ only in what cannot be seen as one name", () => {
+    for (const hidden of ["\u200d", "\u200c", "\ufe0f", "\ufe0e"]) {
+      expect(reasonNameKey(normalizeReasonName(`Sam${hidden}ples`))).toBe(
+        "samples",
+      );
+      expect(reasonNameKey(normalizeReasonName(`Samples${hidden}`))).toBe(
+        "samples",
+      );
+    }
+    // What a name is spelled with still tells two names apart.
+    expect(reasonNameKey("\u{1f469}\u200d\u{1f527} Repair")).not.toBe(
+      reasonNameKey("\u{1f527} Repair"),
+    );
+  });
+
+  it("sees a built-in name or the history's own heading through hidden characters", () => {
+    const hiddenOnes = [
+      "\u200b", // zero-width space
+      "\u00ad", // soft hyphen
+      "\u202e", // right-to-left override
+      "\u2060", // word joiner
+      "\u200d", // zero-width joiner
+      "\u200c", // zero-width non-joiner
+      "\ufe0f", // emoji selector
+      "\u0000", // NUL
+    ];
+    for (const hidden of hiddenOnes) {
+      expect(isReversalName(normalizeReasonName(`Rever${hidden}sal`))).toBe(
+        true,
+      );
+      expect(isReversalName(normalizeReasonName(`${hidden}Reversal`))).toBe(
+        true,
+      );
+      expect(isReversalName(normalizeReasonName(`Reversal${hidden}`))).toBe(
+        true,
+      );
+      expect(isBuiltInReasonName(normalizeReasonName(`Dam${hidden}aged`))).toBe(
+        true,
+      );
+      expect(
+        isBuiltInReasonName(normalizeReasonName(`Theft${hidden} or loss`)),
+      ).toBe(true);
+    }
+    expect(isReversalName(normalizeReasonName("Rever sal"))).toBe(false);
+  });
+
+  it("keeps no joiner or selector where it has nothing to join or select", () => {
+    // At the start of a name or straight after a space it draws nothing and
+    // belongs to nothing (SEC189-F1).
+    expect(normalizeReasonName("\u200d Reversal")).toBe("Reversal");
+    expect(normalizeReasonName("\ufe0f Damaged")).toBe("Damaged");
+    expect(normalizeReasonName("\u200dReversal")).toBe("Reversal");
+    expect(normalizeReasonName("Theft \u200d or loss")).toBe("Theft or loss");
+    expect(normalizeReasonName("Theft \u200c\ufe0f\u200d or \u200dloss")).toBe(
+      "Theft or loss",
+    );
+    expect(normalizeReasonName("Samples \u200c")).toBe("Samples");
+    // After something visible it stays, the last character of a name too.
+    expect(normalizeReasonName("Repair \u{1f469}\u200d\u{1f527}")).toBe(
+      "Repair \u{1f469}\u200d\u{1f527}",
+    );
+    expect(normalizeReasonName("Fragile \u26a0\ufe0f")).toBe(
+      "Fragile \u26a0\ufe0f",
+    );
+  });
+
+  it("compares names with no space or mark left over from what cannot be seen", () => {
+    // A kept character before a space must not leave the space in the key.
+    expect(reasonNameKey("Reversal\u200d ")).toBe("reversal");
+    expect(reasonNameKey(" \u200dReversal")).toBe("reversal");
+    expect(reasonNameKey("Theft\u200d \u200d or loss")).toBe("theft or loss");
+    expect(isReversalName(normalizeReasonName("Reversal \u200d"))).toBe(true);
+    expect(isReversalName(normalizeReasonName("\u200d Reversal"))).toBe(true);
+    expect(
+      isBuiltInReasonName(normalizeReasonName("Theft \u200d or loss")),
+    ).toBe(true);
+    expect(isBuiltInReasonName(normalizeReasonName("\ufe0f Damaged"))).toBe(
+      true,
+    );
+  });
+
+  it("reads a letter and its accent as one letter, whatever was hidden between them", () => {
+    // "Cafe", something hidden, then a combining acute accent draws "Café"
+    // (SEC189-F2).
+    const cafe = "Caf\u00e9";
+    expect(normalizeReasonName("Cafe\u200b\u0301")).toBe(cafe);
+    expect(normalizeReasonName("Cafe\u00ad\u0301")).toBe(cafe);
+    // A joiner is kept in the name, so it is the key that has to agree.
+    expect(reasonNameKey(normalizeReasonName("Cafe\u200d\u0301"))).toBe(
+      reasonNameKey(cafe),
+    );
+    expect(reasonNameKey(normalizeReasonName("Cafe\u200b\u0301"))).toBe(
+      reasonNameKey(cafe),
+    );
+  });
+
+  it("takes out the few blank characters Unicode does not list as ignorable", () => {
+    // Braille blank, the interlinear annotation marks, an Egyptian format
+    // control and the musical null notehead.
+    expect(
+      normalizeReasonName("Rever\u2800sal\ufff9\ufffa\ufffb\u{13430}\u{1d159}"),
+    ).toBe("Reversal");
+    expect(normalizeReasonName("\u2800")).toBe("");
+  });
+
   it("allows no name longer than the ledger keeps with an adjustment", () => {
     expect(MAX_ADJUSTMENT_REASON_NAME_LENGTH).toBeLessThanOrEqual(
       MAX_REASON_LABEL_LENGTH,

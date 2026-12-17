@@ -180,6 +180,13 @@ export function LevelsBulkModal({
               <s-paragraph>
                 {describeLevelsOutcome(result.variants, result.outcome)}
               </s-paragraph>
+              {result.outcome.batchId && (
+                <s-link
+                  href={`/app/replenishment/level-history?save=${encodeURIComponent(result.outcome.batchId)}`}
+                >
+                  See the levels this replaced
+                </s-link>
+              )}
             </s-banner>
           )}
         </s-stack>

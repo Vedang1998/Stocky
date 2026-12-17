@@ -22,6 +22,7 @@ const WRITE_ONCE_TABLES = [
   "PurchaseOrderReceipt",
   "PurchaseOrderReceiptLine",
   "PurchasingEvent",
+  "ReplenishmentLevelChange",
   "StocktakeRecountEvent",
 ];
 const LEGACY_GRANT = "withheld_priv_granted:InventoryOperation:DELETE";
@@ -76,7 +77,7 @@ describe("write-once tables and the runtime role", () => {
     await prisma?.$disconnect();
   });
 
-  it("the manifest withholds DELETE on the seven write-once tables and on no other", () => {
+  it("the manifest withholds DELETE on the eight write-once tables and on no other", () => {
     const withheld = MERCHANT_TABLES.filter(
       (t) => !t.expectedRuntimePrivileges.includes("DELETE"),
     );

@@ -27,6 +27,7 @@ import {
   createSupplier,
   deleteSupplier,
   listSuppliers,
+  removeSupplierProduct,
   saveSupplierProduct,
 } from "../../../services/purchasing/suppliers.server";
 import { renderRoute, unsafeWirePaths } from "../../../test-utils/render-route";
@@ -752,6 +753,60 @@ describe("supplier pages", () => {
       expect(
         await prisma.purchasingEvent.count({ where: { subjectId: id, action: "supplier.deleted" } }),
       ).toBe(0);
+    });
+
+    it("records one removal when the same supplier product is removed twice at once", async () => {
+      const id = await supplier("Twice Supply");
+      await saveSupplierProduct(dbA, BUYER, id, {
+        variantGid: BLUE,
+        vendorSku: "TWICE-BLUE",
+        moq: 1,
+        packSize: 1,
+        supplierCost: new Prisma.Decimal("5.00"),
+        leadTimeDaysOverride: null,
+        orderUnit: null,
+        isPreferred: false,
+      });
+      const [mapping] = await mappings(id);
+      // The second request reads the product, then the first one removes it
+      // before the second deletes: a double submit.
+      let raced = false;
+      const racing = new Proxy(dbA, {
+        get(target, key, receiver) {
+          if (key !== "$transaction") return Reflect.get(target, key, receiver);
+          return (fn: (tx: TenantDb) => Promise<unknown>) =>
+            target.$transaction((tx) =>
+              fn(
+                new Proxy(tx as TenantDb, {
+                  get(txTarget, txKey, txReceiver) {
+                    const value = Reflect.get(txTarget, txKey, txReceiver);
+                    if (txKey !== "supplierSkuMapping" || raced) return value;
+                    return new Proxy(value as object, {
+                      get(rows, rowKey, rowsReceiver) {
+                        const method = Reflect.get(rows, rowKey, rowsReceiver);
+                        if (rowKey !== "deleteMany" || raced) return method;
+                        return async (args: unknown) => {
+                          raced = true;
+                          await removeSupplierProduct(dbA, BUYER, id, mapping!.id);
+                          return (method as (a: unknown) => Promise<unknown>).call(rows, args);
+                        };
+                      },
+                    });
+                  },
+                }),
+              ),
+            );
+        },
+      }) as TenantDb;
+
+      await expect(removeSupplierProduct(racing, BUYER, id, mapping!.id)).resolves.toBeUndefined();
+      expect(raced).toBe(true);
+      expect(await mappings(id)).toEqual([]);
+      expect(
+        await prisma.purchasingEvent.count({
+          where: { subjectId: id, action: "supplier.product_removed" },
+        }),
+      ).toBe(1);
     });
 
     it("refuses an intent the page does not have", async () => {

@@ -44,6 +44,7 @@ export const PURCHASING_DIRECT_MERCHANT_MODELS = [
 export const REPLENISHMENT_DIRECT_MERCHANT_MODELS = [
   "ReplenishmentSettings",
   "ReplenishmentVariantRule",
+  "ReplenishmentLevelChange",
   "ReplenishmentWorksheet",
   "ReplenishmentWorksheetLine",
 ] as const;
@@ -153,6 +154,7 @@ export const MERCHANT_DELEGATE_NAMES = {
   InventoryOperationLine: "inventoryOperationLine",
   ReplenishmentSettings: "replenishmentSettings",
   ReplenishmentVariantRule: "replenishmentVariantRule",
+  ReplenishmentLevelChange: "replenishmentLevelChange",
   ReplenishmentWorksheet: "replenishmentWorksheet",
   ReplenishmentWorksheetLine: "replenishmentWorksheetLine",
   DailyStockSnapshot: "dailyStockSnapshot",
