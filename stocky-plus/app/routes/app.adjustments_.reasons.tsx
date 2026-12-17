@@ -39,11 +39,11 @@ import { readPlanAccess } from "../services/inventory-writes/plan-access.server"
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   const { admin, db } = await requireAdminTenant({ request });
-  const [{ planActive, planEnded }, reasons] = await Promise.all([
+  const [{ planActive, planEnded, overLimit }, reasons] = await Promise.all([
     readPlanAccess(db, admin),
     listOwnAdjustmentReasons(db),
   ]);
-  return { planActive, planEnded, reasons };
+  return { planActive, planEnded, overLimit, reasons };
 };
 
 type AddValues = { name: string; shopifyReason: string };
@@ -161,7 +161,8 @@ function EditReason({
 }
 
 export default function AdjustmentReasons() {
-  const { planActive, planEnded, reasons } = useLoaderData<typeof loader>();
+  const { planActive, planEnded, overLimit, reasons } =
+    useLoaderData<typeof loader>();
   const actionData = useActionData<typeof action>();
   const navigation = useNavigation();
   // Nothing is submitted twice, and nothing at all without an active plan.
@@ -188,7 +189,11 @@ export default function AdjustmentReasons() {
         Adjustments
       </s-link>
       {!planActive && (
-        <PlanRequiredBanner records="Adjustment reasons" ended={planEnded} />
+        <PlanRequiredBanner
+          records="Adjustment reasons"
+          ended={planEnded}
+          overLimit={overLimit}
+        />
       )}
       <ActionFeedback data={actionData} errorHeading="Reason issue" />
 

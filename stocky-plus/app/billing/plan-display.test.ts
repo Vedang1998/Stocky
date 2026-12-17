@@ -92,10 +92,15 @@ describe("planTermRows", () => {
   it("shows measured usage against the limit", () => {
     const rows = planTermRows(essentials, {
       locations: 1,
+      activeVariants: 2_000,
       monthlyPurchaseOrders: 12,
     });
     expect(valueOf(rows, "locations")).toMatchObject({
       value: "1 of 1 in use",
+      overLimit: false,
+    });
+    expect(valueOf(rows, "activeVariants")).toMatchObject({
+      value: "2,000 of 2,500 in use",
       overLimit: false,
     });
     expect(valueOf(rows, "monthlyPurchaseOrders")).toMatchObject({
@@ -107,10 +112,15 @@ describe("planTermRows", () => {
   it("flags usage above the limit", () => {
     const rows = planTermRows(essentials, {
       locations: 3,
+      activeVariants: 2_501,
       monthlyPurchaseOrders: 50,
     });
     expect(valueOf(rows, "locations")).toMatchObject({
       value: "3 of 1 in use",
+      overLimit: true,
+    });
+    expect(valueOf(rows, "activeVariants")).toMatchObject({
+      value: "2,501 of 2,500 in use",
       overLimit: true,
     });
     expect(valueOf(rows, "monthlyPurchaseOrders").overLimit).toBe(false);
@@ -119,9 +129,11 @@ describe("planTermRows", () => {
   it("falls back to the bare limit when usage is unknown", () => {
     const rows = planTermRows(essentials, {
       locations: null,
+      activeVariants: null,
       monthlyPurchaseOrders: null,
     });
     expect(valueOf(rows, "locations").value).toBe("1");
+    expect(valueOf(rows, "activeVariants").value).toBe("Up to 2,500");
     expect(valueOf(rows, "monthlyPurchaseOrders").value).toBe(
       "Up to 50 per billing month",
     );
@@ -130,6 +142,7 @@ describe("planTermRows", () => {
   it("does not report usage against an uncapped dimension", () => {
     const rows = planTermRows(growth, {
       locations: 2,
+      activeVariants: 100,
       monthlyPurchaseOrders: 400,
     });
     expect(valueOf(rows, "monthlyPurchaseOrders")).toMatchObject({

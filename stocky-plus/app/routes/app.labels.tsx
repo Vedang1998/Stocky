@@ -51,6 +51,12 @@ import {
   type TransferLabelSource,
 } from "../services/transfers/transfer-labels";
 import { readTransferLabelRun } from "../services/transfers/transfer-labels.server";
+import {
+  nextStocktakeLabelRun,
+  stocktakeLabelSourceText,
+  type StocktakeLabelSource,
+} from "../services/stocktakes/stocktake-labels";
+import { readStocktakeLabelRun } from "../services/stocktakes/stocktake-labels.server";
 import { requireAdminTenant } from "../tenant/require-admin-tenant.server";
 import type { loader as lookupLoader } from "./app.labels_.lookup";
 
@@ -62,13 +68,15 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   const query = new URL(request.url).searchParams;
   const itemsParam = query.get("items");
   const transferParam = query.get("transfer");
+  const stocktakeParam = query.get("stocktake");
   const locations = await listLabelLocations(db);
 
   let initial: LabelQueueItem[] = [];
   let missing = 0;
   let problem: string | null = null;
-  // The items of a transfer (`?transfer=<id>`), when the link names no items itself.
-  let source: TransferLabelSource | null = null;
+  // The items of a transfer (`?transfer=<id>`) or the items counted on a
+  // count (`?stocktake=<id>`), when the link names no items itself.
+  let source: LabelSource | null = null;
   let wanted: Array<{ variantId: string; count: number }> | null = null;
   if (itemsParam) {
     const parsed = parseLabelItems(itemsParam);
@@ -77,15 +85,17 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     } else {
       wanted = parsed.items;
     }
-  } else if (transferParam !== null) {
-    const run = await readTransferLabelRun(
-      db,
-      transferParam,
-      query.get("from"),
-    );
-    if (!run.ok) {
+  } else {
+    const from = query.get("from");
+    const run =
+      transferParam !== null
+        ? await readTransferLabelRun(db, transferParam, from)
+        : stocktakeParam !== null
+          ? await readStocktakeLabelRun(db, stocktakeParam, from)
+          : null;
+    if (run && !run.ok) {
       problem = run.message;
-    } else {
+    } else if (run) {
       wanted = run.items;
       source = run.source;
     }
@@ -104,6 +114,32 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   }
   return { locations, initial, missing, problem, source };
 };
+
+type LabelSource = TransferLabelSource | StocktakeLabelSource;
+
+/** What the page says above a queue that a transfer or a count filled. */
+function sourceBanner(source: LabelSource) {
+  if ("transferId" in source) {
+    return {
+      heading: "Labels for a transfer",
+      text: transferLabelSourceText(source, MAX_LABELS_PER_REQUEST),
+      next: nextTransferLabelRun(source),
+      back: {
+        href: `/app/transfers/${source.transferId}`,
+        text: "Back to the transfer",
+      },
+    };
+  }
+  return {
+    heading: "Labels for a count",
+    text: stocktakeLabelSourceText(source, MAX_LABELS_PER_REQUEST),
+    next: nextStocktakeLabelRun(source),
+    back: {
+      href: `/app/stocktakes/${source.stocktakeId}`,
+      text: "Back to the count",
+    },
+  };
+}
 
 function parseJson(text: string | null): unknown {
   try {
@@ -153,15 +189,18 @@ function PrintSheet({
 /** A link to another print run starts the page again with that run's queue. */
 export default function LabelsPage() {
   const { source } = useLoaderData<typeof loader>();
-  return (
-    <Labels key={source ? `${source.transferId}:${source.first}` : "own"} />
-  );
+  const document = source
+    ? "transferId" in source
+      ? source.transferId
+      : source.stocktakeId
+    : null;
+  return <Labels key={source ? `${document}:${source.first}` : "own"} />;
 }
 
 function Labels() {
   const { locations, initial, missing, problem, source } =
     useLoaderData<typeof loader>();
-  const nextRun = source ? nextTransferLabelRun(source) : null;
+  const filledFrom = source ? sourceBanner(source) : null;
   const lookup = useFetcher<typeof lookupLoader>();
   const hasCamera = useDeviceCamera();
   const fieldRef = useRef<ComponentRef<"s-search-field">>(null);
@@ -320,18 +359,14 @@ function Labels() {
           <s-paragraph>{problem} Add the products below instead.</s-paragraph>
         </s-banner>
       ) : null}
-      {source ? (
-        <s-banner tone="info" heading="Labels for a transfer">
-          <s-paragraph>
-            {transferLabelSourceText(source, MAX_LABELS_PER_REQUEST)}
-          </s-paragraph>
+      {filledFrom ? (
+        <s-banner tone="info" heading={filledFrom.heading}>
+          <s-paragraph>{filledFrom.text}</s-paragraph>
           <s-stack direction="inline" gap="base">
-            {nextRun ? (
-              <s-link href={nextRun.href}>{nextRun.text}</s-link>
+            {filledFrom.next ? (
+              <s-link href={filledFrom.next.href}>{filledFrom.next.text}</s-link>
             ) : null}
-            <s-link href={`/app/transfers/${source.transferId}`}>
-              Back to the transfer
-            </s-link>
+            <s-link href={filledFrom.back.href}>{filledFrom.back.text}</s-link>
           </s-stack>
         </s-banner>
       ) : null}
@@ -399,7 +434,7 @@ function Labels() {
         {rows.length === 0 ? (
           <s-paragraph>
             Nothing queued yet. Scan or search above, or open this page from a
-            receipt or a transfer to fill it in for you.
+            receipt, a transfer or a count to fill it in for you.
           </s-paragraph>
         ) : (
           <s-stack gap="base">

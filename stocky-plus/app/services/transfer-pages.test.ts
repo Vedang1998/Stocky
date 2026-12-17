@@ -31,6 +31,7 @@ const {
   receiving,
   reads,
   values,
+  usage,
   context,
   listSyncedLocations,
   isInventoryWriteEnabled,
@@ -68,6 +69,7 @@ const {
     getShopInTransitValue: vi.fn(),
     listTransferLineValues: vi.fn(),
   },
+  usage: { countActiveLocations: vi.fn(), countActiveVariants: vi.fn() },
   context: {
     actor: null as unknown,
     db: {
@@ -109,6 +111,8 @@ vi.mock("./transfers/transfer-read.server", async () => {
 });
 
 vi.mock("./transfers/transfer-value.server", () => values);
+// What a plan's limits are counted from; only a shop on a named plan is counted.
+vi.mock("../billing/usage.server", () => usage);
 
 vi.mock("./inventory-writes/locations.server", () => ({ listSyncedLocations }));
 
@@ -173,8 +177,11 @@ vi.mock("react-router", async () => {
 import * as listRoute from "../routes/app.transfers";
 import * as detailRoute from "../routes/app.transfers_.$id";
 import { loader as exportLoader } from "../routes/app.transfers_.$id_.export";
+import { PLAN_REFUSAL_HEADER } from "../billing/entitlements.server";
+import { forgetPlanLimitCountsForTests } from "../billing/plan-limits.server";
 import { STAFF_REQUIRED_MESSAGE } from "./inventory-writes/actor.server";
 import { InventoryDocumentBusyError } from "./inventory-writes/errors";
+import { TRANSFER_FINISH_STEPS } from "./inventory-writes/plan-steps";
 import { TRANSFER_BUSY_MESSAGE } from "./transfers/transfer-core.server";
 
 function post(
@@ -2890,8 +2897,44 @@ describe("Transfers without an active plan", () => {
   const submitButtons = (html: string) =>
     html.match(/<s-button[^>]*type="submit"[^>]*>/g) ?? [];
 
+  /** What staff can still do to a transfer already under way: count it in, receive it, close it, cancel it. */
+  const FINISHING = CHANGES.filter(({ intent }) =>
+    TRANSFER_FINISH_STEPS.has(intent),
+  );
+  const STARTING = CHANGES.filter(
+    ({ intent }) => !TRANSFER_FINISH_STEPS.has(intent),
+  );
+  const everyWrite = () =>
+    Object.values({ ...drafts, ...receiving }) as Array<
+      ReturnType<typeof vi.fn>
+    >;
+
+  it("knows every change of the page as one that starts something or one that finishes it", () => {
+    expect(FINISHING.map(({ intent }) => intent)).toEqual([
+      "cancel",
+      "scan",
+      "countIn",
+      "reject",
+      "countInAll",
+      "postReceipt",
+      "receiveAll",
+      "close",
+      "close",
+    ]);
+    expect([...new Set(STARTING.map(({ intent }) => intent))]).toEqual([
+      "addItem",
+      "addItems",
+      "setQuantity",
+      "pick",
+      "remove",
+      "ship",
+      "shipsInParts",
+      "shipNext",
+    ]);
+  });
+
   for (const snapshot of [{ subscriptionActive: false }, null]) {
-    it(`refuses every change with 403 when the plan snapshot is ${JSON.stringify(snapshot)}`, async () => {
+    it(`refuses everything that starts or changes a draft, or ships stock, with 403 when the plan snapshot is ${JSON.stringify(snapshot)}`, async () => {
       context.db.shopSettings.findUnique.mockResolvedValue(snapshot);
 
       const refusals = [
@@ -2904,8 +2947,11 @@ describe("Transfers without an active plan", () => {
             }),
           ),
         ),
+        // A step the page does not have is not let through as a finishing one.
+        await attempt(() => act({ intent: "Close" })),
+        await attempt(() => act({})),
       ];
-      for (const fields of CHANGES) {
+      for (const fields of STARTING) {
         refusals.push(await attempt(() => act(fields)));
       }
 
@@ -2919,7 +2965,100 @@ describe("Transfers without an active plan", () => {
       expectNothingSaved();
       expect(reads.getTransfer).not.toHaveBeenCalled();
     });
+
+    it(`still counts in, receives, closes and cancels a transfer already under way when the plan snapshot is ${JSON.stringify(snapshot)}`, async () => {
+      context.db.shopSettings.findUnique.mockResolvedValue(snapshot);
+      const info = vi.spyOn(console, "info").mockImplementation(() => {});
+
+      for (const fields of FINISHING) {
+        vi.clearAllMocks();
+        context.db.shopSettings.findUnique.mockResolvedValue(snapshot);
+        // The service answers for the step, so the plan gate let it through.
+        for (const write of everyWrite()) {
+          write.mockResolvedValue({ ok: false, error: "Answered by the step" });
+        }
+
+        expect(await attempt(() => act(fields)), fields.intent).toMatchObject({
+          error: "Answered by the step",
+        });
+        // The one step asked for ran, and nothing else did.
+        expect(
+          everyWrite().filter((write) => write.mock.calls.length > 0),
+          fields.intent,
+        ).toHaveLength(1);
+      }
+      info.mockRestore();
+    });
   }
+
+  describe("a shop with a plan, over that plan's limits (owner decisions 4 and 5)", () => {
+    // Essentials includes one location; this shop has two.
+    const OVER_LIMIT = {
+      subscriptionActive: true,
+      subscriptionPlan: "essentials",
+      subscriptionEndsAt: null,
+    };
+    const overLimit = () => {
+      forgetPlanLimitCountsForTests();
+      context.db.shopSettings.findUnique.mockResolvedValue(OVER_LIMIT);
+      usage.countActiveLocations.mockResolvedValue(2);
+      usage.countActiveVariants.mockResolvedValue(10);
+    };
+
+    it("refuses everything that starts or changes a draft, or ships stock, and says the shop is over its limits", async () => {
+      overLimit();
+
+      for (const fields of STARTING) {
+        const refusal = await attempt(() => act(fields));
+        expect(refusal, fields.intent).toBeInstanceOf(Response);
+        expect((refusal as Response).status, fields.intent).toBe(403);
+        expect(
+          (refusal as Response).headers.get(PLAN_REFUSAL_HEADER),
+          fields.intent,
+        ).toBe("over_limit");
+      }
+      expectNothingSaved();
+    });
+
+    it("still counts in, receives, closes and cancels a transfer already under way, without counting the limits", async () => {
+      for (const fields of FINISHING) {
+        vi.clearAllMocks();
+        overLimit();
+        for (const write of everyWrite()) {
+          write.mockResolvedValue({ ok: false, error: "Answered by the step" });
+        }
+
+        expect(await attempt(() => act(fields)), fields.intent).toMatchObject({
+          error: "Answered by the step",
+        });
+        expect(
+          usage.countActiveLocations,
+          fields.intent,
+        ).not.toHaveBeenCalled();
+      }
+    });
+
+    it("shows a transfer in transit under the over-limit banner, says what can still be done, and opens only what finishes it", async () => {
+      overLimit();
+      inTransit([shippedLine({ pendingReceiveQty: 2 })]);
+
+      const html = await renderDetail();
+
+      expect(html).toContain(
+        'heading="This store is over its ProPo plan&#x27;s limits"',
+      );
+      expect(html).not.toContain(PLAN_BANNER);
+      expect(html).toContain(
+        "This transfer can still be viewed and exported. This transfer has shipped, so it can still be received and closed.",
+      );
+      expect(page.formKeyHandlers.size).toBeGreaterThan(3);
+      for (const intent of page.formKeyHandlers.keys()) {
+        expect(submitDisabled(html, intent), intent).toBe(
+          !TRANSFER_FINISH_STEPS.has(intent),
+        );
+      }
+    });
+  });
 
   it("asks for the plan snapshot of the signed-in shop before the change", async () => {
     drafts.cancelTransfer.mockResolvedValue({ ok: true, alreadyDone: false });
@@ -2983,21 +3122,63 @@ describe("Transfers without an active plan", () => {
     expect(html).toContain(`href="/app/transfers/${ID}/document"`);
   });
 
-  it("still shows a transfer in transit, with receiving and closing locked", async () => {
+  it("still shows a transfer in transit, with counting in, receiving and closing open and Enter working, and what ships more stock locked", async () => {
     context.db.shopSettings.findUnique.mockResolvedValue(null);
     inTransit([shippedLine({ pendingReceiveQty: 2 })]);
 
     const html = await renderDetail();
 
     expect(html).toContain(PLAN_BANNER);
-    const buttons = submitButtons(html);
-    expect(buttons.length).toBeGreaterThan(3);
-    for (const button of buttons) {
-      expect(button).toContain('disabled="true"');
+    expect(html).toContain(
+      "This transfer has shipped, so it can still be received and closed.",
+    );
+    for (const intent of ["scan", "countInAll", "countIn", "reject"]) {
+      expect(submitDisabled(html, intent), intent).toBe(false);
     }
-    for (const [intent, handler] of page.formKeyHandlers) {
-      expect(handler, intent).toBeUndefined();
+    for (const intent of ["scan", "countIn", "reject"]) {
+      expect(page.formKeyHandlers.get(intent), intent).toBe(submitOnEnter);
     }
+    // Every form the page shows is either open because it finishes the
+    // transfer, or locked because it does not.
+    expect(page.formKeyHandlers.size).toBeGreaterThan(3);
+    for (const intent of page.formKeyHandlers.keys()) {
+      expect(submitDisabled(html, intent), intent).toBe(
+        !TRANSFER_FINISH_STEPS.has(intent),
+      );
+    }
+  });
+
+  it("keeps the next shipment of a transfer that ships in parts locked, while what has arrived can be received", async () => {
+    context.db.shopSettings.findUnique.mockResolvedValue(null);
+    inTransit([shippedLine({ pendingReceiveQty: 1 })], undefined, {
+      shipsInParts: true,
+    });
+
+    const html = await renderDetail();
+
+    for (const intent of page.formKeyHandlers.keys()) {
+      expect(submitDisabled(html, intent), intent).toBe(
+        !TRANSFER_FINISH_STEPS.has(intent),
+      );
+    }
+    expect(submitDisabled(html, "countIn")).toBe(false);
+  });
+
+  it("says on a draft that it can still be cancelled, and cancels it", async () => {
+    context.db.shopSettings.findUnique.mockResolvedValue({
+      subscriptionActive: false,
+    });
+    drafts.cancelTransfer.mockResolvedValue({ ok: true, alreadyDone: false });
+    const info = vi.spyOn(console, "info").mockImplementation(() => {});
+
+    const html = await renderDetail();
+    expect(html).toContain("This draft can still be cancelled.");
+
+    expect(await act({ intent: "cancel" })).toEqual({
+      ok: true,
+      notice: "Transfer cancelled.",
+    });
+    info.mockRestore();
   });
 
   it("shows no plan banner on a transfer while the plan is active", async () => {

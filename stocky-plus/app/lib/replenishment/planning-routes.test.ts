@@ -19,7 +19,12 @@ const mocks = vi.hoisted(() => ({
 const context = {
   admin: { graphql: vi.fn() },
   tenant: { shopId: "shop-a", myshopifyDomain: "shop-a.myshopify.com" },
-  db: { authority: { shopId: "shop-a" } },
+  db: {
+    authority: { shopId: "shop-a" },
+    // Within every plan's location and active variant limits.
+    shopifyLocationFact: { count: vi.fn(async () => 1) },
+    shopifyVariantFact: { count: vi.fn(async () => 1) },
+  },
 };
 
 vi.mock("../../tenant/require-admin-tenant.server", () => ({
@@ -48,6 +53,8 @@ import {
   action as settingsAction,
   loader as settingsLoader,
 } from "../../routes/app.replenishment_.settings";
+import { PLAN_REFUSAL_HEADER } from "../../billing/entitlements.server";
+import { forgetPlanLimitCountsForTests } from "../../billing/plan-limits.server";
 
 const ACTIVE = resolveEntitlements([
   {
@@ -96,6 +103,7 @@ async function thrown(run: () => Promise<unknown>): Promise<Response> {
 }
 
 beforeEach(() => {
+  forgetPlanLimitCountsForTests();
   for (const mock of Object.values(mocks)) mock.mockReset();
   mocks.entitlements.mockResolvedValue(ACTIVE);
   mocks.getReplenishmentDefaults.mockResolvedValue({ ...INITIAL_DEFAULTS, updatedAt: null });
@@ -120,6 +128,20 @@ describe("replenishment settings page", () => {
     expect((await thrown(() => settingsAction(post(SETTINGS, VALID)))).status).toBe(403);
     expect(mocks.getReplenishmentDefaults).not.toHaveBeenCalled();
     expect(mocks.saveReplenishmentDefaults).not.toHaveBeenCalled();
+  });
+
+  it("stays readable over the plan's location limit, says why, and saves nothing (R228-1)", async () => {
+    context.db.shopifyLocationFact.count.mockResolvedValue(999);
+    try {
+      const data = await settingsLoader(get(SETTINGS));
+      expect(data.overLimit).toContain("999 active locations");
+      const refused = await thrown(() => settingsAction(post(SETTINGS, VALID)));
+      expect(refused.status).toBe(403);
+      expect(refused.headers.get(PLAN_REFUSAL_HEADER)).toBe("over_limit");
+      expect(mocks.saveReplenishmentDefaults).not.toHaveBeenCalled();
+    } finally {
+      context.db.shopifyLocationFact.count.mockResolvedValue(1);
+    }
   });
 
   it("opens with the stored defaults, and no custom date range to choose", async () => {

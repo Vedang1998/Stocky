@@ -9,7 +9,10 @@ import {
   persistIncompleteWithoutReceipt,
   type OrderFactsTxnHost,
 } from "./apply-composition";
-import { ORDER_FACTS_DIRECT_LEASE_MS } from "./constants";
+import {
+  ORDER_FACTS_DIRECT_LEASE_MS,
+  ORDER_FACTS_READ_OLDER_THAN_LISTED_REASON,
+} from "./constants";
 import { recordOrderFactsDataIssue } from "./control-plane";
 import { OrderFactsSyncError } from "./errors";
 import {
@@ -43,6 +46,14 @@ export async function applyNominatedOrderGid(input: {
   sourceKind: OrderSourceKind;
   observedAt: Date;
   receipt: OrderApplyReceiptInput;
+  /**
+   * The order's `updatedAt` as the listing that named it gave it, when the
+   * receipt stands for that state (`nominatedReceipt` with
+   * `listedUpdatedAt`). A read that returns an older state is not written:
+   * stored under that receipt, it would be answered "already applied" when
+   * the job comes back, and the newer state would never be written by it.
+   */
+  listedUpdatedAt?: string;
   durableJobId?: string | null;
   jobAttemptId?: string | null;
   correlationId?: string | null;
@@ -77,6 +88,25 @@ export async function applyNominatedOrderGid(input: {
       }),
     );
     const read = await readOrderFact(context, input.shopifyGid);
+    if (
+      input.listedUpdatedAt !== undefined &&
+      read.status === "complete" &&
+      Date.parse(read.value.updatedAt) < Date.parse(input.listedUpdatedAt)
+    ) {
+      await input.db.$transaction((tx) =>
+        abandonActiveObservation(asApplyDb(tx), {
+          shopId: input.shopId,
+          token: handle.token,
+          requestGen: handle.requestGen,
+          failureCode: ORDER_FACTS_READ_OLDER_THAN_LISTED_REASON,
+        }),
+      );
+      return {
+        status: "incomplete",
+        shopifyGid: input.shopifyGid,
+        reason: ORDER_FACTS_READ_OLDER_THAN_LISTED_REASON,
+      };
+    }
     const mapped = await input.db.$transaction((tx) =>
       mapOrderReadToObservation({
         db: asApplyDb(tx),

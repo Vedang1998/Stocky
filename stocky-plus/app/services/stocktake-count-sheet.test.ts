@@ -137,6 +137,7 @@ const progress = (
 ): StocktakeProgress => ({
   lineCount: 2,
   countedCount: 0,
+  countedAboveZeroCount: 0,
   uncountedCount: 2,
   zeroFilledCount: 0,
   differenceCount: 0,

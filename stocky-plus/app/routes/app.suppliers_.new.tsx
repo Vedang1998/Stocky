@@ -21,7 +21,7 @@ import { requireAdminTenant } from "../tenant/require-admin-tenant.server";
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   const { admin, db } = await requireAdminTenant({ request });
-  const [profile, { planActive, planEnded }] = await Promise.all([
+  const [profile, { planActive, planEnded, overLimit }] = await Promise.all([
     readShopProfile(admin),
     readPlanAccess(db, admin),
   ]);
@@ -30,6 +30,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     contactMethods: contactMethodOptions(),
     planActive,
     planEnded,
+    overLimit,
   };
 };
 
@@ -40,7 +41,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
 };
 
 export default function NewSupplier() {
-  const { values, contactMethods, planActive, planEnded } =
+  const { values, contactMethods, planActive, planEnded, overLimit } =
     useLoaderData<typeof loader>();
   const actionData = useActionData<typeof action>();
   const fieldErrors =
@@ -52,7 +53,11 @@ export default function NewSupplier() {
         Suppliers
       </s-link>
       {!planActive && (
-        <PlanRequiredBanner records="Suppliers" ended={planEnded} />
+        <PlanRequiredBanner
+          records="Suppliers"
+          ended={planEnded}
+          overLimit={overLimit}
+        />
       )}
       <ActionFeedback data={actionData} errorHeading="Supplier not added" />
       <s-section>

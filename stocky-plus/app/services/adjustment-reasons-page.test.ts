@@ -288,6 +288,7 @@ describe("Adjustment reasons without an active plan", () => {
     expect(data).toEqual({
       planActive: false,
       planEnded: false,
+      overLimit: null,
       reasons: [STUDIO],
     });
 
@@ -315,6 +316,7 @@ describe("Adjustment reasons page", () => {
     expect(await route.loader(get())).toEqual({
       planActive: true,
       planEnded: false,
+      overLimit: null,
       reasons: [STUDIO, PURCHASE],
     });
     expect(service.listOwnAdjustmentReasons).toHaveBeenCalledWith(context.db);
