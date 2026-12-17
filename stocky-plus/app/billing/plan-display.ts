@@ -99,7 +99,8 @@ function metered(
  * The limits and allowances a plan includes. When `usage` is given, measured
  * dimensions read "used of limit" instead of the bare limit. AI credits are in
  * the catalog but not listed: no AI feature exists for a merchant to spend
- * them on yet.
+ * them on yet. Users and reporting history are in the catalog but not listed
+ * either (owner decision 2026-12-11): nothing enforces them.
  */
 export function planTermRows(
   plan: SelfServePlan,
@@ -124,12 +125,6 @@ export function planTermRows(
       overLimit: false,
     },
     {
-      key: "users",
-      label: "Users",
-      value: capped(limits.users),
-      overLimit: false,
-    },
-    {
       key: "monthlyPurchaseOrders",
       label: "Purchase orders",
       ...metered(
@@ -140,12 +135,6 @@ export function planTermRows(
           ? "Unlimited, subject to fair use"
           : capped(limits.monthlyPurchaseOrders, " per billing month"),
       ),
-    },
-    {
-      key: "reportingHistory",
-      label: "Reporting history",
-      value: `${plan.reportingHistoryMonths} months`,
-      overLimit: false,
     },
     {
       key: "support",
