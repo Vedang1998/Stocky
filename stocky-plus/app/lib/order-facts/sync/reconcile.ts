@@ -16,6 +16,7 @@ import {
   ORDER_FACTS_MAX_WINDOW_PAGES,
   ORDER_FACTS_OBSERVATION_WAIT_REASON,
   ORDER_FACTS_OBSERVATION_WAIT_RECONCILE_RETRY_MS,
+  ORDER_FACTS_READ_OLDER_THAN_LISTED_REASON,
   ORDER_FACTS_RECONCILE_JOB_TYPE,
   ORDER_FACTS_WINDOW_PAGE_SIZE,
 } from "./constants";
@@ -169,11 +170,15 @@ export async function runOrderFactsReconcileStep(input: {
   let hasNextPage = true;
   const heldBack: Array<{ id: string; updatedAt: string }> = [];
 
-  /** "held" is an order another job is still reading: nothing was written. */
+  /**
+   * "held" is an order another job is still reading; "stale" is one whose
+   * read by id was older than its listing (SEC205-N1). Nothing was written
+   * for either, and the sweep comes for it again.
+   */
   const applyListed = async (listed: {
     id: string;
     updatedAt: string;
-  }): Promise<"applied" | "incomplete" | "held"> => {
+  }): Promise<"applied" | "incomplete" | "held" | "stale"> => {
     const shopifyGid = listed.id;
     let result;
     try {
@@ -194,6 +199,7 @@ export async function runOrderFactsReconcileStep(input: {
           // between is a different receipt, so the later pass writes it.
           listedUpdatedAt: listed.updatedAt,
         }),
+        listedUpdatedAt: listed.updatedAt,
         durableJobId: input.durableJobId,
         correlationId: input.correlationId,
         requestedCanonicalIdentitiesPerTransaction:
@@ -204,6 +210,12 @@ export async function runOrderFactsReconcileStep(input: {
     } catch (error) {
       if (!(error instanceof OrderObservationInFlightError)) throw error;
       return "held";
+    }
+    if (
+      result.status === "incomplete" &&
+      result.reason === ORDER_FACTS_READ_OLDER_THAN_LISTED_REASON
+    ) {
+      return "stale";
     }
     return result.status === "applied" ||
       result.status === "already_applied" ||
@@ -250,11 +262,15 @@ export async function runOrderFactsReconcileStep(input: {
   // The other job's read is usually over by the time the sweep is: each
   // held-back order gets one more try before the sweep is called unfinished.
   let waitingOnObservation = 0;
+  let staleReads = 0;
   for (const listed of heldBack) {
     const outcome = await applyListed(listed);
     if (outcome === "applied") applied += 1;
     else if (outcome === "incomplete") incomplete += 1;
-    else waitingOnObservation += 1;
+    else {
+      waitingOnObservation += 1;
+      if (outcome === "stale") staleReads += 1;
+    }
   }
   // Orders an earlier attempt of this job could not apply: the run is not
   // complete while any attempt left one, so the watermark stays behind them.
@@ -322,7 +338,11 @@ export async function runOrderFactsReconcileStep(input: {
     return {
       status: "CONTINUE",
       backoffMs: ORDER_FACTS_OBSERVATION_WAIT_RECONCILE_RETRY_MS,
-      reason: ORDER_FACTS_OBSERVATION_WAIT_REASON,
+      // The job's record says what the sweep is waiting for.
+      reason:
+        staleReads === waitingOnObservation
+          ? ORDER_FACTS_READ_OLDER_THAN_LISTED_REASON
+          : ORDER_FACTS_OBSERVATION_WAIT_REASON,
       coverage,
     };
   }

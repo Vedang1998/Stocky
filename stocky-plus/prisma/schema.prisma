@@ -53,6 +53,11 @@ model Shop {
   processingDisabledAt      DateTime?
   uninstalledAt             DateTime?
   reinstalledAt             DateTime?
+  /// Last time Shopify issued the app a new access token for this shop
+  /// (afterAuth). Proof that the app was installed then; an app/uninstalled
+  /// triggered before it is out of date. Null until the first one after the
+  /// column was added.
+  lastAuthorizedAt          DateTime?
   /// Shopify Shop.ianaTimezone — Admin 2026-07 is String!; nullable-first here
   /// is migration safety only. Never default UTC or server-local.
   ianaTimezone              String?                        @db.VarChar(64)

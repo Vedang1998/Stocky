@@ -12,6 +12,7 @@ import type { ReadLevelQuantities } from "../../../app/services/inventory-writes
 import type { InventoryActor } from "../../../app/services/inventory-writes/types";
 import { PDF_LINES_PER_PART } from "../../../app/lib/pdf/parts";
 import { readCountSheet } from "../../../app/services/stocktakes/stocktake-count-sheet.server";
+import { readStocktakeLabelRun } from "../../../app/services/stocktakes/stocktake-labels.server";
 import {
   getStocktake,
   getStocktakeLineRange,
@@ -3849,6 +3850,138 @@ describe("stocktake workflow", () => {
     });
   });
 
+  describe("labels for the units counted", () => {
+    /** A count of three items: red counted 12, white counted 0, rosé not counted. */
+    async function countedCount(extra: { blind?: boolean } = {}) {
+      const { id, lineFor } = await startCount(extra);
+      stockedInShopify.add(103);
+      await addItems(dbA, { stocktakeId: id, codesText: "ROS-750" });
+      await count(lineFor(RED), 12);
+      await count(lineFor(WHITE), 0);
+      const rose = await prisma.stocktakeLineItem.findFirstOrThrow({
+        where: { stocktakeId: id, shopifyVariantId: ROSE },
+      });
+      return { id, roseLineId: rose.id };
+    }
+
+    /** The items counted above zero, in the order the count sheet lists them. */
+    const sheetOrder = async (id: string) =>
+      (
+        await prisma.stocktakeLineItem.findMany({
+          where: { stocktakeId: id, countedQty: { gt: 0 } },
+          orderBy: { id: "asc" },
+        })
+      ).map((row) => ({
+        variantId: row.shopifyVariantId,
+        count: row.countedQty,
+      }));
+
+    it("queues one label per unit counted, and none for an item counted as zero or not counted yet", async () => {
+      const { id } = await countedCount();
+
+      expect(await readStocktakeLabelRun(dbA, id, null)).toEqual({
+        ok: true,
+        source: {
+          stocktakeId: id,
+          open: true,
+          first: 1,
+          last: 1,
+          total: 1,
+          next: null,
+          capped: 0,
+        },
+        items: [{ variantId: RED, count: 12 }],
+      });
+      expect(await getStocktakeProgress(dbA, id)).toMatchObject({
+        countedCount: 2,
+        countedAboveZeroCount: 1,
+      });
+    });
+
+    it("queues the units counted on a blind count, not the units expected", async () => {
+      const { id } = await countedCount({ blind: true });
+
+      expect(await readStocktakeLabelRun(dbA, id, null)).toMatchObject({
+        ok: true,
+        items: [{ variantId: RED, count: 12 }],
+      });
+    });
+
+    it("cuts a count into print runs in sheet order, each read on its own", async () => {
+      const { id, roseLineId } = await countedCount();
+      await count(roseLineId, 5);
+      const expected = await sheetOrder(id);
+      expect(expected).toHaveLength(2);
+      const limits = { variants: 1, labels: 100 };
+
+      expect(await readStocktakeLabelRun(dbA, id, null, limits)).toEqual({
+        ok: true,
+        source: {
+          stocktakeId: id,
+          open: true,
+          first: 1,
+          last: 1,
+          total: 2,
+          next: 1,
+          capped: 0,
+        },
+        items: [expected[0]],
+      });
+      expect(await readStocktakeLabelRun(dbA, id, "1", limits)).toEqual({
+        ok: true,
+        source: {
+          stocktakeId: id,
+          open: true,
+          first: 2,
+          last: 2,
+          total: 2,
+          next: null,
+          capped: 0,
+        },
+        items: [expected[1]],
+      });
+      expect(await readStocktakeLabelRun(dbA, id, "2", limits)).toEqual({
+        ok: false,
+        message: "No count of this shop has those items.",
+      });
+    });
+
+    it("says so when no unit has been counted", async () => {
+      const { id, lineFor } = await startCount();
+      await count(lineFor(WHITE), 0);
+
+      expect(await readStocktakeLabelRun(dbA, id, null)).toEqual({
+        ok: false,
+        message:
+          "No units have been counted on that count, so it has none to label.",
+      });
+    });
+
+    it("still has the labels of a count that was completed or cancelled", async () => {
+      const completed = await countedCount();
+      await complete(completed.id, { acceptUncounted: true });
+      const cancelled = await countedCount();
+      await cancelStocktake(dbA, { stocktakeId: cancelled.id });
+
+      for (const id of [completed.id, cancelled.id]) {
+        expect(await readStocktakeLabelRun(dbA, id, null)).toMatchObject({
+          ok: true,
+          source: { open: false, total: 1 },
+          items: [{ variantId: RED, count: 12 }],
+        });
+      }
+    });
+
+    it("answers another shop's count like a count that does not exist", async () => {
+      const { id } = await countedCount();
+
+      expect(await readStocktakeLabelRun(dbB, id, null)).toEqual({
+        ok: false,
+        message: "No count of this shop has those items.",
+      });
+    });
+  });
+
   describe("reading counts", () => {
     it("lists open and closed counts with their progress, newest first", async () => {
       const first = await startCount({ name: "First" });
@@ -3916,6 +4049,7 @@ describe("stocktake workflow", () => {
       expect(await getStocktakeProgress(dbA, id)).toEqual({
         lineCount: 3,
         countedCount: 2,
+        countedAboveZeroCount: 2,
         uncountedCount: 1,
         zeroFilledCount: 0,
         differenceCount: 1,
