@@ -10,11 +10,13 @@ import { loadLowStockPreview } from "../lib/analytics/low-stock.server";
 import { formatAge } from "../lib/stock-format";
 import { variantLabel } from "../lib/replenishment/worksheet/labels";
 import { loadSetupGuide } from "../services/setup-guide.server";
+import { closeAppTour, loadAppTour } from "../services/app-tour.server";
 import {
   enqueueCatalogSync,
   enqueueOrderFactsSync,
 } from "../jobs/queue.server";
 import { SetupGuide } from "../components/SetupGuide";
+import { AppTour, CLOSE_TOUR_INTENT, useAppTour } from "../components/AppTour";
 import { SyncAttentionBanner, SyncStatus } from "../components/SyncStatus";
 import { buildSyncStatusView } from "../lib/sync-status";
 import { useRevalidateWhile } from "../lib/use-revalidate-while";
@@ -52,9 +54,10 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
       db.supplier.count({ where: { status: "ACTIVE" } }),
       db.shopifyVariantCache.count({ where: {} }),
     ]);
-  const [setupGuide, syncDomains] = await Promise.all([
+  const [setupGuide, syncDomains, tour] = await Promise.all([
     loadSetupGuide(db),
     readCatalogSyncStatus(tenant),
+    loadAppTour(db),
   ]);
 
   // One clock for the plan card, the gate and the banner.
@@ -88,6 +91,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     supplierCount,
     cachedVariants,
     setupGuide,
+    tour,
     syncStatus: buildSyncStatusView(
       syncDomains.map((domain) => ({
         ...domain,
@@ -102,12 +106,20 @@ const SYNC_REFRESH = { intervalMs: 5000, maxMs: 15 * 60 * 1000 };
 
 export const action = async ({ request }: ActionFunctionArgs) => {
   const { admin, tenant, db } = await requireAdminTenant({ request });
-  // Every action here starts work or changes a record (SEC-18). A shop over
+  const form = await request.formData();
+  const intent = form.get("intent") as string;
+
+  // Closing the tour only records a preference, so a store without a plan
+  // can close it too.
+  if (intent === CLOSE_TOUR_INTENT) {
+    await closeAppTour(db, new Date());
+    return { tourClosed: true };
+  }
+
+  // Every other action here starts work or changes a record (SEC-18). A shop over
   // its plan's limits may still sync: the sync is what brings the counts
   // back within the plan (owner decision 4).
   await requireActivePlanSnapshot(db, admin, { limits: false });
-  const form = await request.formData();
-  const intent = form.get("intent") as string;
 
   if (intent === "syncCatalog") {
     // Each does nothing when a sync of its kind for this shop is already
@@ -133,9 +145,11 @@ export default function Dashboard() {
     supplierCount,
     cachedVariants,
     setupGuide,
+    tour,
     syncStatus,
     now,
   } = useLoaderData<typeof loader>();
+  const appTour = useAppTour(tour.closed);
   const navigation = useNavigation();
   const syncing =
     navigation.state === "submitting" &&
@@ -156,6 +170,7 @@ export default function Dashboard() {
       {syncStatus.attention && (
         <SyncAttentionBanner attention={syncStatus.attention} />
       )}
+      {appTour.open && <AppTour stops={tour.stops} onClose={appTour.close} />}
       {!setupGuide.complete && (
         <SetupGuide guide={setupGuide} syncing={syncing} locked={!planActive} />
       )}
@@ -262,6 +277,11 @@ export default function Dashboard() {
             <s-link href="/app/inventory">Look up stock</s-link>
           </s-list-item>
         </s-unordered-list>
+        {!appTour.open && (
+          <s-button variant="tertiary" onClick={appTour.reopen}>
+            Take the tour
+          </s-button>
+        )}
       </s-section>
 
       <s-section slot="aside" heading="On the shop floor">
