@@ -258,7 +258,6 @@ export async function findVariantGidsByCode(
 }
 
 const MAX_SEARCH_LENGTH = 100;
-const PRODUCT_TITLE_MATCH_LIMIT = 200;
 export const VARIANT_SEARCH_LIMIT = 25;
 
 const CATALOG_VARIANT_INCLUDE = { product: true, inventoryItems: true } as const;
@@ -296,13 +295,6 @@ export async function searchVariants(
   const exact = exactRows.slice(0, limit).map(fromCatalog).sort(byDisplayName);
   if (exactRows.length > limit) return { variants: exact, hasMore: true };
 
-  const products: Array<{ shopifyGid: string }> =
-    await db.shopifyProductFact.findMany({
-      where: { existenceState: "LIVE", title: contains },
-      select: { shopifyGid: true },
-      orderBy: { shopifyGid: "asc" },
-      take: PRODUCT_TITLE_MATCH_LIMIT,
-    });
   const room = limit - exact.length;
   const otherRows: CatalogVariantRow[] = await db.shopifyVariantFact.findMany({
     where: {
@@ -312,9 +304,9 @@ export async function searchVariants(
         { sku: contains },
         { barcode: contains },
         { title: contains },
-        ...(products.length > 0
-          ? [{ shopifyProductGid: { in: products.map((p) => p.shopifyGid) } }]
-          : []),
+        // The tenant client scopes this relation filter to the shop's own
+        // products.
+        { product: { existenceState: "LIVE", title: contains } },
       ],
     },
     include: CATALOG_VARIANT_INCLUDE,
