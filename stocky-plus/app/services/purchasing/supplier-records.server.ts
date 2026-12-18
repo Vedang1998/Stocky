@@ -11,10 +11,20 @@ import { notFound } from "./errors";
  * supplier gone, instead of failing on a missing parent row.
  */
 export async function lockSupplier(tx: TenantDb, supplierId: string): Promise<Supplier> {
+  const supplier = await tryLockSupplier(tx, supplierId);
+  if (!supplier) throw notFound("Supplier");
+  return supplier;
+}
+
+/** `lockSupplier`, answering null instead of not found when the row is gone. */
+export async function tryLockSupplier(
+  tx: TenantDb,
+  supplierId: string,
+): Promise<Supplier | null> {
   const locked: { count: number } = await tx.supplier.updateMany({
     where: { id: supplierId },
     data: { updatedAt: new Date() },
   });
-  if (locked.count === 0) throw notFound("Supplier");
+  if (locked.count === 0) return null;
   return (await tx.supplier.findFirst({ where: { id: supplierId } })) as Supplier;
 }

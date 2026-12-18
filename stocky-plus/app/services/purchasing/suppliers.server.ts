@@ -14,7 +14,7 @@ import type { AdminGraphQLClient } from "../shopify-gql.server";
 import type { PurchasingActor } from "./actor.server";
 import { invalidInput, notFound, PurchasingError } from "./errors";
 import { recordPurchasingEvent } from "./events.server";
-import { lockSupplier } from "./supplier-records.server";
+import { lockSupplier, tryLockSupplier } from "./supplier-records.server";
 import {
   assertVariantGids,
   isVariantGid,
@@ -524,8 +524,20 @@ export async function deleteSupplier(
   actor: PurchasingActor,
   supplierId: string,
 ): Promise<void> {
+  // A second delete of the same supplier at the same moment (a double
+  // submit) waits for the first one's lock and then finds the supplier gone.
+  // The merchant asked for it to be gone, so that is done: the request that
+  // deleted it recorded the event. One that never existed is still not found.
+  const seen: { id: string } | null = await db.supplier.findFirst({
+    where: { id: supplierId },
+    select: { id: true },
+  });
   await db.$transaction(async (tx) => {
-    const supplier = await lockSupplier(tx, supplierId);
+    const supplier = await tryLockSupplier(tx, supplierId);
+    if (!supplier) {
+      if (seen) return;
+      throw notFound("Supplier");
+    }
     const orders: number = await tx.purchaseOrder.count({ where: { supplierId } });
     if (orders > 0) {
       throw new PurchasingError(
@@ -533,11 +545,7 @@ export async function deleteSupplier(
         "This supplier has purchase orders and cannot be deleted. Archive it instead.",
       );
     }
-    // A second delete of the same supplier at the same moment (a double
-    // submit) finds it already gone. The merchant asked for it to be gone,
-    // so that is done: the request that deleted it recorded the event.
-    const deleted: { count: number } = await tx.supplier.deleteMany({ where: { id: supplierId } });
-    if (deleted.count === 0) return;
+    await tx.supplier.deleteMany({ where: { id: supplierId } });
     await recordPurchasingEvent(tx, {
       subjectType: "SUPPLIER",
       subjectId: supplierId,
@@ -732,19 +740,23 @@ export async function removeSupplierProduct(
   supplierId: string,
   mappingId: string,
 ): Promise<void> {
+  // A second remove of the same product (a double submit) waits for the
+  // first one's lock and then finds the row gone: that is done, and only the
+  // request that deleted the row removes the tiers and records the event.
+  const seen: { id: string } | null = await db.supplierSkuMapping.findFirst({
+    where: { id: mappingId, supplierId },
+    select: { id: true },
+  });
   await db.$transaction(async (tx) => {
     await lockActiveSupplier(tx, supplierId);
     const mapping: SupplierSkuMapping | null = await tx.supplierSkuMapping.findFirst({
       where: { id: mappingId, supplierId },
     });
-    if (!mapping) throw notFound("Supplier product");
-    // A second remove of the same product (a double submit) can read the row
-    // before the first one deletes it. Only the request that deleted the row
-    // removes the tiers and records the event; the other one is already done.
-    const removed: { count: number } = await tx.supplierSkuMapping.deleteMany({
-      where: { id: mappingId, supplierId },
-    });
-    if (removed.count === 0) return;
+    if (!mapping) {
+      if (seen) return;
+      throw notFound("Supplier product");
+    }
+    await tx.supplierSkuMapping.deleteMany({ where: { id: mappingId, supplierId } });
     await tx.volumePriceTier.deleteMany({
       where: { supplierId, variantId: mapping.shopifyVariantId },
     });

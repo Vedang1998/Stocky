@@ -393,7 +393,11 @@ describe("cross-shop denial", () => {
       error: "Supplier was not found.",
       fieldErrors: {},
     });
-    expect(prismaMock.supplierSkuMapping.findFirst).not.toHaveBeenCalled();
+    // The early read of the mapping is limited to Shop B as well.
+    expect(prismaMock.supplierSkuMapping.findFirst).toHaveBeenCalledTimes(1);
+    const [{ where: early }] = prismaMock.supplierSkuMapping.findFirst.mock.calls[0]!;
+    expect(early.AND[0]).toEqual({ id: "map-shop-a", supplierId: "supplier-shop-a" });
+    expect(JSON.stringify(early.AND[1])).toContain(SHOP_B_ID);
     expect(prismaMock.supplierSkuMapping.deleteMany).not.toHaveBeenCalled();
     expect(prismaMock.volumePriceTier.deleteMany).not.toHaveBeenCalled();
   });

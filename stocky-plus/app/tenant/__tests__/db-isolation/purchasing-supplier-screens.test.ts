@@ -147,6 +147,26 @@ function redirectedTo(result: PurchasingActionResult | Response): string {
   return result.headers.get("Location") ?? "";
 }
 
+/**
+ * A TenantDb whose first transaction starts only after `competitor` has run:
+ * the request has done its reads outside the transaction, and another request
+ * finishes in between.
+ */
+function raceBeforeTransaction(base: TenantDb, competitor: () => Promise<unknown>): TenantDb {
+  let done = false;
+  return new Proxy(base, {
+    get(target, key, receiver) {
+      const value = Reflect.get(target, key, receiver);
+      if (key !== "$transaction" || done) return value;
+      return async (...args: unknown[]) => {
+        done = true;
+        await competitor();
+        return (value as (...a: unknown[]) => Promise<unknown>).apply(target, args);
+      };
+    },
+  }) as TenantDb;
+}
+
 describe("supplier pages", () => {
   let prisma: PrismaClient;
   let dbA: TenantDb;
@@ -717,36 +737,13 @@ describe("supplier pages", () => {
 
     it("treats a second delete of the same supplier as done, not a server error", async () => {
       const id = await supplier("Twice Supply");
-      // The second request reads the supplier, then the first one deletes it
-      // before the second deletes: a double submit.
+      // The second request has read the supplier when the first one deletes
+      // it, and then waits for the lock: a double submit.
       let raced = false;
-      const racing = new Proxy(dbA, {
-        get(target, key, receiver) {
-          if (key !== "$transaction") return Reflect.get(target, key, receiver);
-          return (fn: (tx: TenantDb) => Promise<unknown>) =>
-            target.$transaction((tx) =>
-              fn(
-                new Proxy(tx as TenantDb, {
-                  get(txTarget, txKey, txReceiver) {
-                    const value = Reflect.get(txTarget, txKey, txReceiver);
-                    if (txKey !== "supplier" || raced) return value;
-                    return new Proxy(value as object, {
-                      get(rows, rowKey, rowsReceiver) {
-                        const method = Reflect.get(rows, rowKey, rowsReceiver);
-                        if (rowKey !== "deleteMany" || raced) return method;
-                        return async (args: unknown) => {
-                          raced = true;
-                          await prisma.supplier.delete({ where: { id } });
-                          return (method as (a: unknown) => Promise<unknown>).call(rows, args);
-                        };
-                      },
-                    });
-                  },
-                }),
-              ),
-            );
-        },
-      }) as TenantDb;
+      const racing = raceBeforeTransaction(dbA, async () => {
+        raced = true;
+        await prisma.supplier.delete({ where: { id } });
+      });
 
       await expect(deleteSupplier(racing, BUYER, id)).resolves.toBeUndefined();
       expect(raced).toBe(true);
@@ -770,36 +767,13 @@ describe("supplier pages", () => {
         isPreferred: false,
       });
       const [mapping] = await mappings(id);
-      // The second request reads the product, then the first one removes it
-      // before the second deletes: a double submit.
+      // The second request has read the product when the first one removes
+      // it, and then waits for the lock: a double submit.
       let raced = false;
-      const racing = new Proxy(dbA, {
-        get(target, key, receiver) {
-          if (key !== "$transaction") return Reflect.get(target, key, receiver);
-          return (fn: (tx: TenantDb) => Promise<unknown>) =>
-            target.$transaction((tx) =>
-              fn(
-                new Proxy(tx as TenantDb, {
-                  get(txTarget, txKey, txReceiver) {
-                    const value = Reflect.get(txTarget, txKey, txReceiver);
-                    if (txKey !== "supplierSkuMapping" || raced) return value;
-                    return new Proxy(value as object, {
-                      get(rows, rowKey, rowsReceiver) {
-                        const method = Reflect.get(rows, rowKey, rowsReceiver);
-                        if (rowKey !== "deleteMany" || raced) return method;
-                        return async (args: unknown) => {
-                          raced = true;
-                          await removeSupplierProduct(dbA, BUYER, id, mapping!.id);
-                          return (method as (a: unknown) => Promise<unknown>).call(rows, args);
-                        };
-                      },
-                    });
-                  },
-                }),
-              ),
-            );
-        },
-      }) as TenantDb;
+      const racing = raceBeforeTransaction(dbA, async () => {
+        raced = true;
+        await removeSupplierProduct(dbA, BUYER, id, mapping!.id);
+      });
 
       await expect(removeSupplierProduct(racing, BUYER, id, mapping!.id)).resolves.toBeUndefined();
       expect(raced).toBe(true);
