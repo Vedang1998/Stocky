@@ -677,6 +677,11 @@ async function noteUnfinished(
  * Record or drop the supplier's measured lead time when the order becomes, or
  * stops being, fully received, and refresh the supplier's rolling average.
  */
+/** Days from placing an order to its last units arriving, never below zero. */
+export function leadTimeDaysBetween(placedAt: Date, fullyReceivedAt: Date): number {
+  return Math.max(0, (fullyReceivedAt.getTime() - placedAt.getTime()) / MS_PER_DAY);
+}
+
 async function syncLeadTime(
   tx: TenantDb,
   po: PurchaseOrderRecord,
@@ -689,10 +694,7 @@ async function syncLeadTime(
   });
   if (fullyReceivedAt) {
     if (!placedAt) return;
-    const leadTimeDays = Math.max(
-      0,
-      (fullyReceivedAt.getTime() - placedAt.getTime()) / MS_PER_DAY,
-    );
+    const leadTimeDays = leadTimeDaysBetween(placedAt, fullyReceivedAt);
     if (existing) {
       await tx.leadTimeSnapshot.update({
         where: { id: existing.id },
@@ -712,11 +714,18 @@ async function syncLeadTime(
     if (!existing) return;
     await tx.leadTimeSnapshot.delete({ where: { id: existing.id } });
   }
+  await refreshSupplierLeadTime(tx, po.supplierId);
+}
 
+/** Sets the supplier's measured lead time to the average of its recent snapshots. */
+export async function refreshSupplierLeadTime(
+  tx: TenantDb,
+  supplierId: string,
+): Promise<void> {
   const recent: Array<{ leadTimeDays: number }> =
     await tx.leadTimeSnapshot.findMany({
       where: {
-        supplierId: po.supplierId,
+        supplierId,
         recordedAt: {
           gte: new Date(Date.now() - LEAD_TIME_WINDOW_DAYS * MS_PER_DAY),
         },
@@ -724,7 +733,7 @@ async function syncLeadTime(
       select: { leadTimeDays: true },
     });
   await tx.supplier.update({
-    where: { id: po.supplierId },
+    where: { id: supplierId },
     data: {
       leadTimeDays:
         recent.length > 0

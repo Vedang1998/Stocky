@@ -24,18 +24,53 @@ nothing), then imports. Nothing is written to Shopify.
 Levels are set with the same bulk save the worksheet uses, so each group of
 variants with the same values is one entry in the level history.
 
+## Purchase orders
+
+`purchase_order_items.csv` has one row per order line. ProPo makes one purchase
+order per Stocky Purchase order ID, as a record of what was bought. Importing
+it moves no stock and no average cost: Stocky already put received units on
+hand. Orders with "Purchase order deleted at" set are counted and left out, as
+are lines with nothing ordered and orders left with no lines.
+
+| Stocky column | ProPo |
+|---|---|
+| Purchase order number (Purchase order override number when set) | Number `STOCKY-<number>`. A number two Stocky orders share gets `-<Purchase order ID>` on the second. No ProPo sequence number is used. |
+| Purchase order ID | Creation key `stocky-po:<ID>`; an order with that key is not added again. |
+| Supplier ID | The supplier the supplier part of the import created or reused. An order whose supplier was skipped is listed and left out. |
+| Vendor name (orders with no Supplier ID) | The supplier with that name (any case); one is created, active, in the store's currency, when there is none. |
+| Receive location Shopify ID | Destination. When it is empty or not a location of the store, the store's first active location; the count is listed. |
+| Ordered at, Purchase order date, Expected on, Ship on, Cancel on, Invoice date, Payment due on, Supplier order number, Invoice number, Purchase order comment | Ordered at, issued, expected, ship, cancel, invoice and payment due dates, supplier order number, invoice number, internal notes. |
+| Shipping (Shipping local for a supplier in its own currency) | A shipping charge. |
+| Adjustments (Adjustments local likewise) | An other charge, or a discount when below zero. |
+| Variant Shopify ID, Product title, Variant title, Variant SKU, Variant barcode, Variant supplier code, Item tax rate, Notes | The line, with its supplier SKU, tax rate and note. Lines are kept for products no longer in the catalog. |
+| Quantity ordered | Ordered quantity. |
+| Status delivered | Received: the Expected quantity (the ordered quantity when empty). Units ordered but not expected are cancelled. |
+| Status rejected | Every unit cancelled. |
+| Status not delivered | Units ordered but not expected are cancelled; the rest are still to come. |
+| Cost price locked | Unit cost, in the supplier's currency (the store's for a vendor). |
+
+The order's status follows its lines: units still to come make it Partially
+received when some arrived, Ordered when it has an Ordered at, and Draft
+otherwise. Open orders count as incoming stock and can be received or closed
+in ProPo. With nothing to come, it is Received when units arrived (received
+on the last line's Received at, which also records the supplier's lead time
+when the order has an Ordered at), and Cancelled when none did. Each order is
+recorded in its history as imported from Stocky.
+
 A value that cannot be read (not a whole number, not a cost, not a Shopify ID,
 a supplier ID missing from `suppliers.csv`) is listed with its file and line
 and left out; the rest is imported. Importing the same file again adds nothing.
 
 ## Not taken over yet
 
-Purchase order history, stocktakes, adjustments and transfers, and average
-cost (`product_variants.csv` Average cost) are read by later work. Stocky
+Stocktakes, adjustments and transfers, and average cost
+(`product_variants.csv` Average cost) are read by later work. Stocky's paid
+and amount paid columns and its exchange rate are not kept. Stocky
 suppliers set to "assign products by vendor" do not list their vendors in the
 export; link those with "Add products by vendor" on the supplier page.
 
 ## Limits
 
 The ZIP may be up to 50 MB with at most 100 entries; each CSV may unpack to at
-most 50 MB, at most 1,000 suppliers and 100,000 supplier products.
+most 50 MB, at most 1,000 suppliers and 100,000 supplier products, 20,000
+purchase orders and 200,000 purchase order lines.

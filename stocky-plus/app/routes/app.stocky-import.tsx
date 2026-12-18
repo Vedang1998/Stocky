@@ -113,7 +113,28 @@ function Summary({ result }: { result: Extract<ActionResult, { ok: true }> }) {
     `${plural(counts.levels.variants, "variant", "variants")} ${
       will ? "will get" : "got"
     } Stocky's planning levels.`,
+    `${plural(counts.purchaseOrders.added, "purchase order", "purchase orders")} ${
+      will ? "will be added" : "added"
+    }${
+      counts.purchaseOrders.open > 0
+        ? ` (${counts.purchaseOrders.open.toLocaleString("en-US")} still open, counted as incoming stock)`
+        : ""
+    }; ${counts.purchaseOrders.alreadyImported.toLocaleString("en-US")} already imported.`,
   ];
+  if (counts.suppliers.fromVendors > 0) {
+    items.push(
+      `${plural(counts.suppliers.fromVendors, "supplier", "suppliers")} ${
+        will ? "will be added" : "added"
+      } for purchase orders Stocky made out to a vendor.`,
+    );
+  }
+  if (counts.purchaseOrders.deleted > 0) {
+    items.push(
+      `${plural(counts.purchaseOrders.deleted, "purchase order", "purchase orders")} deleted in Stocky ${
+        will ? "will be" : "were"
+      } left out.`,
+    );
+  }
   const notInCatalog = counts.supplierProducts.notInCatalog + counts.levels.notInCatalog;
   return (
     <s-banner tone={will ? "info" : "success"} heading={will ? "What the import will do" : "Import finished"}>
@@ -153,12 +174,19 @@ export default function StockyImport() {
           <s-paragraph>
             Upload the data export Stocky emails you (a ZIP file). ProPo takes over your suppliers,
             the products each supplier sells with its supplier code, cost, minimum order and pack
-            size, and your planning levels (minimum stock, shelf limit, reorder point and lead
-            time). Nothing is changed in Shopify.
+            size, your planning levels (minimum stock, shelf limit, reorder point and lead
+            time), and your purchase orders. Nothing is changed in Shopify.
+          </s-paragraph>
+          <s-paragraph>
+            Purchase orders keep their Stocky number with &ldquo;STOCKY-&rdquo; in front. Importing
+            them does not change stock or average costs, since Stocky already counted what was
+            received. An order with units still to come stays open: it counts as incoming stock and
+            you can receive or close it in ProPo.
           </s-paragraph>
           <s-paragraph>
             Check the file first to see what will happen. Importing again later is safe: suppliers
-            already in ProPo keep their details and products they already sell keep their terms.
+            already in ProPo keep their details, products they already sell keep their terms, and
+            purchase orders already imported are not added twice.
           </s-paragraph>
           <fetcher.Form method="post" encType="multipart/form-data">
             <input type="hidden" name="intent" defaultValue="check" />
