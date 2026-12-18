@@ -34,6 +34,7 @@ import {
   type ReceivingResult,
 } from "../../../services/purchasing/receiving.server";
 import { createSupplier } from "../../../services/purchasing/suppliers.server";
+import { isFirstFullReceipt } from "../../../services/review-prompt.server";
 import { FakeShopify } from "../../../../scripts/tenant-enforcement/tests/fake-shopify-inventory";
 import {
   completeInventoryItemData,
@@ -427,6 +428,25 @@ describe("purchase-order receiving", () => {
       });
       expect(lines.map((line) => line.receivedQty)).toEqual([10, 5]);
       expect((await received(po.id)).status).toBe("RECEIVED");
+    });
+  });
+
+  describe("the App Store review moment", () => {
+    it("is the shop's first receipt Shopify confirmed in full, and only this shop's", async () => {
+      const po = await orderedPo();
+      expect(await isFirstFullReceipt(dbA)).toBe(false);
+
+      refuseNextChangeAt(0);
+      const refused = await receive(po.id, [{ lineItemId: po.lineId(BLUE), acceptedQty: 1 }]);
+      expect(refused.complete).toBe(false);
+      expect(await isFirstFullReceipt(dbA)).toBe(false);
+
+      await receive(po.id, [{ lineItemId: po.lineId(BLUE), acceptedQty: 2 }]);
+      expect(await isFirstFullReceipt(dbA)).toBe(true);
+      expect(await isFirstFullReceipt(dbB)).toBe(false);
+
+      await receive(po.id, [{ lineItemId: po.lineId(RED), acceptedQty: 1 }]);
+      expect(await isFirstFullReceipt(dbA)).toBe(false);
     });
   });
 
