@@ -58,6 +58,7 @@ const {
     supplier: {
       findFirst: vi.fn(),
       findMany: vi.fn(),
+      updateMany: vi.fn(),
     },
     supplierSkuMapping: {
       findFirst: vi.fn(),
@@ -370,8 +371,8 @@ describe("cross-shop denial", () => {
 
   it("denies Shop B deleting Shop A supplier mapping via foreign supplier id", async () => {
     const { action } = await import("../routes/app.suppliers_.$id");
-    // Shop B cannot load Shop A's supplier by id.
-    prismaMock.supplier.findFirst.mockResolvedValue(null);
+    // Shop B cannot lock Shop A's supplier by id.
+    prismaMock.supplier.updateMany.mockResolvedValue({ count: 0 });
 
     const result = await action(
       actionArgs(
@@ -383,16 +384,20 @@ describe("cross-shop denial", () => {
       ),
     );
 
-    expect(prismaMock.supplier.findFirst).toHaveBeenCalledWith({
-      where: directScoped({ id: "supplier-shop-a" }),
-    });
+    expect(prismaMock.supplier.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: directScoped({ id: "supplier-shop-a" }) }),
+    );
     expect(result).toEqual({
       ok: false,
       intent: "removeProduct",
       error: "Supplier was not found.",
       fieldErrors: {},
     });
-    expect(prismaMock.supplierSkuMapping.findFirst).not.toHaveBeenCalled();
+    // The early read of the mapping is limited to Shop B as well.
+    expect(prismaMock.supplierSkuMapping.findFirst).toHaveBeenCalledTimes(1);
+    const [{ where: early }] = prismaMock.supplierSkuMapping.findFirst.mock.calls[0]!;
+    expect(early.AND[0]).toEqual({ id: "map-shop-a", supplierId: "supplier-shop-a" });
+    expect(JSON.stringify(early.AND[1])).toContain(SHOP_B_ID);
     expect(prismaMock.supplierSkuMapping.deleteMany).not.toHaveBeenCalled();
     expect(prismaMock.volumePriceTier.deleteMany).not.toHaveBeenCalled();
   });

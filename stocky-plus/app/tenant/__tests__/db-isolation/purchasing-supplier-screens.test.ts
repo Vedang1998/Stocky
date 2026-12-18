@@ -29,7 +29,9 @@ import {
   listSuppliers,
   removeSupplierProduct,
   saveSupplierProduct,
+  setSupplierArchived,
 } from "../../../services/purchasing/suppliers.server";
+import { PurchasingError } from "../../../services/purchasing/errors";
 import { renderRoute, unsafeWirePaths } from "../../../test-utils/render-route";
 import {
   completeLocationData,
@@ -143,6 +145,26 @@ function redirectedTo(result: PurchasingActionResult | Response): string {
     );
   }
   return result.headers.get("Location") ?? "";
+}
+
+/**
+ * A TenantDb whose first transaction starts only after `competitor` has run:
+ * the request has done its reads outside the transaction, and another request
+ * finishes in between.
+ */
+function raceBeforeTransaction(base: TenantDb, competitor: () => Promise<unknown>): TenantDb {
+  let done = false;
+  return new Proxy(base, {
+    get(target, key, receiver) {
+      const value = Reflect.get(target, key, receiver);
+      if (key !== "$transaction" || done) return value;
+      return async (...args: unknown[]) => {
+        done = true;
+        await competitor();
+        return (value as (...a: unknown[]) => Promise<unknown>).apply(target, args);
+      };
+    },
+  }) as TenantDb;
 }
 
 describe("supplier pages", () => {
@@ -715,36 +737,13 @@ describe("supplier pages", () => {
 
     it("treats a second delete of the same supplier as done, not a server error", async () => {
       const id = await supplier("Twice Supply");
-      // The second request reads the supplier, then the first one deletes it
-      // before the second deletes: a double submit.
+      // The second request has read the supplier when the first one deletes
+      // it, and then waits for the lock: a double submit.
       let raced = false;
-      const racing = new Proxy(dbA, {
-        get(target, key, receiver) {
-          if (key !== "$transaction") return Reflect.get(target, key, receiver);
-          return (fn: (tx: TenantDb) => Promise<unknown>) =>
-            target.$transaction((tx) =>
-              fn(
-                new Proxy(tx as TenantDb, {
-                  get(txTarget, txKey, txReceiver) {
-                    const value = Reflect.get(txTarget, txKey, txReceiver);
-                    if (txKey !== "supplier" || raced) return value;
-                    return new Proxy(value as object, {
-                      get(rows, rowKey, rowsReceiver) {
-                        const method = Reflect.get(rows, rowKey, rowsReceiver);
-                        if (rowKey !== "deleteMany" || raced) return method;
-                        return async (args: unknown) => {
-                          raced = true;
-                          await prisma.supplier.delete({ where: { id } });
-                          return (method as (a: unknown) => Promise<unknown>).call(rows, args);
-                        };
-                      },
-                    });
-                  },
-                }),
-              ),
-            );
-        },
-      }) as TenantDb;
+      const racing = raceBeforeTransaction(dbA, async () => {
+        raced = true;
+        await prisma.supplier.delete({ where: { id } });
+      });
 
       await expect(deleteSupplier(racing, BUYER, id)).resolves.toBeUndefined();
       expect(raced).toBe(true);
@@ -768,36 +767,13 @@ describe("supplier pages", () => {
         isPreferred: false,
       });
       const [mapping] = await mappings(id);
-      // The second request reads the product, then the first one removes it
-      // before the second deletes: a double submit.
+      // The second request has read the product when the first one removes
+      // it, and then waits for the lock: a double submit.
       let raced = false;
-      const racing = new Proxy(dbA, {
-        get(target, key, receiver) {
-          if (key !== "$transaction") return Reflect.get(target, key, receiver);
-          return (fn: (tx: TenantDb) => Promise<unknown>) =>
-            target.$transaction((tx) =>
-              fn(
-                new Proxy(tx as TenantDb, {
-                  get(txTarget, txKey, txReceiver) {
-                    const value = Reflect.get(txTarget, txKey, txReceiver);
-                    if (txKey !== "supplierSkuMapping" || raced) return value;
-                    return new Proxy(value as object, {
-                      get(rows, rowKey, rowsReceiver) {
-                        const method = Reflect.get(rows, rowKey, rowsReceiver);
-                        if (rowKey !== "deleteMany" || raced) return method;
-                        return async (args: unknown) => {
-                          raced = true;
-                          await removeSupplierProduct(dbA, BUYER, id, mapping!.id);
-                          return (method as (a: unknown) => Promise<unknown>).call(rows, args);
-                        };
-                      },
-                    });
-                  },
-                }),
-              ),
-            );
-        },
-      }) as TenantDb;
+      const racing = raceBeforeTransaction(dbA, async () => {
+        raced = true;
+        await removeSupplierProduct(dbA, BUYER, id, mapping!.id);
+      });
 
       await expect(removeSupplierProduct(racing, BUYER, id, mapping!.id)).resolves.toBeUndefined();
       expect(raced).toBe(true);
@@ -807,6 +783,82 @@ describe("supplier pages", () => {
           where: { subjectId: id, action: "supplier.product_removed" },
         }),
       ).toBe(1);
+    });
+
+    // R208-2: changes to one supplier at the same moment take its lock in
+    // turn, so the one that runs second gets a merchant answer, never a
+    // database error. Each pair runs at once several times.
+    const PAIRS = 10;
+    const outcome = (result: PromiseSettledResult<unknown>): string => {
+      if (result.status === "fulfilled") return "ok";
+      const error = result.reason;
+      return error instanceof PurchasingError ? error.code : `unexpected: ${String(error)}`;
+    };
+
+    it("answers a delete and a new purchase order for the same supplier at once with merchant answers", async () => {
+      for (let pair = 0; pair < PAIRS; pair++) {
+        const id = await supplier(`Race Supply ${pair}`);
+        await addSupplierProducts(dbA, BUYER, id, [BLUE]);
+        const results = await Promise.allSettled([
+          deleteSupplier(dbA, BUYER, id),
+          createPurchaseOrderDraft(
+            dbA,
+            BUYER,
+            {
+              supplierId: id,
+              locationGid: WAREHOUSE,
+              lines: [{ variantGid: BLUE, quantity: 1, unitCost: new Prisma.Decimal("1") }],
+            },
+            { today: TODAY },
+          ),
+        ]);
+        const [deleted, created] = results.map(outcome);
+        // Either the delete went first and the order finds no supplier, or
+        // the order went first and the delete is refused.
+        expect([
+          ["ok", "not_found"],
+          ["invalid_state", "ok"],
+        ]).toContainEqual([deleted, created]);
+        const orders = await prisma.purchaseOrder.count({ where: { supplierId: id } });
+        expect(orders).toBe(created === "ok" ? 1 : 0);
+      }
+    });
+
+    it("answers an archive and a delete of the same supplier at once with merchant answers", async () => {
+      for (let pair = 0; pair < PAIRS; pair++) {
+        const id = await supplier(`Archive Race ${pair}`);
+        const results = await Promise.allSettled([
+          setSupplierArchived(dbA, BUYER, id, true),
+          deleteSupplier(dbA, BUYER, id),
+        ]);
+        const [archived, deleted] = results.map(outcome);
+        expect(deleted).toBe("ok");
+        expect(["ok", "not_found"]).toContain(archived);
+        expect(await prisma.supplier.count({ where: { id } })).toBe(0);
+      }
+    });
+
+    it("leaves no price tier behind when a tier is added while its product is removed", async () => {
+      // R215-N3: a leftover tier would still price orders for the supplier.
+      for (let pair = 0; pair < PAIRS; pair++) {
+        const id = await supplier(`Tier Race ${pair}`);
+        await addSupplierProducts(dbA, BUYER, id, [BLUE]);
+        const [mapping] = await mappings(id);
+        const results = await Promise.allSettled([
+          addPriceTier(dbA, BUYER, id, {
+            variantGid: BLUE,
+            minQty: 10,
+            maxQty: null,
+            unitCost: new Prisma.Decimal("4.00"),
+          }),
+          removeSupplierProduct(dbA, BUYER, id, mapping!.id),
+        ]);
+        const [added, removed] = results.map(outcome);
+        expect(removed).toBe("ok");
+        expect(["ok", "invalid_input", "conflict"]).toContain(added);
+        expect(await mappings(id)).toEqual([]);
+        expect(await prisma.volumePriceTier.count({ where: { supplierId: id } })).toBe(0);
+      }
     });
 
     it("refuses an intent the page does not have", async () => {
