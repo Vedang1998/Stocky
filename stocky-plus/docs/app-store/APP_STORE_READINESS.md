@@ -94,3 +94,14 @@ For whoever sets up the production host. Nothing here has been deployed.
 - `PRIVACY_UNINSTALLED_RETENTION_DAYS` and the other variables are listed in `.env.example`.
 - Pin the base image by digest in the `Dockerfile` when the host is chosen.
 - Rate limiting is left to the hosting edge (R-190).
+
+## Built for Shopify (after launch)
+
+The badge needs 50 paid installs, five reviews and 100 measured page loads, so it comes after launch. The full check of `main` is in `BUILT_FOR_SHOPIFY.md` (2026-12-18). Open items:
+
+| Item | Kind |
+|---|---|
+| Contextual save bar on edit forms (4.1.5) | Code, then dev-store test |
+| Web Vitals (CLS ≤ 0.1, INP ≤ 200 ms, LCP ≤ 2.5 s) in the Dev Dashboard; confirm they are collected at all | After deploy |
+| Phone layout of the worksheet, PO lines and receiving (4.1.2) | Dev-store test |
+| App Store category (category-specific rules) and whether **Overdue** / **Over limit** badges stay red (4.3.3) | Owner |
