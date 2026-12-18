@@ -22,6 +22,8 @@ import {
 } from "./stocky-export.server";
 
 const KEY_CHUNK = 500;
+// An order can have thousands of lines, each given its share of the charges.
+const ORDER_TRANSACTION = { timeout: 30_000, maxWait: 10_000 };
 
 export type StockyPurchaseOrderCounts = {
   added: number;
@@ -279,7 +281,7 @@ export async function applyStockyPurchaseOrders(
         details: { poNumber, source: "stocky", lineCount: order.lines.length },
       });
       return true;
-    });
+    }, ORDER_TRANSACTION);
     if (!added) {
       counts.alreadyImported++;
       continue;
