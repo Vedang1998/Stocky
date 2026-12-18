@@ -324,11 +324,12 @@ describe("purchase-order pages", () => {
   });
 
   /** A draft for 10 Blue at 2.50, optionally marked as ordered. */
-  async function purchaseOrder(options: { ordered?: boolean } = {}) {
+  async function purchaseOrder(options: { ordered?: boolean; supplier?: string } = {}) {
+    // Active supplier names are unique in a shop: a second order needs another.
     const supplier = await createSupplier(
       dbA,
       BUYER,
-      supplierProfile("Acme Supply"),
+      supplierProfile(options.supplier ?? "Acme Supply"),
     );
     const draft = await createPurchaseOrderDraft(
       dbA,
@@ -1199,6 +1200,73 @@ describe("purchase-order pages", () => {
       expect(html).toContain("Open (1)");
       expect(empty).toContain("No open purchase orders match “nothing-here”.");
       expect(html + empty).not.toMatch(/NaN|\[object Object\]|undefined/);
+    });
+
+    it("warns on a draft when its products are already on another open order", async () => {
+      const ordered = await purchaseOrder({ ordered: true });
+      const draft = await purchaseOrder({ supplier: "Draft Supply" });
+      const route = await import("../../../routes/app.purchase-orders_.$id");
+
+      const view = await getPurchaseOrderView(dbA, draft.id);
+      const html = await renderRoute(
+        route.default,
+        await route.loader(loaderArgs(`/app/purchase-orders/${draft.id}`, { id: draft.id })),
+      );
+      const orderedView = await getPurchaseOrderView(dbA, ordered.id);
+
+      expect(view.alsoOnOpenOrders).toEqual([
+        {
+          variantGid: BLUE,
+          name: expect.any(String),
+          orders: [
+            {
+              id: ordered.id,
+              poNumber: "PO-1001",
+              status: "ORDERED",
+              supplierName: "Acme Supply",
+              remainingQty: 10,
+            },
+          ],
+        },
+      ]);
+      expect(html).toContain("Already on another open order");
+      expect(html).toContain(`href="/app/purchase-orders/${ordered.id}"`);
+      expect(html).toContain("10 still to come");
+      // Once placed, an order no longer warns about the others.
+      expect(orderedView.alsoOnOpenOrders).toEqual([]);
+    });
+
+    it("does not warn about orders that are received, cancelled and archived, or another shop's", async () => {
+      const received = await purchaseOrder({ ordered: true });
+      expect(
+        await receive(received.id, {
+          idempotencyKey: "duplicate-warning-received",
+          [`accepted-${received.blueLineId}`]: "10",
+        }),
+      ).toMatchObject({ ok: true });
+      const cancelled = await purchaseOrder({ ordered: true, supplier: "Cancelled Supply" });
+      await transitionPurchaseOrder(dbA, BUYER, cancelled.id, Number(cancelled.version), "cancel", {
+        today: TODAY,
+      });
+      // Only a finished order can be archived; the cancelled one is.
+      const afterCancel = await current(cancelled.id);
+      await transitionPurchaseOrder(dbA, BUYER, cancelled.id, Number(afterCancel.version), "archive", {
+        today: TODAY,
+      });
+      const supplierB = await createSupplier(dbB, BUYER, supplierProfile("Shop B Supply"));
+      await createPurchaseOrderDraft(
+        dbB,
+        BUYER,
+        {
+          supplierId: supplierB.id,
+          locationGid: "gid://shopify/Location/411",
+          lines: [{ variantGid: SHOP_B_VARIANT, quantity: 3, unitCost: new Prisma.Decimal("1") }],
+        },
+        { today: TODAY },
+      );
+      const draft = await purchaseOrder({ supplier: "Draft Supply" });
+
+      expect((await getPurchaseOrderView(dbA, draft.id)).alsoOnOpenOrders).toEqual([]);
     });
 
     it("shows an order with exact money, its history and the actions its status allows", async () => {
