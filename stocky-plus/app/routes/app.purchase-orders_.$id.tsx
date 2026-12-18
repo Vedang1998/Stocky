@@ -289,6 +289,33 @@ export default function PurchaseOrderDetail() {
           </s-paragraph>
         </s-banner>
       )}
+      {order.alsoOnOpenOrders.length > 0 && (
+        <s-banner tone="warning" heading="Already on another open order">
+          <s-stack direction="block" gap="small-200">
+            <s-paragraph>
+              Check these products before placing this order, so they are not
+              ordered twice.
+            </s-paragraph>
+            <s-unordered-list>
+              {order.alsoOnOpenOrders.map((product) => (
+                <s-list-item key={product.variantGid}>
+                  {product.name}:{" "}
+                  {product.orders.map((other, index) => (
+                    <span key={other.id}>
+                      {index > 0 && "; "}
+                      <s-link href={`/app/purchase-orders/${other.id}`}>
+                        {other.poNumber}
+                      </s-link>{" "}
+                      ({other.supplierName}, {STATUS_LABELS[other.status].toLowerCase()},{" "}
+                      {other.remainingQty} still to come)
+                    </span>
+                  ))}
+                </s-list-item>
+              ))}
+            </s-unordered-list>
+          </s-stack>
+        </s-banner>
+      )}
       {(!order.location || !order.location.isActive) &&
         order.permissions.editTerms && (
           <s-banner tone="warning" heading="Destination is not available">
