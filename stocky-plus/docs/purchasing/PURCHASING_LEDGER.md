@@ -13,7 +13,7 @@ kill switch `FEATURE_RECEIPT_WRITES`, which is off by default.
 
 | Record | Purpose |
 | --- | --- |
-| `Supplier` | Profile, default terms (currency, payment and shipping terms, tax rate, lead time), `ACTIVE` or `ARCHIVED`. |
+| `Supplier` | Profile, default terms (currency, payment and shipping terms, tax rate, lead time), `ACTIVE` or `ARCHIVED`. One active supplier per name in a shop, whatever the case: the app checks first, and the partial unique index `Supplier_shopId_active_name_key` (migration `20261218220000_supplier_active_name_unique`) refuses a duplicate that two requests at once would otherwise both create. |
 | `SupplierSkuMapping` | One supplier's terms for one variant: supplier SKU, cost, minimum order quantity, pack size, order unit, lead-time override, preferred flag. Unique per shop, supplier and variant. |
 | `VolumePriceTier` | Quantity-break cost for a supplier and variant. Ranges for the same supplier and variant never overlap. |
 | `PurchaseOrder` | Header, lifecycle status, `version`, per-shop number. |

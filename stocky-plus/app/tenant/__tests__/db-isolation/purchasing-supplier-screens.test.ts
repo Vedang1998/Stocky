@@ -16,6 +16,7 @@ import { Prisma, type PrismaClient } from "@prisma/client";
 import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
 import type { PurchasingActionResult } from "../../../services/purchasing/action-result.server";
 import type { PurchasingActor } from "../../../services/purchasing/actor.server";
+import { PurchasingError } from "../../../services/purchasing/errors";
 import { createPurchaseOrderDraft } from "../../../services/purchasing/purchase-orders.server";
 import {
   createSupplierFromForm,
@@ -407,6 +408,38 @@ describe("supplier pages", () => {
 
       expect(redirectedTo(result)).toMatch(/^\/app\/suppliers\/[a-z0-9]+$/);
       expect(await prisma.supplier.count()).toBe(2);
+    });
+
+    it("creates one supplier when several people add the same name at once (R201-2)", async () => {
+      const names = ["Race Supply", "RACE SUPPLY", "race supply", "Race Supply", "race SUPPLY", "Race supply"];
+
+      const results = await Promise.allSettled(
+        names.map((name) => createSupplier(dbA, BUYER, profileInput(name))),
+      );
+
+      expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+      for (const result of results) {
+        if (result.status === "fulfilled") continue;
+        // Refused by the check or by the database: the same field message either way.
+        expect(result.reason).toBeInstanceOf(PurchasingError);
+        expect((result.reason as PurchasingError).fieldErrors.name).toMatch(
+          /^A supplier named "race supply" already exists\.$/i,
+        );
+      }
+      expect(await prisma.supplier.count()).toBe(1);
+    });
+
+    it("lets the database hold one active supplier per name, archived ones aside", async () => {
+      await dbA.supplier.create({ data: { name: "Twin Supply" } });
+
+      await expect(dbA.supplier.create({ data: { name: "TWIN supply" } })).rejects.toMatchObject({
+        code: "P2002",
+      });
+      await dbA.supplier.create({
+        data: { name: "twin supply", status: "ARCHIVED", archivedAt: new Date() },
+      });
+      await dbB.supplier.create({ data: { name: "Twin Supply" } });
+      expect(await prisma.supplier.count()).toBe(3);
     });
   });
 
