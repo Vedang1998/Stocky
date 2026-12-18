@@ -26,7 +26,12 @@ Lines marked `OWNER TO FILL` need a fact only the owner has. Lines marked **Gate
 
 Section 4 of the requirements does not say whether a listing may name another app for comparison. It does say the name must not be confusingly similar to a Shopify product [4.1.2], and that Shopify trademarks may only be used to show compatibility [4.4.3]. Stocky is a Shopify-owned app, and the repository rules already forbid using its name in public branding (`docs/product/00_READ_ME_FIRST.md`).
 
-**Recommendation:** do not name Stocky anywhere in the listing, including search terms and images. If the owner wants "moving from Stocky" wording, ask Shopify Partner Support first and keep the answer on file. `OWNER TO DECIDE`
+**Decided 2026-12-18 (D4, owner delegated the call):** the listing may name Stocky in plain descriptive words, and only to say where a merchant is coming from. Approved wording: "Switch from Stocky", "imports your Stocky export". The line is written once the Stocky import (#251) is merged and live in the reviewed build. Rules for every Stocky mention, checked against the requirements and best practices on 2026-12-18:
+
+- **Allowed:** App introduction, App details and Features text, as a descriptive reference with ProPo's own name leading the listing (best practices "show compatibility without implying affiliation").
+- **Never in:** the app name or the TOML name [4.1.2], the app card subtitle (benefit text only, no keywords [4.4.1]), search terms, the icon, the feature image or screenshots [4.4.3]. Screenshots of the import screen must not show a Stocky logo.
+- **Never say or imply:** "official", "by Shopify", "Stocky 2", "replaces Stocky", "Stocky++", partnership or endorsement. Don't use any Stocky or Shopify logo or artwork (`docs/product/00_READ_ME_FIRST.md`).
+- Recheck these lines against the listing requirements again on the day of submission.
 
 ---
 
@@ -79,7 +84,7 @@ Under 500 characters (BP 5.B.5). Every sentence maps to code on `main` (checked 
 | Freight and duties spread into a landed unit cost | Purchase order **Charges** (`app/routes/app.purchase-orders_.$id.tsx`): Shipping, Duties and customs, **Spread charges by**; **Landed unit cost** per line |
 | Receive, count and move stock | Receiving, Stocktakes and Transfers. **Gated**: each needs its switch on in the reviewed build (section 6); drop the last clause if any is off |
 
-Do not add "replaces Stocky", "AI" or "seasonal" wording. Smart Forecast exists on the Pro plan and is labelled separately from the standard suggestion (`app/routes/app.replenishment_.smart-forecast.tsx`); name it only in the Pro plan text, and only if it is switched on and tested in the reviewed build.
+Do not add "replaces Stocky", "AI" or "seasonal" wording (Stocky may be named only as in "Naming Stocky" above). Smart Forecast exists on the Pro plan and is labelled separately from the standard suggestion (`app/routes/app.replenishment_.smart-forecast.tsx`); name it only in the Pro plan text, and only if it is switched on and tested in the reviewed build.
 
 ## 6. Feature list
 
