@@ -11,6 +11,10 @@ import { STAFF_REQUIRED_MESSAGE } from "../../../services/inventory-writes/actor
 import type { ExecuteInventoryOperationOptions } from "../../../services/inventory-writes/execute.server";
 import type { InventoryActor } from "../../../services/inventory-writes/types";
 import type { PurchasingActor } from "../../../services/purchasing/actor.server";
+import {
+  getAverageCostHistory,
+  listAverageCosts,
+} from "../../../services/purchasing/average-cost.server";
 import { PurchasingError } from "../../../services/purchasing/errors";
 import { listPurchasingEvents } from "../../../services/purchasing/events.server";
 import { getIncomingQuantities } from "../../../services/purchasing/planning.server";
@@ -37,6 +41,7 @@ import { createSupplier } from "../../../services/purchasing/suppliers.server";
 import { FakeShopify } from "../../../../scripts/tenant-enforcement/tests/fake-shopify-inventory";
 import {
   completeInventoryItemData,
+  completeInventoryLevelData,
   completeLocationData,
   completeProductData,
   completeVariantData,
@@ -176,7 +181,7 @@ describe("purchase-order receiving", () => {
       `TRUNCATE TABLE "InventoryOperationLine", "InventoryOperation",
          "PurchaseOrderReceiptLine", "PurchaseOrderReceipt", "LeadTimeSnapshot",
          "PurchasingEvent", "PurchaseOrderCharge", "POLineItem", "PurchaseOrder",
-         "Supplier" CASCADE`,
+         "Supplier", "AverageCostEvent", "VariantAverageCost" CASCADE`,
     );
     await prisma.shopifyLocationFact.updateMany({
       where: { shopifyGid: WAREHOUSE },
@@ -1141,6 +1146,211 @@ describe("purchase-order receiving", () => {
       await expect(
         prisma.purchaseOrder.delete({ where: { id: po.id } }),
       ).rejects.toThrow();
+    });
+  });
+
+  describe("average cost, Stocky's way", () => {
+    let shopAId: string;
+
+    beforeAll(async () => {
+      shopAId = dbA.authority.shopId;
+    });
+
+    beforeEach(async () => {
+      await prisma.shop.update({ where: { id: shopAId }, data: { currencyCode: "USD" } });
+      await prisma.shopifyInventoryLevelFact.deleteMany({ where: { shopId: shopAId } });
+      await prisma.shopifyInventoryItemFact.updateMany({
+        where: { shopId: shopAId },
+        data: { unitCostAccess: "NULL", unitCostAmount: null, unitCostCurrencyCode: null },
+      });
+    });
+
+    afterAll(async () => {
+      await prisma.shop.update({ where: { id: shopAId }, data: { currencyCode: null } });
+      await prisma.shopifyInventoryLevelFact.deleteMany({ where: { shopId: shopAId } });
+    });
+
+    /** Blue's Shopify cost per item, the starting average before any receipt. */
+    const setShopifyCost = (amount: string) =>
+      prisma.shopifyInventoryItemFact.updateMany({
+        where: { shopId: shopAId, shopifyGid: `gid://shopify/InventoryItem/${BLUE_ITEM}` },
+        data: { unitCostAccess: "PRESENT", unitCostAmount: amount, unitCostCurrencyCode: "USD" },
+      });
+
+    /** Blue units another location holds, as the stored facts know them. */
+    const stockElsewhere = (available: number) =>
+      prisma.shopifyInventoryLevelFact.create({
+        data: completeInventoryLevelData({
+          id: "blue-elsewhere",
+          shopId: shopAId,
+          itemId: String(BLUE_ITEM),
+          locationId: "402",
+          available,
+        }),
+      });
+
+    async function orderedAt(unitCost: string, quantity = 15) {
+      const supplier = await createSupplier(dbA, BUYER, supplierProfile("Cost Supply"));
+      const created = await createPurchaseOrderDraft(
+        dbA,
+        BUYER,
+        {
+          supplierId: supplier.id,
+          locationGid: WAREHOUSE,
+          lines: [{ variantGid: BLUE, quantity, unitCost: new Prisma.Decimal(unitCost) }],
+        },
+        { today: TODAY },
+      );
+      await transitionPurchaseOrder(dbA, BUYER, created.id, 1, "markOrdered", { today: TODAY });
+      const po = await loadPurchaseOrder(dbA, created.id);
+      return { id: po.id, lineId: po.lineItems[0].id };
+    }
+
+    const events = () =>
+      prisma.averageCostEvent.findMany({ orderBy: [{ createdAt: "asc" }, { id: "asc" }] });
+    const average = async () =>
+      (await prisma.variantAverageCost.findFirst({ where: { variantGid: BLUE } }))
+        ?.averageCost?.toString() ?? null;
+
+    it("weighs a delivery with the stock across all locations (30 at 10, receive 15 at 8)", async () => {
+      await setShopifyCost("10");
+      await stockElsewhere(26); // 26 elsewhere + 4 in the warehouse = 30
+      const po = await orderedAt("8");
+
+      const result = await receive(po.id, [{ lineItemId: po.lineId, acceptedQty: 15 }]);
+
+      expect(result.complete).toBe(true);
+      const [opening, receipt] = await events();
+      expect(opening).toMatchObject({
+        kind: "OPENING",
+        rule: "OPENING",
+        quantity: 0,
+        source: "shopify_cost",
+        stockBefore: null,
+      });
+      expect(opening.averageAfter.toString()).toBe("10");
+      expect(receipt).toMatchObject({
+        kind: "RECEIPT",
+        rule: "WEIGHTED",
+        variantGid: BLUE,
+        quantity: 15,
+        stockBefore: 30,
+        currencyCode: "USD",
+        purchaseOrderId: po.id,
+        receiptId: result.receipt!.id,
+        receiptLineId: result.receipt!.lines[0].id,
+        actorType: "STAFF",
+        actorId: "42",
+      });
+      expect(receipt.unitCost.toString()).toBe("8");
+      expect(receipt.averageBefore!.toString()).toBe("10");
+      expect(receipt.averageAfter.toString()).toBe("9.333333");
+      expect(await average()).toBe("9.333333");
+
+      const [event] = await listPurchasingEvents(dbA, {
+        subjectType: "PURCHASE_ORDER",
+        subjectId: po.id,
+      });
+      expect(event.details).toMatchObject({ averageCostLines: 1, averageCostSkippedLines: 0 });
+
+      const list = await listAverageCosts(dbA, 1);
+      expect(list).toMatchObject({ page: 1, pages: 1, total: 1 });
+      expect(list.rows).toMatchObject([
+        { variantGid: BLUE, name: "Widget - Blue", averageCost: "9.333333", currencyCode: "USD" },
+      ]);
+      const history = await getAverageCostHistory(dbA, BLUE, 1);
+      expect(history!.rows.map((row) => [row.kind, row.averageAfter])).toEqual([
+        ["RECEIPT", "9.333333"],
+        ["OPENING", "10"],
+      ]);
+      expect(await getAverageCostHistory(dbB, BLUE, 1)).toBeNull();
+      expect((await listAverageCosts(dbB, 1)).rows).toEqual([]);
+    });
+
+    it("takes a reversed delivery back out at the cost it arrived at", async () => {
+      await setShopifyCost("10");
+      await stockElsewhere(26);
+      const po = await orderedAt("8");
+      const posted = await receive(po.id, [{ lineItemId: po.lineId, acceptedQty: 15 }]);
+      // A charge added afterwards does not change what the reversed units cost.
+      await prisma.purchaseOrderCharge.create({
+        data: { shopId: shopAId, purchaseOrderId: po.id, kind: "SHIPPING", amount: "30" },
+      });
+
+      const reversed = await reversePurchaseOrderReceipt(
+        dbA,
+        null,
+        RECEIVER,
+        { receiptId: posted.receipt!.id },
+        enabled(),
+      );
+
+      expect(reversed.complete).toBe(true);
+      const reversal = (await events()).at(-1)!;
+      expect(reversal).toMatchObject({
+        kind: "RECEIPT_REVERSAL",
+        rule: "WEIGHTED",
+        quantity: -15,
+        stockBefore: 45,
+        receiptLineId: posted.receipt!.lines[0].id,
+      });
+      expect(reversal.unitCost.toString()).toBe("8");
+      expect(await average()).toBe("10");
+    });
+
+    it("sets the average to the delivery's cost when stock was below zero", async () => {
+      await setShopifyCost("10");
+      shopify.setLevel(BLUE_ITEM, -10, WAREHOUSE_NUMBER);
+      const po = await orderedAt("8", 5);
+
+      await receive(po.id, [{ lineItemId: po.lineId, acceptedQty: 5 }]);
+
+      const receipt = (await events()).at(-1)!;
+      expect(receipt).toMatchObject({ rule: "NEGATIVE_STOCK_RESET", stockBefore: -10 });
+      expect(await average()).toBe("8");
+    });
+
+    it("keeps the average when a reversal would leave stock below zero", async () => {
+      const po = await orderedAt("8", 5);
+      const posted = await receive(po.id, [{ lineItemId: po.lineId, acceptedQty: 5 }]);
+      expect((await events()).at(-1)).toMatchObject({ rule: "FIRST_COST", stockBefore: 4 });
+      shopify.setLevel(BLUE_ITEM, 2, WAREHOUSE_NUMBER); // 7 were sold meanwhile
+
+      await reversePurchaseOrderReceipt(dbA, null, RECEIVER, { receiptId: posted.receipt!.id }, enabled());
+
+      expect((await events()).at(-1)).toMatchObject({
+        kind: "RECEIPT_REVERSAL",
+        rule: "KEPT_STOCK_WOULD_BE_NEGATIVE",
+        stockBefore: 2,
+      });
+      expect(await average()).toBe("8");
+    });
+
+    it("records nothing while the shop's currency is unknown, and says so on the receipt", async () => {
+      await prisma.shop.update({ where: { id: shopAId }, data: { currencyCode: null } });
+      const po = await orderedAt("8", 5);
+
+      await receive(po.id, [{ lineItemId: po.lineId, acceptedQty: 5 }]);
+
+      expect(await events()).toEqual([]);
+      const [event] = await listPurchasingEvents(dbA, {
+        subjectType: "PURCHASE_ORDER",
+        subjectId: po.id,
+      });
+      expect(event.details).toMatchObject({ averageCostLines: 0, averageCostSkippedLines: 1 });
+    });
+
+    it("keeps events unchangeable and out of another shop's reach", async () => {
+      const po = await orderedAt("8", 5);
+      await receive(po.id, [{ lineItemId: po.lineId, acceptedQty: 5 }]);
+      const [event] = await events();
+
+      await expect(
+        prisma.averageCostEvent.update({ where: { id: event.id }, data: { quantity: 6 } }),
+      ).rejects.toThrow(/average_cost_event_immutable/);
+      expect(await dbB.averageCostEvent.count({})).toBe(0);
+      expect(await dbB.variantAverageCost.count({})).toBe(0);
+      expect(await dbA.averageCostEvent.count({})).toBe(1);
     });
   });
 });

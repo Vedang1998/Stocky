@@ -18,6 +18,7 @@ import {
   type PurchaseOrderStatus,
 } from "../../lib/purchasing/status";
 import type { FieldErrors } from "../../lib/purchasing/form-input";
+import { readShopReportingProfile } from "../../tenant/bootstrap.server";
 import type { TenantDb } from "../../tenant/tenant-db.server";
 import { STAFF_REQUIRED_MESSAGE } from "../inventory-writes/actor.server";
 import { InventoryOperationValidationError } from "../inventory-writes/errors";
@@ -38,6 +39,7 @@ import {
 } from "../inventory-writes/types";
 import type { AdminGraphQLClient } from "../shopify-gql.server";
 import type { PurchasingActor } from "./actor.server";
+import { applyAverageCosts, type CostMovement } from "./average-cost.server";
 import {
   invalidInput,
   isUniqueViolation,
@@ -762,6 +764,34 @@ async function refreshPurchaseOrderStatus(
   return { from: po.status, to };
 }
 
+/** Receipt lines whose units Shopify confirmed moving, for the average cost. */
+function costMovements(
+  entries: Array<{ line: ReceiptRecord["lines"][number]; quantity: number }>,
+): CostMovement[] {
+  return entries.flatMap(({ line, quantity }) =>
+    quantity !== 0 && line.inventoryItemGid && isVariantGid(line.shopifyVariantId)
+      ? [
+          {
+            receiptLineId: line.id,
+            lineItemId: line.lineItemId,
+            variantGid: line.shopifyVariantId,
+            inventoryItemGid: line.inventoryItemGid,
+            quantity,
+          },
+        ]
+      : [],
+  );
+}
+
+/** The shop's currency, read only when some units moved. */
+async function shopCurrencyFor(
+  db: TenantDb,
+  movements: CostMovement[],
+): Promise<string | null> {
+  if (movements.length === 0) return null;
+  return (await readShopReportingProfile(db.authority)).currencyCode;
+}
+
 /**
  * Count what Shopify confirmed. The receipt is claimed out of PENDING first,
  * so a second settle of the same receipt does nothing.
@@ -792,9 +822,13 @@ async function settleReceipt(
         ? "PARTIALLY_POSTED"
         : "FAILED";
   const complete = status === "POSTED";
+  const movements = costMovements(
+    settled.map((entry) => ({ line: entry.line, quantity: entry.postedQty })),
+  );
+  const currencyCode = await shopCurrencyFor(db, movements);
 
   await db.$transaction(async (tx) => {
-    await lockPurchaseOrder(tx, receipt.purchaseOrderId);
+    const po = await lockPurchaseOrder(tx, receipt.purchaseOrderId);
     const now = new Date();
     const claimed: { count: number } = await tx.purchaseOrderReceipt.updateMany(
       {
@@ -827,6 +861,17 @@ async function settleReceipt(
       }
     }
 
+    const actor = eventActor(recordedActor(receipt));
+    const costs = await applyAverageCosts(tx, {
+      kind: "RECEIPT",
+      po,
+      receiptId: receipt.id,
+      locationGid: receipt.locationGid,
+      currencyCode,
+      movements,
+      ledger: outcome.lines,
+      actor,
+    });
     const moved = await refreshPurchaseOrderStatus(
       tx,
       receipt.purchaseOrderId,
@@ -839,7 +884,7 @@ async function settleReceipt(
         status === "FAILED"
           ? "purchase_order.receipt_failed"
           : "purchase_order.received",
-      actor: eventActor(recordedActor(receipt)),
+      actor,
       details: {
         receiptId: receipt.id,
         receiptNumber: receipt.receiptNumber,
@@ -851,6 +896,8 @@ async function settleReceipt(
         inventoryOperationId: outcome.operationId,
         fromStatus: moved.from,
         toStatus: moved.to,
+        averageCostLines: costs.recorded,
+        averageCostSkippedLines: costs.skipped,
       },
     });
   });
@@ -883,6 +930,10 @@ async function settleReversal(
         ? "PARTIALLY_REVERSED"
         : "REVERSAL_FAILED";
   const complete = status === "REVERSED";
+  const movements = costMovements(
+    settled.map((entry) => ({ line: entry.line, quantity: -entry.reversedQty })),
+  );
+  const currencyCode = await shopCurrencyFor(db, movements);
 
   await db.$transaction(async (tx) => {
     const po = await lockPurchaseOrder(tx, receipt.purchaseOrderId);
@@ -921,6 +972,19 @@ async function settleReversal(
       }
     }
 
+    const actor: PurchasingActor = receipt.reversedByUserId
+      ? { type: "STAFF", id: receipt.reversedByUserId }
+      : { type: "SYSTEM", id: "receiving" };
+    const costs = await applyAverageCosts(tx, {
+      kind: "RECEIPT_REVERSAL",
+      po,
+      receiptId: receipt.id,
+      locationGid: receipt.locationGid,
+      currencyCode,
+      movements,
+      ledger: outcome.lines,
+      actor,
+    });
     const moved = await refreshPurchaseOrderStatus(
       tx,
       receipt.purchaseOrderId,
@@ -933,9 +997,7 @@ async function settleReversal(
         status === "REVERSAL_FAILED"
           ? "purchase_order.receipt_reversal_failed"
           : "purchase_order.receipt_reversed",
-      actor: receipt.reversedByUserId
-        ? { type: "STAFF", id: receipt.reversedByUserId }
-        : { type: "SYSTEM", id: "receiving" },
+      actor,
       details: {
         receiptId: receipt.id,
         receiptNumber: receipt.receiptNumber,
@@ -945,6 +1007,8 @@ async function settleReversal(
         inventoryOperationId: outcome.operationId,
         fromStatus: moved.from,
         toStatus: moved.to,
+        averageCostLines: costs.recorded,
+        averageCostSkippedLines: costs.skipped,
       },
     });
   });
