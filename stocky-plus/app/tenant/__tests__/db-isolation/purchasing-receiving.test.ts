@@ -1174,6 +1174,9 @@ describe("purchase-order receiving", () => {
     afterAll(async () => {
       await prisma.shop.update({ where: { id: shopAId }, data: { currencyCode: null } });
       await prisma.shopifyInventoryLevelFact.deleteMany({ where: { shopId: shopAId } });
+      await prisma.shopifyLocationFact.deleteMany({
+        where: { shopId: shopAId, shopifyGid: "gid://shopify/Location/402" },
+      });
     });
 
     /** Blue's Shopify cost per item, the starting average before any receipt. */
@@ -1184,8 +1187,12 @@ describe("purchase-order receiving", () => {
       });
 
     /** Blue units another location holds, as the stored facts know them. */
-    const stockElsewhere = (available: number) =>
-      prisma.shopifyInventoryLevelFact.create({
+    async function stockElsewhere(available: number) {
+      await prisma.shopifyLocationFact.createMany({
+        data: [{ ...completeLocationData({ id: "402", shopId: shopAId }), name: "Back room" }],
+        skipDuplicates: true,
+      });
+      await prisma.shopifyInventoryLevelFact.create({
         data: completeInventoryLevelData({
           id: "blue-elsewhere",
           shopId: shopAId,
@@ -1194,6 +1201,7 @@ describe("purchase-order receiving", () => {
           available,
         }),
       });
+    }
 
     async function orderedAt(unitCost: string, quantity = 15) {
       const supplier = await createSupplier(dbA, BUYER, supplierProfile("Cost Supply"));
