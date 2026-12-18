@@ -8,6 +8,10 @@ import { boundary } from "@shopify/shopify-app-react-router/server";
 import { requireAdminTenant } from "../tenant/require-admin-tenant.server";
 import { AnalyticsPrerequisiteError } from "../lib/analytics/errors";
 import { loadLowStockPreview } from "../lib/analytics/low-stock.server";
+import {
+  activityWindow,
+  loadActivitySummary,
+} from "../lib/analytics/activity-summary.server";
 import { loadOverdueOrdersPreview } from "../lib/analytics/overdue-orders.server";
 import {
   localDateOf,
@@ -83,10 +87,12 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     ]);
   // One clock for the plan card, the gate, the banner and "overdue".
   const now = new Date();
-  const [setupGuide, syncDomains, overdue] = await Promise.all([
+  const window = activityWindow(now);
+  const [setupGuide, syncDomains, overdue, activity] = await Promise.all([
     loadSetupGuide(db),
     readCatalogSyncStatus(tenant),
     readOverdueOrders(tenant, db, now),
+    loadActivitySummary(db, window.since, window.until),
   ]);
   const planActive = snapshotAllowsChanges(settings, now);
   // Over the plan's location or active variant limit (owner decision 4).
@@ -114,6 +120,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
       })),
     },
     overdueOrders: overdue,
+    activity,
     openPOs,
     supplierCount,
     cachedVariants,
@@ -160,6 +167,7 @@ export default function Dashboard() {
     overLimit,
     lowStock,
     overdueOrders,
+    activity,
     openPOs,
     supplierCount,
     cachedVariants,
@@ -316,6 +324,22 @@ export default function Dashboard() {
           See every overdue order
         </s-link>
       </s-section>
+
+      {activity.ordersSent +
+        activity.receiptsPosted +
+        activity.countsCompleted >
+      0 ? (
+        <s-section heading="Your last 30 days">
+          <s-paragraph>
+            {activity.ordersSent}{" "}
+            {activity.ordersSent === 1 ? "order" : "orders"} sent,{" "}
+            {activity.receiptsPosted}{" "}
+            {activity.receiptsPosted === 1 ? "delivery" : "deliveries"}{" "}
+            received, {activity.countsCompleted} stock{" "}
+            {activity.countsCompleted === 1 ? "count" : "counts"} completed.
+          </s-paragraph>
+        </s-section>
+      ) : null}
 
       <SyncStatus
         status={syncStatus}

@@ -487,6 +487,13 @@ the report cannot disagree with the purchase order screen or its PDF.
   five expected longest ago, with supplier, expected date and days late (today
   minus the expected date, shop-local). It reads the orders as they are now,
   changes nothing, and is blank until the shop's time zone has been synced.
+- **Your last 30 days on Home** counts, over the 30 days (720 hours) up to the
+  moment the page loads, both ends included: *orders sent* (purchase orders
+  with a sent time in the window, whatever their status now); *deliveries
+  received* (purchase order receipts with a posted time in the window that have
+  not been taken back); *stock counts completed* (counts with status Completed
+  and a completion time in the window). The card is left out when all three are
+  0. It counts the merchant's own records and changes nothing.
 - Tiles: purchase orders listed; units ordered; units outstanding; value
   ordered. Drafts and cancelled orders count in the first tile only. Archived
   orders are left out of units outstanding.
