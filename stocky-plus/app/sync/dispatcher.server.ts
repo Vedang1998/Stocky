@@ -398,15 +398,9 @@ async function addJobToQueue(
     return queue;
   }
 
-  const name =
-    job.jobType === "catalog-sync"
-      ? "catalog-sync"
-      : job.jobType === "abc-analysis-shop"
-        ? "abc-analysis-shop"
-        : job.jobType;
   const queue = getCronQueue();
   await queue.add(
-    name,
+    job.jobType,
     {
       tenant: envelope,
       durableJobId: job.id,
