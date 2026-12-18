@@ -60,8 +60,12 @@ a manual override and is not re-priced when the quantity changes. A typed cost
 equal to the automatic one is not an override, except a 0 typed on a line with
 no cost: that records a free item as a manual cost of zero. On the order page
 a line with no cost shows "No cost" in the margin column; a manual cost of
-zero is a real cost and shows a 100% margin. A supplier cost or price tier of
-0 reads as no cost until the merchant types 0 on the line. Minimum
+zero is a real cost: the margin uses the landed unit cost, so it is 100% with
+no freight or duties spread onto the line, lower with them, and a dash when the
+product has no retail price. A supplier cost or price tier of
+0 reads as no cost until the merchant types 0 on the line. Once stock has been
+received on a line its cost is fixed: changing the quantity keeps the cost,
+even across a supplier price tier, as adding more of the product does. Minimum
 order quantity and pack size are shown to the buyer but never applied
 automatically.
 
