@@ -1,7 +1,7 @@
-import { Form } from "react-router";
 import { formatDay } from "../../lib/purchasing/display";
 import type { FieldErrors } from "../../lib/purchasing/form-input";
 import { submitOnEnter } from "../../lib/submit-on-enter";
+import { SaveBarForm } from "../SaveBarForm";
 import type { PurchaseOrderView } from "../../services/purchasing/purchase-order-view.server";
 
 type HeaderKey = keyof PurchaseOrderView["header"];
@@ -94,10 +94,13 @@ export function PurchaseOrderDetailsForm({
   order,
   shopCurrency,
   fieldErrors,
+  failed,
 }: {
   order: PurchaseOrderView;
   shopCurrency: string | null;
   fieldErrors: FieldErrors;
+  /** The server refused the last save of these details. */
+  failed: boolean;
 }) {
   if (!order.permissions.editHeader) {
     return (
@@ -114,7 +117,11 @@ export function PurchaseOrderDetailsForm({
 
   return (
     <s-section heading="Details">
-      <Form method="post" onKeyDown={submitOnEnter}>
+      <SaveBarForm
+        id="purchase-order-details-save-bar"
+        failed={failed}
+        onKeyDown={submitOnEnter}
+      >
         <input type="hidden" name="intent" value="saveDetails" />
         <input type="hidden" name="version" value={order.version} />
         <s-stack direction="block" gap="base">
@@ -209,7 +216,7 @@ export function PurchaseOrderDetailsForm({
             </s-button>
           </s-stack>
         </s-stack>
-      </Form>
+      </SaveBarForm>
     </s-section>
   );
 }
