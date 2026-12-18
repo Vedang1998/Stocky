@@ -42,6 +42,7 @@ Last updated: 2026-12-17.
 | Inventory write release gates for receiving, stocktakes and transfers | Owner decision 2026-12-11 puts all three in the launch, but each switch goes on only once its gate in `docs/product/06_ROADMAP_AND_RELEASE_GATES.md` has passed. The evidence for each gate has not been gathered in one place yet. |
 | In-app links to the privacy policy and terms | Not started; needs the published URLs. |
 | Embedded-app checks on the dev store: load time, navigation, App Bridge behaviour, error pages | Not started. Needs the feature pull requests merged and the dev-store thread's time. |
+| After the app configuration deploy: decide whether a daily re-read of each paying shop's plan is needed | Covers an `app_subscriptions/update` delivery that never arrives (an upgrade or downgrade then shows only once Billing is opened). The end of a cancelled plan is already re-read by the plan gate (R180-5). Revisit if missed subscription webhooks are seen after the deploy; building it means a new scheduled job and one Partner API call per paying shop per day. |
 
 ## Blocked on the owner
 
