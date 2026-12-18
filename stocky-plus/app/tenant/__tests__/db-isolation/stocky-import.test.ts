@@ -233,14 +233,17 @@ describe("Stocky import", () => {
     ]);
 
     const rules = await prisma.replenishmentVariantRule.findMany({
-      orderBy: [{ scopeKey: "asc" }, { variantGid: "asc" }],
       select: { scopeKey: true, variantGid: true, minimumQuantity: true, shelfLimitQuantity: true },
     });
-    expect(rules).toEqual([
-      { scopeKey: WAREHOUSE, variantGid: BLUE, minimumQuantity: null, shelfLimitQuantity: 10 },
-      { scopeKey: "SHOP", variantGid: BLUE, minimumQuantity: 5, shelfLimitQuantity: 40 },
-      { scopeKey: "SHOP", variantGid: RED, minimumQuantity: 5, shelfLimitQuantity: 40 },
-    ]);
+    // Text order of "SHOP" against "gid://…" depends on the database collation.
+    expect(rules).toHaveLength(3);
+    expect(rules).toEqual(
+      expect.arrayContaining([
+        { scopeKey: WAREHOUSE, variantGid: BLUE, minimumQuantity: null, shelfLimitQuantity: 10 },
+        { scopeKey: "SHOP", variantGid: BLUE, minimumQuantity: 5, shelfLimitQuantity: 40 },
+        { scopeKey: "SHOP", variantGid: RED, minimumQuantity: 5, shelfLimitQuantity: 40 },
+      ]),
+    );
     // The levels are in the level history like any other bulk save.
     expect(await prisma.replenishmentLevelChange.count()).toBe(3);
   });
