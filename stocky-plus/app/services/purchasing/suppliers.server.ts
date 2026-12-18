@@ -12,7 +12,7 @@ import type { FormReader } from "../../lib/purchasing/form-input";
 import { INCOMING_STATUSES } from "../../lib/purchasing/status";
 import type { AdminGraphQLClient } from "../shopify-gql.server";
 import type { PurchasingActor } from "./actor.server";
-import { invalidInput, notFound, PurchasingError } from "./errors";
+import { invalidInput, isUniqueViolation, notFound, PurchasingError } from "./errors";
 import { recordPurchasingEvent } from "./events.server";
 import {
   assertVariantGids,
@@ -251,10 +251,28 @@ async function assertNameAvailable(
     },
     select: { id: true },
   });
-  if (clash) {
-    throw invalidInput("Fix the highlighted field.", {
-      name: `A supplier named "${name}" already exists.`,
-    });
+  if (clash) throw nameTaken(name);
+}
+
+function nameTaken(name: string): PurchasingError {
+  return invalidInput("Fix the highlighted field.", {
+    name: `A supplier named "${name}" already exists.`,
+  });
+}
+
+/**
+ * Runs a write that may make `name` an active supplier's name. The check
+ * above reads before writing, so two requests at once can both pass it; the
+ * database's unique index on active names then refuses the second, which is
+ * reported like the check's own refusal. Supplier has no other unique key a
+ * merchant write can break.
+ */
+async function claimingName<T>(name: string, write: () => Promise<T>): Promise<T> {
+  try {
+    return await write();
+  } catch (error) {
+    if (isUniqueViolation(error)) throw nameTaken(name);
+    throw error;
   }
 }
 
@@ -452,7 +470,7 @@ export async function createSupplier(
   actor: PurchasingActor,
   input: SupplierProfileInput,
 ): Promise<{ id: string }> {
-  return db.$transaction(async (tx) => {
+  return claimingName(input.name, () => db.$transaction(async (tx) => {
     await assertNameAvailable(tx, input.name);
     const supplier: Supplier = await tx.supplier.create({ data: input });
     await recordPurchasingEvent(tx, {
@@ -463,7 +481,7 @@ export async function createSupplier(
       details: { name: supplier.name },
     });
     return { id: supplier.id };
-  });
+  }));
 }
 
 export async function updateSupplier(
@@ -472,7 +490,7 @@ export async function updateSupplier(
   supplierId: string,
   input: SupplierProfileInput,
 ): Promise<void> {
-  await db.$transaction(async (tx) => {
+  await claimingName(input.name, () => db.$transaction(async (tx) => {
     const supplier = await requireActiveSupplier(tx, supplierId);
     const fields = changedFields(supplier, input);
     if (fields.length === 0) return;
@@ -487,7 +505,7 @@ export async function updateSupplier(
       actor,
       details: { fields },
     });
-  });
+  }));
 }
 
 export async function setSupplierArchived(
@@ -501,10 +519,12 @@ export async function setSupplierArchived(
     const target: SupplierStatus = archived ? "ARCHIVED" : "ACTIVE";
     if (supplier.status === target) return;
     if (!archived) await assertNameAvailable(tx, supplier.name, supplierId);
-    await tx.supplier.update({
-      where: { id: supplierId },
-      data: { status: target, archivedAt: archived ? new Date() : null },
-    });
+    await claimingName(supplier.name, () =>
+      tx.supplier.update({
+        where: { id: supplierId },
+        data: { status: target, archivedAt: archived ? new Date() : null },
+      }),
+    );
     await recordPurchasingEvent(tx, {
       subjectType: "SUPPLIER",
       subjectId: supplierId,
