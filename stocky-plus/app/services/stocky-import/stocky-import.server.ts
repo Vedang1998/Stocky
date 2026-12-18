@@ -34,6 +34,10 @@ import type {
 } from "./stocky-export.server";
 
 const LOOKUP_CHUNK = 500;
+const INSERT_CHUNK = 1000;
+// A supplier can sell tens of thousands of products, all added in one
+// transaction; Prisma's 5 s default is too short for that.
+const SUPPLIER_TRANSACTION = { timeout: 60_000, maxWait: 10_000 };
 const NAME_CHUNK = 100;
 const SUPPLIERS_FILE = "suppliers.csv";
 
@@ -307,9 +311,9 @@ export async function applyStockyImport(
         supplierId = created.id;
       }
       let added = 0;
-      for (let i = 0; i < products.length; i += LOOKUP_CHUNK) {
+      for (let i = 0; i < products.length; i += INSERT_CHUNK) {
         const created: { count: number } = await tx.supplierSkuMapping.createMany({
-          data: products.slice(i, i + LOOKUP_CHUNK).map((product) => ({
+          data: products.slice(i, i + INSERT_CHUNK).map((product) => ({
             supplierId: supplierId!,
             shopifyVariantId: product.variantGid,
             vendorSku: product.supplierCode,
@@ -340,7 +344,7 @@ export async function applyStockyImport(
         });
       }
       return { supplierId, added };
-    });
+    }, SUPPLIER_TRANSACTION);
     if (reuseId === null) createdByName.set(key, result.supplierId);
     counts.supplierProducts.added += result.added;
     counts.supplierProducts.alreadyLinked += products.length - result.added;
