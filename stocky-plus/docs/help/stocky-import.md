@@ -32,6 +32,12 @@ A value ProPo cannot read, such as a quantity that is not a whole number, is lis
 
 Purchase order history, stocktakes, adjustments, transfers and average cost. Stocky suppliers set to "assign products by vendor" do not list their vendors in the export: on the supplier's page, use **Add every product from a Shopify vendor** instead.
 
+## Free migration help
+
+Any store can ask us to do the move. It is free on every plan. Email your Stocky export to `OWNER TO CONFIRM: support@propohq.com`. We check it, sort out the lines ProPo cannot read, and run the import with you on a call. If you would rather we run it for you, add us as a collaborator on your store and we import it there.
+
+We may use AI tools to read and tidy your files before the import. The tools we use are listed in our privacy policy.
+
 ## Limits
 
 The ZIP can be up to 50 MB, with up to 1,000 suppliers and 100,000 supplier products.
