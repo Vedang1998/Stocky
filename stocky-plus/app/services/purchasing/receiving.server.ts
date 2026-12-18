@@ -40,6 +40,7 @@ import {
 import type { AdminGraphQLClient } from "../shopify-gql.server";
 import type { PurchasingActor } from "./actor.server";
 import { applyAverageCosts, type CostMovement } from "./average-cost.server";
+import { pushAverageCosts } from "./average-cost-sync.server";
 import {
   invalidInput,
   isUniqueViolation,
@@ -783,6 +784,29 @@ function costMovements(
   );
 }
 
+/**
+ * Send the averages this receipt moved to Shopify's cost per item, where the
+ * shop asked for it. A failure is kept on the average for the page to retry
+ * and never fails the receipt.
+ */
+async function sendCostsToShopify(
+  db: TenantDb,
+  admin: AdminGraphQLClient,
+  receipt: ReceiptRecord,
+): Promise<void> {
+  try {
+    await pushAverageCosts(db, admin, {
+      variantGids: [...new Set(receipt.lines.map((line) => line.shopifyVariantId))],
+      limit: MAX_RECEIPT_LINES,
+    });
+  } catch (error) {
+    console.warn("[average-cost] could not send costs to Shopify", {
+      receiptId: receipt.id,
+      error: error instanceof Error ? error.message : String(error),
+    });
+  }
+}
+
 /** The shop's currency, read only when some units moved. */
 async function shopCurrencyFor(
   db: TenantDb,
@@ -1099,6 +1123,7 @@ async function advanceReceipt(
   );
   if (TERMINAL_OPERATION_STATUSES.has(result.status)) {
     await settle(db, receipt, finishedOutcome(result));
+    if (admin) await sendCostsToShopify(db, admin, receipt);
   } else {
     await noteUnfinished(
       db,

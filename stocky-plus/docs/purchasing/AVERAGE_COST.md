@@ -64,15 +64,36 @@ recently received first, 50 a page. A variant's page shows each change: when,
 what (linked to the purchase order), units, landed unit cost, stock before,
 average before and after, and the rule that applied.
 
+## Sending averages to Shopify
+
+Off by default (Q-005). Code: `app/services/purchasing/average-cost-sync.server.ts`.
+
+- Available only where `FEATURE_COST_SYNC` is on. Turning it on outside local
+  development is the owner's call. Without it the page shows nothing about
+  Shopify and nothing is sent.
+- The shop then switches it on itself on the Average costs page
+  (`ReplenishmentSettings.syncAverageCostToShopify`). The page says that
+  sending overwrites Shopify's cost per item and cannot be undone. Changing
+  the switch needs an active plan.
+- A receipt or reversal that moves an average marks the variant pending.
+  Right after it settles, its variants are sent with `inventoryItemUpdate`
+  (cost rounded to the cent, `write_inventory` scope), one request each,
+  within ten seconds.
+- A send that works stores the cost sent and when, and clears the mark. One
+  that fails keeps the mark and stores Shopify's reason. A failed send never
+  fails the receipt. The page shows how many are waiting and how many failed,
+  and "Send waiting costs now" sends up to 50 at a time.
+- An average in another currency than the shop's is not sent.
+- A send only clears the mark if the average is still the one it read, so a
+  receipt that lands in between keeps its own mark.
+
 ## Not yet built
 
-- Sending the average to Shopify's cost per item, behind `FEATURE_COST_SYNC`
-  (off by default) and a per-shop switch.
 - Starting averages from the Stocky export's "Average cost" column or a CSV.
 - Average cost in reports and exports.
 
 ## Deploy
 
-Migration `20261218200000_average_cost` adds both tables. After it, run
+Migration `20261218200000_average_cost` adds both tables and the switch column. After it, run
 `npm run tenant:enforcement:apply` and `npm run sync:roles:provision` before
 serving, so the new tables get tenant RLS and runtime grants.

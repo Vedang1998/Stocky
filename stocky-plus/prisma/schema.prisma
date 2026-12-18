@@ -678,6 +678,13 @@ model VariantAverageCost {
   currencyCode String?  @db.VarChar(8)
   /// The event that set `averageCost`.
   lastEventId  String?  @db.VarChar(64)
+  /// The average changed since it was last sent to Shopify's cost per item.
+  shopifyCostPending Boolean   @default(false)
+  /// The cost last sent to Shopify, rounded to cents, and when.
+  shopifyCost        Decimal?  @db.Decimal(20, 2)
+  shopifyCostSentAt  DateTime?
+  /// Why the last send failed; null after a send that worked.
+  shopifyCostError   String?   @db.VarChar(1000)
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 
@@ -685,6 +692,7 @@ model VariantAverageCost {
 
   @@unique([shopId, id])
   @@unique([shopId, variantGid])
+  @@index([shopId, shopifyCostPending])
 }
 
 /// Every change to a variant's average cost, written once and never changed.
@@ -2847,6 +2855,9 @@ model ReplenishmentSettings {
   defaultLeadTimeDays       Int?
   applyMinimumOrderQuantity Boolean                     @default(false)
   roundUpToPackSize         Boolean                     @default(false)
+  /// Send average costs to Shopify's cost per item. Only acted on where
+  /// FEATURE_COST_SYNC is on; overwrites the cost in Shopify.
+  syncAverageCostToShopify  Boolean                     @default(false)
   /// Optional worksheet columns the merchant shows; see `worksheet/columns.ts`.
   worksheetColumns          String[]                    @default(["sku", "supplier", "abc", "available", "incoming", "netUnits", "unitsPerDay", "daysOfStock"])
   createdAt                 DateTime                    @default(now())

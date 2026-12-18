@@ -4,9 +4,10 @@
  * what is counted as received, when, and what happens when Shopify refuses,
  * goes quiet or is switched off.
  */
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { RECEIVING_OFF_MESSAGE } from "../../../lib/po-display";
+import { saveCostSyncSetting } from "../../../lib/replenishment/settings.server";
 import { STAFF_REQUIRED_MESSAGE } from "../../../services/inventory-writes/actor.server";
 import type { ExecuteInventoryOperationOptions } from "../../../services/inventory-writes/execute.server";
 import type { InventoryActor } from "../../../services/inventory-writes/types";
@@ -15,6 +16,11 @@ import {
   getAverageCostHistory,
   listAverageCosts,
 } from "../../../services/purchasing/average-cost.server";
+import {
+  costSyncBacklog,
+  pushAverageCosts,
+  readCostSyncState,
+} from "../../../services/purchasing/average-cost-sync.server";
 import { PurchasingError } from "../../../services/purchasing/errors";
 import { listPurchasingEvents } from "../../../services/purchasing/events.server";
 import { getIncomingQuantities } from "../../../services/purchasing/planning.server";
@@ -1338,6 +1344,117 @@ describe("purchase-order receiving", () => {
         subjectId: po.id,
       });
       expect(event.details).toMatchObject({ averageCostLines: 0, averageCostSkippedLines: 1 });
+    });
+
+    describe("sending averages to Shopify's cost per item", () => {
+      type Call = { id: string; cost: string };
+      let calls: Call[];
+      let refuse: string | null;
+      const admin = {
+        graphql: async (_query: string, options?: { variables?: Record<string, unknown> }) => {
+          const variables = options!.variables as { id: string; input: { cost: string } };
+          calls.push({ id: variables.id, cost: variables.input.cost });
+          return {
+            json: async () => ({
+              data: {
+                inventoryItemUpdate: refuse
+                  ? { inventoryItem: null, userErrors: [{ field: ["cost"], message: refuse }] }
+                  : { inventoryItem: { id: variables.id }, userErrors: [] },
+              },
+            }),
+          };
+        },
+      };
+      const receiveWithAdmin = (purchaseOrderId: string, lineItemId: string, acceptedQty: number) =>
+        postPurchaseOrderReceipt(
+          dbA,
+          admin,
+          RECEIVER,
+          { purchaseOrderId, idempotencyKey: nextKey(), lines: [{ lineItemId, acceptedQty }] },
+          enabled(),
+        );
+      const row = () => prisma.variantAverageCost.findFirst({ where: { variantGid: BLUE } });
+
+      beforeEach(() => {
+        calls = [];
+        refuse = null;
+      });
+
+      afterEach(async () => {
+        delete process.env.FEATURE_COST_SYNC;
+        await saveCostSyncSetting(dbA, false);
+      });
+
+      it("sends nothing while FEATURE_COST_SYNC is off, even with the shop's switch on", async () => {
+        await saveCostSyncSetting(dbA, true);
+        const po = await orderedAt("8", 5);
+
+        await receiveWithAdmin(po.id, po.lineId, 5);
+
+        expect(calls).toEqual([]);
+        expect(await readCostSyncState(dbA)).toEqual({ available: false, enabled: false });
+        expect((await row())!.shopifyCostPending).toBe(true);
+      });
+
+      it("sends nothing while the shop has not switched it on", async () => {
+        process.env.FEATURE_COST_SYNC = "true";
+        const po = await orderedAt("8", 5);
+
+        await receiveWithAdmin(po.id, po.lineId, 5);
+
+        expect(calls).toEqual([]);
+        expect(await readCostSyncState(dbA)).toEqual({ available: true, enabled: false });
+      });
+
+      it("sends the new average, rounded to the cent, when a receipt moves it", async () => {
+        process.env.FEATURE_COST_SYNC = "true";
+        await saveCostSyncSetting(dbA, true);
+        await setShopifyCost("10");
+        await stockElsewhere(26);
+        const po = await orderedAt("8");
+
+        await receiveWithAdmin(po.id, po.lineId, 15);
+
+        expect(calls).toEqual([{ id: `gid://shopify/InventoryItem/${BLUE_ITEM}`, cost: "9.33" }]);
+        const sent = (await row())!;
+        expect(sent.shopifyCostPending).toBe(false);
+        expect(sent.shopifyCost!.toString()).toBe("9.33");
+        expect(sent.shopifyCostSentAt).not.toBeNull();
+        expect(sent.shopifyCostError).toBeNull();
+      });
+
+      it("keeps a refused send waiting with its reason, and sends it on retry", async () => {
+        process.env.FEATURE_COST_SYNC = "true";
+        await saveCostSyncSetting(dbA, true);
+        const po = await orderedAt("8", 5);
+        refuse = "Cost must be positive";
+
+        const result = await receiveWithAdmin(po.id, po.lineId, 5);
+
+        expect(result.complete).toBe(true);
+        expect(await row()).toMatchObject({
+          shopifyCostPending: true,
+          shopifyCostError: "Cost must be positive",
+        });
+        expect(await costSyncBacklog(dbA)).toEqual({ pending: 1, failing: 1 });
+
+        refuse = null;
+        expect(await pushAverageCosts(dbA, admin)).toEqual({ sent: 1, failed: 0, left: 0 });
+        expect(await row()).toMatchObject({ shopifyCostPending: false, shopifyCostError: null });
+        expect(await costSyncBacklog(dbA)).toEqual({ pending: 0, failing: 0 });
+      });
+
+      it("does not send another shop's averages", async () => {
+        process.env.FEATURE_COST_SYNC = "true";
+        await saveCostSyncSetting(dbA, true);
+        const po = await orderedAt("8", 5);
+        await receive(po.id, [{ lineItemId: po.lineId, acceptedQty: 5 }]);
+        await saveCostSyncSetting(dbB, true);
+
+        expect(await pushAverageCosts(dbB, admin)).toEqual({ sent: 0, failed: 0, left: 0 });
+        expect(calls).toEqual([]);
+        await saveCostSyncSetting(dbB, false);
+      });
     });
 
     it("keeps events unchangeable and out of another shop's reach", async () => {

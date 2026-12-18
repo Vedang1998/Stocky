@@ -309,6 +309,7 @@ export async function applyAverageCosts(
         averageCost: state.average,
         currencyCode,
         lastEventId: state.eventId,
+        shopifyCostPending: true,
       },
     });
   }

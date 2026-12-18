@@ -1,5 +1,7 @@
 -- Average unit cost, Stocky's way (Q-005, owner decision 2026-12-18).
--- Additive only: two enums, two new merchant tables and one trigger function.
+-- Additive only: two enums, two new merchant tables, one trigger function and
+-- one column with a default on "ReplenishmentSettings" (the shop's switch for
+-- sending averages to Shopify's cost per item, off).
 -- "VariantAverageCost" holds each variant's current average in shop
 -- currency; "AverageCostEvent" records every change to it, written once.
 -- No existing table or row is altered; receipts posted before this migration
@@ -8,14 +10,18 @@
 -- for the app role) are applied by tenant:enforcement:apply from the
 -- manifest, as for every merchant table.
 --
--- Rollback: drop both tables, the function, then both enums. That loses the
--- averages and their history and nothing else.
+-- Rollback: drop both tables, the function, both enums and the settings
+-- column. That loses the averages, their history and the switch, and nothing
+-- else; costs already sent to Shopify stay there.
 
 -- CreateEnum
 CREATE TYPE "AverageCostEventKind" AS ENUM ('OPENING', 'RECEIPT', 'RECEIPT_REVERSAL');
 
 -- CreateEnum
 CREATE TYPE "AverageCostRule" AS ENUM ('OPENING', 'FIRST_COST', 'WEIGHTED', 'NEGATIVE_STOCK_RESET', 'KEPT_STOCK_WOULD_BE_NEGATIVE', 'KEPT_NO_STOCK_LEFT', 'KEPT_COST_WOULD_BE_NEGATIVE');
+
+-- AlterTable
+ALTER TABLE "ReplenishmentSettings" ADD COLUMN     "syncAverageCostToShopify" BOOLEAN NOT NULL DEFAULT false;
 
 -- CreateTable
 CREATE TABLE "VariantAverageCost" (
@@ -25,6 +31,10 @@ CREATE TABLE "VariantAverageCost" (
     "averageCost" DECIMAL(20,6),
     "currencyCode" VARCHAR(8),
     "lastEventId" VARCHAR(64),
+    "shopifyCostPending" BOOLEAN NOT NULL DEFAULT false,
+    "shopifyCost" DECIMAL(20,2),
+    "shopifyCostSentAt" TIMESTAMP(3),
+    "shopifyCostError" VARCHAR(1000),
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "updatedAt" TIMESTAMP(3) NOT NULL,
 
@@ -78,6 +88,9 @@ CREATE TABLE "AverageCostEvent" (
 
 -- CreateIndex
 CREATE UNIQUE INDEX "VariantAverageCost_shopId_id_key" ON "VariantAverageCost"("shopId", "id");
+
+-- CreateIndex
+CREATE INDEX "VariantAverageCost_shopId_shopifyCostPending_idx" ON "VariantAverageCost"("shopId", "shopifyCostPending");
 
 -- CreateIndex
 CREATE UNIQUE INDEX "VariantAverageCost_shopId_variantGid_key" ON "VariantAverageCost"("shopId", "variantGid");

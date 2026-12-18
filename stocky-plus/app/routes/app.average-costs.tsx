@@ -2,17 +2,28 @@
  * Average costs: each variant's average unit cost, worked out Stocky's way
  * from the purchase orders received, and for one variant every change to it.
  */
-import type { HeadersFunction, LoaderFunctionArgs } from "react-router";
-import { useLoaderData } from "react-router";
+import type {
+  ActionFunctionArgs,
+  HeadersFunction,
+  LoaderFunctionArgs,
+} from "react-router";
+import { Form, useActionData, useLoaderData, useNavigation } from "react-router";
 import { boundary } from "@shopify/shopify-app-react-router/server";
+import { requireActivePlanSnapshot } from "../billing/entitlements.server";
 import { formatMoney } from "../lib/decimal-format";
 import { AVERAGE_COST_RULE_LABELS } from "../lib/purchasing/average-cost";
 import { formatInstant } from "../lib/replenishment/worksheet/describe";
 import { isProductVariantGid } from "../lib/shopify-gid";
+import { saveCostSyncSetting } from "../lib/replenishment/settings.server";
 import {
   getAverageCostHistory,
   listAverageCosts,
 } from "../services/purchasing/average-cost.server";
+import {
+  costSyncBacklog,
+  pushAverageCosts,
+  readCostSyncState,
+} from "../services/purchasing/average-cost-sync.server";
 import { readShopReportingProfile } from "../tenant/bootstrap.server";
 import { requireAdminTenant } from "../tenant/require-admin-tenant.server";
 
@@ -69,9 +80,14 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     };
   }
 
-  const list = await listAverageCosts(db, pageNumber(search));
+  const [list, sync] = await Promise.all([
+    listAverageCosts(db, pageNumber(search)),
+    readCostSyncState(db),
+  ]);
   return {
     kind: "list" as const,
+    sync,
+    backlog: sync.enabled ? await costSyncBacklog(db) : null,
     page: list.page,
     pages: list.pages,
     total: list.total,
@@ -84,6 +100,111 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     })),
   };
 };
+
+export const action = async ({ request }: ActionFunctionArgs) => {
+  const { admin, db } = await requireAdminTenant({ request });
+  const intent = String((await request.formData()).get("intent") ?? "");
+  const sync = await readCostSyncState(db);
+  if (!sync.available) {
+    return { ok: false, message: "Sending costs to Shopify is not available." };
+  }
+  await requireActivePlanSnapshot(db, admin, { limits: false });
+
+  if (intent === "sync-off") {
+    await saveCostSyncSetting(db, false);
+    return { ok: true, message: "Average costs will no longer be sent to Shopify." };
+  }
+  if (intent === "sync-on") {
+    await saveCostSyncSetting(db, true);
+    return {
+      ok: true,
+      message:
+        "Average costs will be sent to Shopify's cost per item each time a purchase order is received.",
+    };
+  }
+  if (intent === "send-now") {
+    if (!sync.enabled) {
+      return { ok: false, message: "Turn on sending to Shopify first." };
+    }
+    const outcome = await pushAverageCosts(db, admin);
+    const parts = [`${units(outcome.sent)} sent to Shopify`];
+    if (outcome.failed > 0) parts.push(`${units(outcome.failed)} could not be sent`);
+    if (outcome.left > 0) parts.push(`${units(outcome.left)} still waiting`);
+    return { ok: outcome.failed === 0, message: `${parts.join(", ")}.` };
+  }
+  return { ok: false, message: "Unknown action." };
+};
+
+function IntentButton(props: { intent: string; busy: boolean; children: string }) {
+  return (
+    <Form method="post">
+      <input type="hidden" name="intent" value={props.intent} />
+      <s-button type="submit" disabled={props.busy}>
+        {props.children}
+      </s-button>
+    </Form>
+  );
+}
+
+function CostSync(props: {
+  sync: { available: boolean; enabled: boolean };
+  backlog: { pending: number; failing: number } | null;
+}) {
+  const { sync, backlog } = props;
+  const result = useActionData<typeof action>();
+  const busy = useNavigation().state !== "idle";
+  if (!sync.available) return null;
+  return (
+    <s-section heading="Cost per item in Shopify">
+      <s-stack direction="block" gap="base">
+        {result ? (
+          <s-banner tone={result.ok ? "success" : "warning"}>{result.message}</s-banner>
+        ) : null}
+        {sync.enabled ? (
+          <>
+            <s-paragraph>
+              Each time a purchase order is received, the new average costs are
+              sent to Shopify&apos;s cost per item, rounded to the cent.
+            </s-paragraph>
+            {backlog && backlog.pending > 0 ? (
+              <s-paragraph>
+                {units(backlog.pending)} average{" "}
+                {backlog.pending === 1 ? "cost has" : "costs have"} not reached
+                Shopify yet
+                {backlog.failing > 0
+                  ? `; ${units(backlog.failing)} failed the last time`
+                  : ""}
+                .
+              </s-paragraph>
+            ) : null}
+            <s-stack direction="inline" gap="base">
+              {backlog && backlog.pending > 0 ? (
+                <IntentButton intent="send-now" busy={busy}>
+                  Send waiting costs now
+                </IntentButton>
+              ) : null}
+              <IntentButton intent="sync-off" busy={busy}>
+                Stop sending to Shopify
+              </IntentButton>
+            </s-stack>
+          </>
+        ) : (
+          <>
+            <s-paragraph>
+              Average costs stay in ProPo. You can have them sent to
+              Shopify&apos;s cost per item each time a purchase order is
+              received. Sending overwrites the cost per item in Shopify and
+              cannot be undone.
+            </s-paragraph>
+            <IntentButton intent="sync-on" busy={busy}>
+              Send average costs to Shopify
+            </IntentButton>
+          </>
+        )}
+      </s-stack>
+    </s-section>
+  );
+}
 
 function Pager(props: { page: number; pages: number; href: (page: number) => string }) {
   const { page, pages, href } = props;
@@ -166,8 +287,7 @@ export default function AverageCosts() {
             cost × units received) ÷ (stock + units received), with stock counted
             across all locations. When stock was below zero, the average becomes
             the delivery&apos;s landed cost. Stocktakes, adjustments and transfers
-            do not change it. Average costs are kept in ProPo; they do not
-            change the cost per item in Shopify.
+            do not change it.
           </s-paragraph>
           {data.rows.length === 0 ? (
             <s-paragraph>
@@ -212,6 +332,7 @@ export default function AverageCosts() {
           )}
         </s-stack>
       </s-section>
+      <CostSync sync={data.sync} backlog={data.backlog} />
     </s-page>
   );
 }
