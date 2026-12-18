@@ -14,6 +14,7 @@ import type { AdminGraphQLClient } from "../shopify-gql.server";
 import type { PurchasingActor } from "./actor.server";
 import { invalidInput, notFound, PurchasingError } from "./errors";
 import { recordPurchasingEvent } from "./events.server";
+import { lockSupplier } from "./supplier-records.server";
 import {
   assertVariantGids,
   isVariantGid,
@@ -219,16 +220,19 @@ function assertPriceTier(input: PriceTierInput): void {
   assertCost(input.unitCost, "Unit cost");
 }
 
-async function requireSupplier(db: TenantDb, supplierId: string): Promise<Supplier> {
-  const supplier: Supplier | null = await db.supplier.findFirst({
-    where: { id: supplierId },
-  });
-  if (!supplier) throw notFound("Supplier");
-  return supplier;
+/** Inside a transaction: the supplier, locked for the rest of it. */
+async function lockActiveSupplier(tx: TenantDb, supplierId: string): Promise<Supplier> {
+  return assertActive(await lockSupplier(tx, supplierId));
 }
 
-async function requireActiveSupplier(db: TenantDb, supplierId: string): Promise<Supplier> {
-  const supplier = await requireSupplier(db, supplierId);
+/** Outside a transaction: an early check before slower work, without a lock. */
+async function requireActiveSupplier(db: TenantDb, supplierId: string): Promise<void> {
+  const supplier: Supplier | null = await db.supplier.findFirst({ where: { id: supplierId } });
+  if (!supplier) throw notFound("Supplier");
+  assertActive(supplier);
+}
+
+function assertActive(supplier: Supplier): Supplier {
   if (supplier.status !== "ACTIVE") {
     throw new PurchasingError(
       "invalid_state",
@@ -473,7 +477,7 @@ export async function updateSupplier(
   input: SupplierProfileInput,
 ): Promise<void> {
   await db.$transaction(async (tx) => {
-    const supplier = await requireActiveSupplier(tx, supplierId);
+    const supplier = await lockActiveSupplier(tx, supplierId);
     const fields = changedFields(supplier, input);
     if (fields.length === 0) return;
     if (fields.includes("name")) {
@@ -497,7 +501,7 @@ export async function setSupplierArchived(
   archived: boolean,
 ): Promise<void> {
   await db.$transaction(async (tx) => {
-    const supplier = await requireSupplier(tx, supplierId);
+    const supplier = await lockSupplier(tx, supplierId);
     const target: SupplierStatus = archived ? "ARCHIVED" : "ACTIVE";
     if (supplier.status === target) return;
     if (!archived) await assertNameAvailable(tx, supplier.name, supplierId);
@@ -521,7 +525,7 @@ export async function deleteSupplier(
   supplierId: string,
 ): Promise<void> {
   await db.$transaction(async (tx) => {
-    const supplier = await requireSupplier(tx, supplierId);
+    const supplier = await lockSupplier(tx, supplierId);
     const orders: number = await tx.purchaseOrder.count({ where: { supplierId } });
     if (orders > 0) {
       throw new PurchasingError(
@@ -565,7 +569,7 @@ export async function addSupplierProducts(
   const available = requested.filter((gid) => variants.has(gid));
 
   return db.$transaction(async (tx) => {
-    await requireActiveSupplier(tx, supplierId);
+    await lockActiveSupplier(tx, supplierId);
     const existing: Array<{ shopifyVariantId: string }> =
       available.length === 0
         ? []
@@ -688,7 +692,7 @@ export async function saveSupplierProduct(
   }
 
   return db.$transaction(async (tx) => {
-    await requireActiveSupplier(tx, supplierId);
+    await lockActiveSupplier(tx, supplierId);
     const mapping: SupplierSkuMapping = await tx.supplierSkuMapping.upsert({
       where: {
         shopId_supplierId_shopifyVariantId: {
@@ -729,7 +733,7 @@ export async function removeSupplierProduct(
   mappingId: string,
 ): Promise<void> {
   await db.$transaction(async (tx) => {
-    await requireActiveSupplier(tx, supplierId);
+    await lockActiveSupplier(tx, supplierId);
     const mapping: SupplierSkuMapping | null = await tx.supplierSkuMapping.findFirst({
       where: { id: mappingId, supplierId },
     });
@@ -773,7 +777,7 @@ export async function addPriceTier(
   try {
     return await db.$transaction(
       async (tx) => {
-        await requireActiveSupplier(tx, supplierId);
+        await lockActiveSupplier(tx, supplierId);
         const mapping: { id: string } | null = await tx.supplierSkuMapping.findFirst({
           where: { supplierId, shopifyVariantId: input.variantGid },
           select: { id: true },
@@ -832,7 +836,7 @@ export async function removePriceTier(
   tierId: string,
 ): Promise<void> {
   await db.$transaction(async (tx) => {
-    await requireActiveSupplier(tx, supplierId);
+    await lockActiveSupplier(tx, supplierId);
     const tier: VolumePriceTier | null = await tx.volumePriceTier.findFirst({
       where: { id: tierId, supplierId },
     });

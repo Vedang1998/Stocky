@@ -201,6 +201,14 @@ Internal notes, references and receipts do not change it; a receipt takes the
 order's row lock instead of naming a version. `sentVersion` records what the
 supplier last received.
 
+Changes to a supplier (profile, archive, restore, delete, its products and
+price tiers) and every new or duplicated purchase order take the supplier's
+row lock (`lockSupplier`) first, before any purchase order's lock. Two of them
+at once run one after the other, so the second gets a plain answer: a
+supplier deleted while an order was being created is "not found" for the
+order, an order created first stops the delete, and a price tier added while
+its product is removed is refused instead of being left behind.
+
 ## Documents and exports
 
 `app/services/purchasing/documents.server.ts` renders every document from the

@@ -1,0 +1,20 @@
+import type { Supplier } from "@prisma/client";
+import type { TenantDb } from "../../tenant/tenant-db.server";
+import { notFound } from "./errors";
+
+/**
+ * Take the supplier's row lock for the rest of the transaction. Every change
+ * to a supplier, its products and price tiers, and every new purchase order
+ * for it takes the lock first, so two of them at once run one after the
+ * other and the second sees what the first did: a purchase order created
+ * while the supplier is deleted either stops the delete or finds the
+ * supplier gone, instead of failing on a missing parent row.
+ */
+export async function lockSupplier(tx: TenantDb, supplierId: string): Promise<Supplier> {
+  const locked: { count: number } = await tx.supplier.updateMany({
+    where: { id: supplierId },
+    data: { updatedAt: new Date() },
+  });
+  if (locked.count === 0) throw notFound("Supplier");
+  return (await tx.supplier.findFirst({ where: { id: supplierId } })) as Supplier;
+}
