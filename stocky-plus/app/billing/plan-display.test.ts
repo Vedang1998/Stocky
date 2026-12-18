@@ -126,6 +126,29 @@ describe("planTermRows", () => {
     expect(valueOf(rows, "monthlyPurchaseOrders").overLimit).toBe(false);
   });
 
+  it("marks an enforced limit at 80% or more as near, not one of one", () => {
+    const rows = planTermRows(essentials, {
+      locations: 1,
+      activeVariants: 2_000,
+      monthlyPurchaseOrders: 49,
+    });
+    expect(valueOf(rows, "activeVariants").nearLimit).toBe(true);
+    // Essentials' one location in use is the plan's normal state.
+    expect(valueOf(rows, "locations").nearLimit).toBe(false);
+    // Nothing enforces the purchase order allowance.
+    expect(valueOf(rows, "monthlyPurchaseOrders").nearLimit).toBe(false);
+    expect(
+      valueOf(
+        planTermRows(essentials, {
+          locations: 1,
+          activeVariants: 1_999,
+          monthlyPurchaseOrders: 0,
+        }),
+        "activeVariants",
+      ).nearLimit,
+    ).toBe(false);
+  });
+
   it("falls back to the bare limit when usage is unknown", () => {
     const rows = planTermRows(essentials, {
       locations: null,

@@ -4,7 +4,9 @@ import {
   currentMonthlyBillingPeriod,
   entitlementSnapshot,
   hasCapability,
+  isNearingLimit,
   planLimitMessage,
+  planLimitWarningMessage,
   resolveEntitlements,
   selectActiveSubscription,
   snapshotAllowsChanges,
@@ -500,5 +502,52 @@ describe("planLimitMessage (owner decision 4)", () => {
         { limit: "activeVariants", used: 1, allowed: 0 },
       ]),
     ).toContain("Over the Essentials plan: 1 active variant (0 included).");
+  });
+});
+
+describe("isNearingLimit", () => {
+  it("is true from 80% of a limit up to the limit itself", () => {
+    expect(isNearingLimit({ used: 11_999, allowed: 15_000 })).toBe(false);
+    expect(isNearingLimit({ used: 12_000, allowed: 15_000 })).toBe(true);
+    expect(isNearingLimit({ used: 15_000, allowed: 15_000 })).toBe(true);
+  });
+
+  it("is false past the limit, where the block applies instead", () => {
+    expect(isNearingLimit({ used: 15_001, allowed: 15_000 })).toBe(false);
+  });
+
+  it("rounds the threshold up for small limits", () => {
+    // 80% of 5 locations is 4; of 3 it is 2.4, so 3.
+    expect(isNearingLimit({ used: 4, allowed: 5 })).toBe(true);
+    expect(isNearingLimit({ used: 2, allowed: 3 })).toBe(false);
+    expect(isNearingLimit({ used: 3, allowed: 3 })).toBe(true);
+  });
+
+  it("never warns about a limit of one or none", () => {
+    expect(isNearingLimit({ used: 1, allowed: 1 })).toBe(false);
+    expect(isNearingLimit({ used: 0, allowed: 0 })).toBe(false);
+  });
+});
+
+describe("planLimitWarningMessage", () => {
+  it("says how close the store is and what happens past the limit", () => {
+    expect(
+      planLimitWarningMessage("Essentials", [
+        { limit: "activeVariants", used: 2_100, allowed: 2_500 },
+      ]),
+    ).toBe(
+      "Close to the Essentials plan's limits: 2,100 active variants of 2,500. Past a limit, starting new work stops until you change the plan in Billing or archive products in Shopify.",
+    );
+  });
+
+  it("names both limits when both are close", () => {
+    expect(
+      planLimitWarningMessage("Growth", [
+        { limit: "locations", used: 4, allowed: 5 },
+        { limit: "activeVariants", used: 12_000, allowed: 15_000 },
+      ]),
+    ).toBe(
+      "Close to the Growth plan's limits: 4 active locations of 5, 12,000 active variants of 15,000. Past a limit, starting new work stops until you change the plan in Billing or reduce both in Shopify.",
+    );
   });
 });
