@@ -15,7 +15,8 @@ Do not publish until each item is done, or the statement is rewritten to match w
 | 4 | Encryption at rest | The app encrypts the Shopify access tokens it stores. Encryption of the rest of the database is not provable from the repository, so the policy does not claim it. | If Railway confirms volume encryption at rest, add it with Railway's wording. |
 | 5 | Service providers and hosting region | Railway hosts the app, the PostgreSQL database and the Redis queue (project "ProPo", created 11 Dec). No other service receives store data: the app calls only Shopify's APIs. | `OWNER TO FILL`: Railway region, the support email provider for `support@propohq.com`, and any provider added before launch (error tracking, email sending). |
 | 6 | Stocky import | Not on `main` yet (#251). When it merges: the merchant uploads a Stocky export file; ProPo reads suppliers, supplier products and planning levels from it into the records listed in 3.3. | When #251 merges, add a line to 3.3 and say whether the uploaded file is kept (check `app/routes/app.stocky-import.tsx`). |
-| 7 | Contact details | `OWNER TO FILL` | Registered address, privacy contact email, and how material changes are announced. |
+| 7 | Assisted migration (sections 3.10 and 5) | Decided 2026-12-18: any store that asks gets free hands-on migration help. The merchant emails its Stocky export, and staff may use outside AI tools to read and tidy the files before importing them with the merchant or, through Shopify collaborator access, for them. This is a support process, not app code. | **Counsel question:** may store files go to outside AI tools, and on what terms? For example: business or API terms that bar training on the data, a data processing agreement, and each tool named as a sub-processor. Consumer chat accounts are unlikely to qualify. `OWNER TO FILL`: each AI tool and provider actually used, where the files are stored, and how soon after the import they are deleted. Until counsel answers, use no AI tool on merchant files. |
+| 8 | Contact details | `OWNER TO FILL` | Registered address, privacy contact email, and how material changes are announced. |
 
 Everything else below matches the code as of `34b09cf`. Re-check this policy whenever the data model, the webhook list, the requested scopes or the hosting change.
 
@@ -99,7 +100,11 @@ If you contact us, we keep the messages and the contact details you use. `OWNER 
 
 - No advertising, analytics or tracking cookies.
 - No sale of personal information, and no sharing for cross-context behavioral advertising.
-- No sending of store data to AI or machine-learning services. `If AI features ship later, update this line before they go live.`
+- The ProPo app sends no store data to AI or machine-learning services. `If AI features ship later, update this line before they go live.` Files you send us for migration help are covered in 3.10.
+
+### 3.10 Files you send us for migration help
+
+If you ask us to help you move from Stocky, you email us your Stocky export. It holds your suppliers and their contact details, the products each supplier sells you with codes and costs, and your planning levels. We use it only to import those records into your ProPo store, with you or, if you add us as a collaborator on your store, for you. We may use the AI tools listed in section 5 to read and tidy the files. We delete the files `OWNER TO FILL: N` days after the import.
 
 ## 4. Why we use it
 
@@ -113,6 +118,7 @@ If you contact us, we keep the messages and the contact details you use. `OWNER 
 | Check which plan the store is on | 3.6 |
 | Keep data in step with Shopify, detect and repair sync errors, and keep the service secure | 3.7 |
 | Answer support requests | 3.8 |
+| Migration help you ask for | 3.10 |
 
 We use information only for these purposes. We do not use one store's information for another store.
 
@@ -125,6 +131,7 @@ We use information only for these purposes. We do not use one store's informatio
   |---|---|---|
   | Railway Corporation | Application hosting, PostgreSQL database and Redis job queue | `OWNER TO FILL: region` |
   | `OWNER TO FILL` | Support email (`support@propohq.com`) | `OWNER TO FILL` |
+  | `OWNER TO FILL` (one row per AI tool, after counsel answers checklist item 7) | Reading and tidying files sent for migration help (3.10) | `OWNER TO FILL` |
 
 - **Authorities**, when the law requires it.
 - **A buyer or successor**, if IVYY's business is sold or merged, under this policy's terms.

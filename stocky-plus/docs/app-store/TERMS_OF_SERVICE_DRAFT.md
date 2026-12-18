@@ -29,6 +29,7 @@
 | 5 | Minimum age or business-use wording. | Counsel |
 | 6 | How changes to the terms are announced (email or in-app notice). ProPo stores no merchant email address today, so "we will email you" needs a source for the address. | `OWNER TO FILL` |
 | 7 | Stocky import (#251): add a line under section 4 when it merges. Import is the merchant's choice and copies the file's suppliers, supplier products and planning levels into ProPo. Nothing is written to Shopify. | App Store lane |
+| 8 | Migration help (section 7): files sent for assisted migration may be processed with outside AI tools named in the privacy policy. **Counsel question:** is the consent wording in section 7 enough, and do the tools need a data processing agreement? See privacy checklist item 7. | Counsel |
 
 ---
 
@@ -87,6 +88,8 @@ We may suspend a store's access if it breaks these terms or puts the service or 
 ## 7. Support
 
 Contact us at `OWNER TO CONFIRM: support@propohq.com`. `OWNER TO FILL: support hours and response time, if any.`
+
+**Migration help.** If you ask, we help you move from Stocky at no charge. You send us your Stocky export, and we import it with you, or for you if you give us collaborator access to your store. By sending the files you agree that we may process them for that purpose, including with the outside AI tools named in our privacy policy. When we import with you, you see the summary before anything is imported. The import writes nothing to Shopify.
 
 ## 8. Warranties and liability
 
