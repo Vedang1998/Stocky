@@ -1,0 +1,300 @@
+/**
+ * Importing a Stocky data export against PostgreSQL through the tenant
+ * database wrapper: what is created, what is reused, what is left out, that
+ * a second import changes nothing, and that another shop is untouched. The
+ * export is synthetic (see test-utils/stocky-export.ts).
+ */
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { Prisma, type PrismaClient } from "@prisma/client";
+import type { PurchasingActor } from "../../../services/purchasing/actor.server";
+import { createSupplier, setSupplierArchived } from "../../../services/purchasing/suppliers.server";
+import { readStockyExport, type StockyExport } from "../../../services/stocky-import/stocky-export.server";
+import {
+  applyStockyImport,
+  previewStockyImport,
+} from "../../../services/stocky-import/stocky-import.server";
+import {
+  LOCATION_LEVEL_COLUMNS,
+  STOCKY_MANIFEST,
+  stockyCsv,
+  stockyZip,
+  SUPPLIER_COLUMNS,
+  SUPPLIER_PRODUCT_COLUMNS,
+  VARIANT_COLUMNS,
+} from "../../../test-utils/stocky-export";
+import {
+  completeLocationData,
+  completeProductData,
+  completeVariantData,
+} from "../../../../scripts/tenant-enforcement/tests/pr5-f3-test-helpers";
+import { issueTenantAuthority } from "../../authority.server";
+import { createTenantDb, type TenantDb } from "../../tenant-db.server";
+import {
+  requireRuntimeUrl,
+  resetAndEnforce,
+  seedActivePlans,
+  seedTwoShops,
+  SHOP_A_DOMAIN,
+  SHOP_B_DOMAIN,
+} from "./helpers";
+
+const BUYER: PurchasingActor = { type: "STAFF", id: "42" };
+const BLUE = "gid://shopify/ProductVariant/1001";
+const RED = "gid://shopify/ProductVariant/1002";
+const WAREHOUSE = "gid://shopify/Location/501";
+
+function profile(name: string) {
+  return {
+    name,
+    accountNumber: null,
+    contactName: null,
+    contactEmail: null,
+    contactPhone: null,
+    preferredContactMethod: null,
+    website: null,
+    addressLine1: null,
+    addressLine2: null,
+    city: null,
+    region: null,
+    postalCode: null,
+    countryCode: null,
+    currency: "USD",
+    paymentTerms: null,
+    shippingTerms: null,
+    defaultTaxRatePercent: null,
+    defaultLeadTimeDays: null,
+    defaultRestockDays: null,
+    minimumOrderValue: null,
+    vendorNotes: null,
+  };
+}
+
+function stockyExport(): StockyExport {
+  return readStockyExport(
+    stockyZip({
+      "manifest.json": STOCKY_MANIFEST,
+      "suppliers.csv": stockyCsv(SUPPLIER_COLUMNS, [
+        {
+          "Supplier ID": "11",
+          Name: "Acme Wholesale",
+          Hidden: "false",
+          Currency: "base",
+          "Contact email": "orders@acme.example",
+          Country: "Canada",
+          "Order for days": "30",
+        },
+        { "Supplier ID": "12", Name: "Euro Goods", Hidden: "true", Currency: "eur" },
+        { "Supplier ID": "13", Name: "Bad Email Co", Hidden: "false", "Contact email": "not an email" },
+      ]),
+      "supplier_variant_costs.csv": stockyCsv(SUPPLIER_PRODUCT_COLUMNS, [
+        {
+          "Supplier ID": "11",
+          "Variant Shopify ID": "1001",
+          "Supplier code": "AC-1",
+          "Base cost price": "4.5",
+          "Minimum order": "12",
+          "Pack size": "6",
+        },
+        { "Supplier ID": "11", "Variant Shopify ID": "1009" },
+        { "Supplier ID": "12", "Variant Shopify ID": "1002", "Local cost price": "8.25" },
+      ]),
+      "product_variants.csv": stockyCsv(VARIANT_COLUMNS, [
+        { "Variant Shopify ID": "1001", "Minimum stock": "5", "Shelf limit": "40" },
+        { "Variant Shopify ID": "1002", "Minimum stock": "5", "Shelf limit": "40" },
+        { "Variant Shopify ID": "1009", "Lead time": "3" },
+      ]),
+      "min_max_available.csv": stockyCsv(LOCATION_LEVEL_COLUMNS, [
+        { "Location Shopify ID": "501", "Variant Shopify ID": "1001", "Maximum stock": "10" },
+      ]),
+    }),
+  );
+}
+
+describe("Stocky import", () => {
+  let prisma: PrismaClient;
+  let dbA: TenantDb;
+  let dbB: TenantDb;
+
+  beforeAll(async () => {
+    const ctx = await resetAndEnforce();
+    prisma = ctx.migrationPrisma;
+    await ctx.runtimePrisma.$disconnect();
+    const shops = await seedTwoShops(prisma);
+    await seedActivePlans(prisma, [shops.shopA, shops.shopB]);
+    await prisma.shopifyProductFact.createMany({
+      data: [
+        completeProductData({ id: "101", shopId: shops.shopA.id, title: "Widget" }),
+        completeProductData({ id: "109", shopId: shops.shopB.id, title: "Gadget" }),
+      ],
+    });
+    await prisma.shopifyVariantFact.createMany({
+      data: [
+        completeVariantData({ id: "1001", shopId: shops.shopA.id, productId: "101" }),
+        completeVariantData({ id: "1002", shopId: shops.shopA.id, productId: "101" }),
+        completeVariantData({ id: "901", shopId: shops.shopB.id, productId: "109" }),
+      ],
+    });
+    await prisma.shopifyLocationFact.create({
+      data: completeLocationData({ id: "501", shopId: shops.shopA.id }),
+    });
+    requireRuntimeUrl();
+    dbA = createTenantDb(
+      issueTenantAuthority({
+        shopId: shops.shopA.id,
+        myshopifyDomain: SHOP_A_DOMAIN,
+        source: "verified_admin_request",
+      }),
+    );
+    dbB = createTenantDb(
+      issueTenantAuthority({
+        shopId: shops.shopB.id,
+        myshopifyDomain: SHOP_B_DOMAIN,
+        source: "verified_admin_request",
+      }),
+    );
+  }, 180_000);
+
+  beforeEach(async () => {
+    await prisma.$executeRawUnsafe(
+      `TRUNCATE TABLE "PurchasingEvent", "SupplierSkuMapping", "Supplier",
+         "ReplenishmentVariantRule", "ReplenishmentLevelChange" CASCADE`,
+    );
+  });
+
+  afterAll(async () => {
+    await prisma?.$disconnect();
+  });
+
+  async function suppliersOf(db: TenantDb) {
+    return (await db.supplier.findMany({ orderBy: { name: "asc" } })) as Array<{
+      id: string;
+      name: string;
+      status: string;
+      currency: string;
+      contactEmail: string | null;
+      countryCode: string | null;
+      vendorNotes: string | null;
+      defaultRestockDays: number | null;
+    }>;
+  }
+
+  it("shows what it would do without changing anything", async () => {
+    const counts = await previewStockyImport(dbA, stockyExport(), "CAD");
+
+    expect(counts).toMatchObject({
+      suppliers: { created: 3, reused: 0, archived: 1 },
+      supplierProducts: { added: 2, alreadyLinked: 0, notInCatalog: 1 },
+      levels: { variants: 3, notInCatalog: 1 },
+    });
+    expect(counts.problems.map((p) => p.message)).toEqual([
+      "Bad Email Co: Contact email is not a valid address. It was left out.",
+    ]);
+    expect(await prisma.supplier.count()).toBe(0);
+    expect(await prisma.replenishmentVariantRule.count()).toBe(0);
+  });
+
+  it("creates suppliers with their products and sets the planning levels", async () => {
+    const counts = await applyStockyImport(dbA, BUYER, stockyExport(), "CAD");
+
+    expect(counts).toMatchObject({
+      suppliers: { created: 3, reused: 0, archived: 1 },
+      supplierProducts: { added: 2, alreadyLinked: 0, notInCatalog: 1 },
+      levels: { variants: 3, notInCatalog: 1 },
+    });
+    const suppliers = await suppliersOf(dbA);
+    expect(suppliers).toMatchObject([
+      {
+        name: "Acme Wholesale",
+        status: "ACTIVE",
+        currency: "CAD",
+        contactEmail: "orders@acme.example",
+        countryCode: null,
+        vendorNotes: "Country: Canada",
+        defaultRestockDays: 30,
+      },
+      { name: "Bad Email Co", status: "ACTIVE", contactEmail: null },
+      { name: "Euro Goods", status: "ARCHIVED", currency: "EUR" },
+    ]);
+    const [acme, , euro] = suppliers;
+    const mappings = await prisma.supplierSkuMapping.findMany({ orderBy: { shopifyVariantId: "asc" } });
+    expect(
+      mappings.map((m) => [m.supplierId, m.shopifyVariantId, m.vendorSku, m.supplierCost?.toFixed(), m.moq, m.packSize]),
+    ).toEqual([
+      [acme!.id, BLUE, "AC-1", "4.5", 12, 6],
+      [euro!.id, RED, null, "8.25", 1, 1],
+    ]);
+    expect(
+      await prisma.purchasingEvent.findMany({
+        where: { subjectId: acme!.id },
+        select: { action: true, details: true },
+      }),
+    ).toEqual([
+      { action: "supplier.imported", details: { name: "Acme Wholesale", source: "stocky", products: 1 } },
+    ]);
+
+    const rules = await prisma.replenishmentVariantRule.findMany({
+      orderBy: [{ scopeKey: "asc" }, { variantGid: "asc" }],
+      select: { scopeKey: true, variantGid: true, minimumQuantity: true, shelfLimitQuantity: true },
+    });
+    expect(rules).toEqual([
+      { scopeKey: WAREHOUSE, variantGid: BLUE, minimumQuantity: null, shelfLimitQuantity: 10 },
+      { scopeKey: "SHOP", variantGid: BLUE, minimumQuantity: 5, shelfLimitQuantity: 40 },
+      { scopeKey: "SHOP", variantGid: RED, minimumQuantity: 5, shelfLimitQuantity: 40 },
+    ]);
+    // The levels are in the level history like any other bulk save.
+    expect(await prisma.replenishmentLevelChange.count()).toBe(3);
+  });
+
+  it("changes nothing when the same export is imported again", async () => {
+    await applyStockyImport(dbA, BUYER, stockyExport(), "CAD");
+    // The merchant changed a cost in ProPo after the first import.
+    await prisma.supplierSkuMapping.updateMany({
+      where: { shopifyVariantId: BLUE },
+      data: { supplierCost: new Prisma.Decimal("5.00") },
+    });
+
+    const again = await applyStockyImport(dbA, BUYER, stockyExport(), "CAD");
+
+    expect(again).toMatchObject({
+      suppliers: { created: 0, reused: 3, archived: 0 },
+      supplierProducts: { added: 0, alreadyLinked: 2, notInCatalog: 1 },
+    });
+    expect(await prisma.supplier.count()).toBe(3);
+    const blue = await prisma.supplierSkuMapping.findFirstOrThrow({ where: { shopifyVariantId: BLUE } });
+    expect(blue.supplierCost?.toFixed(2)).toBe("5.00");
+    expect(await prisma.purchasingEvent.count({ where: { action: "supplier.products_added" } })).toBe(0);
+  });
+
+  it("reuses a supplier of the same name in any case, archived or not, and keeps its details", async () => {
+    const { id } = await createSupplier(dbA, BUYER, { ...profile("EURO GOODS"), contactName: "Kept" });
+    await setSupplierArchived(dbA, BUYER, id, true);
+
+    const counts = await applyStockyImport(dbA, BUYER, stockyExport(), "CAD");
+
+    expect(counts.suppliers).toEqual({ created: 2, reused: 1, archived: 0 });
+    const kept = await prisma.supplier.findUniqueOrThrow({ where: { id } });
+    expect(kept).toMatchObject({ name: "EURO GOODS", contactName: "Kept", currency: "USD" });
+    expect(await prisma.supplierSkuMapping.count({ where: { supplierId: id } })).toBe(1);
+    expect(
+      await prisma.purchasingEvent.findFirst({
+        where: { subjectId: id, action: "supplier.products_added" },
+        select: { details: true },
+      }),
+    ).toEqual({ details: { count: 1, source: "stocky" } });
+  });
+
+  it("does not touch or reuse another shop's suppliers", async () => {
+    const { id: theirs } = await createSupplier(dbB, BUYER, profile("Acme Wholesale"));
+
+    await applyStockyImport(dbA, BUYER, stockyExport(), "CAD");
+
+    expect((await suppliersOf(dbB)).map((s) => s.id)).toEqual([theirs]);
+    expect(await prisma.supplierSkuMapping.count({ where: { supplierId: theirs } })).toBe(0);
+    expect((await suppliersOf(dbA)).map((s) => s.name)).toEqual([
+      "Acme Wholesale",
+      "Bad Email Co",
+      "Euro Goods",
+    ]);
+    expect(await prisma.replenishmentVariantRule.count({ where: { shopId: dbB.authority.shopId } })).toBe(0);
+  });
+});
