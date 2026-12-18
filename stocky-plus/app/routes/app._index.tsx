@@ -38,7 +38,7 @@ import { PlanRequiredBanner } from "../components/PlanRequiredBanner";
 
 /** How many low-stock variants Home lists; the report has the rest. */
 const LOW_STOCK_ON_HOME = 5;
-/** How many overdue orders Home lists; the purchase-order list has the rest. */
+/** How many overdue orders Home lists; the purchase-order list's Overdue view has the rest. */
 const OVERDUE_ORDERS_ON_HOME = 5;
 
 /**
@@ -312,8 +312,8 @@ export default function Dashboard() {
             </s-table>
           </>
         )}
-        <s-link href="/app/reports/purchase-orders">
-          See the purchase orders report
+        <s-link href="/app/purchase-orders?view=overdue">
+          See every overdue order
         </s-link>
       </s-section>
 

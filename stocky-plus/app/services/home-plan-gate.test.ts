@@ -377,6 +377,10 @@ describe("Home page plan gate (SEC-18)", () => {
     expect(html).toContain("Northwind");
     expect(html).toContain("2026-12-01");
     expect(html).toContain(">9<");
+    // The list's Overdue view uses the same rule and has no date range, so
+    // its count agrees with Home's (R262-1).
+    expect(html).toContain('href="/app/purchase-orders?view=overdue"');
+    expect(html).not.toContain("/app/reports/purchase-orders");
   });
 
   it("says nothing is overdue instead of showing an empty table", async () => {
