@@ -1,0 +1,44 @@
+# Replenishment worksheets
+
+> Draft, checked against `main` at `34b09cf`. Formulas: `docs/replenishment/PARITY_ENGINE.md`. Remove this box before publishing.
+
+A worksheet lists a supplier's products with ProPo's suggested order quantity for each, and turns the quantities you settle on into draft purchase orders.
+
+## Create a worksheet
+
+1. Open **Replenishment**.
+2. Under **New worksheet**, choose the **Supplier** and the method (below).
+3. If you want them, tick **Raise suggestions to the supplier's minimum order quantity** and **Round suggestions up to full packs**. Both are off unless you tick them, and the unrounded suggestion is always shown beside the adjusted one.
+4. Click **Generate worksheet**.
+
+## Methods
+
+| Method                            | How the suggestion is worked out                                                                                                    |
+| --------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| **Last X days**                   | Units sold over the last X complete days (today is left out), divided by X, times the number of days you want to cover, minus stock |
+| **Custom date range**             | The same, over dates you choose. The range cannot end in the future.                                                                |
+| **Same period last year**         | Units sold in the same period a year ago, minus stock. Needs a year of sales history.                                               |
+| **Fill shelves**                  | Shelf limit minus stock                                                                                                             |
+| **Fill shelves if below minimum** | Shelf limit minus stock, only when stock is below the minimum                                                                       |
+| **Target stock level**            | Your target minus stock                                                                                                             |
+
+"Stock" is available units plus units already incoming. Suggestions are rounded up to a whole unit and are never below zero. Sales are net of refunds and returns.
+
+You can choose a sales period of up to two years. ProPo imports the last 60 days of orders when you install it, so a longer period only fills up over time. When part of the period has no history, the suggestion carries a warning.
+
+## Reading a worksheet
+
+- Each row shows **Suggested** and **Order**. **Order** starts at the suggestion; change it to what you actually want to order.
+- Click **View** on a row to see each step behind its suggestion.
+- **Columns** adds columns such as **Available**, **Incoming**, **Per day**, **Reorder point** and **ABC**.
+- A product gets no suggestion, with the reason shown, when Shopify does not track its inventory, when its stock is unknown, when a sales method has no history for the period, or when a shelf method is missing its shelf limit or minimum. Missing history is never treated as zero sales.
+- **Set levels** changes minimum, shelf limit and other planning levels for the products you select. ProPo keeps a record of the levels a bulk change replaced.
+- **Export CSV** downloads the worksheet.
+
+## Create purchase orders
+
+Under **Purchase orders**, choose **Deliver to** and click **Create draft** on the supplier's row. Each line's cost comes from the supplier's terms and price tiers. The draft opens in **Purchase orders**, where you can add charges such as shipping and duties, then mark it as sent.
+
+## Smart Forecast (Pro plan)
+
+The Pro plan adds Smart Forecast, shown separately from the standard suggestion. It never changes the standard suggestion. `OWNER TO CONFIRM: keep this section only if Smart Forecast is on and tested in the production build.`
