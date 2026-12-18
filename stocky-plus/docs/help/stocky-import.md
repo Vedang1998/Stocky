@@ -1,6 +1,6 @@
 # Import from Stocky
 
-> **Draft. Publish only once the import is in the production build** (PR #251, not on `main` at `34b09cf`). Text taken from `docs/purchasing/STOCKY_IMPORT.md` on that PR. Whether ProPo names Stocky in public copy is an open owner decision (listing draft, "Naming Stocky"). Remove this box before publishing.
+> **Draft. Publish only once the import is in the production build** (PR #251, not on `main` at `34b09cf`). Text taken from `docs/purchasing/STOCKY_IMPORT.md` on that PR. Naming Stocky here is settled (2026-12-18): plain descriptive words only, never "official", no Stocky or Shopify logo (listing draft, "Naming Stocky"). Remove this box before publishing.
 
 If you used Stocky, you can bring your suppliers, the products they sell you and your planning levels into ProPo from Stocky's data export.
 
