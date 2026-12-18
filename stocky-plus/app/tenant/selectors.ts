@@ -538,6 +538,30 @@ export const MODEL_UNIQUE_SELECTORS: Record<
       { kind: "compound", name: "shopId_id", fields: ["shopId", "id"] },
     ],
   },
+  VariantAverageCost: {
+    model: "VariantAverageCost",
+    selectors: [
+      { kind: "scalar", name: "id" },
+      { kind: "compound", name: "shopId_id", fields: ["shopId", "id"] },
+      {
+        kind: "compound",
+        name: "shopId_variantGid",
+        fields: ["shopId", "variantGid"],
+      },
+    ],
+  },
+  AverageCostEvent: {
+    model: "AverageCostEvent",
+    selectors: [
+      { kind: "scalar", name: "id" },
+      { kind: "compound", name: "shopId_id", fields: ["shopId", "id"] },
+      {
+        kind: "compound",
+        name: "shopId_receiptLineId_kind",
+        fields: ["shopId", "receiptLineId", "kind"],
+      },
+    ],
+  },
 };
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
