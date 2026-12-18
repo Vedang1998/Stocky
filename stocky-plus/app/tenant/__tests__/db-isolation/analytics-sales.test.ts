@@ -12,7 +12,9 @@ import {
   loadLowStock,
   loadLowStockPreview,
 } from "../../../lib/analytics/low-stock.server";
+import { loadOverdueOrdersPreview } from "../../../lib/analytics/overdue-orders.server";
 import { loadPurchaseOrders } from "../../../lib/analytics/purchase-orders.server";
+import { isOverdue } from "../../../lib/reports/purchase-order-reports";
 import { loadSalesHistory } from "../../../lib/analytics/sales-history.server";
 import {
   DemandHistoryTooLargeError,
@@ -1153,6 +1155,100 @@ describe("reports analytics over canonical facts (RLS enforced)", () => {
 
         expect(orders.map((order) => order.poNumber)).toEqual(["PO-B-IN"]);
         expect(orders[0]!.orderedUnits).toBe(77);
+      });
+    });
+
+    describe("overdue orders on Home", () => {
+      const TODAY = "2026-11-09";
+
+      async function seedDue(
+        shopId: string,
+        domain: string,
+        input: {
+          poNumber: string;
+          status: "DRAFT" | "SENT" | "ORDERED" | "PARTIAL" | "RECEIVED" | "CANCELLED" | "CLOSED";
+          expectedOn: string | null;
+          archived?: boolean;
+        },
+      ) {
+        const supplier = await migrationPrisma.supplier.create({
+          data: { shop: domain, shopId, name: `Supplier ${input.poNumber}` },
+        });
+        await migrationPrisma.purchaseOrder.create({
+          data: {
+            shop: domain,
+            shopId,
+            supplierId: supplier.id,
+            locationId: LOCATION_MAIN,
+            poNumber: input.poNumber,
+            status: input.status,
+            expectedOn: input.expectedOn ? new Date(`${input.expectedOn}T00:00:00Z`) : null,
+            archivedAt: input.archived ? new Date("2026-10-20T00:00:00Z") : null,
+            createdAt: new Date("2026-10-01T15:00:00Z"),
+          },
+        });
+      }
+
+      beforeAll(async () => {
+        const a = [shopAId, SHOP_A_DOMAIN] as const;
+        await seedDue(...a, { poNumber: "OD-OLD", status: "ORDERED", expectedOn: "2026-11-01" });
+        await seedDue(...a, { poNumber: "OD-MID", status: "PARTIAL", expectedOn: "2026-11-05" });
+        await seedDue(...a, { poNumber: "OD-SENT", status: "SENT", expectedOn: "2026-11-08" });
+        await seedDue(...a, { poNumber: "OD-TODAY", status: "ORDERED", expectedOn: TODAY });
+        await seedDue(...a, { poNumber: "OD-LATER", status: "ORDERED", expectedOn: "2026-11-20" });
+        await seedDue(...a, { poNumber: "OD-DRAFT", status: "DRAFT", expectedOn: "2026-10-01" });
+        await seedDue(...a, { poNumber: "OD-RECEIVED", status: "RECEIVED", expectedOn: "2026-10-01" });
+        await seedDue(...a, { poNumber: "OD-CANCELLED", status: "CANCELLED", expectedOn: "2026-10-01" });
+        await seedDue(...a, { poNumber: "OD-CLOSED", status: "CLOSED", expectedOn: "2026-10-01" });
+        await seedDue(...a, { poNumber: "OD-ARCHIVED", status: "ORDERED", expectedOn: "2026-10-01", archived: true });
+        await seedDue(shopBId, SHOP_B_DOMAIN, { poNumber: "OD-B", status: "ORDERED", expectedOn: "2026-10-01" });
+      });
+
+      it("lists orders past their expected date, longest overdue first, with days late", async () => {
+        const preview = await loadOverdueOrdersPreview(dbA, TODAY, 5);
+
+        expect(preview.count).toBe(3);
+        expect(preview.lines.map((line) => line.poNumber)).toEqual(["OD-OLD", "OD-MID", "OD-SENT"]);
+        expect(preview.lines.map((line) => line.daysLate)).toEqual([8, 4, 1]);
+        expect(preview.lines[0]).toMatchObject({
+          supplierName: "Supplier OD-OLD",
+          expectedOn: "2026-11-01",
+        });
+      });
+
+      it("counts every overdue order but lists only as many as asked for", async () => {
+        const preview = await loadOverdueOrdersPreview(dbA, TODAY, 2);
+
+        expect(preview.count).toBe(3);
+        expect(preview.lines.map((line) => line.poNumber)).toEqual(["OD-OLD", "OD-MID"]);
+      });
+
+      it("does not call an order expected today overdue, and does the day after", async () => {
+        expect((await loadOverdueOrdersPreview(dbA, "2026-11-08", 5)).count).toBe(2);
+        expect((await loadOverdueOrdersPreview(dbA, "2026-11-10", 5)).count).toBe(4);
+      });
+
+      it("agrees with the Overdue column of the purchase order reports", async () => {
+        const orders = await loadPurchaseOrders(
+          dbA,
+          localRangeToUtc("2026-01-01", "2026-12-31", TZ),
+        );
+        const reportOverdue = orders
+          .filter((order) => isOverdue(order, TODAY))
+          .map((order) => order.poNumber)
+          .sort();
+
+        const preview = await loadOverdueOrdersPreview(dbA, TODAY, 50);
+
+        expect(preview.lines.map((line) => line.poNumber).sort()).toEqual(reportOverdue);
+        expect(preview.count).toBe(reportOverdue.length);
+      });
+
+      it("keeps each shop's overdue orders to itself", async () => {
+        const preview = await loadOverdueOrdersPreview(dbB, TODAY, 5);
+
+        expect(preview.lines.map((line) => line.poNumber)).toEqual(["OD-B"]);
+        expect(preview.count).toBe(1);
       });
     });
 

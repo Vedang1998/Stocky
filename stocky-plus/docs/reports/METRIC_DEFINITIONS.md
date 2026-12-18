@@ -482,6 +482,11 @@ the report cannot disagree with the purchase order screen or its PDF.
 - **Overdue** is Yes for an order that is sent, ordered or partly received, not
   archived, with an expected date before today (shop-local). An order expected
   today is not overdue.
+- **Overdue orders on Home** use this same rule over all dates, not the
+  report's date range: the Home page counts every overdue order and lists the
+  five expected longest ago, with supplier, expected date and days late (today
+  minus the expected date, shop-local). It reads the orders as they are now,
+  changes nothing, and is blank until the shop's time zone has been synced.
 - Tiles: purchase orders listed; units ordered; units outstanding; value
   ordered. Drafts and cancelled orders count in the first tile only. Archived
   orders are left out of units outstanding.
