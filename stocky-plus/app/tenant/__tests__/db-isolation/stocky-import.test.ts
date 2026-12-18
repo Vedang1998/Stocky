@@ -477,4 +477,53 @@ describe("Stocky import", () => {
     expect(await prisma.purchaseOrder.count()).toBe(4);
     expect(await prisma.supplier.count({ where: { name: "Shoreline Goods" } })).toBe(1);
   });
+
+  it("imports a 50,000-variant catalog in one go without a transaction timing out", async () => {
+    const COUNT = 50_000;
+    const ids = Array.from({ length: COUNT }, (_, i) => String(2_000_000 + i));
+    const shopId = dbA.authority.shopId;
+    try {
+      for (let i = 0; i < COUNT; i += 5_000) {
+        await prisma.shopifyVariantFact.createMany({
+          data: ids.slice(i, i + 5_000).map((id) => completeVariantData({ id, shopId, productId: "101" })),
+        });
+      }
+      const data = readStockyExport(
+        stockyZip({
+          "manifest.json": STOCKY_MANIFEST,
+          "suppliers.csv": stockyCsv(SUPPLIER_COLUMNS, [
+            { "Supplier ID": "21", Name: "Big Wholesale", Hidden: "false", Currency: "base" },
+          ]),
+          "supplier_variant_costs.csv": stockyCsv(
+            SUPPLIER_PRODUCT_COLUMNS,
+            ids.map((id) => ({ "Supplier ID": "21", "Variant Shopify ID": id, "Base cost price": "1.25" })),
+          ),
+          "product_variants.csv": stockyCsv(
+            VARIANT_COLUMNS,
+            ids.map((id, i) => ({ "Variant Shopify ID": id, "Minimum stock": String(i % 7), "Shelf limit": "50" })),
+          ),
+        }),
+      );
+
+      const started = Date.now();
+      const counts = await applyStockyImport(dbA, BUYER, data, "CAD");
+      const seconds = (Date.now() - started) / 1000;
+
+      expect(counts).toMatchObject({
+        suppliers: { created: 1 },
+        supplierProducts: { added: COUNT, notInCatalog: 0 },
+        levels: { variants: COUNT, notInCatalog: 0 },
+      });
+      expect(await prisma.supplierSkuMapping.count()).toBe(COUNT);
+      // A bound for CI runners, well above what a merchant would wait for an upload.
+      expect(seconds).toBeLessThan(120);
+    } finally {
+      await prisma.$executeRawUnsafe(
+        `TRUNCATE TABLE "SupplierSkuMapping", "ReplenishmentVariantRule", "ReplenishmentLevelChange" CASCADE`,
+      );
+      for (let i = 0; i < COUNT; i += 5_000) {
+        await prisma.shopifyVariantFact.deleteMany({ where: { id: { in: ids.slice(i, i + 5_000) } } });
+      }
+    }
+  }, 300_000);
 });
