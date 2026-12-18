@@ -2,10 +2,12 @@
  * The contextual save bar markup the admin reads (Built for Shopify 4.1.5):
  * a `ui-save-bar` whose primary button saves and whose plain button discards.
  */
-import { createElement, type ReactNode } from "react";
+import { createElement, type ComponentProps, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { SaveBarForm } from "./SaveBarForm";
+
+type SaveBarFormProps = ComponentProps<typeof SaveBarForm>;
 
 vi.mock("react-router", async () => {
   const actual =
@@ -22,7 +24,7 @@ const render = (props: { saveDisabled?: boolean }) =>
   renderToStaticMarkup(
     createElement(
       SaveBarForm,
-      { id: "test-save-bar", failed: false, ...props },
+      { id: "test-save-bar", failed: false, ...props } as SaveBarFormProps,
       createElement("s-text-field", { name: "name", label: "Name" }),
     ),
   );
