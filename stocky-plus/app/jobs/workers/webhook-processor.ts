@@ -2,8 +2,6 @@ import { DelayedError, type Job } from "bullmq";
 import { randomUUID } from "node:crypto";
 import { unauthenticated } from "../../shopify.server";
 import type { WebhookJobData } from "../queue.server";
-import { enqueueAbcAnalysisForShop } from "../queue.server";
-import { runAbcAnalysis } from "../../services/forecasting.server";
 import {
   resolveTenantJobContext,
   TENANT_JOB_ENVELOPE_VERSION,
@@ -33,7 +31,6 @@ import {
   completeAttemptSuccess,
 } from "../../sync/lifecycle.server";
 import { SyncControlPlaneError } from "../../sync/errors";
-import { planPerShopSchedulerJobs } from "../../tenant/scheduler.server";
 import type { TenantDb } from "../../tenant/tenant-db.server";
 import { TenantAuthorityError } from "../../tenant/errors";
 import {
@@ -1008,14 +1005,6 @@ export async function processWebhookJob(
 export async function processCronJob(job: Job, token?: string) {
   const workerId = `cron-worker:${process.pid}:${randomUUID().slice(0, 8)}`;
 
-  if (job.name === "abc-analysis") {
-    const planned = await planPerShopSchedulerJobs();
-    for (const item of planned) {
-      await enqueueAbcAnalysisForShop(item.tenant);
-    }
-    return;
-  }
-
   const data = job.data as {
     tenant?: unknown;
     durableJobId?: string;
@@ -1025,7 +1014,6 @@ export async function processCronJob(job: Job, token?: string) {
   };
 
   if (
-    job.name === "abc-analysis-shop" ||
     job.name === "catalog-sync" ||
     job.name === "inventory-state-reconcile" ||
     job.name === "order-facts-sync" ||
@@ -1098,18 +1086,6 @@ export async function processCronJob(job: Job, token?: string) {
       );
 
       try {
-        if (job.name === "abc-analysis-shop") {
-          await runAbcAnalysis(ctx.db, "REVENUE");
-          await runAbcAnalysis(ctx.db, "VOLUME");
-          await completeAttemptSuccess({
-            durableJobId: durable.id,
-            shopId: durable.shopId,
-            attemptId: attempt.id,
-            workerId,
-          });
-          return;
-        }
-
         if (
           job.name === "catalog-sync" &&
           durable.payloadSchemaVersion !== "catalog-facts-v1"
@@ -1233,16 +1209,10 @@ export async function processCronJob(job: Job, token?: string) {
       return;
     }
 
-    const { db, tenant } = await requireJobContext(data.tenant, {
+    const { tenant } = await requireJobContext(data.tenant, {
       expectedJobNameOrTopic: job.name,
     });
     await assertShopProcessingEnabled(tenant.shopId);
-
-    if (job.name === "abc-analysis-shop") {
-      await runAbcAnalysis(db, "REVENUE");
-      await runAbcAnalysis(db, "VOLUME");
-      return;
-    }
     throw new SyncControlPlaneError(
       "legacy_envelope_unsupported",
       `${job.name} requires tenant-job-envelope-v3 after the PR5-F3 cutover`,

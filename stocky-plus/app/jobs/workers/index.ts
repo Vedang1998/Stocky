@@ -1,7 +1,7 @@
 import {
   createCronWorker,
   createWebhookWorker,
-  scheduleAbcAnalysisCron,
+  removeRetiredAbcSchedule,
 } from "../queue.server";
 import { processCronJob, processWebhookJob } from "./webhook-processor";
 import { dispatchPendingJobs } from "../../sync/dispatcher.server";
@@ -33,7 +33,7 @@ async function main() {
     console.log(`Cron job ${job.id} (${job.name}) completed`);
   });
 
-  await scheduleAbcAnalysisCron();
+  await removeRetiredAbcSchedule();
 
   // Optional dispatcher loop — DB is source of truth; Redis delivery is secondary.
   const dispatcherIntervalMs = Number(

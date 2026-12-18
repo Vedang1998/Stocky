@@ -431,6 +431,22 @@ export const ACCESS_EXCEPTIONS: AccessException[] = [
       "Retain while PR 4 correction suite requires disposable fixtures",
   },
   {
+    id: "EX-SYNC-TEST-RETIRED-ABC-JOBS-001",
+    path: "app/sync/__tests__/retired-abc-jobs.test.ts",
+    category: "migration_tests",
+    reason:
+      "Applies migration 20261218200000_retire_abc_analysis_jobs to seeded DurableJob rows on the disposable PostgreSQL harness",
+    permittedModelsOrOperations: [
+      "PrismaClient construction for test DB lifecycle",
+      "TRUNCATE via raw SQL in beforeEach",
+      "Running the migration file's SQL via raw SQL",
+    ],
+    productionRuntime: "no",
+    owner: "phase-1-pr4-sync-control-plane",
+    expirationPhaseOrRemovalCondition:
+      "Remove with the retire_abc_analysis_jobs migration test",
+  },
+  {
     id: "EX-SYNC-TEST-REINSTALL-FIRST-REQUEST-001",
     path: "app/sync/__tests__/reinstall-first-request.test.ts",
     category: "migration_tests",
