@@ -12,7 +12,7 @@ function readApp(rel: string): string {
 describe("legacy consumer characterization (PR5-F2C)", () => {
   it("Buying Table reads ShopifyVariantCache title, imageUrl, and inventoryItemId", () => {
     const source = readApp("routes/app.buying-table.tsx");
-    expect(source).toMatch(/shopifyVariantCache\.findUnique/);
+    expect(source).toMatch(/shopifyVariantCache\.findMany/);
     expect(source).toMatch(/cache\?\.title/);
     expect(source).toMatch(/cache\?\.imageUrl/);
     expect(source).toMatch(/cache\?\.inventoryItemId/);

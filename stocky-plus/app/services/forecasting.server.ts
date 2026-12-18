@@ -1,17 +1,31 @@
 import type { AbcClass, AbcMetric } from "@prisma/client";
 import type { TenantDb } from "../tenant/tenant-db.server";
+import { aggregateVariantWindow, type UnitEvent } from "../lib/analytics/net-units";
+import { loadSalesHistory } from "../lib/analytics/sales-history.server";
+import { formatCalendarDate } from "../lib/purchasing/form-input";
+import type { LocalDate } from "../lib/replenishment/local-date";
+import type { SampleWindow } from "../lib/replenishment/types";
+import { sampleWindowFor } from "../lib/replenishment/windows";
+import { isLocationGid } from "./purchasing/locations.server";
+import { getIncomingQuantities } from "./purchasing/planning.server";
 
 export interface ForecastInput {
-  /** @deprecated Untrusted display/legacy field — authority comes from TenantDb. */
-  shop?: string;
   variantId: string;
   locationId: string;
-  lookbackDays?: number;
-  lookbackStart?: Date;
-  lookbackEnd?: Date;
+  /** Sales period in shop calendar days, both ends included. */
+  window: SampleWindow;
+  demand: ForecastDemand;
   leadTimeDays?: number;
-  safetyStock?: number;
-  targetDaysOfStock?: number;
+  safetyStock: number;
+  targetDaysOfStock: number;
+}
+
+/** Sales and incoming units read once for every row of a page. */
+export interface ForecastDemand {
+  /** Net units sold across the whole store in the window (Stocky parity). */
+  unitsSold(variantGid: string, window: SampleWindow): number;
+  /** Units still due on open purchase orders for the forecast's location. */
+  incoming(variantGid: string): number;
 }
 
 export interface ForecastResult {
@@ -58,14 +72,13 @@ async function countOutOfStockDays(
   db: TenantDb,
   variantId: string,
   locationId: string,
-  start: Date,
-  end: Date,
+  window: SampleWindow,
 ): Promise<number> {
   const snapshots = await db.inventorySnapshot.findMany({
     where: {
       shopifyVariantId: variantId,
       locationId,
-      snapshotDate: { gte: start, lte: end },
+      snapshotDate: { gte: utcMidnight(window.start), lte: utcMidnight(window.end) },
     },
   });
 
@@ -75,137 +88,120 @@ async function countOutOfStockDays(
     .length;
 }
 
-async function getUnitsSold(
-  db: TenantDb,
-  variantId: string,
-  locationId: string,
-  start: Date,
-  end: Date,
-): Promise<number> {
-  const aggregates = await db.salesDailyAggregate.findMany({
-    where: {
-      shopifyVariantId: variantId,
-      locationId,
-      date: { gte: start, lte: end },
-    },
-  });
-  return aggregates.reduce(
-    (sum: number, a: { unitsSold: number }) => sum + a.unitsSold,
-    0,
-  );
+function utcMidnight(date: LocalDate): Date {
+  return new Date(`${date}T00:00:00.000Z`);
 }
 
-async function getIncomingQty(
-  db: TenantDb,
-  variantId: string,
-): Promise<number> {
-  const openPOs = await db.purchaseOrder.findMany({
-    where: {
-      status: { in: ["ORDERED", "PARTIAL"] },
-    },
-    include: { lineItems: true },
-  });
+/**
+ * The sales period a row reads, decided as worksheets decide it: the
+ * merchant's own dates for the product (a custom range) when set, otherwise
+ * the last `lookbackDays` complete days, so a part day does not lower the rate.
+ */
+export function forecastWindow(
+  today: LocalDate,
+  lookbackDays: number,
+  override?: { lookbackStart: Date; lookbackEnd: Date } | null,
+): SampleWindow {
+  const startDate = override && formatCalendarDate(override.lookbackStart);
+  const endDate = override && formatCalendarDate(override.lookbackEnd);
+  // suggestDays does not change the sales period.
+  const params =
+    startDate && endDate
+      ? { method: "CUSTOM_RANGE" as const, startDate, endDate, suggestDays: 1 }
+      : { method: "LAST_X_DAYS" as const, sampleDays: lookbackDays, suggestDays: 1 };
+  return sampleWindowFor(params, today)!;
+}
 
-  return openPOs.reduce(
-    (
-      sum: number,
-      po: {
-        lineItems: Array<{
-          shopifyVariantId: string;
-          orderedQty: number;
-          receivedQty: number;
-        }>;
-      },
-    ) => {
-      const line = po.lineItems.find((l) => l.shopifyVariantId === variantId);
-      if (!line) return sum;
-      return sum + (line.orderedQty - line.receivedQty);
-    },
-    0,
-  );
+/**
+ * Sales from stored Shopify orders for the variants over every window, and
+ * open purchase-order units for the location ("all" counts every location).
+ * Sales are store-wide whatever the location, as worksheets count them.
+ * Throws `AnalyticsPrerequisiteError` while the shop time zone is unknown.
+ */
+export async function loadForecastDemand(
+  db: TenantDb,
+  input: {
+    variantGids: string[];
+    windows: SampleWindow[];
+    locationId: string;
+    timeZone: string;
+    installedAt: Date | null;
+  },
+): Promise<ForecastDemand> {
+  const { variantGids, windows } = input;
+  if (variantGids.length === 0 || windows.length === 0) {
+    return { unitsSold: () => 0, incoming: () => 0 };
+  }
+  const startLocalDate = windows.map((w) => w.start).sort()[0];
+  const endLocalDate = windows.map((w) => w.end).sort().at(-1)!;
+  const [history, incoming] = await Promise.all([
+    loadSalesHistory(db, {
+      startLocalDate,
+      endLocalDate,
+      timeZone: input.timeZone,
+      reportCurrency: null,
+      variantGids,
+      onlyOrdersWithVariants: true,
+      installedAt: input.installedAt,
+    }),
+    getIncomingQuantities(db, {
+      variantGids,
+      ...(isLocationGid(input.locationId) ? { locationGid: input.locationId } : {}),
+    }),
+  ]);
+  const eventsByVariant = new Map<string, UnitEvent[]>();
+  for (const event of history.events) {
+    const events = eventsByVariant.get(event.variantGid);
+    if (events) events.push(event);
+    else eventsByVariant.set(event.variantGid, [event]);
+  }
+  return {
+    unitsSold: (variantGid, window) =>
+      aggregateVariantWindow(eventsByVariant.get(variantGid) ?? [], {
+        startLocalDate: window.start,
+        endLocalDate: window.end,
+      })[0]?.netUnits ?? 0,
+    incoming: (variantGid) => incoming.get(variantGid) ?? 0,
+  };
 }
 
 export async function computeForecast(
   db: TenantDb,
   input: ForecastInput,
 ): Promise<ForecastResult> {
-  const settings = await db.shopSettings.findUnique({
-    where: { shop: db.authority.myshopifyDomain },
-  });
+  const { window, safetyStock, targetDaysOfStock } = input;
+  const unitsSold = input.demand.unitsSold(input.variantId, window);
+  const incoming = input.demand.incoming(input.variantId);
 
-  const lookbackDays =
-    input.lookbackDays ?? settings?.defaultLookbackDays ?? 30;
-  const safetyStock =
-    input.safetyStock ?? settings?.defaultSafetyStock ?? 0;
-  const targetDaysOfStock =
-    input.targetDaysOfStock ?? settings?.targetDaysOfStock ?? 14;
-
-  const end = input.lookbackEnd ?? new Date();
-  const start =
-    input.lookbackStart ??
-    new Date(end.getTime() - lookbackDays * 24 * 60 * 60 * 1000);
-
-  const override = await db.forecastOverride.findUnique({
-    where: {
-      shop_variantId_locationId: {
-        shop: db.authority.myshopifyDomain,
-        variantId: input.variantId,
+  const [outOfStockDays, mapping, onHand] = await Promise.all([
+    countOutOfStockDays(db, input.variantId, input.locationId, window),
+    input.leadTimeDays === undefined
+      ? db.supplierSkuMapping.findFirst({
+          where: { shopifyVariantId: input.variantId },
+          include: { supplier: true },
+        })
+      : null,
+    db.inventorySnapshot.findFirst({
+      where: {
+        shopifyVariantId: input.variantId,
         locationId: input.locationId,
       },
-    },
-  });
-
-  const effectiveStart = override?.lookbackStart ?? start;
-  const effectiveEnd = override?.lookbackEnd ?? end;
-  const effectiveDays = Math.ceil(
-    (effectiveEnd.getTime() - effectiveStart.getTime()) /
-      (1000 * 60 * 60 * 24),
-  );
-
-  const [unitsSold, outOfStockDays, incoming] = await Promise.all([
-    getUnitsSold(
-      db,
-      input.variantId,
-      input.locationId,
-      effectiveStart,
-      effectiveEnd,
-    ),
-    countOutOfStockDays(
-      db,
-      input.variantId,
-      input.locationId,
-      effectiveStart,
-      effectiveEnd,
-    ),
-    getIncomingQty(db, input.variantId),
+      orderBy: { snapshotDate: "desc" },
+    }),
   ]);
 
   const dailySalesVelocity = calculateDailySalesVelocity(
     unitsSold,
-    effectiveDays,
+    window.days,
     outOfStockDays,
   );
-
-  const mapping = await db.supplierSkuMapping.findFirst({
-    where: { shopifyVariantId: input.variantId },
-    include: { supplier: true },
-  });
   const leadTimeDays =
     input.leadTimeDays ?? mapping?.supplier?.leadTimeDays ?? 7;
-
   const reorderPoint = calculateReorderPoint(
     dailySalesVelocity,
     leadTimeDays,
     safetyStock,
   );
-
-  const onHand = await db.inventorySnapshot.findFirst({
-    where: {
-      shopifyVariantId: input.variantId,
-      locationId: input.locationId,
-    },
-    orderBy: { snapshotDate: "desc" },
-  });
 
   const toBuy = calculateToBuy(
     reorderPoint,
@@ -218,7 +214,7 @@ export async function computeForecast(
   return {
     dailySalesVelocity,
     outOfStockDays,
-    effectiveLookbackDays: effectiveDays - outOfStockDays,
+    effectiveLookbackDays: window.days - outOfStockDays,
     reorderPoint,
     toBuy,
     onHand: onHand?.quantityAvailable ?? 0,
