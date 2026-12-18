@@ -60,7 +60,7 @@ import {
   type VariantSnapshot,
 } from "./variants.server";
 
-export const PURCHASE_ORDER_SOURCES = ["manual", "replenishment", "duplicate"] as const;
+export const PURCHASE_ORDER_SOURCES = ["manual", "replenishment", "duplicate", "file_import"] as const;
 export type PurchaseOrderSource = (typeof PURCHASE_ORDER_SOURCES)[number];
 
 export const MAX_ORDER_QUANTITY = 1_000_000;

@@ -1201,6 +1201,116 @@ describe("purchase-order pages", () => {
       expect(html + empty).not.toMatch(/NaN|\[object Object\]|undefined/);
     });
 
+    describe("purchase orders file", () => {
+      const importFile = async (csv: string) => {
+        const body = new FormData();
+        body.set("ordersFile", new Blob([csv], { type: "text/csv" }), "orders.csv");
+        const route = await import("../../../routes/app.purchase-orders");
+        return route.action({
+          request: new Request("https://app.example.test/app/purchase-orders", {
+            method: "POST",
+            body,
+          }),
+          params: {},
+          context: {},
+        } as unknown as ActionFunctionArgs);
+      };
+      const FILE = [
+        "PO number,Supplier,Destination,SKU,Variant ID,Quantity,Unit cost,Expected date,Notes",
+        "A-1,acme supply,warehouse,W-BLUE,,10,2.75,2026-12-01,First order",
+        "A-1,Acme Supply,,,202,4,,,",
+        "A-2,Acme Supply,Warehouse,W-RED,,3,1.10,,",
+      ].join("\n");
+
+      it("creates one draft per PO number, and none twice from the same file", async () => {
+        await createSupplier(dbA, BUYER, supplierProfile("Acme Supply"));
+
+        const first = await importFile(FILE);
+        const again = await importFile(FILE);
+
+        expect(first).toMatchObject({
+          ok: true,
+          notice: "2 draft purchase orders created: PO-1001, PO-1002. 1 line has no cost yet.",
+        });
+        expect(again).toMatchObject({
+          ok: true,
+          notice:
+            "0 draft purchase orders created; 2 already imported from this file: PO-1001, PO-1002.",
+        });
+        const orders = await prisma.purchaseOrder.findMany({
+          orderBy: { poNumber: "asc" },
+          include: { lineItems: { orderBy: { shopifyVariantId: "asc" } } },
+        });
+        expect(orders).toHaveLength(2);
+        expect(orders[0]).toMatchObject({
+          poNumber: "PO-1001",
+          status: "DRAFT",
+          locationId: WAREHOUSE,
+          notes: "First order",
+        });
+        expect(orders[0]!.expectedOn?.toISOString()).toBe("2026-12-01T00:00:00.000Z");
+        expect(
+          orders[0]!.lineItems.map((l) => [l.shopifyVariantId, l.orderedQty, l.unitCost.toString()]),
+        ).toEqual([
+          [BLUE, 10, "2.75"],
+          [RED, 4, "0"],
+        ]);
+        expect(orders[1]!.lineItems.map((l) => [l.shopifyVariantId, l.orderedQty])).toEqual([
+          [RED, 3],
+        ]);
+        const created = await prisma.purchasingEvent.findFirst({
+          where: { subjectId: orders[0]!.id, action: "purchase_order.created" },
+        });
+        expect(created?.details).toMatchObject({ source: "file_import" });
+      });
+
+      it("creates nothing when any row has a problem, and lists the rows", async () => {
+        await createSupplier(dbA, BUYER, supplierProfile("Acme Supply"));
+        await createSupplier(dbB, BUYER, supplierProfile("Shop B Supply"));
+
+        const result = await importFile(
+          [
+            "PO number,Supplier,Destination,SKU,Quantity",
+            "A-1,Acme Supply,Warehouse,W-BLUE,1",
+            "A-1,Other Supply,Warehouse,W-RED,1",
+            "A-2,Shop B Supply,,W-BLUE,1",
+            "A-3,Acme Supply,Back room,W-BLUE,1",
+            "A-4,Acme Supply,,W-BLUE,1",
+            "A-4,Acme Supply,,W-BLUE,2",
+            "A-5,Acme Supply,,W-BLUE,0",
+          ].join("\n"),
+        );
+        const noOrderColumn = await importFile("Supplier,SKU,Quantity\nAcme Supply,W-BLUE,1");
+
+        expect(result).toMatchObject({
+          ok: false,
+          error:
+            "Nothing was imported. Row 8: the quantity must be a whole number from 1 to 1,000,000.",
+        });
+        const fixedQuantity = await importFile(
+          [
+            "PO number,Supplier,Destination,SKU,Quantity",
+            "A-1,Acme Supply,Warehouse,W-BLUE,1",
+            "A-1,Other Supply,Warehouse,W-RED,1",
+            "A-2,Shop B Supply,,W-BLUE,1",
+            "A-3,Acme Supply,Back room,W-BLUE,1",
+            "A-4,Acme Supply,,W-BLUE,1",
+            "A-4,Acme Supply,,W-BLUE,2",
+          ].join("\n"),
+        );
+        expect(fixedQuantity).toMatchObject({
+          ok: false,
+          error:
+            "Nothing was imported. Row 3: PO A-1 has a different supplier from row 2. " +
+            'Row 4: no active supplier is named "Shop B Supply". Add it first, or fix the name. ' +
+            'Row 5: no active location is named "Back room". ' +
+            "Row 7: the same product as row 6 on PO A-4.",
+        });
+        expect(noOrderColumn).toMatchObject({ ok: false, error: "The file needs a PO number column." });
+        expect(await prisma.purchaseOrder.count()).toBe(0);
+      });
+    });
+
     it("shows an order with exact money, its history and the actions its status allows", async () => {
       const po = await purchaseOrder();
       succeeded(
