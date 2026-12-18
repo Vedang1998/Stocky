@@ -1,0 +1,112 @@
+# ProPo terms of service — DRAFT
+
+> **DRAFT — NOT FOR PUBLICATION. Requires review by a qualified lawyer before use.**
+> Prepared 2026-12-18 against `main` at `34b09cf`. To be published at `https://propohq.com/terms`, next to the privacy policy (`PRIVACY_POLICY_DRAFT.md`). Every statement about what ProPo does is checked against the code (see the table below). The legal clauses (warranty, liability, disputes, governing law) are placeholders for counsel. They are not advice. Remove this box and the checklist below before publishing.
+
+## Before publishing (remove this section from the public page)
+
+### Claims checked against the code
+
+| Statement in the terms | Where it is on `main` |
+|---|---|
+| Billed by Shopify, 14-day free trial, monthly or yearly | `app/billing/plans.ts` (`TRIAL_DAYS = 14`, monthly and annual prices); Shopify App Pricing hosts plan selection |
+| Plan limits on active locations and active product variants | `app/billing/plan-limits.server.ts` (#228) |
+| Over the limits, or without an active plan: records stay viewable and exportable, work already started can be finished, new work is refused | `app/components/PlanRequiredBanner.tsx` ("can still be viewed and exported"), `app/billing/plan-steps.ts` (finishing steps), `requirePlanFor` (#222, #232, #237) |
+| ProPo changes Shopify inventory only when a staff member completes a receipt, stock count, transfer step or adjustment | Inventory change ledger (`docs/DATA_AUTHORITY_MAP.md`, write surfaces). Each write kind has its own switch (`app/lib/feature-flags.server.ts`) |
+| ProPo does not send purchase orders to suppliers; they download as PDF | No email or other outbound service on `main`; the app calls only Shopify's APIs. PDF: `app/routes/app.purchase-orders_.$id_.pdf.tsx` |
+| CSV export of reports and worksheets | **Download CSV** on reports (`app/routes/app.reports.$reportId_.export.tsx`) and worksheet export |
+| Reorder suggestions are calculated by fixed formulas and shown with their steps | `docs/replenishment/PARITY_ENGINE.md`; **View** on a worksheet line |
+| Data deleted after uninstall | `docs/app-store/DATA_DELETION.md`; the privacy policy, section 6 |
+
+### Open items
+
+| # | Item | Owner |
+|---|---|---|
+| 1 | Refund policy. Shopify bills the charges; say whether IVYY gives refunds or credits, and how. | `OWNER TO FILL` with counsel |
+| 2 | Governing law, venue, and whether disputes go to arbitration. | Counsel |
+| 3 | Liability cap and warranty disclaimer wording. | Counsel |
+| 4 | Support hours and response time, if any are promised. Do not promise uptime: ProPo has no uptime monitoring or status page today. | `OWNER TO FILL` |
+| 5 | Minimum age or business-use wording. | Counsel |
+| 6 | How changes to the terms are announced (email or in-app notice). ProPo stores no merchant email address today, so "we will email you" needs a source for the address. | `OWNER TO FILL` |
+| 7 | Stocky import (#251): add a line under section 4 when it merges. Import is the merchant's choice and copies the file's suppliers, supplier products and planning levels into ProPo. Nothing is written to Shopify. | App Store lane |
+
+---
+
+# ProPo Terms of Service
+
+**Last updated:** `OWNER TO FILL: publication date`
+
+These terms are an agreement between IVYY LLC ("IVYY", "we", "us") and the business that installs ProPo on its Shopify store ("you"). By installing or using ProPo you accept these terms and the [ProPo Privacy Policy](https://propohq.com/privacy). If you install ProPo for a business, you confirm that you can accept these terms on its behalf.
+
+## 1. The service
+
+ProPo is an app for Shopify stores. It helps you plan purchasing, manage suppliers and purchase orders, receive deliveries, count stock, move stock between locations, and run inventory reports. It works inside your Shopify admin and in Shopify POS.
+
+ProPo needs an active Shopify store and the permissions you approve when you install it. Shopify's own terms continue to apply to your use of Shopify.
+
+## 2. Plans, trial and billing
+
+- **Billing through Shopify.** ProPo's plans are billed by Shopify, on your Shopify invoice, in the currency Shopify uses for your store. We never receive your card or bank details.
+- **Free trial.** Each paid plan starts with a 14-day free trial. You are not charged if you uninstall ProPo or cancel the plan before the trial ends.
+- **Plan prices and limits** are shown on Shopify's plan selection page and on the ProPo App Store listing. Each plan has limits on the number of active locations and active product variants.
+- **Changing or cancelling.** You can change plan from the Billing page in ProPo, and cancel by cancelling the plan or uninstalling the app. When Shopify ends a cancelled plan at the end of its billing period, ProPo keeps the plan active until that date.
+- **Refunds.** `OWNER TO FILL with counsel.`
+- **Price changes.** We may change prices. A new price applies to an existing plan only as Shopify's billing rules allow. `COUNSEL TO CONFIRM` against Shopify's App Pricing rules for existing subscribers.
+
+## 3. When the plan has ended or the store is over its limits
+
+If your store has no active plan, or is over its plan's limits:
+
+- your records in ProPo stay viewable, and reports can still be exported;
+- work already under way can be finished, for example receiving stock on a transfer that is already on its way;
+- new work, such as a new purchase order, transfer or stock count, cannot be started until the store has an active plan and is back within its limits.
+
+ProPo shows a notice on the affected pages and links to the Billing page.
+
+## 4. Your data
+
+- **You own your data.** This means your store's products, stock, orders, suppliers, purchase orders and the other records you create in ProPo. You give us permission to process it only to provide ProPo to you, as the privacy policy describes.
+- **Export.** ProPo's reports and replenishment worksheets can be downloaded as CSV files, and purchase orders as PDF files, while ProPo is installed.
+- **Deletion.** When you uninstall ProPo, we stop processing your store and delete your store's data as section 6 of the privacy policy describes. Deleted data cannot be recovered, so export anything you want to keep before you uninstall.
+- **Supplier contacts.** If you enter details of people at your suppliers, you confirm that you may share those details with us for this purpose.
+
+## 5. Your responsibilities
+
+- **Check before you order.** Reorder suggestions and forecasts are estimates based on your sales history, stock and the settings you choose. ProPo shows the steps behind each suggestion. You decide what to order, and you are responsible for the purchase orders you send.
+- **Stock changes in Shopify.** ProPo changes inventory quantities in your Shopify store only when a member of your staff completes a step that changes stock: a receipt, a stock count, a transfer step or an adjustment. Shopify remains the record of your sellable stock. Check counts and receipts before you complete them.
+- **Purchase orders to suppliers.** ProPo creates purchase orders and lets you download them as PDF files. It does not send them to your suppliers or place orders for you.
+- **Your staff.** Anyone with access to ProPo in your Shopify admin or Shopify POS can use it. Control that access in Shopify.
+- **Lawful use.** Use ProPo only for your own store's business, in line with the law and Shopify's terms. Do not try to reach other stores' data, interfere with the service, test its security without our written permission, copy or resell it, or use it to build a competing product.
+
+## 6. Availability and changes to ProPo
+
+We work to keep ProPo running and your data correct, but we do not promise that it will always be available or free of errors. We may change, add or remove features. If we remove a core feature you rely on, we will tell you in the app in advance where we can. `OWNER TO FILL with counsel: notice period.`
+
+We may suspend a store's access if it breaks these terms or puts the service or other stores at risk. Where we can, we will tell you first.
+
+## 7. Support
+
+Contact us at `OWNER TO CONFIRM: support@propohq.com`. `OWNER TO FILL: support hours and response time, if any.`
+
+## 8. Warranties and liability
+
+`COUNSEL TO DRAFT.` Usual topics: the service is provided "as is"; no warranty that suggestions or forecasts will match future sales; exclusion of indirect and consequential loss, including lost sales and stock-outs; a cap on IVYY's total liability (for example, the fees you paid for ProPo in the 12 months before the claim); and the limits the law does not allow us to exclude.
+
+## 9. Ending this agreement
+
+You can end this agreement at any time by uninstalling ProPo. We can end it with notice to you, or straight away if you seriously break these terms. When it ends, sections 4 (deletion), 8 and 11 continue to apply.
+
+## 10. Changes to these terms
+
+We may update these terms. We will post the new version on this page and change the date at the top. For material changes we will also tell you by `OWNER TO FILL: in-app notice or email` before they take effect. If you keep using ProPo after that, you accept the new terms.
+
+## 11. General
+
+`COUNSEL TO DRAFT:` governing law, courts or arbitration, assignment, entire agreement, severability, no waiver, and notices.
+
+## 12. Contact
+
+IVYY LLC
+`OWNER TO FILL: registered address`
+Email: `OWNER TO CONFIRM: support@propohq.com`
+Website: https://propohq.com
