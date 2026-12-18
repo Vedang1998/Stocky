@@ -362,6 +362,7 @@ export default function PurchaseOrderDetail() {
         order={order}
         shopCurrency={shopCurrency}
         fieldErrors={errorsFor("saveDetails")}
+        failed={failure?.intent === "saveDetails"}
       />
 
       <s-section slot="aside" heading="Total">
