@@ -116,7 +116,7 @@ Pricing appears here only [4.2.3]. It must list every option, including trial le
 
 Billing method: Recurring charge. Free trial: 14 days on every paid plan.
 
-**Decided 2026-12-18 (owner delegated the call):** 14-day trial, no free plan, Essentials at $29 with all four workflows (suppliers and purchase orders, replenishment worksheets, receiving, stock counts and transfers). The Stocky import is free on every plan; add it to the plan text once #251 is merged.
+**Decided 2026-12-18 (owner delegated the call):** 14-day trial, no free plan, Essentials at $29 with all four workflows (suppliers and purchase orders, replenishment worksheets, receiving, stock counts and transfers). The Stocky import is free on every plan; add it to the plan text once #251 is merged. **Free migration help** (decided 2026-12-18): any store that asks can send its Stocky export and we run the import with them, or for them through collaborator access. Listing text once #251 is live: "Free migration help: send us your Stocky export and we'll move it for you." It is a support promise, so the owner must staff it before it goes in the listing.
 
 | Plan | Price (proposal) | Plan text for the listing |
 |---|---|---|
