@@ -1263,8 +1263,9 @@ describe("reports analytics over canonical facts (RLS enforced)", () => {
         domain: string,
         input: {
           poNumber: string;
-          status?: "DRAFT" | "SENT" | "CANCELLED" | "RECEIVED";
+          status?: "DRAFT" | "SENT" | "ORDERED" | "CANCELLED" | "RECEIVED";
           sentAt: string | null;
+          orderedAt?: string;
           receipts?: Array<{
             status: "POSTED" | "PARTIALLY_POSTED" | "PENDING";
             postedAt: string | null;
@@ -1284,6 +1285,7 @@ describe("reports analytics over canonical facts (RLS enforced)", () => {
             poNumber: input.poNumber,
             status: input.status ?? "SENT",
             sentAt: input.sentAt ? new Date(input.sentAt) : null,
+            orderedAt: input.orderedAt ? new Date(input.orderedAt) : null,
             createdAt: new Date("2025-06-01T15:00:00Z"),
           },
         });
@@ -1345,6 +1347,12 @@ describe("reports analytics over canonical facts (RLS enforced)", () => {
             { status: "POSTED", postedAt: "2026-12-30T10:00:00Z" },
           ],
         });
+        // Placed straight from Draft with "Mark as ordered": no sent time.
+        await seedActivityOrder(...a, { poNumber: "AC-ORDERED", status: "ORDERED", sentAt: null, orderedAt: "2027-01-09T10:00:00Z" });
+        // Sent before the window, then marked as ordered inside it: not placed again.
+        await seedActivityOrder(...a, { poNumber: "AC-SENT-THEN-ORDERED", status: "ORDERED", sentAt: "2026-12-20T10:00:00Z", orderedAt: "2027-01-09T11:00:00Z" });
+        // Sent and marked as ordered inside the window: once.
+        await seedActivityOrder(...a, { poNumber: "AC-BOTH", status: "ORDERED", sentAt: "2027-01-11T10:00:00Z", orderedAt: "2027-01-12T10:00:00Z" });
         await seedActivityOrder(...a, { poNumber: "AC-DRAFT", status: "DRAFT", sentAt: null });
         await seedActivityCount(...a, { name: "Jan count", status: "COMPLETED", completedAt: "2027-01-12T10:00:00Z" });
         await seedActivityCount(...a, { name: "Late Jan count", status: "COMPLETED", completedAt: "2027-01-30T10:00:00Z" });
@@ -1354,9 +1362,10 @@ describe("reports analytics over canonical facts (RLS enforced)", () => {
         await seedActivityOrder(shopBId, SHOP_B_DOMAIN, { poNumber: "AC-B", sentAt: "2027-01-15T10:00:00Z" });
       });
 
-      it("counts orders sent in the window, whatever became of them, edges included", async () => {
-        // AC-SENT, AC-CANCELLED, and the two orders sent exactly at the window's ends.
-        expect((await loadActivitySummary(dbA, SINCE, UNTIL)).ordersSent).toBe(4);
+      it("counts orders placed in the window, whatever became of them, edges included, each once", async () => {
+        // AC-SENT, AC-CANCELLED, the two sent exactly at the window's ends,
+        // AC-ORDERED (no sent time) and AC-BOTH (sent and ordered, once).
+        expect((await loadActivitySummary(dbA, SINCE, UNTIL)).ordersPlaced).toBe(6);
       });
 
       it("counts receipts recorded in the window and not taken back", async () => {
@@ -1370,7 +1379,7 @@ describe("reports analytics over canonical facts (RLS enforced)", () => {
 
       it("keeps each shop's activity to itself", async () => {
         expect(await loadActivitySummary(dbB, SINCE, UNTIL)).toEqual({
-          ordersSent: 1,
+          ordersPlaced: 1,
           receiptsPosted: 0,
           countsCompleted: 0,
         });
@@ -1379,7 +1388,7 @@ describe("reports analytics over canonical facts (RLS enforced)", () => {
       it("is all zero for a window with nothing in it", async () => {
         expect(
           await loadActivitySummary(dbA, new Date("2030-01-01T00:00:00Z"), new Date("2030-01-31T00:00:00Z")),
-        ).toEqual({ ordersSent: 0, receiptsPosted: 0, countsCompleted: 0 });
+        ).toEqual({ ordersPlaced: 0, receiptsPosted: 0, countsCompleted: 0 });
       });
     });
 

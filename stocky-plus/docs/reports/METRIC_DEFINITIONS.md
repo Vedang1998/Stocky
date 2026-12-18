@@ -488,8 +488,9 @@ the report cannot disagree with the purchase order screen or its PDF.
   minus the expected date, shop-local). It reads the orders as they are now,
   changes nothing, and is blank until the shop's time zone has been synced.
 - **Your last 30 days on Home** counts, over the 30 days (720 hours) up to the
-  moment the page loads, both ends included: *orders sent* (purchase orders
-  with a sent time in the window, whatever their status now); *deliveries
+  moment the page loads, both ends included: *orders placed* (purchase
+  orders sent in the window, or marked as ordered in it without ever having
+  been sent, whatever their status now; each counts once); *deliveries
   received* (purchase order receipts with a posted time in the window that have
   not been taken back); *stock counts completed* (counts with status Completed
   and a completion time in the window). The card is left out when all three are

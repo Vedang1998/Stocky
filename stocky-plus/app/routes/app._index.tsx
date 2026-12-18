@@ -87,12 +87,12 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     ]);
   // One clock for the plan card, the gate, the banner and "overdue".
   const now = new Date();
-  const window = activityWindow(now);
+  const range = activityWindow(now);
   const [setupGuide, syncDomains, overdue, activity] = await Promise.all([
     loadSetupGuide(db),
     readCatalogSyncStatus(tenant),
     readOverdueOrders(tenant, db, now),
-    loadActivitySummary(db, window.since, window.until),
+    loadActivitySummary(db, range.since, range.until),
   ]);
   const planActive = snapshotAllowsChanges(settings, now);
   // Over the plan's location or active variant limit (owner decision 4).
@@ -325,14 +325,14 @@ export default function Dashboard() {
         </s-link>
       </s-section>
 
-      {activity.ordersSent +
+      {activity.ordersPlaced +
         activity.receiptsPosted +
         activity.countsCompleted >
       0 ? (
         <s-section heading="Your last 30 days">
           <s-paragraph>
-            {activity.ordersSent}{" "}
-            {activity.ordersSent === 1 ? "order" : "orders"} sent,{" "}
+            {activity.ordersPlaced}{" "}
+            {activity.ordersPlaced === 1 ? "order" : "orders"} placed,{" "}
             {activity.receiptsPosted}{" "}
             {activity.receiptsPosted === 1 ? "delivery" : "deliveries"}{" "}
             received, {activity.countsCompleted} stock{" "}

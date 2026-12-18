@@ -132,7 +132,7 @@ describe("Home page plan gate (SEC-18)", () => {
     });
     loadOverdueOrdersPreview.mockResolvedValue({ count: 0, lines: [] });
     loadActivitySummary.mockResolvedValue({
-      ordersSent: 0,
+      ordersPlaced: 0,
       receiptsPosted: 0,
       countsCompleted: 0,
     });
@@ -440,7 +440,7 @@ describe("Home page plan gate (SEC-18)", () => {
   it("tells the merchant what they did, with singular and plural wording", async () => {
     db.shopSettings.findUnique.mockResolvedValue({ subscriptionActive: true });
     loadActivitySummary.mockResolvedValue({
-      ordersSent: 1,
+      ordersPlaced: 1,
       receiptsPosted: 3,
       countsCompleted: 1,
     });
@@ -450,7 +450,7 @@ describe("Home page plan gate (SEC-18)", () => {
     const html = renderToStaticMarkup(createElement(Dashboard));
 
     expect(html).toContain('heading="Your last 30 days"');
-    expect(html).toContain("1 order sent");
+    expect(html).toContain("1 order placed");
     expect(html).toContain("3 deliveries");
     expect(html).toContain("1 stock count completed");
   });

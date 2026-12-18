@@ -1,6 +1,6 @@
 /**
  * What the shop did in ProPo lately, for Home and for the trial-end reminder:
- * purchase orders sent, receipts posted and stock counts completed in a
+ * purchase orders placed, receipts posted and stock counts completed in a
  * window. Counts of records the merchant made; nothing is stored or changed.
  */
 import type { TenantDb } from "../../tenant/tenant-db.server";
@@ -9,8 +9,12 @@ import type { TenantDb } from "../../tenant/tenant-db.server";
 export const ACTIVITY_DAYS = 30;
 
 export type ActivitySummary = {
-  /** Orders sent to a supplier in the window, whatever became of them since. */
-  ordersSent: number;
+  /**
+   * Orders placed with a supplier in the window, whatever became of them
+   * since: sent in the window, or marked as ordered in it without ever being
+   * sent. An order is counted once, on its first placing.
+   */
+  ordersPlaced: number;
   /** Receipts recorded in the window and not taken back since. */
   receiptsPosted: number;
   /** Stock counts completed in the window. */
@@ -23,12 +27,20 @@ export async function loadActivitySummary(
   since: Date,
   until: Date,
 ): Promise<ActivitySummary> {
-  const [ordersSent, receiptsPosted, countsCompleted]: [
+  const [ordersPlaced, receiptsPosted, countsCompleted]: [
     number,
     number,
     number,
   ] = await Promise.all([
-    db.purchaseOrder.count({ where: { sentAt: { gte: since, lte: until } } }),
+    db.purchaseOrder.count({
+      where: {
+        // "Mark as ordered" straight from Draft never sets a sent time.
+        OR: [
+          { sentAt: { gte: since, lte: until } },
+          { sentAt: null, orderedAt: { gte: since, lte: until } },
+        ],
+      },
+    }),
     db.purchaseOrderReceipt.count({
       where: { postedAt: { gte: since, lte: until }, reversedAt: null },
     }),
@@ -39,7 +51,7 @@ export async function loadActivitySummary(
       },
     }),
   ]);
-  return { ordersSent, receiptsPosted, countsCompleted };
+  return { ordersPlaced, receiptsPosted, countsCompleted };
 }
 
 /** The window Home shows: the last `ACTIVITY_DAYS` days up to `now`. */
