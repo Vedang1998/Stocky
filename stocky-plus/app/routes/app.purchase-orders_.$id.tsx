@@ -285,7 +285,7 @@ export default function PurchaseOrderDetail() {
             {missingCostCount === 1
               ? "One line is priced at zero because no cost is on file."
               : `${missingCostCount} lines are priced at zero because no cost is on file.`}{" "}
-            Edit the line to enter its unit cost.
+            Edit the line to enter its unit cost, or 0 if the item is free.
           </s-paragraph>
         </s-banner>
       )}

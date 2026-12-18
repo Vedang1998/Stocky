@@ -163,7 +163,7 @@ export function PurchaseOrderLineEditor({
                 details={
                   priceLocked
                     ? "Fixed, because stock has been received on this line."
-                    : "Leave empty to use the supplier's price for this quantity."
+                    : "Leave empty to use the supplier's price for this quantity. Enter 0 for a free item."
                 }
                 readOnly={priceLocked}
                 error={fieldErrors.unitCost}

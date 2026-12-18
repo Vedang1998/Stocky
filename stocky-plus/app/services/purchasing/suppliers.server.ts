@@ -837,7 +837,11 @@ export async function removePriceTier(
       where: { id: tierId, supplierId },
     });
     if (!tier) throw notFound("Price tier");
-    await tx.volumePriceTier.deleteMany({ where: { id: tierId, supplierId } });
+    // As with a product: a double submit records the removal once.
+    const removed: { count: number } = await tx.volumePriceTier.deleteMany({
+      where: { id: tierId, supplierId },
+    });
+    if (removed.count === 0) return;
     await recordPurchasingEvent(tx, {
       subjectType: "SUPPLIER",
       subjectId: supplierId,
