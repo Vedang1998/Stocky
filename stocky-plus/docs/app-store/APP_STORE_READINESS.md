@@ -104,4 +104,4 @@ The badge needs 50 paid installs, five reviews and 100 measured page loads, so i
 | Contextual save bar on edit forms (4.1.5) | Code in PR #258 (supplier, PO details, replenishment settings), then dev-store test; PO charges and adjustment reasons still to do |
 | Web Vitals (CLS ≤ 0.1, INP ≤ 200 ms, LCP ≤ 2.5 s) in the Dev Dashboard; confirm they are collected at all | After deploy |
 | Phone layout of the worksheet, PO lines and receiving (4.1.2) | Dev-store test |
-| App Store category (category-specific rules) and whether **Overdue** / **Over limit** badges stay red (4.3.3) | Owner |
+| App Store category and badge tones (4.3.3) | Done 2026-12-18: Inventory optimization + Inventory - Other (`LISTING_DRAFT.md` §8); Overdue to warning in PR #259, Over limit stays red |

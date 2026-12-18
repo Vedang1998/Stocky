@@ -56,7 +56,7 @@ Web Vitals are collected only when the latest App Bridge loads. `AppProvider emb
 | 4.2.6 | Visible previews | N/A | No visual customization. Label printing shows a label preview (`LabelSvg.tsx`). |
 | 4.3.1 | No false claims | Meets | No outcome claims in the UI. The listing draft has its own claim table (`LISTING_DRAFT.md`). |
 | 4.3.2 | No pressure | Meets | No timers, no review prompts. |
-| 4.3.3 | No distractions; red only for errors and destructive actions | Meets, with one owner check | Red buttons are delete, cancel, write off and reverse. Red banners are errors. Red badges: **Overdue** (purchase orders) and **Over limit** (Billing). Both flag a problem that needs action, which is how the admin uses critical badges. Owner can switch them to warning if preferred. |
+| 4.3.3 | No distractions; red only for errors and destructive actions | Meets after PR #259 | Red buttons are delete, cancel, write off and reverse. Red banners are errors. Red badges from status maps are failures (receipt, adjustment or sync failed; out of stock). Decided 2026-12-18 (delegated by Vedang): **Over limit** on Billing stays red because it blocks new work; **Overdue** on purchase orders becomes the warning tone (PR #259, which adds `badge-tones.test.ts` to keep red markup badges to Over limit). |
 | 4.3.4 | Don't overwhelm | Meets in code; check on a phone | Long forms are split into sections (supplier, PO, worksheet setup). Possible stacking on one page: the plan banner (lapsed or over limit), a "switched off" banner and an action banner. They appear together only in rare states. |
 | 4.3.5 | Don't impersonate Shopify | Meets | No AI features, no purple, no Shopify-like logo. Logo is owner decision D2 (brand plan). |
 | 4.3.6 | Dismissible ads | N/A | No promotions. |
@@ -64,12 +64,12 @@ Web Vitals are collected only when the latest App Bridge loads. `AppProvider emb
 
 ## 5. Category-specific
 
-None apply. ProPo is an inventory and purchasing app; it is not in an ads, affiliate, analytics, carrier, discount, email, forms, fulfillment-service, invoice, bundles, reviews, returns, SMS or subscriptions category. `OWNER TO CONFIRM` the App Store category chosen at submission (`LISTING_DRAFT.md` section 8). The "Invoices and receipts" category would add 5.9.1, an order print action.
+None apply. ProPo is an inventory and purchasing app; it is not in an ads, affiliate, analytics, carrier, discount, email, forms, fulfillment-service, invoice, bundles, reviews, returns, SMS or subscriptions category. Category decided 2026-12-18: Orders and shipping › Inventory › Inventory optimization, secondary Inventory - Other (`LISTING_DRAFT.md` section 8); neither adds category rules. The "Invoices and receipts" category would add 5.9.1, an order print action.
 
 ## What to do
 
 1. **Gap, code:** the contextual save bar in 4.1.5. PR #258 covers supplier details, purchase order details and replenishment settings, and waits for a dev-store test. Purchase order charges and adjustment reasons are still to do.
 2. **After deploy:** read LCP, CLS and INP in the Dev Dashboard once there are 100 page loads. If no Web Vitals appear, move the App Bridge script into the document head.
 3. **Dev-store test:** phone layout of the worksheet, PO lines and receiving (4.1.2, 4.3.4).
-4. **Owner:** category choice (section 5); whether **Overdue** and **Over limit** stay red (4.3.3).
+4. **Decided 2026-12-18:** category (section 5) and badge tones (4.3.3, PR #259).
 5. **After launch:** apply for the badge once 1.2 is met.

@@ -138,7 +138,7 @@ Notes for the owner:
 
 ## 8. Category and tags
 
-The review team confirms classification [4.3.5].
+The review team confirms classification [4.3.5]. **Decided 2026-12-18** (Vedang delegated the choice; checked against Shopify's [category list](https://shopify.dev/docs/apps/launch/app-store-review/app-listing-categories) that day, where Inventory sits under Orders and shipping, not Store management):
 
 - **Primary:** Orders and shipping › Inventory › **Inventory optimization** ("apps that help optimize stock and inventory levels").
 - **Secondary:** Orders and shipping › Inventory › **Inventory - Other** (purchase orders, receiving and counts).
