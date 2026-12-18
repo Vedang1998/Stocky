@@ -173,7 +173,7 @@ export default function PurchaseOrders() {
                       <s-stack direction="inline" gap="small-200">
                         <s-text>{formatDay(po.expectedOn)}</s-text>
                         {po.overdue && (
-                          <s-badge tone="critical">Overdue</s-badge>
+                          <s-badge tone="warning">Overdue</s-badge>
                         )}
                       </s-stack>
                     </s-table-cell>
