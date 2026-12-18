@@ -109,6 +109,10 @@ export function describePurchasingEvent(
         ? `Draft created${origin}.`
         : `Draft created${origin} with ${plural(lines, "line", "lines")}.`;
     }
+    case "purchase_order.approved": {
+      const version = count(details.version);
+      return version === null ? "Approved." : `Approved version ${version}.`;
+    }
     case "purchase_order.header_updated": {
       const fields = fieldList(details.fields, HEADER_FIELD_LABELS);
       return fields ? `Details changed: ${fields}.` : "Details changed.";

@@ -130,6 +130,25 @@ Editing rules:
   line and its history stay.
 - A sent or ordered order needs at least one line with quantity to order.
 
+### Approvals
+
+Off by default. Under Purchase orders → Settings a shop can require approval
+before an order is sent or marked as ordered, for every order or only for
+orders whose total (in shop currency, through the order's exchange rate) is at
+or above a minimum. An order in another currency with no exchange rate always
+needs approval. Turning approvals on needs a plan with `workflow.approvals`
+(Growth and up); turning them off is always allowed.
+
+| Rule | Detail |
+| --- | --- |
+| Who approves | A signed-in staff member other than the one who created the order. Shopify staff IDs only: ProPo has no roles yet. |
+| What is approved | The order's current `version` (`approvedVersion`, `approvedAt`, `approvedByUserId`). Any change that increments `version` needs approving again. |
+| When it is asked | Draft or Sent orders, at Mark sent and Mark ordered (`transitionPurchaseOrder`). Received and later states are not affected. |
+| History | `purchase_order.approved` with the version. |
+
+The order page shows "Needs approval" or "Approved" and hides Mark sent and
+Mark ordered until the current version is approved.
+
 ## Receiving
 
 `app/services/purchasing/receiving.server.ts`. A line's `receivedQty` changes

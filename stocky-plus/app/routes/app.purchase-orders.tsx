@@ -78,6 +78,9 @@ export default function PurchaseOrders() {
       >
         Create purchase order
       </s-button>
+      <s-button slot="secondary-actions" href="/app/purchase-orders/settings">
+        Settings
+      </s-button>
 
       <s-section>
         <s-stack direction="block" gap="base">

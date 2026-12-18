@@ -30,6 +30,11 @@ import {
 } from "../../../services/purchasing/action-result.server";
 import type { PurchasingActor } from "../../../services/purchasing/actor.server";
 import {
+  getApprovalPolicy,
+  NEEDS_APPROVAL_MESSAGE,
+  saveApprovalPolicy,
+} from "../../../services/purchasing/approvals.server";
+import {
   receiveDelivery,
   runPurchaseOrderIntent,
 } from "../../../services/purchasing/purchase-order-actions.server";
@@ -310,7 +315,7 @@ describe("purchase-order pages", () => {
       `TRUNCATE TABLE "InventoryOperationLine", "InventoryOperation",
          "PurchaseOrderReceiptLine", "PurchaseOrderReceipt", "LeadTimeSnapshot",
          "PurchasingEvent", "PurchaseOrderCharge", "POLineItem", "PurchaseOrder",
-         "Supplier" CASCADE`,
+         "Supplier", "ReplenishmentSettings" CASCADE`,
     );
     shopify = new FakeShopify();
     shopify.setLevel(BLUE_ITEM, 4, WAREHOUSE_NUMBER);
@@ -665,6 +670,146 @@ describe("purchase-order pages", () => {
         0,
       );
       expect(await prisma.purchaseOrder.count()).toBe(1);
+    });
+  });
+
+  describe("approvals", () => {
+    const MANAGER: PurchasingActor = { type: "STAFF", id: "77" };
+    const asManager = () => ({ ...shopA(), actor: MANAGER });
+    const requireApproval = (minimum: string | null = null) =>
+      saveApprovalPolicy(dbA, {
+        required: true,
+        minimum: minimum === null ? null : new Prisma.Decimal(minimum),
+        currency: minimum === null ? null : "USD",
+      });
+
+    it("orders without approval while approvals are off", async () => {
+      const po = await purchaseOrder();
+      succeeded(await submit(po.id, { intent: "markOrdered", version: po.version }));
+      expect(
+        failed(await submit(po.id, { intent: "approve", version: po.version })).error,
+      ).toBe("This purchase order does not need approval.");
+    });
+
+    it("needs another staff member's approval before the order is sent or ordered", async () => {
+      await requireApproval();
+      const po = await purchaseOrder();
+
+      for (const intent of ["markSent", "markOrdered"]) {
+        expect(failed(await submit(po.id, { intent, version: po.version })).error).toBe(
+          NEEDS_APPROVAL_MESSAGE,
+        );
+      }
+      expect(
+        failed(await submit(po.id, { intent: "approve", version: po.version })).error,
+      ).toBe("You created this purchase order, so another staff member has to approve it.");
+      expect(
+        failed(
+          await submit(po.id, { intent: "approve", version: po.version }, {
+            ...shopA(),
+            actor: { type: "STAFF", id: null },
+          }),
+        ).error,
+      ).toMatch(/^Approving needs a signed-in staff member/);
+
+      succeeded(await submit(po.id, { intent: "approve", version: po.version }, asManager()));
+      expect(
+        failed(await submit(po.id, { intent: "approve", version: po.version }, asManager())).error,
+      ).toBe("This purchase order is already approved.");
+      const approved = await prisma.purchaseOrder.findUniqueOrThrow({ where: { id: po.id } });
+      expect(approved).toMatchObject({ approvedVersion: 1, approvedByUserId: "77", version: 1 });
+      expect(
+        await prisma.purchasingEvent.findFirst({
+          where: { subjectId: po.id, action: "purchase_order.approved" },
+          select: { actorId: true, details: true },
+        }),
+      ).toEqual({ actorId: "77", details: { version: 1 } });
+
+      succeeded(await submit(po.id, { intent: "markSent", version: po.version }));
+      expect((await current(po.id)).status).toBe("SENT");
+    });
+
+    it("needs approving again after the order is changed", async () => {
+      await requireApproval();
+      const po = await purchaseOrder();
+      succeeded(await submit(po.id, { intent: "approve", version: po.version }, asManager()));
+
+      succeeded(
+        await submit(po.id, {
+          intent: "saveLine",
+          version: po.version,
+          lineId: po.blueLineId,
+          quantity: "20",
+          unitCost: "2.50",
+        }),
+      );
+      const changed = await current(po.id);
+      expect(changed.version).toBe("2");
+      expect(
+        failed(await submit(po.id, { intent: "markOrdered", version: changed.version })).error,
+      ).toBe(NEEDS_APPROVAL_MESSAGE);
+
+      succeeded(await submit(po.id, { intent: "approve", version: changed.version }, asManager()));
+      succeeded(await submit(po.id, { intent: "markOrdered", version: changed.version }));
+    });
+
+    it("refuses an approval of a version the approver did not see", async () => {
+      await requireApproval();
+      const po = await purchaseOrder();
+      succeeded(
+        await submit(po.id, {
+          intent: "saveLine",
+          version: po.version,
+          lineId: po.blueLineId,
+          quantity: "30",
+          unitCost: "2.50",
+        }),
+      );
+
+      expect(
+        failed(await submit(po.id, { intent: "approve", version: po.version }, asManager())).error,
+      ).toBe(STALE_VERSION_MESSAGE);
+    });
+
+    it("asks only for orders of the set total or more", async () => {
+      await requireApproval("25.00");
+      const atMinimum = await purchaseOrder();
+      expect(
+        failed(await submit(atMinimum.id, { intent: "markOrdered", version: atMinimum.version })).error,
+      ).toBe(NEEDS_APPROVAL_MESSAGE);
+
+      await requireApproval("25.01");
+      succeeded(await submit(atMinimum.id, { intent: "markOrdered", version: atMinimum.version }));
+    });
+
+    it("keeps one shop's approval setting to that shop", async () => {
+      await requireApproval();
+      expect((await getApprovalPolicy(dbB)).required).toBe(false);
+      expect((await getApprovalPolicy(dbA)).required).toBe(true);
+    });
+
+    it("shows the creator that the order waits for approval, and offers another staff member the button", async () => {
+      await requireApproval();
+      const po = await purchaseOrder();
+      const route = await import("../../../routes/app.purchase-orders_.$id");
+      const args = {
+        request: new Request(`https://app.example.test/app/purchase-orders/${po.id}`),
+        params: { id: po.id },
+        context: {},
+      } as unknown as LoaderFunctionArgs;
+
+      const creatorHtml = await renderRoute(route.default, await route.loader(args));
+      requirePurchasingContext.mockResolvedValue(asManager());
+      const managerHtml = await renderRoute(route.default, await route.loader(args));
+
+      expect(creatorHtml).toContain("Needs approval");
+      expect(creatorHtml).toContain(
+        "You created this purchase order, so another staff member has to approve it.",
+      );
+      expect(creatorHtml).not.toContain("Mark as ordered");
+      expect(creatorHtml).not.toContain('value="approve"');
+      expect(managerHtml).toContain('value="approve"');
+      expect(managerHtml).toContain("Approve version 1");
     });
   });
 
@@ -1308,6 +1453,7 @@ describe("purchase-order pages", () => {
     it("answers 404 for a purchase order of another shop", async () => {
       const po = await purchaseOrder();
       requireAdminTenant.mockResolvedValue({ admin, db: dbB });
+      requirePurchasingContext.mockResolvedValue(shopB());
       const detail = await import("../../../routes/app.purchase-orders_.$id");
       const receiving =
         await import("../../../routes/app.purchase-orders_.$id_.receive");
