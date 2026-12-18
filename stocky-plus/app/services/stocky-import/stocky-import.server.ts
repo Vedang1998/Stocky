@@ -1,12 +1,14 @@
 /**
  * Takes over what a Stocky data export holds that ProPo keeps: suppliers,
- * the products each supplier sells with its terms, and planning levels.
+ * the products each supplier sells with its terms, planning levels, and
+ * each variant's average cost as its starting average.
  *
  * Running it again is safe. A supplier whose name matches one already in
  * ProPo (any case, active or archived) is reused and its details are left as
  * they are; only products it does not sell yet are added, without changing
  * the terms of those it already has. Levels are set to Stocky's values and
- * are recorded in the level history like any other bulk save. Products and
+ * are recorded in the level history like any other bulk save. An average
+ * cost is taken only by a variant with no average in ProPo yet. Products and
  * locations that are not in the synced Shopify catalog are counted and left
  * out. Nothing is written to Shopify.
  */
@@ -21,6 +23,7 @@ import {
 } from "../../lib/replenishment/rules.server";
 import { SHOP_SCOPE } from "../../lib/replenishment/scope";
 import type { PurchasingActor } from "../purchasing/actor.server";
+import { setOpeningAverages, variantsWithAverage } from "../purchasing/average-cost.server";
 import { recordPurchasingEvent } from "../purchasing/events.server";
 import {
   parseSupplierProfileForm,
@@ -36,11 +39,15 @@ import type {
 const LOOKUP_CHUNK = 500;
 const NAME_CHUNK = 100;
 const SUPPLIERS_FILE = "suppliers.csv";
+/** Averages set per transaction; each one locks its variant's row. */
+const AVERAGE_CHUNK = 100;
+const AVERAGE_TRANSACTION = { timeout: 30_000, maxWait: 10_000 };
 
 export type StockyImportCounts = {
   suppliers: { created: number; reused: number; archived: number };
   supplierProducts: { added: number; alreadyLinked: number; notInCatalog: number };
   levels: { variants: number; notInCatalog: number };
+  averageCosts: { set: number; alreadySet: number; notInCatalog: number };
   problems: StockyProblem[];
 };
 
@@ -190,6 +197,7 @@ async function plan(db: TenantDb, data: StockyExport, shopCurrency: string): Pro
     ...data.supplierProducts.map((product) => product.variantGid),
     ...data.variantLevels.map((level) => level.variantGid),
     ...data.locationLevels.map((level) => level.variantGid),
+    ...data.averageCosts.map((average) => average.variantGid),
   ]);
   return { suppliers, live, problems };
 }
@@ -251,7 +259,24 @@ export async function previewStockyImport(
       else counts.levels.notInCatalog++;
     }
   }
+  const averages = liveAverages(data, live, counts);
+  for (let i = 0; i < averages.length; i += LOOKUP_CHUNK) {
+    const chunk = averages.slice(i, i + LOOKUP_CHUNK).map((average) => average.variantGid);
+    const alreadySet = (await variantsWithAverage(db, chunk, shopCurrency)).size;
+    counts.averageCosts.alreadySet += alreadySet;
+    counts.averageCosts.set += chunk.length - alreadySet;
+  }
   return counts;
+}
+
+/** The average costs of catalog variants, one per variant; counts the rest. */
+function liveAverages(data: StockyExport, live: Set<string>, counts: StockyImportCounts) {
+  const byVariant = new Map<string, StockyExport["averageCosts"][number]>();
+  for (const average of data.averageCosts) {
+    if (live.has(average.variantGid)) byVariant.set(average.variantGid, average);
+    else counts.averageCosts.notInCatalog++;
+  }
+  return [...byVariant.values()];
 }
 
 function emptyCounts(problems: StockyProblem[]): StockyImportCounts {
@@ -259,6 +284,7 @@ function emptyCounts(problems: StockyProblem[]): StockyImportCounts {
     suppliers: { created: 0, reused: 0, archived: 0 },
     supplierProducts: { added: 0, alreadyLinked: 0, notInCatalog: 0 },
     levels: { variants: 0, notInCatalog: 0 },
+    averageCosts: { set: 0, alreadySet: 0, notInCatalog: 0 },
     problems,
   };
 }
@@ -364,6 +390,22 @@ export async function applyStockyImport(
         });
       }
     }
+  }
+
+  const averages = liveAverages(data, live, counts);
+  for (let i = 0; i < averages.length; i += AVERAGE_CHUNK) {
+    const outcome = await db.$transaction(
+      (tx) =>
+        setOpeningAverages(tx, {
+          costs: averages.slice(i, i + AVERAGE_CHUNK),
+          currencyCode: shopCurrency,
+          source: "stocky_import",
+          actor,
+        }),
+      AVERAGE_TRANSACTION,
+    );
+    counts.averageCosts.set += outcome.set;
+    counts.averageCosts.alreadySet += outcome.kept;
   }
   return counts;
 }

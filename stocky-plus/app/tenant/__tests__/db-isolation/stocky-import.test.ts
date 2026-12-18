@@ -69,7 +69,7 @@ function profile(name: string) {
   };
 }
 
-function stockyExport(): StockyExport {
+function stockyExport(blueAverage = "9.3333"): StockyExport {
   return readStockyExport(
     stockyZip({
       "manifest.json": STOCKY_MANIFEST,
@@ -99,9 +99,14 @@ function stockyExport(): StockyExport {
         { "Supplier ID": "12", "Variant Shopify ID": "1002", "Local cost price": "8.25" },
       ]),
       "product_variants.csv": stockyCsv(VARIANT_COLUMNS, [
-        { "Variant Shopify ID": "1001", "Minimum stock": "5", "Shelf limit": "40" },
+        {
+          "Variant Shopify ID": "1001",
+          "Minimum stock": "5",
+          "Shelf limit": "40",
+          "Average cost": blueAverage,
+        },
         { "Variant Shopify ID": "1002", "Minimum stock": "5", "Shelf limit": "40" },
-        { "Variant Shopify ID": "1009", "Lead time": "3" },
+        { "Variant Shopify ID": "1009", "Lead time": "3", "Average cost": "7" },
       ]),
       "min_max_available.csv": stockyCsv(LOCATION_LEVEL_COLUMNS, [
         { "Location Shopify ID": "501", "Variant Shopify ID": "1001", "Maximum stock": "10" },
@@ -157,7 +162,8 @@ describe("Stocky import", () => {
   beforeEach(async () => {
     await prisma.$executeRawUnsafe(
       `TRUNCATE TABLE "PurchasingEvent", "SupplierSkuMapping", "Supplier",
-         "ReplenishmentVariantRule", "ReplenishmentLevelChange" CASCADE`,
+         "ReplenishmentVariantRule", "ReplenishmentLevelChange",
+         "AverageCostEvent", "VariantAverageCost" CASCADE`,
     );
   });
 
@@ -185,12 +191,14 @@ describe("Stocky import", () => {
       suppliers: { created: 3, reused: 0, archived: 1 },
       supplierProducts: { added: 2, alreadyLinked: 0, notInCatalog: 1 },
       levels: { variants: 3, notInCatalog: 1 },
+      averageCosts: { set: 1, alreadySet: 0, notInCatalog: 1 },
     });
     expect(counts.problems.map((p) => p.message)).toEqual([
       "Bad Email Co: Contact email is not a valid address. It was left out.",
     ]);
     expect(await prisma.supplier.count()).toBe(0);
     expect(await prisma.replenishmentVariantRule.count()).toBe(0);
+    expect(await prisma.variantAverageCost.count()).toBe(0);
   });
 
   it("creates suppliers with their products and sets the planning levels", async () => {
@@ -246,6 +254,39 @@ describe("Stocky import", () => {
     );
     // The levels are in the level history like any other bulk save.
     expect(await prisma.replenishmentLevelChange.count()).toBe(3);
+  });
+
+  it("starts a variant's average from Stocky's, and keeps an average ProPo already has", async () => {
+    const first = await applyStockyImport(dbA, BUYER, stockyExport(), "CAD");
+
+    expect(first.averageCosts).toEqual({ set: 1, alreadySet: 0, notInCatalog: 1 });
+    const average = await prisma.variantAverageCost.findFirstOrThrow({ where: { variantGid: BLUE } });
+    expect(average).toMatchObject({ currencyCode: "CAD", shopifyCostPending: true });
+    expect(average.averageCost?.toFixed()).toBe("9.3333");
+    const opening = await prisma.averageCostEvent.findUniqueOrThrow({ where: { id: average.lastEventId! } });
+    expect(opening).toMatchObject({
+      kind: "OPENING",
+      rule: "OPENING",
+      quantity: 0,
+      source: "stocky_import",
+      currencyCode: "CAD",
+      actorType: "STAFF",
+      actorId: "42",
+      stockBefore: null,
+      averageBefore: null,
+    });
+    expect(opening.averageAfter.toFixed()).toBe("9.3333");
+
+    // Stocky's figure changed since, but ProPo's average is the one that counts now.
+    const again = await applyStockyImport(dbA, BUYER, stockyExport("12"), "CAD");
+    const preview = await previewStockyImport(dbA, stockyExport("12"), "CAD");
+
+    expect(again.averageCosts).toEqual({ set: 0, alreadySet: 1, notInCatalog: 1 });
+    expect(preview.averageCosts).toEqual({ set: 0, alreadySet: 1, notInCatalog: 1 });
+    const kept = await prisma.variantAverageCost.findFirstOrThrow({ where: { variantGid: BLUE } });
+    expect(kept.averageCost?.toFixed()).toBe("9.3333");
+    expect(await prisma.averageCostEvent.count()).toBe(1);
+    expect(await prisma.variantAverageCost.count({ where: { shopId: dbB.authority.shopId } })).toBe(0);
   });
 
   it("changes nothing when the same export is imported again", async () => {

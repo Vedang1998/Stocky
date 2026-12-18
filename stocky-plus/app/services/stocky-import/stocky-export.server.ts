@@ -1,8 +1,8 @@
 /**
  * Reads the data export Stocky emails a merchant (a ZIP of CSV files with a
  * manifest.json) into the parts ProPo can take over: suppliers, the products
- * each supplier sells with its terms, and planning levels per variant and per
- * location. Nothing is written here; `stocky-import.server.ts` does that.
+ * each supplier sells with its terms, planning levels per variant and per
+ * location, and each variant's average cost. Nothing is written here; `stocky-import.server.ts` does that.
  *
  * Columns are found by their Stocky header names. A value that cannot be read
  * is reported with its file and line and left out; the rest of the file is
@@ -81,6 +81,9 @@ export type StockyLevels = {
 
 export type StockyLocationLevels = StockyLevels & { locationGid: string };
 
+/** A variant's average cost in Stocky, in the store's currency. */
+export type StockyAverageCost = { variantGid: string; cost: Prisma.Decimal };
+
 export type StockyProblem = { file: string; line: number; message: string };
 
 export type StockyExport = {
@@ -89,6 +92,7 @@ export type StockyExport = {
   supplierProducts: StockySupplierProduct[];
   variantLevels: StockyLevels[];
   locationLevels: StockyLocationLevels[];
+  averageCosts: StockyAverageCost[];
   problems: StockyProblem[];
 };
 
@@ -263,11 +267,20 @@ function levelsSet(changes: Partial<VariantRuleValues>): Partial<VariantRuleValu
   return set.length > 0 ? Object.fromEntries(set) : null;
 }
 
-function readVariantLevels(text: string, problems: StockyProblem[]): StockyLevels[] {
+/**
+ * Each variant's planning levels and average cost. Stocky leaves the average
+ * blank, or writes 0, for a variant it has no cost for; those are left out.
+ */
+function readVariants(
+  text: string,
+  problems: StockyProblem[],
+): { levels: StockyLevels[]; averageCosts: StockyAverageCost[] } {
   const reader = new Reader(VARIANTS);
   const levels: StockyLevels[] = [];
+  const averageCosts: StockyAverageCost[] = [];
   for (const row of rowsOf(VARIANTS, text, [
     "Variant Shopify ID", "Minimum stock", "Shelf limit", "Manual reorder point", "Lead time",
+    "Average cost",
   ])) {
     const changes = levelsSet({
       minimumQuantity: reader.quantity(row, "Minimum stock", 0, MAX_QUANTITY),
@@ -275,12 +288,16 @@ function readVariantLevels(text: string, problems: StockyProblem[]): StockyLevel
       reorderPointQuantity: reader.quantity(row, "Manual reorder point", 0, MAX_QUANTITY),
       leadTimeDays: reader.quantity(row, "Lead time", 0, MAX_LEAD_TIME_DAYS),
     });
-    if (!changes) continue;
+    const cost = reader.cost(row, "Average cost");
+    const average = cost?.gt(0) ? cost : null;
+    if (!changes && !average) continue;
     const variantGid = reader.gid(row, "Variant Shopify ID", "ProductVariant");
-    if (variantGid) levels.push({ variantGid, changes });
+    if (!variantGid) continue;
+    if (changes) levels.push({ variantGid, changes });
+    if (average) averageCosts.push({ variantGid, cost: average });
   }
   problems.push(...reader.problems);
-  return levels;
+  return { levels, averageCosts };
 }
 
 function readLocationLevels(text: string, problems: StockyProblem[]): StockyLocationLevels[] {
@@ -347,8 +364,16 @@ export function readStockyExport(zip: Buffer): StockyExport {
   const problems: StockyProblem[] = [];
   const suppliers = readSuppliers(text(SUPPLIERS)!, problems);
   const supplierProducts = readSupplierProducts(text(SUPPLIER_PRODUCTS)!, suppliers, problems);
-  const variantLevels = readVariantLevels(text(VARIANTS)!, problems);
+  const variants = readVariants(text(VARIANTS)!, problems);
   const locationText = text(LOCATION_LEVELS);
   const locationLevels = locationText === undefined ? [] : readLocationLevels(locationText, problems);
-  return { generatedAt, suppliers, supplierProducts, variantLevels, locationLevels, problems };
+  return {
+    generatedAt,
+    suppliers,
+    supplierProducts,
+    variantLevels: variants.levels,
+    locationLevels,
+    averageCosts: variants.averageCosts,
+    problems,
+  };
 }

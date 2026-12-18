@@ -38,9 +38,17 @@ const supplierProducts = stockyCsv(SUPPLIER_PRODUCT_COLUMNS, [
   { "Supplier ID": "11", "Variant Shopify ID": "1004", "Base cost price": "-1", "Pack size": "0" },
 ]);
 const variants = stockyCsv(VARIANT_COLUMNS, [
-  { "Variant Shopify ID": "1001", "Minimum stock": "5", "Shelf limit": "40", "Lead time": "7.0" },
-  { "Variant Shopify ID": "1002" },
+  {
+    "Variant Shopify ID": "1001",
+    "Minimum stock": "5",
+    "Shelf limit": "40",
+    "Lead time": "7.0",
+    "Average cost": "9.3333",
+  },
+  { "Variant Shopify ID": "1002", "Average cost": "0" },
   { "Variant Shopify ID": "1003", "Manual reorder point": "2.5" },
+  { "Variant Shopify ID": "1004", "Average cost": "12.5" },
+  { "Variant Shopify ID": "1005", "Average cost": "-2" },
 ]);
 const locationLevels = stockyCsv(LOCATION_LEVEL_COLUMNS, [
   { "Location Shopify ID": "501", "Variant Shopify ID": "1001", "Minimum stock": "2", "Maximum stock": "10" },
@@ -63,7 +71,7 @@ function exportZip(overrides: Record<string, string | null> = {}): Buffer {
 }
 
 describe("readStockyExport", () => {
-  it("reads suppliers, supplier products and levels", () => {
+  it("reads suppliers, supplier products, levels and average costs", () => {
     const data = readStockyExport(exportZip());
 
     expect(data.generatedAt).toBe("2026-09-01T10:00:00-04:00");
@@ -97,6 +105,11 @@ describe("readStockyExport", () => {
         changes: { minimumQuantity: 2, shelfLimitQuantity: 10 },
       },
     ]);
+    // A blank or zero average means Stocky has no cost for the variant.
+    expect(data.averageCosts.map((a) => [a.variantGid, a.cost.toFixed()])).toEqual([
+      ["gid://shopify/ProductVariant/1001", "9.3333"],
+      ["gid://shopify/ProductVariant/1004", "12.5"],
+    ]);
   });
 
   it("lists every value it cannot read, with its file and line, and leaves it out", () => {
@@ -121,6 +134,7 @@ describe("readStockyExport", () => {
         line: 4,
         message: 'Manual reorder point "2.5" is not a whole number from 0 to 1000000.',
       },
+      { file: "product_variants.csv", line: 6, message: 'Average cost "-2" is not a cost this app can store.' },
     ]);
   });
 

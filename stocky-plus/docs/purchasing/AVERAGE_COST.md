@@ -38,6 +38,7 @@ Stocktakes, adjustments, transfers and sales never move the average.
 | Taking units out would leave stock below zero | Average unchanged | `KEPT_STOCK_WOULD_BE_NEGATIVE` (Stocky) |
 | Taking units out leaves no stock | Average unchanged (nothing to divide by) | `KEPT_NO_STOCK_LEFT` |
 | Taking units out would make the average negative | Average unchanged | `KEPT_COST_WOULD_BE_NEGATIVE` |
+| Imported from a Stocky export, for a variant with no average yet | Stocky's average cost becomes the starting average | `OPENING` (source `stocky_import`) |
 | No average yet, and Shopify has a cost per item above zero in shop currency | That cost becomes the starting average, then the delivery is weighed with it | `OPENING` (source `shopify_cost`), then `WEIGHTED` |
 | No average yet and no usable cost per item | Average = the delivery's landed cost | `FIRST_COST` |
 | Units taken out of a variant with no average | Nothing recorded | — |
@@ -89,7 +90,8 @@ Off by default (Q-005). Code: `app/services/purchasing/average-cost-sync.server.
 
 ## Not yet built
 
-- Starting averages from the Stocky export's "Average cost" column or a CSV.
+- Starting averages from a CSV (the Stocky export is covered by the
+  [Stocky import](STOCKY_IMPORT.md)).
 - Average cost in reports and exports.
 
 ## Deploy
