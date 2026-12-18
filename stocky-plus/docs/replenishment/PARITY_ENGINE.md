@@ -58,10 +58,6 @@ quantity applies first and pack rounding second. The unrounded parity quantity
 is always kept and shown beside the adjusted one. A zero suggestion is never
 raised to a minimum order.
 
-The existing Buying Table used to force both rules on every draft purchase
-order. It now orders the quantities entered and applies a rule only when its
-box is ticked on that order.
-
 ## Stock health
 
 `computeStockHealth` gives days of stock, the expected sell-out date, the

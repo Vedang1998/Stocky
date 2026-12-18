@@ -284,7 +284,7 @@ after they resolve the tenant and before they read the form. A shop without
 an active plan gets a 403 and nothing is recorded. The pages, the documents
 and the exports stay readable; the pages that hold a form read
 `readPlanAccess` and show a notice that links to Billing. The replenishment
-worksheet and the Buying Table carry their own plan checks.
+worksheet carries its own plan checks.
 
 ## Tenant isolation
 
