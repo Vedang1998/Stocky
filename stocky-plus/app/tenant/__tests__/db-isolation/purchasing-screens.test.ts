@@ -324,11 +324,12 @@ describe("purchase-order pages", () => {
   });
 
   /** A draft for 10 Blue at 2.50, optionally marked as ordered. */
-  async function purchaseOrder(options: { ordered?: boolean } = {}) {
+  async function purchaseOrder(options: { ordered?: boolean; supplier?: string } = {}) {
+    // Active supplier names are unique in a shop: a second order needs another.
     const supplier = await createSupplier(
       dbA,
       BUYER,
-      supplierProfile("Acme Supply"),
+      supplierProfile(options.supplier ?? "Acme Supply"),
     );
     const draft = await createPurchaseOrderDraft(
       dbA,
@@ -1203,7 +1204,7 @@ describe("purchase-order pages", () => {
 
     it("warns on a draft when its products are already on another open order", async () => {
       const ordered = await purchaseOrder({ ordered: true });
-      const draft = await purchaseOrder();
+      const draft = await purchaseOrder({ supplier: "Draft Supply" });
       const route = await import("../../../routes/app.purchase-orders_.$id");
 
       const view = await getPurchaseOrderView(dbA, draft.id);
@@ -1243,7 +1244,7 @@ describe("purchase-order pages", () => {
           [`accepted-${received.blueLineId}`]: "10",
         }),
       ).toMatchObject({ ok: true });
-      const cancelled = await purchaseOrder({ ordered: true });
+      const cancelled = await purchaseOrder({ ordered: true, supplier: "Cancelled Supply" });
       await transitionPurchaseOrder(dbA, BUYER, cancelled.id, Number(cancelled.version), "cancel", {
         today: TODAY,
       });
@@ -1263,7 +1264,7 @@ describe("purchase-order pages", () => {
         },
         { today: TODAY },
       );
-      const draft = await purchaseOrder();
+      const draft = await purchaseOrder({ supplier: "Draft Supply" });
 
       expect((await getPurchaseOrderView(dbA, draft.id)).alsoOnOpenOrders).toEqual([]);
     });
