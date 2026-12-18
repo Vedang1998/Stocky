@@ -53,12 +53,11 @@ import {
   searchVariants,
   variantDisplayName,
 } from "../services/purchasing/variants.server";
-import { requireAdminTenant } from "../tenant/require-admin-tenant.server";
 
 const HISTORY_LENGTH = 30;
 
 export const loader = async ({ request, params }: LoaderFunctionArgs) => {
-  const { admin, db } = await requireAdminTenant({ request, params });
+  const { admin, db, actor } = await requirePurchasingContext({ request, params });
   const purchaseOrderId = params.id ?? "";
   const url = new URL(request.url);
   const profile = await readShopProfile(admin);
@@ -67,6 +66,7 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
     admin,
     today: profile.today,
     shopCurrency: profile.currencyCode,
+    viewer: actor,
   }).catch((error: unknown) => {
     if (error instanceof PurchasingError && error.code === "not_found") {
       throw new Response("Purchase order not found", { status: 404 });
@@ -271,6 +271,28 @@ export default function PurchaseOrderDetail() {
           <s-paragraph>Unarchive it to make changes.</s-paragraph>
         </s-banner>
       )}
+      {order.approval && !order.approval.approved && (
+        <s-banner tone="warning" heading="Needs approval">
+          <s-stack direction="block" gap="small-200">
+            <s-paragraph>
+              Your store asks for a staff member other than the one who created
+              this order to approve it before it is sent or ordered. Any change
+              to the order after approval needs approving again.
+            </s-paragraph>
+            {order.approval.denial === null ? (
+              <Form method="post">
+                <input type="hidden" name="intent" value="approve" />
+                <input type="hidden" name="version" value={order.version} />
+                <s-button type="submit" variant="primary">
+                  Approve version {order.version}
+                </s-button>
+              </Form>
+            ) : (
+              <s-text color="subdued">{order.approval.denial}</s-text>
+            )}
+          </s-stack>
+        </s-banner>
+      )}
       {changedSinceSent && (
         <s-banner tone="warning" heading="Changed since it was sent">
           <s-paragraph>
@@ -307,6 +329,11 @@ export default function PurchaseOrderDetail() {
             </s-badge>
             {order.archived && <s-badge>Archived</s-badge>}
             {order.overdue && <s-badge tone="critical">Overdue</s-badge>}
+            {order.approval && (
+              <s-badge tone={order.approval.approved ? "success" : "warning"}>
+                {order.approval.approved ? "Approved" : "Needs approval"}
+              </s-badge>
+            )}
             <s-text color="subdued">Version {order.version}</s-text>
           </s-stack>
           <PurchaseOrderLines

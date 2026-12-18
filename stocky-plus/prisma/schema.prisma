@@ -462,6 +462,10 @@ model PurchaseOrder {
   closedAt            DateTime?
   archivedAt          DateTime?
   createdByUserId     String?   @db.VarChar(64)
+  /// The `version` a staff member approved; the approval holds while it equals `version`.
+  approvedVersion     Int?
+  approvedAt          DateTime?
+  approvedByUserId    String?   @db.VarChar(64)
 
   supplier  Supplier               @relation(fields: [supplierId], references: [id])
   lineItems POLineItem[]
@@ -2777,6 +2781,12 @@ model ReplenishmentSettings {
   roundUpToPackSize         Boolean                     @default(false)
   /// Optional worksheet columns the merchant shows; see `worksheet/columns.ts`.
   worksheetColumns          String[]                    @default(["sku", "supplier", "abc", "available", "incoming", "netUnits", "unitsPerDay", "daysOfStock"])
+  /// Purchase orders need another staff member's approval before they are sent or ordered.
+  purchaseOrderApprovalRequired Boolean                 @default(false)
+  /// Only orders of this total or more need approval; null means every order.
+  purchaseOrderApprovalMinimum  Decimal?                @db.Decimal(12, 2)
+  /// The shop currency the minimum was entered in.
+  purchaseOrderApprovalCurrency String?                 @db.VarChar(3)
   createdAt                 DateTime                    @default(now())
   updatedAt                 DateTime                    @updatedAt
 

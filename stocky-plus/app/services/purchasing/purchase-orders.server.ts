@@ -37,6 +37,12 @@ import {
   notFound,
   PurchasingError,
 } from "./errors";
+import {
+  getApprovalPolicy,
+  isApproved,
+  needsApproval,
+  NEEDS_APPROVAL_MESSAGE,
+} from "./approvals.server";
 import { recordPurchasingEvent } from "./events.server";
 import {
   listLocations,
@@ -1120,6 +1126,9 @@ export async function transitionPurchaseOrder(
           "invalid_state",
           "Add at least one product before sending or ordering.",
         );
+      }
+      if (needsApproval(po, await getApprovalPolicy(tx)) && !isApproved(po)) {
+        throw new PurchasingError("invalid_state", NEEDS_APPROVAL_MESSAGE);
       }
       // A duplicate or an old draft can point at a location closed since.
       if (po.status === "DRAFT") pickActiveLocation(locations, po.locationId);
