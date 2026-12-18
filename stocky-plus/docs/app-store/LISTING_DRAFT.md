@@ -116,9 +116,11 @@ Pricing appears here only [4.2.3]. It must list every option, including trial le
 
 Billing method: Recurring charge. Free trial: 14 days on every paid plan.
 
+**Decided 2026-12-18 (owner delegated the call):** 14-day trial, no free plan, Essentials at $29 with all four workflows (suppliers and purchase orders, replenishment worksheets, receiving, stock counts and transfers). The Stocky import is free on every plan; add it to the plan text once #251 is merged.
+
 | Plan | Price (proposal) | Plan text for the listing |
 |---|---|---|
-| Essentials | $29 / month | 1 location · Up to 2,500 active variants · Suppliers, replenishment worksheets and purchase orders · Reports with CSV export |
+| Essentials | $29 / month | 1 location · Up to 2,500 active variants · Suppliers and purchase orders · Replenishment worksheets · Receiving, stock counts and transfers · Reports with CSV export |
 | Growth (recommended) | $79 / month | Up to 5 locations · Up to 15,000 active variants · Everything in Essentials |
 | Pro | $149 / month | Up to 15 locations · Up to 50,000 active variants · Everything in Growth |
 
