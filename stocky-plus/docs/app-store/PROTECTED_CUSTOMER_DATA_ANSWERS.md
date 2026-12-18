@@ -107,7 +107,7 @@ Each claim maps to code on `main`:
 
 | Claim | Where |
 |---|---|
-| Merchant chooses the sales period, per product | Buying table lookback Start/End and "Reset to global default" (`app/routes/app.buying-table.tsx`, `ForecastOverride` model) |
+| Merchant chooses the sales period | Replenishment worksheet sales period (`app/routes/app.replenishment.tsx`, `sampleWindowFor` in `app/lib/replenishment/windows.ts`) |
 | Dead stock: no sales in 120 days | `getDeadStock(db, 120)` in `app/routes/app.analytics.tsx` |
 | ABC on 90 days | `runAbcAnalysis` in `app/services/forecasting.server.ts` |
 | Sales facts only | Forbidden field list and webhook allowlist (section 1) |
