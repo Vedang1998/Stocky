@@ -19,6 +19,18 @@ import { LineDetailModal } from "./LineDetailModal";
 import { OrderPanel } from "./OrderPanel";
 import { WorksheetTable } from "./WorksheetTable";
 
+/**
+ * Whether a component's source can send a change: a fetcher typed with a
+ * change result, a form or submit that posts, or useSubmit.
+ */
+function sendsChange(source: string): boolean {
+  return (
+    /useFetcher<(?:WorksheetActionResult|LevelsActionResult)>/.test(source) ||
+    /method(?:=|:\s*)["']post["']/i.test(source) ||
+    /\buseSubmit\(/.test(source)
+  );
+}
+
 /** The buttons and fields of the rendered markup that carry `disabled`. */
 function disabledControls(html: string): string[] {
   return (html.match(/<s-(?:button|number-field)\b[^>]*>/g) ?? []).filter(
@@ -266,16 +278,9 @@ describe("Replenishment forms over the plan's limits (R228-15)", () => {
 
   it("is read by every Replenishment component that sends a change", () => {
     const dir = __dirname;
-    const senders = readdirSync(dir)
+    const forChanges = readdirSync(dir)
       .filter((file) => file.endsWith(".tsx"))
-      .filter((file) =>
-        readFileSync(join(dir, file), "utf8").includes("useFetcher<"),
-      );
-    const forChanges = senders.filter((file) =>
-      /useFetcher<(?:WorksheetActionResult|LevelsActionResult)>/.test(
-        readFileSync(join(dir, file), "utf8"),
-      ),
-    );
+      .filter((file) => sendsChange(readFileSync(join(dir, file), "utf8")));
 
     expect(forChanges.sort()).toEqual([
       "ColumnsModal.tsx",
@@ -289,6 +294,26 @@ describe("Replenishment forms over the plan's limits (R228-15)", () => {
       expect(readFileSync(join(dir, file), "utf8"), file).toContain(
         "useChangesLocked()",
       );
+    }
+  });
+
+  it("counts any way a component can post as sending a change (R238-2)", () => {
+    for (const source of [
+      "const fetcher = useFetcher<WorksheetActionResult>();",
+      "const save = useFetcher<LevelsActionResult>();",
+      '<fetcher.Form method="post">',
+      '<Form method="post" action="/app/replenishment">',
+      '<form method="POST">',
+      'fetcher.submit(form, { method: "post" });',
+      "const submit = useSubmit();",
+    ]) {
+      expect(sendsChange(source), source).toBe(true);
+    }
+    for (const source of [
+      "const stored = useFetcher<LevelsLoaderResult>(); stored.load(path);",
+      '<Form method="get">',
+    ]) {
+      expect(sendsChange(source), source).toBe(false);
     }
   });
 
