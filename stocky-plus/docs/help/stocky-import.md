@@ -34,7 +34,7 @@ Purchase order history, stocktakes, adjustments, transfers and average cost. Sto
 
 ## Need help moving?
 
-Migration help is available if you need it. Reach out at `OWNER TO CONFIRM: support@propohq.com`.
+Free migration help is available. Just reach out: `OWNER TO CONFIRM: support@propohq.com`.
 
 ## Limits
 
