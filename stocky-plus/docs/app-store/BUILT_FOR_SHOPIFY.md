@@ -46,7 +46,7 @@ Web Vitals are collected only when the latest App Bridge loads. `AppProvider emb
 | 4.1.2 | Mobile-friendly | Meets in code; check on a phone | Layout grids use `auto-fit`/`minmax` or `@container` breakpoints. No raw `<table>`, fixed widths or `white-space` overrides. **Check on a phone in the Shopify app:** the replenishment worksheet with many columns, the purchase order lines, and receiving. That is a dev-store test for the testing thread. |
 | 4.1.3 | App name does not truncate in the nav | Meets | Dev Dashboard name "ProPo". |
 | 4.1.4 | Use the nav menu | Meets | `s-app-nav` with `rel="home"` on the Home link (`app/routes/app.tsx`); labels from `app/lib/navigation.ts`, no emojis. |
-| 4.1.5 | Contextual save bar on forms | **Gap** | No form uses `data-save-bar` or `ui-save-bar`. Edit forms that should use it: supplier details (`SupplierProfileForm.tsx` on the supplier page), purchase order details (`PurchaseOrderDetailsForm.tsx`), replenishment settings (`app.replenishment_.settings.tsx`), adjustment reasons (`app.adjustments_.reasons.tsx`), purchase order charges (`ChargesEditor.tsx`). The fix needs a dev-store test: the save bar only exists inside the admin, and a bar that stays up after a save would stop merchants leaving the page. |
+| 4.1.5 | Contextual save bar on forms | **Gap, PR open** | No form on main uses `data-save-bar` or `ui-save-bar`. PR #258 adds it to supplier details (`SupplierProfileForm.tsx`, new and existing supplier), purchase order details (`PurchaseOrderDetailsForm.tsx`) and replenishment settings (`app.replenishment_.settings.tsx`), and keeps the bar up when the server refuses a save. Not covered yet: purchase order charges (`ChargesEditor.tsx`, rows held in page state, and one bar per page is already used by the details form) and adjustment reasons (`app.adjustments_.reasons.tsx`, inline row edits with their own Save and Cancel). #258 merges only after a dev-store test inside the admin: a bar that stays up after a save would stop merchants leaving the page. |
 | 4.1.6 | Modals use `s-modal` | Meets | `ColumnsModal`, `LevelsBulkModal`, `LineDetailModal`, worksheet table. Confirmations are in-page banners with a confirm button. |
 | 4.2.1 | Spelling and phrasing | Meets | A unit test refuses developer text on screens (#125). Labels were reviewed in the help-page drafts (#254). |
 | 4.2.2 | Helpful onboarding | Meets | Home setup guide (`SetupGuide.tsx`): steps with done or to do, and hidden once every step is done. It doesn't ask for anything unexplained and doesn't require another app. |
@@ -68,7 +68,7 @@ None apply. ProPo is an inventory and purchasing app; it is not in an ads, affil
 
 ## What to do
 
-1. **Gap, code:** add the contextual save bar to the edit forms in 4.1.5, then test it on the dev store before merging.
+1. **Gap, code:** the contextual save bar in 4.1.5. PR #258 covers supplier details, purchase order details and replenishment settings, and waits for a dev-store test. Purchase order charges and adjustment reasons are still to do.
 2. **After deploy:** read LCP, CLS and INP in the Dev Dashboard once there are 100 page loads. If no Web Vitals appear, move the App Bridge script into the document head.
 3. **Dev-store test:** phone layout of the worksheet, PO lines and receiving (4.1.2, 4.3.4).
 4. **Owner:** category choice (section 5); whether **Overdue** and **Over limit** stay red (4.3.3).
