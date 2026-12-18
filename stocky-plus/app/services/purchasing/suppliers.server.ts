@@ -39,9 +39,9 @@ export const SUPPLIER_CONTACT_METHOD_LABELS: Record<SupplierContactMethod, strin
 
 export type SupplierStatus = "ACTIVE" | "ARCHIVED";
 
-const MAX_LEAD_TIME_DAYS = 730;
-const MAX_QUANTITY = 1_000_000;
-const MAX_UNIT_COST = 999_999;
+export const MAX_LEAD_TIME_DAYS = 730;
+export const MAX_QUANTITY = 1_000_000;
+export const MAX_UNIT_COST = 999_999;
 const MAX_ORDER_VALUE = 9_999_999_999;
 const SUPPLIER_PAGE_SIZE = 50;
 const PRODUCT_PAGE_SIZE = 100;
@@ -227,7 +227,7 @@ async function requireSupplier(db: TenantDb, supplierId: string): Promise<Suppli
   return supplier;
 }
 
-async function requireActiveSupplier(db: TenantDb, supplierId: string): Promise<Supplier> {
+export async function requireActiveSupplier(db: TenantDb, supplierId: string): Promise<Supplier> {
   const supplier = await requireSupplier(db, supplierId);
   if (supplier.status !== "ACTIVE") {
     throw new PurchasingError(

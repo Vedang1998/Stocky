@@ -29,6 +29,7 @@ import {
   listSuppliers,
   removeSupplierProduct,
   saveSupplierProduct,
+  setSupplierArchived,
 } from "../../../services/purchasing/suppliers.server";
 import { renderRoute, unsafeWirePaths } from "../../../test-utils/render-route";
 import {
@@ -815,6 +816,159 @@ describe("supplier pages", () => {
       expect(failed(await submit(id, { intent: "merge" })).error).toBe(
         "That action is not available.",
       );
+    });
+  });
+
+  describe("catalog import", () => {
+    const importCatalog = (supplierId: string, csv: string, context = shopA()) => {
+      const form = new FormData();
+      form.set("intent", "importCatalog");
+      form.set("catalogFile", new Blob([csv], { type: "text/csv" }), "catalog.csv");
+      return runSupplierIntent(context, supplierId, form);
+    };
+
+    it("adds products with their terms, found by SKU or variant ID", async () => {
+      const id = await supplier();
+
+      const result = succeeded(
+        await importCatalog(
+          id,
+          [
+            "SKU,Variant ID,Supplier SKU,Cost,Pack size,Minimum order,Lead time (days),Order unit,Preferred",
+            "W-BLUE,,AC-1,2.5,6,12,14,case,yes",
+            ",202,AC-2,3.1250,,,,,",
+          ].join("\n"),
+        ),
+      );
+
+      expect(result.notice).toBe("Catalog imported: 2 products added, 0 products updated.");
+      const [blue, red] = await mappings(id);
+      expect(blue).toMatchObject({
+        shopifyVariantId: BLUE,
+        vendorSku: "AC-1",
+        packSize: 6,
+        moq: 12,
+        leadTimeDaysOverride: 14,
+        orderUnit: "case",
+        isPreferred: true,
+      });
+      expect(blue!.supplierCost?.toString()).toBe("2.5");
+      expect(red).toMatchObject({
+        shopifyVariantId: RED,
+        vendorSku: "AC-2",
+        packSize: 1,
+        moq: 1,
+        leadTimeDaysOverride: null,
+        isPreferred: false,
+      });
+      expect(red!.supplierCost?.toString()).toBe("3.125");
+      const events = await prisma.purchasingEvent.findMany({
+        where: { subjectId: id, action: "supplier.catalog_imported" },
+      });
+      expect(events.map((e) => e.details)).toEqual([{ rows: 2, added: 2, updated: 0 }]);
+    });
+
+    it("changes only the columns in the file and keeps a blank cell's value", async () => {
+      const id = await supplier();
+      await saveSupplierProduct(dbA, BUYER, id, {
+        variantGid: BLUE,
+        vendorSku: "OLD",
+        moq: 5,
+        packSize: 10,
+        supplierCost: new Prisma.Decimal("4"),
+        leadTimeDaysOverride: 7,
+        orderUnit: "box",
+        isPreferred: false,
+      });
+      await addSupplierProducts(dbA, BUYER, id, [RED]);
+
+      const result = succeeded(
+        await importCatalog(id, ["SKU,Cost,Supplier SKU", "W-BLUE,4.20,", "W-RED,,"].join("\n")),
+      );
+
+      expect(result.notice).toBe(
+        "Catalog imported: 0 products added, 1 product updated, 1 already up to date.",
+      );
+      const [blue] = await mappings(id);
+      expect(blue!.supplierCost?.toString()).toBe("4.2");
+      expect(blue).toMatchObject({ vendorSku: "OLD", moq: 5, packSize: 10, leadTimeDaysOverride: 7, orderUnit: "box" });
+    });
+
+    it("moves the preferred mark from another supplier", async () => {
+      const other = await supplier("Other Supply");
+      await saveSupplierProduct(dbA, BUYER, other, {
+        variantGid: BLUE,
+        vendorSku: null,
+        moq: 1,
+        packSize: 1,
+        supplierCost: null,
+        leadTimeDaysOverride: null,
+        orderUnit: null,
+        isPreferred: true,
+      });
+      const id = await supplier();
+
+      succeeded(await importCatalog(id, "SKU,Preferred\nW-BLUE,Yes"));
+
+      expect((await mappings(other))[0]!.isPreferred).toBe(false);
+      expect((await mappings(id))[0]!.isPreferred).toBe(true);
+    });
+
+    it("changes nothing when any row has a problem, and lists the rows", async () => {
+      const id = await supplier();
+      await saveSupplierProduct(dbA, BUYER, id, {
+        variantGid: BLUE,
+        vendorSku: null,
+        moq: 1,
+        packSize: 1,
+        supplierCost: new Prisma.Decimal("1"),
+        leadTimeDaysOverride: null,
+        orderUnit: null,
+        isPreferred: false,
+      });
+
+      const badCost = failed(await importCatalog(id, "SKU,Cost\nW-BLUE,2\nW-RED,1.23456"));
+      const unknown = failed(
+        await importCatalog(id, "SKU,Cost\nW-BLUE,2\nG-1,3\nNOPE,4\n201,5"),
+      );
+      const twice = failed(await importCatalog(id, "SKU,Variant ID,Cost\nW-BLUE,,2\n,201,3"));
+      const noProductColumn = failed(await importCatalog(id, "Supplier SKU,Cost\nAC-1,2"));
+      const badPreferred = failed(await importCatalog(id, "SKU,Preferred\nW-BLUE,maybe"));
+
+      expect(badCost.error).toBe(
+        "Nothing was imported. Row 3: the cost must be a number from 0 to 999,999, such as 12.50, with at most 4 decimals.",
+      );
+      expect(unknown.error).toBe(
+        "Nothing was imported. Row 3: no product has SKU G-1. Row 4: no product has SKU NOPE. Row 5: no product has SKU 201.",
+      );
+      expect(twice.error).toBe("Nothing was imported. Row 3: the same product as row 2.");
+      expect(noProductColumn.error).toBe("The file needs a SKU, Barcode or Variant ID column.");
+      expect(badPreferred.error).toBe("Nothing was imported. Row 2: Preferred must be yes or no.");
+      const [blue] = await mappings(id);
+      expect(blue!.supplierCost?.toString()).toBe("1");
+      expect(await mappings(id)).toHaveLength(1);
+    });
+
+    it("asks for a file, and refuses an archived supplier", async () => {
+      const id = await supplier();
+      const form = new FormData();
+      form.set("intent", "importCatalog");
+      const noFile = failed(await runSupplierIntent(shopA(), id, form));
+      await setSupplierArchived(dbA, BUYER, id, true);
+      const archived = failed(await importCatalog(id, "SKU\nW-BLUE"));
+
+      expect(noFile.fieldErrors).toEqual({ catalogFile: "Choose a CSV file to import." });
+      expect(archived.error).toBe("This supplier is archived. Restore it before making changes.");
+      expect(await mappings(id)).toHaveLength(0);
+    });
+
+    it("cannot import into another shop's supplier", async () => {
+      const id = await supplier();
+
+      const result = failed(await importCatalog(id, "SKU\nG-1", shopB()));
+
+      expect(result.error).toMatch(/not found|no longer/i);
+      expect(await mappings(id)).toHaveLength(0);
     });
   });
 

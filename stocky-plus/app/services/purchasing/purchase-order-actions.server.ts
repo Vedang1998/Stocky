@@ -20,7 +20,8 @@ import {
 } from "./action-result.server";
 import type { PurchasingContext } from "./actor.server";
 import { PurchasingError } from "./errors";
-import { importPurchaseOrderLines, readLinesFile } from "./line-import.server";
+import { readCsvFile } from "./csv-import.server";
+import { importPurchaseOrderLines } from "./line-import.server";
 import {
   addPurchaseOrderLines,
   deletePurchaseOrderDraft,
@@ -242,7 +243,7 @@ export async function runPurchaseOrderIntent(
           linesFile: "Choose a CSV file to import.",
         });
       }
-      const csv = await readLinesFile(file);
+      const csv = await readCsvFile(file);
       if (csv === null) {
         return actionFailure(intent, "The file is larger than 1 MB.", {
           linesFile: "The file is larger than 1 MB.",
