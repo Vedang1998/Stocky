@@ -197,6 +197,7 @@ async function findAlsoOnOpenOrders(
       id: string;
       poNumber: string | null;
       status: PurchaseOrderStatus;
+      createdAt: Date;
       supplier: { name: string };
     };
   }> = await db.pOLineItem.findMany({
@@ -208,17 +209,26 @@ async function findAlsoOnOpenOrders(
         status: { in: [...OPEN_STATUSES] },
       },
     },
-    orderBy: [{ purchaseOrder: { createdAt: "asc" } }, { id: "asc" }],
+    // The tenant client refuses ordering by a relation; the oldest order is
+    // listed first below.
+    orderBy: { id: "asc" },
     select: {
       shopifyVariantId: true,
       orderedQty: true,
       receivedQty: true,
       cancelledQty: true,
       purchaseOrder: {
-        select: { id: true, poNumber: true, status: true, supplier: { select: { name: true } } },
+        select: {
+          id: true,
+          poNumber: true,
+          status: true,
+          createdAt: true,
+          supplier: { select: { name: true } },
+        },
       },
     },
   });
+  others.sort((a, b) => a.purchaseOrder.createdAt.getTime() - b.purchaseOrder.createdAt.getTime());
   for (const other of others) {
     const remainingQty = remainingQuantity(other);
     if (remainingQty <= 0) continue;
