@@ -168,6 +168,9 @@ function CurrentPlanDetails({
                   {row.overLimit && (
                     <s-badge tone="critical">Over limit</s-badge>
                   )}
+                  {row.nearLimit && (
+                    <s-badge tone="warning">Near limit</s-badge>
+                  )}
                 </s-stack>
               </s-table-cell>
             </s-table-row>
