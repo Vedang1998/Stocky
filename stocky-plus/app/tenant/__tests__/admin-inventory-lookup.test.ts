@@ -7,6 +7,7 @@ import {
 } from "../../services/barcode-lookup.server";
 import { lookupInventory } from "../../services/inventory-lookup.server";
 import { loadSetupGuide } from "../../services/setup-guide.server";
+import { closeAppTour, loadAppTour } from "../../services/app-tour.server";
 import { issueTenantAuthority } from "../authority.server";
 import { createTenantDb } from "../tenant-db.server";
 import {
@@ -279,5 +280,33 @@ describe("admin inventory lookup", () => {
     expect(b.steps.find((s) => s.id === "locations")?.detail).toBe(
       "1 active location: Store 2001.",
     );
+  });
+
+  it("keeps the first-run tour closed only for the shop that closed it", async () => {
+    await prisma.shopSettings.deleteMany();
+    await prisma.shopSettings.createMany({
+      data: [
+        { shop: SHOP_A_DOMAIN, shopId: shopAId },
+        { shop: SHOP_B_DOMAIN, shopId: shopBId },
+      ],
+    });
+    const a = tenantDb(shopAId, SHOP_A_DOMAIN);
+    const b = tenantDb(shopBId, SHOP_B_DOMAIN);
+    const first = new Date("2026-12-18T10:00:00.000Z");
+
+    expect((await loadAppTour(a)).closed).toBe(false);
+    await closeAppTour(a, first);
+    await closeAppTour(a, new Date("2026-12-18T11:00:00.000Z"));
+
+    expect((await loadAppTour(a)).closed).toBe(true);
+    expect((await loadAppTour(b)).closed).toBe(false);
+    const rows = await prisma.shopSettings.findMany({
+      select: { shop: true, appTourClosedAt: true },
+      orderBy: { shop: "asc" },
+    });
+    expect(rows).toEqual([
+      { shop: SHOP_A_DOMAIN, appTourClosedAt: first },
+      { shop: SHOP_B_DOMAIN, appTourClosedAt: null },
+    ]);
   });
 });

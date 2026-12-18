@@ -1,0 +1,95 @@
+/**
+ * The first-run tour on Home: one stop per main area of the app, in the
+ * order a new store works through them. It is a card, not an overlay, so it
+ * never blocks the page, and it stays closed once anyone on the store closes
+ * or finishes it (ShopSettings.appTourClosedAt).
+ */
+
+export type TourStop = {
+  id: string;
+  title: string;
+  body: string;
+  /** The screen this stop describes; null for the welcome and last stops. */
+  link: { label: string; href: string } | null;
+};
+
+/** Which inventory writes are switched on, so the tour claims only those. */
+export type TourWrites = {
+  receipts: boolean;
+  stocktakes: boolean;
+  transfers: boolean;
+};
+
+const withWrite = (body: string, on: boolean, write: string) =>
+  on ? `${body} ${write}` : body;
+
+export function buildAppTour(writes: TourWrites): TourStop[] {
+  return [
+    {
+      id: "welcome",
+      title: "Welcome to ProPo",
+      body: "ProPo helps you decide what to reorder, order it from your suppliers and keep stock right across your locations. This short tour shows where each part lives. Close it any time; you can open it again from Quick links.",
+      link: null,
+    },
+    {
+      id: "suppliers",
+      title: "Suppliers",
+      body: "Add the suppliers you buy from, with the products they sell you, their costs, pack sizes and lead times. Purchase orders and reorder suggestions use them.",
+      link: { label: "Open Suppliers", href: "/app/suppliers" },
+    },
+    {
+      id: "replenishment",
+      title: "Replenishment",
+      body: "Create a worksheet that suggests how much of each variant to reorder from your sales and stock, then turn the suggestions into draft purchase orders.",
+      link: { label: "Open Replenishment", href: "/app/replenishment" },
+    },
+    {
+      id: "purchase_orders",
+      title: "Purchase orders",
+      body: "Create purchase orders, print or email them to the supplier, add shipping and other charges, and follow each order until it arrives.",
+      link: { label: "Open Purchase orders", href: "/app/purchase-orders" },
+    },
+    {
+      id: "receiving",
+      title: "Receiving",
+      body: withWrite(
+        "Receive deliveries against your purchase orders, by scanning barcodes or typing quantities.",
+        writes.receipts,
+        "Completing a receipt adds the stock in Shopify.",
+      ),
+      link: { label: "Open Receiving", href: "/app/warehouse" },
+    },
+    {
+      id: "stocktakes",
+      title: "Stocktakes",
+      body: withWrite(
+        "Count stock at a location and review the differences before you apply them.",
+        writes.stocktakes,
+        "Applying a count updates the stock in Shopify.",
+      ),
+      link: { label: "Open Stocktakes", href: "/app/stocktakes" },
+    },
+    {
+      id: "transfers",
+      title: "Transfers",
+      body: withWrite(
+        "Move stock from one of your locations to another and receive it at the other end.",
+        writes.transfers,
+        "Shipping and receiving a transfer update the stock in Shopify.",
+      ),
+      link: { label: "Open Transfers", href: "/app/transfers" },
+    },
+    {
+      id: "reports",
+      title: "Reports",
+      body: "See sales, stock and purchasing reports, such as best sellers, dead stock and purchase orders, and export any of them to a CSV file.",
+      link: { label: "Open Reports", href: "/app/reports" },
+    },
+    {
+      id: "done",
+      title: "You're ready",
+      body: "Start with the setup steps on Home: sync your catalog, add a supplier and create your first purchase order.",
+      link: null,
+    },
+  ];
+}
