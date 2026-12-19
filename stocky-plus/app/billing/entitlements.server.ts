@@ -185,7 +185,8 @@ function sameSnapshot(a: EntitlementSnapshot, b: EntitlementSnapshot): boolean {
   return (
     a.subscriptionActive === b.subscriptionActive &&
     a.subscriptionPlan === b.subscriptionPlan &&
-    a.subscriptionEndsAt?.getTime() === b.subscriptionEndsAt?.getTime()
+    a.subscriptionEndsAt?.getTime() === b.subscriptionEndsAt?.getTime() &&
+    a.trialEndsAt?.getTime() === b.trialEndsAt?.getTime()
   );
 }
 
@@ -199,6 +200,7 @@ async function readSnapshot(
       subscriptionActive: true,
       subscriptionPlan: true,
       subscriptionEndsAt: true,
+      trialEndsAt: true,
     },
   });
 }
@@ -301,6 +303,7 @@ async function storeIfUnchanged(
       subscriptionActive: expected.subscriptionActive,
       subscriptionPlan: expected.subscriptionPlan,
       subscriptionEndsAt: expected.subscriptionEndsAt,
+      trialEndsAt: expected.trialEndsAt,
     },
     data: next,
   });
@@ -334,6 +337,7 @@ export async function readPlanSnapshot(
       subscriptionActive: true,
       subscriptionPlan: true,
       subscriptionEndsAt: true,
+      trialEndsAt: true,
     },
   });
   if (!admin || !stored || !snapshotHasEnded(stored)) return stored;
