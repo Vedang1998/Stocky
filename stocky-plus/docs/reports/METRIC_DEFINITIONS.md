@@ -491,12 +491,15 @@ the report cannot disagree with the purchase order screen or its PDF.
   empty. *Orders arrived in full*: orders with status Received, not archived,
   whose last unit arrived within the last 7 days (the instant of full receipt,
   not a calendar day); it names the three most recent with supplier and units
-  received and counts the rest. *Items back in stock*: items (variants) whose
-  available stock, summed over locations, was exactly 0 on the captured day
-  seven shop-local days ago and is above 0 on the latest captured day after it
-  (up to today). An item with any location Shopify had not reported on the
+  received and counts the rest. *Items back in stock*: items (variants) with no
+  stock at any location (every available quantity 0 or below) on the captured
+  day seven shop-local days ago and stock at some location (above 0) on the
+  latest captured day after it (up to today); a negative quantity at one
+  location never offsets a positive one at another. An item with any location Shopify had not reported on the
   first day is not counted. If either day was not captured the line is left
-  out, never shown as 0. Both read existing records; nothing is stored.
+  out, never shown as 0. The count for a pair of days is remembered in memory
+  (captured days never change), so Home does not rescan them on every load.
+  Both read existing records; nothing is stored.
 - Tiles: purchase orders listed; units ordered; units outstanding; value
   ordered. Drafts and cancelled orders count in the first tile only. Archived
   orders are left out of units outstanding.

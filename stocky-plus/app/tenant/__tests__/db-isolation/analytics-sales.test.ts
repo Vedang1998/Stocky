@@ -16,6 +16,7 @@ import { loadOverdueOrdersPreview } from "../../../lib/analytics/overdue-orders.
 import { loadPurchaseOrders } from "../../../lib/analytics/purchase-orders.server";
 import {
   loadBackInStock,
+  forgetBackInStockForTests,
   loadReceivedOrders,
   loadSmallWins,
 } from "../../../lib/analytics/small-wins.server";
@@ -1354,6 +1355,12 @@ describe("reports analytics over canonical facts (RLS enforced)", () => {
           { variant: V(4), location: LOCATION_MAIN, available: 0 },
           { variant: V(5), location: LOCATION_MAIN, available: 0 },
           { variant: V(5), location: LOC2, available: 0 },
+          // Negative stock at one location does not offset positive at another.
+          { variant: V(6), location: LOCATION_MAIN, available: -3 },
+          { variant: V(6), location: LOC2, available: 3 },
+          // Negative stock only: out of stock.
+          { variant: V(7), location: LOCATION_MAIN, available: -2 },
+          { variant: V(7), location: LOC2, available: 0 },
         ]);
         await seedStockDay(shopAId, "2027-01-12", [{ variant: V(4), location: LOCATION_MAIN, available: 7 }]);
         await seedStockDay(shopAId, "2027-01-14", [
@@ -1363,6 +1370,8 @@ describe("reports analytics over canonical facts (RLS enforced)", () => {
           { variant: V(3), location: LOCATION_MAIN, available: 9 },
           { variant: V(4), location: LOCATION_MAIN, available: 0 },
           { variant: V(5), location: LOC2, available: 3 },
+          { variant: V(6), location: LOCATION_MAIN, available: 5 },
+          { variant: V(7), location: LOC2, available: 6 },
         ]);
         await seedStockDay(shopAId, "2027-03-01", [{ variant: V(1), location: LOCATION_MAIN, available: 0 }]);
         await seedStockDay(shopBId, "2027-01-08", [{ variant: V(1), location: LOCATION_MAIN, available: 0 }]);
@@ -1394,9 +1403,10 @@ describe("reports analytics over canonical facts (RLS enforced)", () => {
       it("counts items at 0 a week ago and above 0 on the latest captured day", async () => {
         const back = await loadBackInStock(dbA, TODAY);
 
-        // V1 (both locations 0, then 4) and V5 (0 and 0, then 3). V2 had stock
-        // in one location, V3 had an unreported location, V4 is still 0.
-        expect(back).toEqual({ count: 2, from: "2027-01-08", to: "2027-01-14" });
+        // V1 (both locations 0, then 4), V5 (0 and 0, then 3) and V7 (negative
+        // and 0, then 6). V2 had stock in one location, V3 had an unreported
+        // location, V4 is still 0, V6 had +3 at one location against -3.
+        expect(back).toEqual({ count: 3, from: "2027-01-08", to: "2027-01-14" });
       });
 
       it("says nothing when the day a week ago was not captured", async () => {
@@ -1415,12 +1425,45 @@ describe("reports analytics over canonical facts (RLS enforced)", () => {
         });
       });
 
+      it("scans the stock days once per pair of days, then remembers the count", async () => {
+        let scans = 0;
+        const counting = new Proxy(dbA, {
+          get(target, property, receiver) {
+            const value = Reflect.get(target, property, receiver);
+            if (property !== "dailyStockLevel") return value;
+            return new Proxy(value as object, {
+              get(model, method) {
+                const member = Reflect.get(model, method) as unknown;
+                if (method !== "groupBy" || typeof member !== "function") return member;
+                return (...args: unknown[]) => {
+                  scans += 1;
+                  return (member as (...a: unknown[]) => unknown).apply(model, args);
+                };
+              },
+            });
+          },
+        });
+        forgetBackInStockForTests();
+
+        const first = await loadBackInStock(counting, TODAY);
+        const scansForFirst = scans;
+        const second = await loadBackInStock(counting, TODAY);
+
+        expect(first?.count).toBe(3);
+        expect(scansForFirst).toBeGreaterThanOrEqual(2);
+        expect(second).toEqual(first);
+        expect(scans).toBe(scansForFirst);
+        // Another shop with the same days is counted on its own.
+        expect(await loadBackInStock(dbB, TODAY)).toMatchObject({ count: 0 });
+        forgetBackInStockForTests();
+      });
+
       it("loads both from one clock", async () => {
         const wins = await loadSmallWins(dbA, NOW, TODAY, 1);
 
         expect(wins.receivedOrders.count).toBe(3);
         expect(wins.receivedOrders.lines).toHaveLength(1);
-        expect(wins.backInStock?.count).toBe(2);
+        expect(wins.backInStock?.count).toBe(3);
       });
     });
 
