@@ -619,6 +619,9 @@ Built on the purchase order facts of 9.9; read live from this app's records.
 - **Change** is latest minus first (negative when cheaper). **Change %** is
   change ÷ first cost, blank when the first cost is zero. **Lowest** and
   **Highest** are over every order in the range.
+- **Went up**, **Went down** and **Unchanged** are decided on the change
+  rounded to the currency's minor unit (half up), so the label always matches
+  the Change figure shown; a tenth of a cent is "Unchanged".
 - A supplier's price is only compared with that same supplier's earlier price.
   An item ordered once shows no change ("One order only").
 - Orders in a currency other than the shop's are left out and counted in a

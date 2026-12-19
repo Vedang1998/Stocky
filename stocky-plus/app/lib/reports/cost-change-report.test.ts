@@ -215,4 +215,31 @@ describe("buildCostChangeReport", () => {
     );
     expect(page.rows).toHaveLength(1);
   });
+  it("labels a change by the amount shown, so a tenth of a cent is unchanged", () => {
+    const data = build([
+      order("a", "2026-11-01", [line("a1", "5.0000")]),
+      order("b", "2026-11-10", [line("b1", "5.0010")]),
+    ]);
+    const row = rowsOf(data).get("s1|" + variantGid(1));
+    expect(row?.change).toBe("0.00");
+    expect(data.rows[0]?.direction).toBe("Unchanged");
+    const tiles = Object.fromEntries(
+      tablePage(data, VIEW, "USD").tiles.map((t) => [t.label, t.value]),
+    );
+    expect(tiles["Went up"]).toBe("0");
+    expect(tiles["Went down"]).toBe("0");
+  });
+
+  it("calls a change that rounds to a cent up, and one that rounds to zero downward unchanged", () => {
+    const up = build([
+      order("a", "2026-11-01", [line("a1", "5.0000")]),
+      order("b", "2026-11-10", [line("b1", "5.0050")]),
+    ]);
+    expect(up.rows[0]?.direction).toBe("Went up");
+    const down = build([
+      order("a", "2026-11-01", [line("a1", "5.0000")]),
+      order("b", "2026-11-10", [line("b1", "4.9960")]),
+    ]);
+    expect(down.rows[0]?.direction).toBe("Unchanged");
+  });
 });

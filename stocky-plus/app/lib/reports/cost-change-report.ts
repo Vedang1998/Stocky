@@ -1,6 +1,6 @@
 /**
  * Supplier cost changes: one row per item and supplier, comparing the unit cost
- * on the first and the latest purchase order placed in the range.
+ * on the first and the latest purchase order created in the range.
  *
  * Only committed orders (not drafts, not cancelled) count, and only lines that
  * still have units on order. Costs are the unit cost typed on the line, before
@@ -8,7 +8,7 @@
  * would show a change that is only the exchange rate, so such orders are
  * counted in a notice instead.
  */
-import { Decimal } from "../analytics/money";
+import { currencyFractionDigits, Decimal } from "../analytics/money";
 import type { PurchaseOrderFact } from "../analytics/purchase-orders.server";
 import { countOf, formatCell } from "./present";
 import { lineInfo } from "./purchase-order-reports";
@@ -36,14 +36,19 @@ export type CostChangeRow = {
   change: Decimal;
   /** Change as a share of the first cost; null when the first cost was zero. */
   changeShare: Decimal | null;
+  /** Decided on the change rounded to the currency's minor unit, as shown. */
+  direction: "Went up" | "Went down" | "Unchanged" | "One order only";
 };
 
 type Point = { at: number; id: string; cost: Decimal };
 
-function direction(row: CostChangeRow): string {
-  if (row.orders === 1) return "One order only";
-  if (row.change.greaterThan(0)) return "Went up";
-  if (row.change.lessThan(0)) return "Went down";
+function directionOf(
+  orders: number,
+  shownChange: Decimal,
+): CostChangeRow["direction"] {
+  if (orders === 1) return "One order only";
+  if (shownChange.greaterThan(0)) return "Went up";
+  if (shownChange.lessThan(0)) return "Went down";
   return "Unchanged";
 }
 
@@ -92,6 +97,10 @@ export function buildCostChangeReport(
     const latest = points[points.length - 1]!.cost;
     const costs = points.map((p) => p.cost);
     const change = latest.minus(first);
+    const shownChange = change.toDecimalPlaces(
+      currencyFractionDigits(input.currencyCode),
+      Decimal.ROUND_HALF_UP,
+    );
     return {
       info: group.info,
       supplierId: group.supplierId,
@@ -103,6 +112,7 @@ export function buildCostChangeReport(
       highestCost: Decimal.max(...costs),
       change,
       changeShare: first.isZero() ? null : change.dividedBy(first),
+      direction: directionOf(points.length, shownChange),
     };
   });
 
@@ -131,7 +141,7 @@ export function buildCostChangeReport(
         label: "Orders",
         kind: "integer",
         definition:
-          "Committed orders in the range that include this item from this supplier.",
+          "Committed orders created in the range that include this item from this supplier.",
         value: (r) => r.orders,
       },
       {
@@ -139,14 +149,14 @@ export function buildCostChangeReport(
         label: "First cost",
         kind: "money",
         definition:
-          "Unit cost on the first order placed in the range, before discounts and tax.",
+          "Unit cost on the first order created in the range, before discounts and tax.",
         value: (r) => r.firstCost,
       },
       {
         key: "latestCost",
         label: "Latest cost",
         kind: "money",
-        definition: "Unit cost on the most recent order placed in the range.",
+        definition: "Unit cost on the most recent order created in the range.",
         value: (r) => r.latestCost,
       },
       {
@@ -182,7 +192,7 @@ export function buildCostChangeReport(
     rowKey: (row) => `${row.supplierId}|${row.info.variantGid}`,
     defaultSort: { key: "changeShare", direction: "desc" },
     facets: [
-      { key: "direction", label: "Cost", value: direction },
+      { key: "direction", label: "Cost", value: (r) => r.direction },
       { key: "supplier", label: "Supplier", value: (r) => r.supplierName },
     ],
     searchKeys: ["supplier", ...IDENTITY_SEARCH_KEYS],
@@ -192,7 +202,7 @@ export function buildCostChangeReport(
         label: "Went up",
         value: formatCell(
           "integer",
-          shown.filter((r) => r.orders > 1 && r.change.greaterThan(0)).length,
+          shown.filter((r) => r.direction === "Went up").length,
           "",
         ),
       },
@@ -200,7 +210,7 @@ export function buildCostChangeReport(
         label: "Went down",
         value: formatCell(
           "integer",
-          shown.filter((r) => r.orders > 1 && r.change.lessThan(0)).length,
+          shown.filter((r) => r.direction === "Went down").length,
           "",
         ),
       },
@@ -208,7 +218,7 @@ export function buildCostChangeReport(
     notices,
     dataAsOf: "live",
     methodNotes: [
-      "Each row compares the first and the latest purchase order placed in the range for one item and one supplier. Orders are ordered by the day they were created.",
+      "Each row compares the first and the latest purchase order created in the range for one item and one supplier. Orders are ordered by the day they were created.",
       "Drafts, cancelled orders and lines with every unit cancelled are not counted. Orders in another currency are left out.",
       "The cost is the unit cost typed on the line before discounts, tax and landed charges; it is not Shopify's current cost.",
     ],
