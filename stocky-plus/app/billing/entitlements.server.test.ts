@@ -153,6 +153,7 @@ describe("requireActivePlanSnapshot", () => {
       findUnique: vi.fn(async () => ({
         subscriptionActive: true,
         subscriptionEndsAt: null,
+        trialEndsAt: null,
       })),
     });
     expect(await outcome(db)).toBe("allowed");
@@ -162,6 +163,7 @@ describe("requireActivePlanSnapshot", () => {
         subscriptionActive: true,
         subscriptionPlan: true,
         subscriptionEndsAt: true,
+        trialEndsAt: true,
       },
     });
   });
@@ -197,6 +199,7 @@ describe("requireActivePlanSnapshot", () => {
           subscriptionActive: true,
           subscriptionPlan: "essentials",
           subscriptionEndsAt: null,
+          trialEndsAt: null,
         })),
       });
       const facts = made.db as unknown as {
@@ -254,6 +257,7 @@ describe("requireActivePlanSnapshot", () => {
         subscriptionActive: false,
         subscriptionPlan: null,
         subscriptionEndsAt: null,
+        trialEndsAt: null,
       });
       expect(((await outcome(db)) as Response).status).toBe(403);
       expect(facts.shopifyLocationFact.count).not.toHaveBeenCalled();
@@ -269,6 +273,7 @@ describe("requireActivePlanSnapshot", () => {
         subscriptionActive: true,
         subscriptionPlan: "Some retired plan",
         subscriptionEndsAt: null,
+        trialEndsAt: null,
       });
       expect(await outcome(db)).toBe("allowed");
       expect(facts.shopifyLocationFact.count).not.toHaveBeenCalled();
@@ -320,6 +325,7 @@ describe("requireActivePlanSnapshot", () => {
           subscriptionActive: true,
           subscriptionPlan: "growth",
           subscriptionEndsAt: null,
+          trialEndsAt: null,
         },
       });
     });
@@ -338,6 +344,7 @@ describe("requireActivePlanSnapshot", () => {
           subscriptionActive: false,
           subscriptionPlan: null,
           subscriptionEndsAt: null,
+          trialEndsAt: null,
         },
       });
     });
@@ -419,6 +426,7 @@ describe("requireActivePlanSnapshot", () => {
           subscriptionActive: true,
           subscriptionPlan: "growth",
           subscriptionEndsAt: null,
+          trialEndsAt: null,
         })),
       });
       expect(await gate(renewing.db, makeAdmin)).toBe("allowed");
@@ -561,6 +569,7 @@ describe("persistEntitlementSnapshot", () => {
     subscriptionActive: true,
     subscriptionPlan: "growth",
     subscriptionEndsAt: null,
+    trialEndsAt: null,
   };
 
   it("creates the settings row when none exists", async () => {
@@ -731,8 +740,43 @@ describe("getShopEntitlements", () => {
         subscriptionActive: true,
         subscriptionPlan: "growth",
         subscriptionEndsAt: null,
+        trialEndsAt: null,
       },
     });
+  });
+
+  it("stores the trial end while the trial runs and clears it on the first read after", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date("2026-11-10T00:00:00Z"));
+      const stored = {
+        subscriptionActive: true,
+        subscriptionPlan: "growth",
+        subscriptionEndsAt: null,
+        trialEndsAt: null as Date | null,
+      };
+      const { db, shopSettings } = fakeDb({
+        findUnique: vi.fn(async () => stored),
+      });
+      const admin = fakeAdmin([adminSubscription()]);
+
+      await getShopEntitlements({ admin, db });
+      // Created 1 Nov with 14 trial days.
+      expect(shopSettings.update).toHaveBeenLastCalledWith({
+        where: { shop: SHOP_DOMAIN },
+        data: { ...stored, trialEndsAt: new Date("2026-11-15T00:00:00Z") },
+      });
+
+      stored.trialEndsAt = new Date("2026-11-15T00:00:00Z");
+      vi.setSystemTime(new Date("2026-11-15T00:00:01Z"));
+      await getShopEntitlements({ admin, db });
+      expect(shopSettings.update).toHaveBeenLastCalledWith({
+        where: { shop: SHOP_DOMAIN },
+        data: { ...stored, trialEndsAt: null },
+      });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("clears a stored plan when no subscription is active", async () => {
@@ -754,6 +798,7 @@ describe("getShopEntitlements", () => {
         subscriptionActive: false,
         subscriptionPlan: null,
         subscriptionEndsAt: null,
+        trialEndsAt: null,
       },
     });
   });
@@ -790,6 +835,7 @@ describe("getShopEntitlements", () => {
         subscriptionActive: false,
         subscriptionPlan: null,
         subscriptionEndsAt: null,
+        trialEndsAt: null,
       },
     });
     expect(warn).toHaveBeenCalledTimes(1);
@@ -816,11 +862,13 @@ describe("refreshPlanSnapshotAfterAuth", () => {
     subscriptionActive: true,
     subscriptionPlan: "growth",
     subscriptionEndsAt: null,
+    trialEndsAt: null,
   };
   const NO_PLAN = {
     subscriptionActive: false,
     subscriptionPlan: null,
     subscriptionEndsAt: null,
+    trialEndsAt: null,
   };
 
   /** A settings row that remembers what was written to it, in order. */
