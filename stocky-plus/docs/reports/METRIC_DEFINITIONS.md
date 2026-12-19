@@ -403,6 +403,34 @@ tracking on have saved stock, so only they are listed.
   sampled, so a variant that sold out and was restocked inside the range can
   show a lower average than it really had.
 
+### 9.4.3 Stockout days
+
+For each variant that had no stock at any location on at least one saved day
+in the range, how many saved days that was. Stock is the app's own end-of-day
+copy (9.3.1); a variant is **out of stock** on a saved day when every
+location's available quantity was reported and none was above 0 (a negative
+quantity at one location does not offset a positive one at another, the same
+rule as Home's back-in-stock count). A day with an unreported location is
+unknown and is not counted, and a day the variant had no saved row for
+(inventory tracking off) is not counted.
+
+- **Days out of stock** = saved days out of stock. **Saved days** = days in the
+  range that have saved stock. **Tracked days** = saved days on which the
+  variant had a saved stock row (its inventory was tracked). **Share of days
+  out** = days out ÷ tracked days, so a variant tracked for only part of the
+  range is not diluted by the days before it was tracked.
+- **Longest run** = the most consecutive *calendar* days out of stock; two
+  out-of-stock days with an unsaved day between them are not joined.
+- **First day out**, **Last day out**, and **Out on last saved day** (the
+  latest saved day in the range).
+- Only variants with at least one day out are listed, and only variants still
+  in the catalogue (a notice counts the others). Days in the saved span that
+  were not captured are named in a notice and are not counted, so a stockout
+  that fell only on those days is missed. Only the closing stock of each day
+  is seen: a sell-out and restock inside one day is not counted. The
+  freshness line is when the last saved day's stock was read.
+- No new tables: the report reads the saved daily stock levels.
+
 ### 9.5 Gross profit
 
 Shopify stores one cost per inventory item and no history of it. Gross profit
