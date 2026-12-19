@@ -175,6 +175,7 @@ table, sorting, filtering, the totals and the export.
 | Stock history | Shop-local day | Date range | `DailyStockSnapshot`, `DailyStockLevel` (`DAILY_STOCK_SNAPSHOTS.md`) |
 | Stock on a past date | Variant and location | One past day: the last day of the range | `DailyStockSnapshot`, `DailyStockLevel`, catalog names |
 | Dead stock | Variant | Now, against a chosen number of days | Inventory level facts, order line facts |
+| Overstock | Variant | Stock now, pace from the date range | Inventory level facts, unit events, current unit cost (§7) |
 | Low stock | Variant, product or vendor | The latest replenishment worksheet | `ReplenishmentWorksheetLine` (stock status, reorder point, days of stock, suggested order) |
 | Transfers | Transfer line | Date range, by creation day | `TransferOrder`, `TransferLineItem` |
 | Stocktake variances | Stocktake line | Date range, by completion day | `Stocktake`, `StocktakeLineItem`, current unit cost |
@@ -430,6 +431,39 @@ unknown and is not counted, and a day the variant had no saved row for
   is seen: a sell-out and restock inside one day is not counted. The
   freshness line is when the last saved day's stock was read.
 - No new tables: the report reads the saved daily stock levels.
+
+### 9.4.4 Overstock
+
+Variants that sell but hold far more stock than the range's pace will use.
+Dead stock (9.4) covers variants that do not sell at all; this report covers the
+ones that do, slowly.
+
+```
+units per day = net units sold in the range ÷ days in the range that the order history covers
+days of cover = units on hand now ÷ units per day
+listed when days of cover > the chosen cover days (60, 90, 120 default, 180, 365)
+excess units  = floor(units on hand − units per day × cover days)
+excess at cost = excess units × today's Shopify cost
+```
+
+- **Days that count.** Days before the stored order history begins are missing,
+  not zero, so the pace is counted from the later of the range start and the
+  first day the history covers (the same date the "history starts" notice
+  names). Otherwise a new shop would look slower, and its cover longer, than it is.
+- Net units are as in §2 (a variant whose returns outweigh its orders counts as
+  zero). A variant with stock and zero net units in the range is **not**
+  listed here, because there is no pace; a notice counts them and points to
+  Dead stock.
+- Units on hand are Shopify's current on-hand across all locations (negative
+  counts as zero), so a range that ended earlier gets a notice. Stock already
+  on order or in transit is not counted.
+- Cost is today's Shopify cost in the shop currency; a row without one has a
+  blank excess cost, and the tile says how many rows have a cost.
+- The pace is an average over the whole range, so a spike makes cover look
+  shorter and a quiet range makes it look longer. The report does not forecast.
+- The Low stock report and Home read the replenishment worksheet and are not
+  affected: this report computes its own simple cover and does not change a
+  worksheet's reorder point or status.
 
 ### 9.5 Gross profit
 

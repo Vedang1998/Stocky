@@ -40,6 +40,7 @@ describe("report registry", () => {
       "stock-on-date",
       "dead-stock",
       "sell-through",
+      "overstock",
       "transfers",
       "stocktake-variances",
       "inventory-adjustments",
