@@ -436,10 +436,10 @@ variance value = variance × current unit cost
 
 Expected is the quantity the app recorded for the item when it was added to the
 stocktake. When stock moved in Shopify during the count and the count was taken
-after the movement, the line is measured from the quantity Shopify showed when
-the movement was found instead (counted − that quantity), exactly as the
-stocktake page and its export do, so stock that sold during the count is not a
-variance. The value uses the current Shopify cost in the shop currency and is
+after the movement, Expected is the quantity Shopify showed when the movement
+was found instead, exactly as the stocktake page and its export do, so counted
+− Expected always equals the variance and stock that sold during the count is
+not a variance. The value uses the current Shopify cost in the shop currency and is
 blank without one. By default only lines with a variance are listed; the report
 can show every counted line.
 

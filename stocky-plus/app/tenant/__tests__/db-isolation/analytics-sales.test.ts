@@ -1117,7 +1117,7 @@ describe("reports analytics over canonical facts (RLS enforced)", () => {
 
         const variances = await page("stocktake-variances", june);
         expect(table(variances)).toEqual([
-          expect.objectContaining({ stocktake: "Busy count", expected: "10", counted: "7", variance: "-1" }),
+          expect.objectContaining({ stocktake: "Busy count", expected: "8", counted: "7", variance: "-1" }),
         ]);
 
         const accuracy = await page("count-accuracy", june);

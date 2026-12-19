@@ -284,6 +284,9 @@ describe("buildStocktakeVarianceReport", () => {
       stocktakeLine("moved-short", { expectedQty: 10, movementBaselineQty: 8, countedQty: 7 }),
     ]);
     expect(rows.rows.map((r) => [r.line.lineId, r.variance])).toEqual([["moved-short", -1]]);
+    // Expected shows the Shopify quantity, so counted − expected = variance.
+    const expectedCol = rows.columns.find((c) => c.key === "expected")!;
+    expect(expectedCol.value(rows.rows[0])).toBe(8);
   });
 
   function report(lines: StocktakeLine[], view = "variances") {

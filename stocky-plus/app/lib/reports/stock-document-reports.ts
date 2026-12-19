@@ -314,8 +314,8 @@ export function buildStocktakeVarianceReport(
         label: "Expected",
         kind: "integer",
         definition:
-          "The available quantity on record when the item was added to the stocktake.",
-        value: (r) => r.line.expectedQty,
+          "The available quantity on record when the item was added to the stocktake. When stock moved in Shopify during the count, the quantity Shopify showed when the movement was found.",
+        value: (r) => r.line.movementBaselineQty ?? r.line.expectedQty,
       },
       {
         key: "counted",

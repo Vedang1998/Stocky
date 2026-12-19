@@ -247,7 +247,7 @@ export function buildCountAccuracyReport(
     dataAsOf: "live",
     methodNotes: [
       "A stocktake is listed by the day it was completed, in your store's time zone. Stocktakes still in progress and cancelled stocktakes are not included.",
-      "A line is exact only when the count equals the quantity expected when the line was added to the stocktake. A small miscount counts as a miss, so accuracy is a strict measure.",
+      "A line is exact only when the count equals the quantity on record: the quantity expected when the line was added, or the quantity Shopify showed if stock moved during the count. A small miscount counts as a miss, so accuracy is a strict measure.",
       "Value uses the cost per item saved when the count was completed. A line with none saved uses today's Shopify cost, so for those the value can move when costs change.",
       "A count taken after stock moved in Shopify during the count is measured from the quantity Shopify showed when the movement was found, as on the stocktake page. Stock that sold during the count is not shrink.",
     ],
