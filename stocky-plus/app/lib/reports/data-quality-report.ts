@@ -198,10 +198,10 @@ export function buildDataQualityReport(
       },
     ],
     notices,
-    dataAsOf: latestChange(input.catalog),
+    dataAsOf: latestChange(active),
     methodNotes: [
       "Only variants of active products are checked; draft and archived products are left out.",
-      "This reads the catalog as last synced from Shopify. Fix the data in Shopify; this report updates after the next sync.",
+      "This reads the catalog as last synced from Shopify. Fix the data in Shopify; this report updates after the next sync. The freshness date is the latest change to the products' details; costs sync separately, so a cost fixed more recently may already be counted.",
     ],
   };
 }

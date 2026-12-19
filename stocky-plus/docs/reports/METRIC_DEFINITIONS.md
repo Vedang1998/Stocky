@@ -612,7 +612,9 @@ One row per variant of an **active** product that fails at least one check;
 draft and archived products are left out of every check, including the
 duplicate-SKU one. Read from the catalog as last synced from Shopify, so a
 fix made in Shopify shows after the next sync. The freshness line is the
-latest Shopify change time among the variants read.
+latest Shopify change time among the active variants checked. It covers product
+details only; costs sync separately, so a cost fixed more recently may already
+be counted.
 
 - **SKU check**: Missing when blank; Duplicate when another active variant has
   the same SKU (capitals and surrounding spaces ignored); otherwise OK.

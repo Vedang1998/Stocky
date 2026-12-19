@@ -141,5 +141,13 @@ describe("buildDataQualityReport", () => {
       clean(2, { shopifyUpdatedAt: new Date("2026-12-05T10:00:00Z") }),
     ]);
     expect(data.dataAsOf).toEqual(new Date("2026-12-05T10:00:00Z"));
+    const withDraft = build([
+      clean(1, { shopifyUpdatedAt: new Date("2026-12-01T10:00:00Z") }),
+      clean(2, {
+        productStatus: "DRAFT",
+        shopifyUpdatedAt: new Date("2026-12-09T10:00:00Z"),
+      }),
+    ]);
+    expect(withDraft.dataAsOf).toEqual(new Date("2026-12-01T10:00:00Z"));
   });
 });
