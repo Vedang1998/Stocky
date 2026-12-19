@@ -970,7 +970,14 @@ const REPORTS: readonly RegisteredReport[] = [
       ]);
       return buildInventoryTurnsReport({
         ...common,
-        window: { openDate, closeDate, openLevels, closeLevels, sales },
+        window: {
+          openDate,
+          closeDate,
+          closeCapturedAt: snapshots[snapshots.length - 1]!.capturedAt,
+          openLevels,
+          closeLevels,
+          sales,
+        },
       });
     },
   }),

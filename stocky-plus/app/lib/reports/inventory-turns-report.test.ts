@@ -66,6 +66,7 @@ function build(
     open: HistoricalStockLevel[];
     close: HistoricalStockLevel[];
   },
+  capturedAt = new Date("2026-11-12T03:00:00Z"),
 ): ReportData<InventoryTurnsRow> {
   return buildInventoryTurnsReport({
     requestedStart: "2026-11-01",
@@ -75,6 +76,7 @@ function build(
     window: {
       openDate: "2026-11-01",
       closeDate: "2026-11-11",
+      closeCapturedAt: capturedAt,
       openLevels: levels?.open ?? [level(1, 10), level(2, 4), level(3, 0)],
       closeLevels: levels?.close ?? [level(1, 6), level(2, 2), level(3, 0)],
       sales: salesInput(
@@ -213,5 +215,33 @@ describe("buildInventoryTurnsReport", () => {
       "USD",
     );
     expect(page.rows).toHaveLength(1);
+  });
+
+  it("is as fresh as the older of the order history and the stock copy", () => {
+    // The fixture's orders last changed 2026-11-09T15:00Z.
+    const stockNewer = build(
+      {},
+      undefined,
+      undefined,
+      new Date("2026-11-12T03:00:00Z"),
+    );
+    expect(stockNewer.dataAsOf).toEqual(new Date("2026-11-09T15:00:00Z"));
+    const stockOlder = build(
+      {},
+      undefined,
+      undefined,
+      new Date("2026-11-08T03:00:00Z"),
+    );
+    expect(stockOlder.dataAsOf).toEqual(new Date("2026-11-08T03:00:00Z"));
+  });
+
+  it("has no freshness date when no stock was saved", () => {
+    expect(build({ window: null }).dataAsOf).toBeNull();
+  });
+
+  it("warns that stock is read shortly after midnight", () => {
+    expect(build().methodNotes.join(" ")).toContain(
+      "up to six hours after the day ends",
+    );
   });
 });

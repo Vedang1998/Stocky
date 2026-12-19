@@ -33,6 +33,8 @@ export type InventoryTurnsWindow = {
   openDate: LocalDate;
   /** Last saved day in the range. */
   closeDate: LocalDate;
+  /** When the stock of `closeDate` was read. */
+  closeCapturedAt: Date;
   openLevels: readonly HistoricalStockLevel[];
   closeLevels: readonly HistoricalStockLevel[];
   /** Sales from the day after `openDate` through `closeDate`. */
@@ -161,6 +163,11 @@ export function buildInventoryTurnsReport(
     });
   }
   return buildData(rows, notices, input, days, window);
+}
+
+/** The earlier instant: the report is only as fresh as its older half. */
+function earlier(orders: Date | null, stock: Date): Date {
+  return orders && orders < stock ? orders : stock;
 }
 
 function dec(value: Decimal | null, places: number): string | null {
@@ -294,9 +301,15 @@ function buildData(
       ];
     },
     notices,
-    dataAsOf: window?.sales.history.coverage.latestOrderChangeAt ?? null,
+    dataAsOf: window
+      ? earlier(
+          window.sales.history.coverage.latestOrderChangeAt,
+          window.closeCapturedAt,
+        )
+      : null,
     methodNotes: [
       "Stock is the app's own end-of-day copy, so only the first and the last saved day in the range are used; stock in between is not sampled. A variant sold out and restocked inside the range can show a lower average than it really had.",
+      "A day's stock is read shortly after midnight (up to six hours after the day ends), so sales made in those first hours are already out of the stock but are counted in the next day. The average can read a little low and turns a little high.",
       "Only variants with inventory tracking turned on are saved, so only those appear.",
       "Cost is today's Shopify cost per item for every unit, in the shop currency. If a cost changed, the cost figures are an estimate; turns per variant do not depend on cost.",
       ...(window ? SALES_METHOD_NOTES.slice(0, 3) : []),

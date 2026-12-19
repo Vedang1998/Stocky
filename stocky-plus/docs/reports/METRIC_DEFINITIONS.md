@@ -384,6 +384,11 @@ tracking on have saved stock, so only they are listed.
   that have a cost (the tile says how many). Shopify keeps no cost history, so
   the cost figures are an estimate if a cost changed; turns per variant do not
   depend on cost.
+- A day's stock is read shortly after the day ends (up to six hours after).
+  Sales made in those first hours are already out of the saved stock but are
+  counted in the next day, so the average can read a little low and turns a
+  little high. The freshness line is the earlier of the newest order change
+  and the time the last saved day's stock was read.
 - Only the first and last saved day are used; stock between them is not
   sampled, so a variant that sold out and was restocked inside the range can
   show a lower average than it really had.
