@@ -11,6 +11,7 @@ const {
   db,
   enqueueCatalogSync,
   enqueueOrderFactsSync,
+  loadActivitySummary,
   loadLowStockPreview,
   loadOverdueOrdersPreview,
   loadSmallWins,
@@ -31,6 +32,7 @@ const {
     },
     enqueueCatalogSync: vi.fn(),
     enqueueOrderFactsSync: vi.fn(),
+    loadActivitySummary: vi.fn(),
     loadLowStockPreview: vi.fn(),
     loadOverdueOrdersPreview: vi.fn(),
     loadSmallWins: vi.fn(),
@@ -67,6 +69,12 @@ vi.mock("../lib/analytics/overdue-orders.server", () => ({
   loadOverdueOrdersPreview,
 }));
 vi.mock("../lib/analytics/small-wins.server", () => ({ loadSmallWins }));
+vi.mock("../lib/analytics/activity-summary.server", async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import("../lib/analytics/activity-summary.server")
+  >()),
+  loadActivitySummary,
+}));
 vi.mock("../tenant/bootstrap.server", () => ({ readShopReportingProfile }));
 vi.mock("../services/setup-guide.server", () => ({
   loadSetupGuide: vi.fn(async () => ({
@@ -126,6 +134,11 @@ describe("Home page plan gate (SEC-18)", () => {
       installedAt: new Date("2026-01-01T00:00:00Z"),
     });
     loadOverdueOrdersPreview.mockResolvedValue({ count: 0, lines: [] });
+    loadActivitySummary.mockResolvedValue({
+      ordersPlaced: 0,
+      receiptsPosted: 0,
+      countsCompleted: 0,
+    });
     loadSmallWins.mockResolvedValue({
       receivedOrders: { count: 0, lines: [] },
       backInStock: null,
@@ -489,5 +502,46 @@ describe("Home page plan gate (SEC-18)", () => {
 
     expect(data.smallWins).toBeNull();
     expect(loadSmallWins).not.toHaveBeenCalled();
+  });
+
+  it("asks for the last 30 days of activity up to the one clock Home uses", async () => {
+    db.shopSettings.findUnique.mockResolvedValue({ subscriptionActive: true });
+    vi.useFakeTimers({ now: new Date("2026-12-11T02:00:00Z") });
+
+    await load();
+
+    expect(loadActivitySummary).toHaveBeenCalledWith(
+      db,
+      new Date("2026-11-11T02:00:00Z"),
+      new Date("2026-12-11T02:00:00Z"),
+    );
+  });
+
+  it("tells the merchant what they did, with singular and plural wording", async () => {
+    db.shopSettings.findUnique.mockResolvedValue({ subscriptionActive: true });
+    loadActivitySummary.mockResolvedValue({
+      ordersPlaced: 1,
+      receiptsPosted: 3,
+      countsCompleted: 1,
+    });
+    page.loaderData = await load();
+    const { default: Dashboard } = await import("../routes/app._index");
+
+    const html = renderToStaticMarkup(createElement(Dashboard));
+
+    expect(html).toContain('heading="Your last 30 days"');
+    expect(html).toContain("1 order placed");
+    expect(html).toContain("3 deliveries");
+    expect(html).toContain("1 stock count completed");
+  });
+
+  it("shows no activity card when nothing was done", async () => {
+    db.shopSettings.findUnique.mockResolvedValue({ subscriptionActive: true });
+    page.loaderData = await load();
+    const { default: Dashboard } = await import("../routes/app._index");
+
+    expect(renderToStaticMarkup(createElement(Dashboard))).not.toContain(
+      "Your last 30 days",
+    );
   });
 });

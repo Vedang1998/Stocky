@@ -500,6 +500,14 @@ the report cannot disagree with the purchase order screen or its PDF.
   out, never shown as 0. The count for a pair of days is remembered in memory
   (captured days never change), so Home does not rescan them on every load.
   Both read existing records; nothing is stored.
+- **Your last 30 days on Home** counts, over the 30 days (720 hours) up to the
+  moment the page loads, both ends included: *orders placed* (purchase
+  orders sent in the window, or marked as ordered in it without ever having
+  been sent, whatever their status now; each counts once); *deliveries
+  received* (purchase order receipts with a posted time in the window that have
+  not been taken back); *stock counts completed* (counts with status Completed
+  and a completion time in the window). The card is left out when all three are
+  0. It counts the merchant's own records and changes nothing.
 - Tiles: purchase orders listed; units ordered; units outstanding; value
   ordered. Drafts and cancelled orders count in the first tile only. Archived
   orders are left out of units outstanding.
