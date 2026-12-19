@@ -141,7 +141,10 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
       })),
     ),
     // The stored end can pass between plan reads, so it is compared to now.
-    trialNotice: trialEndNotice(settings?.trialEndsAt ?? null, now, activity),
+    // Never next to the plan-ended banner (a stale snapshot can show both).
+    trialNotice: planActive
+      ? trialEndNotice(settings?.trialEndsAt ?? null, now, activity)
+      : null,
     now: now.getTime(),
   };
 };

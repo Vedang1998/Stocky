@@ -594,6 +594,26 @@ describe("Home page plan gate (SEC-18)", () => {
       }
     });
 
+    it("shows nothing beside the plan-ended banner when a stale snapshot still holds a trial end", async () => {
+      vi.useFakeTimers({ now: NOW });
+      db.shopSettings.findUnique.mockResolvedValue({
+        ...settingsEndingIn(50),
+        subscriptionEndsAt: new Date(NOW.getTime() - 3_600_000),
+      });
+
+      page.loaderData = await load();
+      const { default: Dashboard } = await import("../routes/app._index");
+      const html = renderToStaticMarkup(createElement(Dashboard));
+
+      expect(
+        (page.loaderData as { planActive: boolean }).planActive,
+      ).toBe(false);
+      expect(
+        (page.loaderData as { trialNotice: unknown }).trialNotice,
+      ).toBeNull();
+      expect(html).not.toContain("Your free trial");
+    });
+
     it("shows nothing for a shop with no settings row yet", async () => {
       db.shopSettings.findUnique.mockResolvedValue(null);
 

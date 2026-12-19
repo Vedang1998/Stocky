@@ -511,10 +511,11 @@ the report cannot disagree with the purchase order screen or its PDF.
 - **Trial-end reminder on Home** is an info banner shown only while the free
   trial's stored end date is later than now and at most 3 days (72 hours) away;
   the stored date is compared with the clock at each page load because it can
-  pass between plan reads. It says how many whole days are left (rounded up; "within a day" on the last
-  day), repeats the last-30-days activity of the card above in words when there
-  is any, and links to Billing. With no trial, an ended trial or no plan it is
-  not shown. In app only; nothing is stored or sent.
+  pass between plan reads. It says how many whole days are left (rounded up;
+  "within a day" on the last day), repeats the last-30-days activity of the
+  card above in words when there is any, and links to Billing. With no trial,
+  an ended trial, no plan or a plan whose recorded end has passed it is not
+  shown. In app only; nothing is stored or sent.
 - Tiles: purchase orders listed; units ordered; units outstanding; value
   ordered. Drafts and cancelled orders count in the first tile only. Archived
   orders are left out of units outstanding.
