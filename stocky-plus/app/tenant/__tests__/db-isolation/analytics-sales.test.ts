@@ -623,6 +623,7 @@ describe("reports analytics over canonical facts (RLS enforced)", () => {
       createdLocalDate: "2025-01-10",
       tracked: true,
       unitCostAccess: "PRESENT",
+      shopifyUpdatedAt: null,
     });
     expect(variants[0].unitCost?.toFixed(2)).toBe("48.50");
     const subset = await loadCatalogVariants(dbA, {
