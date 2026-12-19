@@ -592,9 +592,9 @@ orders are never counted; archived orders are. Read live from this app's
 records.
 
 - **Placing day** is the earlier of the day the order was sent and the day it
-  was marked as ordered. An order with neither (for example one received
-  straight from draft) has no placing day: it is left out of every figure and
-  named in a notice.
+  was marked as ordered. An order with neither (for example one imported
+  from Stocky without an ordered date) has no placing day: it is left out of
+  every figure and named in a notice.
 - **Lead time** is whole shop-local calendar days from the placing day to the
   day the order was fully received, never below zero.
 - **Shortest** and **Longest** are the smallest and largest lead time among the
