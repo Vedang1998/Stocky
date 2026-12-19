@@ -184,6 +184,62 @@ describe("buildInventoryTurnsReport", () => {
     expect(tiles["Turns per year"]?.value).toBe("27.4");
   });
 
+  it("computes gross profit and GMROI from revenue, cost and average stock at cost", () => {
+    const rows = rowsOf(build());
+    // Trail Shoe: revenue 6 x 10 = 60, cost 48, profit 12, average stock 64.
+    expect(rows.get(variantGid(1))).toMatchObject({
+      revenue: "60.00",
+      grossProfit: "12.00",
+      gmroi: "0.19",
+    });
+    // Laces has no cost: profit and GMROI blank.
+    expect(rows.get(variantGid(2))?.grossProfit).toBeNull();
+    expect(rows.get(variantGid(2))?.gmroi).toBeNull();
+    const tiles = Object.fromEntries(
+      tablePage(build(), VIEW, "USD").tiles.map((t) => [t.label, t]),
+    );
+    expect(tiles["GMROI"]?.value).toBe("0.19");
+    expect(tiles["GMROI"]?.detail).toBe("1 of 2 rows have a profit");
+  });
+
+  it("uses signed net units for gross profit when returns outweigh orders, as the profit report does", () => {
+    const rows = rowsOf(
+      build({}, [
+        unitEvent({
+          variant: 1,
+          order: 1,
+          localDate: "2026-11-05",
+          kind: "REFUNDED",
+          units: -2,
+          unitPrice: "20.00",
+        }),
+      ]),
+    );
+    // Net units -2, revenue -40, cost 8 each: -40 - (-16) = -24.
+    expect(rows.get(variantGid(1))).toMatchObject({
+      sold: 0,
+      cogs: "0.00",
+      revenue: "-40.00",
+      grossProfit: "-24.00",
+    });
+  });
+
+  it("leaves gross profit blank when a sale has no revenue", () => {
+    const rows = rowsOf(
+      build({}, [
+        unitEvent({
+          variant: 1,
+          order: 1,
+          localDate: "2026-11-05",
+          units: 6,
+          unitPrice: null,
+        }),
+      ]),
+    );
+    expect(rows.get(variantGid(1))?.grossProfit).toBeNull();
+    expect(rows.get(variantGid(1))?.gmroi).toBeNull();
+  });
+
   it("asks for two saved days when the range has fewer", () => {
     const none = build({ window: null, firstCapturedDate: null });
     expect(none.rows).toEqual([]);
