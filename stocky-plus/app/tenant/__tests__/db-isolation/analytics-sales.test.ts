@@ -1066,6 +1066,26 @@ describe("reports analytics over canonical facts (RLS enforced)", () => {
         expect((await page("stocktake-variances", `${RANGE}&view=all`)).table.totalRows).toBe(2);
       });
 
+      it("summarises each completed stocktake's count accuracy from the same lines", async () => {
+        const result = await page("count-accuracy", RANGE);
+
+        expect(table(result)).toEqual([
+          expect.objectContaining({
+            completed: "2026-10-20",
+            stocktake: "October count",
+            location: "Main warehouse",
+            counted: "2",
+            exact: "1",
+            accuracy: "50.00%",
+            unitsShort: "2",
+            valueShort: "$97.00",
+          }),
+        ]);
+        expect(result.notices.map((notice) => notice.heading)).toEqual([
+          "1 line was never counted",
+        ]);
+      });
+
       it("lists only the inventory changes Shopify accepted", async () => {
         const result = await page("inventory-adjustments", RANGE);
 

@@ -439,6 +439,24 @@ stocktake. The value uses the current Shopify cost in the shop currency and is
 blank without one. By default only lines with a variance are listed; the report
 can show every counted line.
 
+### 9.7.1 Count accuracy
+
+One row per stocktake completed in the range (by the shop-local completion
+day), built from the same counted lines as 9.7. Lines never counted are left
+out and named in a notice. In-progress and cancelled stocktakes are not listed.
+
+- A line is **exact** when the counted quantity equals the quantity expected
+  when the line was added to the stocktake. **Accuracy** = lines exact ÷ lines
+  counted. It is strict: a miscount of one unit is a miss.
+- **Units over** and **Units short** add up, over the lines, the units found
+  beyond and below the expected quantity.
+- **Value over** and **Value short** are those units × today's Shopify cost per
+  item, in the shop currency. A line for a variant with no cost in that
+  currency is left out of both values and counted in a notice; a value is blank
+  when no line of that kind has a cost. **Value short** is the cost of stock
+  that was not there ("shrink").
+- The **Accuracy** tile is exact lines ÷ lines counted over the rows shown.
+
 ### 9.8 Inventory adjustments
 
 One row per line of an inventory write that this app sent and Shopify accepted

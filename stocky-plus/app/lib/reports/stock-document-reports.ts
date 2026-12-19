@@ -27,7 +27,7 @@ function count(value: number): string {
   return formatCell("integer", value, "");
 }
 
-function locationNamer(locations: readonly StockLocation[]) {
+export function locationNamer(locations: readonly StockLocation[]) {
   const names = new Map(locations.map((l) => [l.locationGid, l.name]));
   return (locationGid: string) => names.get(locationGid) ?? UNKNOWN_LOCATION;
 }
