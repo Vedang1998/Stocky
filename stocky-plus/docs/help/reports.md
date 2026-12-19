@@ -7,7 +7,7 @@ Reports turn your sales, stock, purchasing and stocktake records into tables you
 - **Date range.** Most reports ask for a range of days. The presets "Last 7, 30, 90 and 365 days" end yesterday, so they only hold finished days. "Today" and "Month to date" include today, so they change during the day. A custom range can be at most 366 days. Days are counted in your store's time zone, not UTC.
 - **Money.** Amounts are in your shop currency. An amount in another currency is never added into a total unless the report says it was converted with a saved exchange rate.
 - **Blank is not zero.** If a figure can't be worked out, for example a profit without a cost, the cell is blank and the page tells you why. Totals only add up the rows that have a figure, and say how many that is.
-- **Costs are today's costs.** Shopify keeps one cost per item and no history of it. Reports that use cost (profit, stock value, turns, excess stock) use the cost Shopify has now. If a cost changed, older results are an estimate.
+- **Costs are today's costs.** Shopify keeps one cost per item and no history of it. Unless a report says otherwise, reports that use cost (profit, stock value, turns, excess stock) use the cost Shopify has now. Two reports say otherwise: Stock on a past date uses the cost saved that day, and Count accuracy uses the cost saved when the count was completed where there is one. If a cost changed, older results are an estimate.
 - **Order history.** The sales reports read the order history the app has imported from Shopify. While it is still importing, or has not been imported, the page shows a warning that the figures are incomplete. A range that starts before the history begins is flagged: the missing days are missing, not zero.
 - **Saved stock days.** Shopify can't tell you what your stock was on a past day, so the app saves its own copy of your stock once a day. Reports about past stock (Stock history, Stock on a past date, Inventory turns, Stockout days) only know the days the app saved. A day it didn't save is shown as "Not captured", never as zero.
 - **Download.** Every report has an Export CSV button. The file has the same columns as the table and follows your filters.
@@ -106,7 +106,7 @@ Reports turn your sales, stock, purchasing and stocktake records into tables you
 ### Inventory turns
 
 **What it shows.** How many times each variant's stock was sold through, between the first and last day in your range that the app saved stock for. It also shows net revenue, gross profit and GMROI.
-**How it's worked out.** Average units = (opening units + closing units) ÷ 2, from the first and last saved days. Net units sold are counted from the day after the first saved day through the last. Turns = net units sold ÷ average units. Turns per year = turns × 365 ÷ the measured days. Days of stock = average units × measured days ÷ net units sold. Cost of goods sold = net units × today's cost; average stock at cost = average units × cost. Gross profit = net revenue − net units × cost. GMROI = gross profit ÷ average stock at cost, over the measured days (not scaled to a year).
+**How it's worked out.** Average units = (opening units + closing units) ÷ 2, from the first and last saved days. Net units sold are counted from the day after the first saved day through the last. Turns = net units sold ÷ average units. Turns per year = turns × 365 ÷ the measured days. Days of stock = average units × measured days ÷ net units sold. Cost of goods sold = net units sold × today's cost, where a variant whose returns outweigh its orders counts as zero units sold; average stock at cost = average units × cost. Gross profit = net revenue − net units × cost, using the signed net units (returns can take it below zero), exactly as the Gross profit report does, so the two reports agree. GMROI = gross profit ÷ average stock at cost, over the measured days (not scaled to a year).
 **When to use it.** To see which stock works hard for you. You need at least two saved days in the range. Only the first and last saved days are used, so a variant that sold out and was restocked in between can look slower than it was.
 
 ### Stockout days
@@ -146,7 +146,7 @@ Reports turn your sales, stock, purchasing and stocktake records into tables you
 ### Count accuracy
 
 **What it shows.** One row per completed stocktake: how many lines matched, the accuracy, units short and over, and the value found short.
-**How it's worked out.** A line is exact only when the count equals the quantity on record. Accuracy = exact lines ÷ lines counted, so a small miscount counts as a miss. Value uses the cost saved when the count was completed, or today's cost if none was saved.
+**How it's worked out.** A line is exact only when the count equals the quantity on record. If stock moved in Shopify during the count (for example, items sold), the quantity on record is the quantity Shopify showed when the movement was found, so stock that sold during the count is not a miss. Accuracy = exact lines ÷ lines counted, so a small miscount counts as a miss. Value uses the cost saved when the count was completed, or today's cost if none was saved.
 **When to use it.** To judge how reliable your records and counting are, and to compare stocktakes over time.
 
 ### Inventory adjustments
@@ -199,4 +199,4 @@ Reports turn your sales, stock, purchasing and stocktake records into tables you
 
 ## Reports on Home
 
-The Home page shows a few short summaries built from the same records: overdue purchase orders, good news this week (orders that arrived in full, items back in stock), your last 30 days, and low stock. Each one links to the report or list behind it, and a card with nothing to show is left out rather than shown as zero.
+The Home page shows a few short summaries built from the same records: overdue purchase orders, good news this week (orders that arrived in full, items back in stock), your last 30 days, and low stock. Each one links to the report or list behind it, and a card with nothing to show is left out rather than shown as zero. The one exception is low stock: with no replenishment worksheet yet, that card says there is nothing to show yet and points you to Replenishment.
