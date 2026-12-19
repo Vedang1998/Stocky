@@ -77,6 +77,7 @@ import { buildReceiptsReport } from "./receipt-reports";
 import { buildSellThroughReport } from "./sell-through-report";
 import { buildSuppliersReport } from "./supplier-reports";
 import { buildLeadTimeReport } from "./lead-time-report";
+import { buildCountAccuracyReport } from "./count-accuracy-report";
 import { buildInventoryTurnsReport } from "./inventory-turns-report";
 import { buildCostChangeReport } from "./cost-change-report";
 import { buildDataQualityReport } from "./data-quality-report";
@@ -949,6 +950,36 @@ const REPORTS: readonly RegisteredReport[] = [
           timeZone: context.timeZone,
         }),
       }),
+  }),
+  register({
+    id: "count-accuracy",
+    title: "Count accuracy",
+    description:
+      "For each completed stocktake: how many counted lines matched what was expected, and the units and cost of stock found short or over.",
+    group: "Inventory",
+    usesDateRange: true,
+    defaultRangePreset: "last_90_days",
+    options: [],
+    load: async (context, request) => {
+      const [lines, locations] = await Promise.all([
+        loadCompletedStocktakeLines(
+          context.db,
+          requestedUtcRange(context, request),
+        ),
+        loadStockLocations(context.db),
+      ]);
+      const { catalog } = await loadVariantNames(
+        context,
+        lines.map((line) => line.variantGid),
+      );
+      return buildCountAccuracyReport({
+        lines,
+        catalog,
+        locations,
+        timeZone: context.timeZone,
+        currencyCode: context.currencyCode,
+      });
+    },
   }),
   register({
     id: "inventory-turns",

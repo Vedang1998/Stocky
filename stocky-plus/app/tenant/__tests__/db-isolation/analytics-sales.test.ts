@@ -1023,6 +1023,32 @@ describe("reports analytics over canonical facts (RLS enforced)", () => {
             },
           },
         });
+        // Stock sold during this count: Shopify showed 8 when the movement was found.
+        await migrationPrisma.stocktake.create({
+          data: {
+            shop: SHOP_A_DOMAIN,
+            shopId: shopAId,
+            locationId: LOCATION_MAIN,
+            status: "COMPLETED",
+            name: "Busy count",
+            completedAt: new Date("2026-06-10T15:00:00Z"),
+            lineItems: {
+              create: [
+                { shopId: shopAId, shopifyVariantId: VARIANT_OLD, expectedQty: 10, movementBaselineQty: 8, movementReviewedAt: new Date("2026-06-10T14:00:00Z"), countedQty: 8 },
+                {
+                  shopId: shopAId,
+                  shopifyVariantId: VARIANT_MID,
+                  expectedQty: 10,
+                  movementBaselineQty: 8,
+                  movementReviewedAt: new Date("2026-06-10T14:00:00Z"),
+                  countedQty: 7,
+                  unitCostAmount: "3.00",
+                  unitCostCurrencyCode: "USD",
+                },
+              ],
+            },
+          },
+        });
       });
 
       it("lists the transfers created in the range", async () => {
@@ -1064,6 +1090,48 @@ describe("reports analytics over canonical facts (RLS enforced)", () => {
           "1 line was never counted",
         ]);
         expect((await page("stocktake-variances", `${RANGE}&view=all`)).table.totalRows).toBe(2);
+      });
+
+      it("summarises each completed stocktake's count accuracy from the same lines", async () => {
+        const result = await page("count-accuracy", RANGE);
+
+        expect(table(result)).toEqual([
+          expect.objectContaining({
+            completed: "2026-10-20",
+            stocktake: "October count",
+            location: "Main warehouse",
+            counted: "2",
+            exact: "1",
+            accuracy: "50.00%",
+            unitsShort: "2",
+            valueShort: "$97.00",
+          }),
+        ]);
+        expect(result.notices.map((notice) => notice.heading)).toEqual([
+          "1 line was never counted",
+        ]);
+      });
+
+      it("measures a count taken after stock moved from the quantity Shopify showed", async () => {
+        const june = "range=custom&start=2026-06-01&end=2026-06-30";
+
+        const variances = await page("stocktake-variances", june);
+        expect(table(variances)).toEqual([
+          expect.objectContaining({ stocktake: "Busy count", expected: "8", counted: "7", variance: "-1" }),
+        ]);
+
+        const accuracy = await page("count-accuracy", june);
+        expect(table(accuracy)).toEqual([
+          expect.objectContaining({
+            stocktake: "Busy count",
+            counted: "2",
+            exact: "1",
+            accuracy: "50.00%",
+            unitsShort: "1",
+            // The cost saved when the count was completed.
+            valueShort: "$3.00",
+          }),
+        ]);
       });
 
       it("lists only the inventory changes Shopify accepted", async () => {

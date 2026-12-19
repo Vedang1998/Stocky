@@ -472,9 +472,35 @@ variance value = variance × current unit cost
 ```
 
 Expected is the quantity the app recorded for the item when it was added to the
-stocktake. The value uses the current Shopify cost in the shop currency and is
+stocktake. When stock moved in Shopify during the count and the count was taken
+after the movement, Expected is the quantity Shopify showed when the movement
+was found instead, exactly as the stocktake page and its export do, so counted
+− Expected always equals the variance and stock that sold during the count is
+not a variance. The value uses the current Shopify cost in the shop currency and is
 blank without one. By default only lines with a variance are listed; the report
 can show every counted line.
+
+### 9.7.1 Count accuracy
+
+One row per stocktake completed in the range (by the shop-local completion
+day), built from the same counted lines as 9.7. Lines never counted are left
+out and named in a notice. In-progress and cancelled stocktakes are not listed.
+
+- A line is **exact** when its change is zero: the counted quantity equals the
+  quantity expected when the line was added to the stocktake, or, when stock
+  moved during the count and the count was taken after the movement, the
+  quantity Shopify showed when the movement was found (as in 9.7).
+  **Accuracy** = lines exact ÷ lines
+  counted. It is strict: a miscount of one unit is a miss.
+- **Units over** and **Units short** add up, over the lines, the units found
+  beyond and below the expected quantity.
+- **Value over** and **Value short** are those units × the cost per item saved
+  when the count was completed (kept on lines whose count changed stock), or
+  today's Shopify cost when a line has none saved, in the shop currency. A line
+  with no cost in that currency is left out of both values and counted in a notice; a value is blank
+  when no line of that kind has a cost. **Value short** is the cost of stock
+  that was not there ("shrink").
+- The **Accuracy** tile is exact lines ÷ lines counted over the rows shown.
 
 ### 9.8 Inventory adjustments
 
