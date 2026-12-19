@@ -28,6 +28,8 @@ export type StockoutDaysInput = {
   snapshots: readonly StockSnapshotDay[];
   firstCapturedDate: LocalDate | null;
   outOfStock: readonly OutOfStockDay[];
+  /** Days in the range with a saved stock row, per variant. */
+  trackedDays: ReadonlyMap<string, number>;
   catalog: ReadonlyMap<string, CatalogVariant>;
 };
 
@@ -35,7 +37,9 @@ export type StockoutDaysRow = {
   info: VariantInfo;
   daysOut: number;
   savedDays: number;
-  /** Days out ÷ saved days. */
+  /** Saved days on which the variant had a stock row (inventory tracked). */
+  trackedDays: number;
+  /** Days out ÷ tracked days. */
   shareOut: Decimal;
   /** Longest run of consecutive calendar days out of stock. */
   longestRun: number;
@@ -95,11 +99,16 @@ export function buildStockoutDaysReport(
       continue;
     }
     const dates = [...unsorted].sort();
+    const tracked = Math.max(
+      input.trackedDays.get(variantGid) ?? dates.length,
+      dates.length,
+    );
     rows.push({
       info: infoOf(variant),
       daysOut: dates.length,
       savedDays,
-      shareOut: new Decimal(dates.length).dividedBy(savedDays),
+      trackedDays: tracked,
+      shareOut: new Decimal(dates.length).dividedBy(tracked),
       longestRun: longestRunOf(dates),
       firstOutDate: dates[0]!,
       lastOutDate: dates[dates.length - 1]!,
@@ -140,7 +149,7 @@ export function buildStockoutDaysReport(
     notices.push({
       tone: "info",
       heading: `${countOf(outsideCatalog, "variant", "variants")} no longer in the catalogue`,
-      body: "They had days out of stock in the range but are deleted or archived in Shopify, so they are not listed.",
+      body: "They had days out of stock in the range but are deleted in Shopify, so they are not listed.",
     });
   }
 
@@ -167,10 +176,18 @@ export function buildStockoutDaysReport(
         value: (r) => r.savedDays,
       },
       {
+        key: "trackedDays",
+        label: "Tracked days",
+        kind: "integer",
+        definition:
+          "Saved days on which the variant had saved stock, that is, days its inventory was tracked.",
+        value: (r) => r.trackedDays,
+      },
+      {
         key: "shareOut",
         label: "Share of days out",
         kind: "percent",
-        definition: "Days out of stock ÷ saved days.",
+        definition: "Days out of stock ÷ tracked days.",
         value: (r) => r.shareOut,
       },
       {

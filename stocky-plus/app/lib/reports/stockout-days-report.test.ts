@@ -56,6 +56,11 @@ function build(overrides: Partial<StockoutDaysInput> = {}) {
       ...out(1, "2026-11-02", "2026-11-03", "2026-11-05"),
       ...out(2, "2026-11-04"),
     ],
+    // Trail Shoe was tracked on four of the five saved days, Laces on all five.
+    trackedDays: new Map([
+      [variantGid(1), 4],
+      [variantGid(2), 5],
+    ]),
     catalog,
     ...overrides,
   });
@@ -88,7 +93,9 @@ describe("buildStockoutDaysReport", () => {
   it("gives the share of saved days out as a fraction", () => {
     const data = build();
     const row = data.rows.find((r) => r.info.variantGid === variantGid(1))!;
-    expect(row.shareOut.toFixed(2)).toBe("0.60");
+    // 3 days out of the 4 days Trail Shoe was tracked, not of all 5 saved days.
+    expect(row.shareOut.toFixed(2)).toBe("0.75");
+    expect(row.trackedDays).toBe(4);
   });
 
   it("does not join days that are not consecutive calendar days into one run", () => {

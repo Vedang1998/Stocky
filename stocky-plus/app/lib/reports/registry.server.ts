@@ -38,6 +38,7 @@ import {
   loadStockLevelsOn,
   loadOutOfStockDays,
   loadStockSnapshotDays,
+  loadTrackedDayCounts,
 } from "../analytics/stock-history.server";
 import {
   loadLastOrderedAt,
@@ -1000,16 +1001,18 @@ const REPORTS: readonly RegisteredReport[] = [
         loadFirstStockSnapshotDate(context.db),
         loadOutOfStockDays(context.db, start, end),
       ]);
-      const { catalog } = await loadVariantNames(
-        context,
-        new Set(outOfStock.map((day) => day.variantGid)),
-      );
+      const flagged = [...new Set(outOfStock.map((day) => day.variantGid))];
+      const [{ catalog }, trackedDays] = await Promise.all([
+        loadVariantNames(context, flagged),
+        loadTrackedDayCounts(context.db, start, end, flagged),
+      ]);
       return buildStockoutDaysReport({
         requestedStart: start,
         requestedEnd: end,
         snapshots,
         firstCapturedDate,
         outOfStock,
+        trackedDays,
         catalog,
       });
     },

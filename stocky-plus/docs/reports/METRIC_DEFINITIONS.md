@@ -405,7 +405,10 @@ unknown and is not counted, and a day the variant had no saved row for
 (inventory tracking off) is not counted.
 
 - **Days out of stock** = saved days out of stock. **Saved days** = days in the
-  range that have saved stock. **Share of days out** = days out ÷ saved days.
+  range that have saved stock. **Tracked days** = saved days on which the
+  variant had a saved stock row (its inventory was tracked). **Share of days
+  out** = days out ÷ tracked days, so a variant tracked for only part of the
+  range is not diluted by the days before it was tracked.
 - **Longest run** = the most consecutive *calendar* days out of stock; two
   out-of-stock days with an unsaved day between them are not joined.
 - **First day out**, **Last day out**, and **Out on last saved day** (the

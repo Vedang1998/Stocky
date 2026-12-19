@@ -39,6 +39,7 @@ import {
 import {
   loadFirstStockSnapshotDate,
   loadOutOfStockDays,
+  loadTrackedDayCounts,
   loadStockDayTotals,
   loadStockSnapshotDays,
 } from "../../../lib/analytics/stock-history.server";
@@ -2162,6 +2163,12 @@ describe("reports analytics over canonical facts (RLS enforced)", () => {
           { variantGid: v(2), localDate: "2026-12-02" },
         ]);
         expect(await loadOutOfStockDays(dbA, "2026-12-01", "2026-12-05")).toEqual([]);
+        // v3 had a row on 1 Dec only; v1 and v2 on both days. Shop A has none.
+        const tracked = await loadTrackedDayCounts(dbB, "2026-12-01", "2026-12-05", [v(1), v(2), v(3)]);
+        expect([...tracked]).toEqual(
+          expect.arrayContaining([[v(1), 2], [v(2), 2], [v(3), 1]]),
+        );
+        expect((await loadTrackedDayCounts(dbA, "2026-12-01", "2026-12-05", [v(1)])).size).toBe(0);
       });
 
       it("runs the stockout days report: unknown and unreported days are not stockouts", async () => {
