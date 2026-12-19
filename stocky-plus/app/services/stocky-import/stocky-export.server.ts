@@ -1,8 +1,9 @@
 /**
  * Reads the data export Stocky emails a merchant (a ZIP of CSV files with a
  * manifest.json) into the parts ProPo can take over: suppliers, the products
- * each supplier sells with its terms, and planning levels per variant and per
- * location. Nothing is written here; `stocky-import.server.ts` does that.
+ * each supplier sells with its terms, planning levels per variant and per
+ * location, and purchase orders. Nothing is written here;
+ * `stocky-import.server.ts` does that.
  *
  * Columns are found by their Stocky header names. A value that cannot be read
  * is reported with its file and line and left out; the rest of the file is
@@ -26,12 +27,16 @@ const MAX_QUANTITY = 1_000_000;
 const MAX_LEAD_TIME_DAYS = 365;
 const MAX_UNIT_COST = new Prisma.Decimal("1000000");
 const MAX_SUPPLIER_CODE = 255;
+/** Most purchase orders and purchase order lines one import takes. */
+const MAX_STOCKY_PURCHASE_ORDERS = 20_000;
+const MAX_STOCKY_PURCHASE_ORDER_LINES = 200_000;
 
 const MANIFEST = "manifest.json";
 const SUPPLIERS = "suppliers.csv";
 const SUPPLIER_PRODUCTS = "supplier_variant_costs.csv";
 const VARIANTS = "product_variants.csv";
 const LOCATION_LEVELS = "min_max_available.csv";
+export const PURCHASE_ORDER_ITEMS = "purchase_order_items.csv";
 const SUPPORTED_SCHEMA_VERSION = 1;
 
 export class StockyExportError extends Error {
@@ -81,6 +86,57 @@ export type StockyLevels = {
 
 export type StockyLocationLevels = StockyLevels & { locationGid: string };
 
+/** What happened to a purchase order line in Stocky. */
+export type StockyLineStatus = "delivered" | "not delivered" | "rejected";
+
+export type StockyPurchaseOrderLine = {
+  line: number;
+  variantGid: string;
+  productTitle: string | null;
+  variantTitle: string | null;
+  sku: string | null;
+  barcode: string | null;
+  supplierCode: string | null;
+  status: StockyLineStatus;
+  orderedQty: number;
+  /** Units Stocky took into stock: the expected quantity of a delivered line. */
+  receivedQty: number;
+  /** Units no longer coming: rejected, or taken off the expected quantity. */
+  cancelledQty: number;
+  /** Cost per unit in the order's currency; 0 when Stocky has none. */
+  unitCost: Prisma.Decimal;
+  taxRatePercent: Prisma.Decimal | null;
+  receivedAt: Date | null;
+  note: string | null;
+};
+
+export type StockyPurchaseOrder = {
+  stockyId: string;
+  /** Line of the order's first row in the file. */
+  line: number;
+  /** Stocky's order number, or the number the merchant typed over it. */
+  number: string;
+  /** Set for an order to a Stocky supplier; null for an order to a vendor. */
+  supplierStockyId: string | null;
+  /** The vendor an order without a supplier was made out to. */
+  vendorName: string | null;
+  orderedAt: Date | null;
+  issuedOn: string | null;
+  expectedOn: string | null;
+  shipOn: string | null;
+  cancelOn: string | null;
+  invoiceOn: string | null;
+  paymentDueOn: string | null;
+  supplierOrderNumber: string | null;
+  invoiceNumber: string | null;
+  shipping: Prisma.Decimal | null;
+  /** Signed: below zero is a discount. */
+  adjustments: Prisma.Decimal | null;
+  notes: string | null;
+  receiveLocationGid: string | null;
+  lines: StockyPurchaseOrderLine[];
+};
+
 export type StockyProblem = { file: string; line: number; message: string };
 
 export type StockyExport = {
@@ -89,6 +145,9 @@ export type StockyExport = {
   supplierProducts: StockySupplierProduct[];
   variantLevels: StockyLevels[];
   locationLevels: StockyLocationLevels[];
+  purchaseOrders: StockyPurchaseOrder[];
+  /** Purchase orders deleted in Stocky, left out. */
+  deletedPurchaseOrders: number;
   problems: StockyProblem[];
 };
 
@@ -157,6 +216,43 @@ class Reader {
       return this.problem(row.line, `${column} "${value}" is not a cost this app can store.`);
     }
     return new Prisma.Decimal(value);
+  }
+
+  /** A cost that may be below zero, such as an adjustment. */
+  signedCost(row: Row, column: string): Prisma.Decimal | null {
+    const value = row.get(column);
+    if (!value.startsWith("-")) return this.cost(row, column);
+    const amount = this.cost({ line: row.line, get: () => value.slice(1) }, column);
+    return amount?.negated() ?? null;
+  }
+
+  /** A calendar date, written YYYY-MM-DD. */
+  date(row: Row, column: string): string | null {
+    const value = row.get(column);
+    if (value === "") return null;
+    const date = /^\d{4}-\d{2}-\d{2}$/.test(value) ? new Date(`${value}T00:00:00Z`) : null;
+    if (!date || Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== value) {
+      return this.problem(row.line, `${column} "${value}" is not a date.`);
+    }
+    return value;
+  }
+
+  /** A moment with its UTC offset, as Stocky writes them. */
+  moment(row: Row, column: string): Date | null {
+    const value = row.get(column);
+    if (value === "") return null;
+    const moment = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/.test(value)
+      ? new Date(value)
+      : null;
+    if (!moment || Number.isNaN(moment.getTime())) {
+      return this.problem(row.line, `${column} "${value}" is not a date and time.`);
+    }
+    return moment;
+  }
+
+  /** Text cut to the length ProPo stores. */
+  clipped(row: Row, column: string, max: number): string | null {
+    return this.text(row, column)?.slice(0, max) ?? null;
   }
 
   gid(row: Row, column: string, type: "ProductVariant" | "Location"): string | null {
@@ -304,6 +400,148 @@ function readLocationLevels(text: string, problems: StockyProblem[]): StockyLoca
   return levels;
 }
 
+const LINE_STATUSES: readonly StockyLineStatus[] = ["delivered", "not delivered", "rejected"];
+
+function readPurchaseOrderLine(reader: Reader, row: Row): StockyPurchaseOrderLine | null {
+  const status = row.get("Status") as StockyLineStatus;
+  if (!LINE_STATUSES.includes(status)) {
+    return reader.problem(row.line, `Status "${row.get("Status")}" is not one this app knows.`);
+  }
+  const variantGid = reader.gid(row, "Variant Shopify ID", "ProductVariant");
+  const orderedQty = reader.quantity(row, "Quantity ordered", 0, MAX_QUANTITY);
+  // A line with nothing ordered records nothing.
+  if (!variantGid || !orderedQty) return null;
+  const expected = Math.min(
+    orderedQty,
+    reader.quantity(row, "Expected quantity", 0, MAX_QUANTITY) ?? orderedQty,
+  );
+  const taxRate = reader.cost(row, "Item tax rate");
+  return {
+    line: row.line,
+    variantGid,
+    productTitle: reader.clipped(row, "Product title", 512),
+    variantTitle: reader.clipped(row, "Variant title", 512),
+    sku: reader.clipped(row, "Variant SKU", 255),
+    barcode: reader.clipped(row, "Variant barcode", 255),
+    supplierCode: reader.clipped(row, "Variant supplier code", 255),
+    status,
+    orderedQty,
+    receivedQty: status === "delivered" ? expected : 0,
+    cancelledQty: status === "rejected" ? orderedQty : orderedQty - expected,
+    unitCost: reader.cost(row, "Cost price locked") ?? new Prisma.Decimal(0),
+    taxRatePercent: taxRate && taxRate.lte(100) ? taxRate : null,
+    receivedAt: reader.moment(row, "Received at"),
+    note: reader.clipped(row, "Notes", 1000),
+  };
+}
+
+/**
+ * One purchase order per Stocky order ID, from its line rows. An order
+ * deleted in Stocky is counted and left out.
+ */
+function readPurchaseOrders(
+  text: string,
+  suppliers: readonly StockySupplier[],
+  problems: StockyProblem[],
+): { orders: StockyPurchaseOrder[]; deleted: number } {
+  const reader = new Reader(PURCHASE_ORDER_ITEMS);
+  const currencyOf = new Map(suppliers.map((supplier) => [supplier.stockyId, supplier.currency]));
+  const orders = new Map<string, StockyPurchaseOrder>();
+  const refused = new Set<string>();
+  const deleted = new Set<string>();
+  let lineCount = 0;
+  for (const row of rowsOf(PURCHASE_ORDER_ITEMS, text, [
+    "Purchase order ID", "Purchase order number", "Purchase order override number",
+    "Purchase order deleted at", "Supplier ID", "Supplier name", "Vendor name",
+    "Supplier order number", "Invoice number", "Invoice date", "Purchase order date",
+    "Ordered at", "Expected on", "Ship on", "Cancel on", "Payment due on", "Shipping",
+    "Shipping local", "Adjustments", "Adjustments local", "Receive location Shopify ID",
+    "Purchase order comment", "Variant Shopify ID", "Product title", "Variant title",
+    "Variant SKU", "Variant barcode", "Variant supplier code", "Quantity ordered",
+    "Expected quantity", "Status", "Received at", "Cost price locked", "Item tax rate", "Notes",
+  ])) {
+    const stockyId = row.get("Purchase order ID");
+    if (!/^[A-Za-z0-9._-]{1,64}$/.test(stockyId)) {
+      reader.problem(row.line, `Purchase order ID "${stockyId.slice(0, 64)}" is not one this app can read.`);
+      continue;
+    }
+    if (row.get("Purchase order deleted at") !== "") {
+      deleted.add(stockyId);
+      continue;
+    }
+    if (refused.has(stockyId)) continue;
+    let order = orders.get(stockyId);
+    if (!order) {
+      order = readPurchaseOrderHeader(reader, row, stockyId, currencyOf) ?? undefined;
+      if (!order) {
+        refused.add(stockyId);
+        continue;
+      }
+      orders.set(stockyId, order);
+    }
+    const line = readPurchaseOrderLine(reader, row);
+    if (line) {
+      order.lines.push(line);
+      lineCount += 1;
+    }
+    if (orders.size > MAX_STOCKY_PURCHASE_ORDERS || lineCount > MAX_STOCKY_PURCHASE_ORDER_LINES) {
+      throw new StockyExportError(
+        `The export has more than ${MAX_STOCKY_PURCHASE_ORDERS} purchase orders or ${MAX_STOCKY_PURCHASE_ORDER_LINES} purchase order lines.`,
+      );
+    }
+  }
+  problems.push(...reader.problems);
+  return {
+    orders: [...orders.values()].filter((order) => order.lines.length > 0),
+    deleted: deleted.size,
+  };
+}
+
+function readPurchaseOrderHeader(
+  reader: Reader,
+  row: Row,
+  stockyId: string,
+  currencyOf: ReadonlyMap<string, string | null>,
+): StockyPurchaseOrder | null {
+  const supplierStockyId = row.get("Supplier ID") || null;
+  if (supplierStockyId !== null && !currencyOf.has(supplierStockyId)) {
+    return reader.problem(row.line, `Supplier ${supplierStockyId} is not in ${SUPPLIERS}.`);
+  }
+  const number = (row.get("Purchase order override number") || row.get("Purchase order number")).slice(0, 64);
+  const vendorName =
+    supplierStockyId === null
+      ? (reader.clipped(row, "Vendor name", 255) ?? reader.clipped(row, "Supplier name", 255))
+      : null;
+  if (!number || (supplierStockyId === null && vendorName === null)) {
+    return reader.problem(row.line, "The purchase order has no number, or no supplier or vendor.");
+  }
+  // An order to a supplier in its own currency carries its local amounts.
+  const local = supplierStockyId !== null && currencyOf.get(supplierStockyId) !== null;
+  return {
+    stockyId,
+    line: row.line,
+    number,
+    supplierStockyId,
+    vendorName,
+    orderedAt: reader.moment(row, "Ordered at"),
+    issuedOn: reader.date(row, "Purchase order date"),
+    expectedOn: reader.date(row, "Expected on"),
+    shipOn: reader.date(row, "Ship on"),
+    cancelOn: reader.date(row, "Cancel on"),
+    invoiceOn: reader.date(row, "Invoice date"),
+    paymentDueOn: reader.date(row, "Payment due on"),
+    supplierOrderNumber: reader.clipped(row, "Supplier order number", 128),
+    invoiceNumber: reader.clipped(row, "Invoice number", 128),
+    shipping: reader.cost(row, local ? "Shipping local" : "Shipping"),
+    adjustments: reader.signedCost(row, local ? "Adjustments local" : "Adjustments"),
+    notes: reader.clipped(row, "Purchase order comment", 4000),
+    receiveLocationGid: row.get("Receive location Shopify ID")
+      ? reader.gid(row, "Receive location Shopify ID", "Location")
+      : null,
+    lines: [],
+  };
+}
+
 function readManifest(text: string | undefined): string | null {
   let manifest: unknown;
   try {
@@ -329,7 +567,7 @@ export function readStockyExport(zip: Buffer): StockyExport {
   try {
     files = readZipEntries(
       zip,
-      new Set([MANIFEST, SUPPLIERS, SUPPLIER_PRODUCTS, VARIANTS, LOCATION_LEVELS]),
+      new Set([MANIFEST, SUPPLIERS, SUPPLIER_PRODUCTS, VARIANTS, LOCATION_LEVELS, PURCHASE_ORDER_ITEMS]),
       { maxEntries: MAX_ENTRIES, maxEntryBytes: MAX_ENTRY_BYTES },
     );
   } catch (error) {
@@ -350,5 +588,19 @@ export function readStockyExport(zip: Buffer): StockyExport {
   const variantLevels = readVariantLevels(text(VARIANTS)!, problems);
   const locationText = text(LOCATION_LEVELS);
   const locationLevels = locationText === undefined ? [] : readLocationLevels(locationText, problems);
-  return { generatedAt, suppliers, supplierProducts, variantLevels, locationLevels, problems };
+  const orderText = text(PURCHASE_ORDER_ITEMS);
+  const purchaseOrders =
+    orderText === undefined
+      ? { orders: [], deleted: 0 }
+      : readPurchaseOrders(orderText, suppliers, problems);
+  return {
+    generatedAt,
+    suppliers,
+    supplierProducts,
+    variantLevels,
+    locationLevels,
+    purchaseOrders: purchaseOrders.orders,
+    deletedPurchaseOrders: purchaseOrders.deleted,
+    problems,
+  };
 }

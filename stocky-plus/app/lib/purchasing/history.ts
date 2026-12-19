@@ -109,6 +109,12 @@ export function describePurchasingEvent(
         ? `Draft created${origin}.`
         : `Draft created${origin} with ${plural(lines, "line", "lines")}.`;
     }
+    case "purchase_order.imported": {
+      const lines = count(details.lineCount);
+      return lines === null
+        ? "Imported from Stocky."
+        : `Imported from Stocky with ${plural(lines, "line", "lines")}.`;
+    }
     case "purchase_order.header_updated": {
       const fields = fieldList(details.fields, HEADER_FIELD_LABELS);
       return fields ? `Details changed: ${fields}.` : "Details changed.";
