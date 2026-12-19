@@ -14,6 +14,7 @@ import { loadAbcParityRun } from "../analytics/abc-parity.server";
 import { loadCatalogVariants } from "../analytics/catalog.server";
 import { loadLowStock } from "../analytics/low-stock.server";
 import { loadPurchaseOrders } from "../analytics/purchase-orders.server";
+import { loadReceivedOrderTimes } from "../analytics/lead-times.server";
 import { requireShopCurrency } from "../analytics/errors";
 import {
   loadSalesCoverage,
@@ -75,6 +76,7 @@ import {
 import { buildReceiptsReport } from "./receipt-reports";
 import { buildSellThroughReport } from "./sell-through-report";
 import { buildSuppliersReport } from "./supplier-reports";
+import { buildLeadTimeReport } from "./lead-time-report";
 import {
   SELLER_VIEWS,
   buildOrdersReport,
@@ -885,6 +887,24 @@ const REPORTS: readonly RegisteredReport[] = [
         timeZone: context.timeZone,
         currencyCode: context.currencyCode,
         today: context.today,
+      }),
+  }),
+  register({
+    id: "lead-times",
+    title: "Delivery lead times",
+    description:
+      "For each supplier: how many days orders took from being placed to fully received, and how many came late.",
+    group: "Inventory",
+    usesDateRange: true,
+    defaultRangePreset: "last_90_days",
+    options: [],
+    load: async (context, request) =>
+      buildLeadTimeReport({
+        orders: await loadReceivedOrderTimes(
+          context.db,
+          requestedUtcRange(context, request),
+        ),
+        timeZone: context.timeZone,
       }),
   }),
 ];

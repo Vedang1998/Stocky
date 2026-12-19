@@ -583,6 +583,29 @@ purchase order reports. Read live from this app's records.
 - **Overdue now** counts orders that are sent, ordered or partly received, not
   archived, with an expected date before today, as in 9.9.
 
+### 9.11.1 Delivery lead times
+
+One row per supplier that had at least one purchase order fully received in
+the range. Unlike 9.11, orders are picked by the shop-local day they were
+**fully received** (`fullyReceivedAt`), not the day they were created. Cancelled
+orders are never counted; archived orders are. Read live from this app's
+records.
+
+- **Placing day** is the earlier of the day the order was sent and the day it
+  was marked as ordered. An order with neither (for example one imported
+  from Stocky without an ordered date) has no placing day: it is left out of
+  every figure and named in a notice.
+- **Lead time** is whole shop-local calendar days from the placing day to the
+  day the order was fully received, never below zero.
+- **Shortest** and **Longest** are the smallest and largest lead time among the
+  supplier's orders. **Typical** is the median: the middle value, or with an
+  even number of orders the two middle values averaged and rounded half up.
+- **On time**, **Late orders** and **Average days late** use the expected date
+  saved on the order now (it is not kept as a history). On time is the share of
+  orders with an expected date received on or before it; days late are whole
+  shop-local days after it, averaged over late orders and rounded half up.
+  Both are blank when they have nothing to measure.
+
 ### 9.12 Totals, filters and export
 
 Totals are computed from the rows left after filters and search, across every
@@ -607,9 +630,9 @@ spreadsheet formulas.
 - Every cost-based figure (stock value, gross profit, variance value, value of
   an inventory change) uses the current Shopify cost per item, not the cost on
   the day of the sale, count or change.
-- Purchase order reports list orders by creation day only; there is no report
-  by receipt date yet. Supplier performance is measured on orders created in
-  the range, not on receipts made in it, and does not use receipt-level
-  (partial delivery) dates.
+- Purchase order reports list orders by creation day only; only Delivery lead
+  times (9.11.1) is chosen by receipt day. Supplier performance is measured on
+  orders created in the range, not on receipts made in it, and does not use
+  receipt-level (partial delivery) dates.
 - Amounts on a foreign-currency order use the order's frozen rate, so they do
   not move with later exchange-rate changes.
