@@ -387,8 +387,8 @@ tracking on have saved stock, so only they are listed.
 - **Net revenue** is the revenue of the same net units (9.5), **Gross profit**
   = net revenue − net units × today's cost (signed units, exactly as 9.5, so
   a variant whose returns outweigh its orders gives the same profit in both
-  reports; the Cost of goods sold column shows zero for it), blank without a cost or when a sale has
-  no revenue. **GMROI** (gross margin return on inventory) = gross profit ÷
+  reports; the Cost of goods sold column shows zero for it), blank without a
+  cost or when a sale has no revenue. **GMROI** (gross margin return on inventory) = gross profit ÷
   average stock at cost, two decimals, blank when either is missing or the
   average stock is zero. The **GMROI** tile is the sum of gross profit ÷ the
   sum of average stock at cost over the rows shown that have a profit. It is
