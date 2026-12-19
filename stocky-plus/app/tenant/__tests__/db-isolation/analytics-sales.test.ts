@@ -14,6 +14,11 @@ import {
 } from "../../../lib/analytics/low-stock.server";
 import { loadOverdueOrdersPreview } from "../../../lib/analytics/overdue-orders.server";
 import { loadPurchaseOrders } from "../../../lib/analytics/purchase-orders.server";
+import {
+  loadBackInStock,
+  loadReceivedOrders,
+  loadSmallWins,
+} from "../../../lib/analytics/small-wins.server";
 import { isOverdue } from "../../../lib/reports/purchase-order-reports";
 import { loadSalesHistory } from "../../../lib/analytics/sales-history.server";
 import {
@@ -1249,6 +1254,173 @@ describe("reports analytics over canonical facts (RLS enforced)", () => {
 
         expect(preview.lines.map((line) => line.poNumber)).toEqual(["OD-B"]);
         expect(preview.count).toBe(1);
+      });
+    });
+
+    describe("small wins on Home", () => {
+      const NOW = new Date("2027-01-15T12:00:00Z");
+      const TODAY = "2027-01-15";
+      const SINCE = new Date("2027-01-08T12:00:00Z");
+      const V = (n: number) => `gid://shopify/ProductVariant/98${n}`;
+      const LOC2 = "gid://shopify/Location/72";
+
+      async function seedReceived(
+        shopId: string,
+        domain: string,
+        input: {
+          poNumber: string;
+          status: "RECEIVED" | "PARTIAL";
+          fullyReceivedAt: string | null;
+          received: number[];
+          archived?: boolean;
+        },
+      ) {
+        const supplier = await migrationPrisma.supplier.create({
+          data: { shop: domain, shopId, name: `Supplier ${input.poNumber}` },
+        });
+        await migrationPrisma.purchaseOrder.create({
+          data: {
+            shop: domain,
+            shopId,
+            supplierId: supplier.id,
+            locationId: LOCATION_MAIN,
+            poNumber: input.poNumber,
+            status: input.status,
+            fullyReceivedAt: input.fullyReceivedAt ? new Date(input.fullyReceivedAt) : null,
+            archivedAt: input.archived ? new Date("2027-01-12T00:00:00Z") : null,
+            createdAt: new Date("2025-06-01T15:00:00Z"),
+            lineItems: {
+              create: input.received.map((qty, index) => ({
+                shopId,
+                shopifyVariantId: V(index),
+                orderedQty: qty,
+                receivedQty: qty,
+                unitCost: "1.00",
+              })),
+            },
+          },
+        });
+      }
+
+      async function seedStockDay(
+        shopId: string,
+        localDate: string,
+        levels: Array<{ variant: string; location: string; available: number | null }>,
+      ) {
+        await migrationPrisma.dailyStockSnapshot.create({
+          data: {
+            shopId,
+            localDate,
+            timeZone: TZ,
+            dayEndedAt: new Date(`${localDate}T12:00:00Z`),
+            capturedAt: new Date(`${localDate}T14:00:00Z`),
+            levelCount: levels.length,
+          },
+        });
+        for (const level of levels) {
+          await migrationPrisma.dailyStockLevel.create({
+            data: {
+              shopId,
+              localDate,
+              variantGid: level.variant,
+              locationGid: level.location,
+              availableQuantity: level.available,
+              onHandQuantity: level.available,
+              priceAmount: "10.00",
+              priceCurrencyCode: "USD",
+            },
+          });
+        }
+      }
+
+      beforeAll(async () => {
+        const a = [shopAId, SHOP_A_DOMAIN] as const;
+        await seedReceived(...a, { poNumber: "RC-NEW", status: "RECEIVED", fullyReceivedAt: "2027-01-14T10:00:00Z", received: [10, 5] });
+        await seedReceived(...a, { poNumber: "RC-MID", status: "RECEIVED", fullyReceivedAt: "2027-01-10T10:00:00Z", received: [4] });
+        await seedReceived(...a, { poNumber: "RC-EDGE", status: "RECEIVED", fullyReceivedAt: "2027-01-08T12:00:00Z", received: [2] });
+        await seedReceived(...a, { poNumber: "RC-OLD", status: "RECEIVED", fullyReceivedAt: "2027-01-08T11:59:59Z", received: [2] });
+        await seedReceived(...a, { poNumber: "RC-PARTIAL", status: "PARTIAL", fullyReceivedAt: null, received: [2] });
+        await seedReceived(...a, { poNumber: "RC-ARCHIVED", status: "RECEIVED", fullyReceivedAt: "2027-01-13T10:00:00Z", received: [2], archived: true });
+        await seedReceived(shopBId, SHOP_B_DOMAIN, { poNumber: "RC-B", status: "RECEIVED", fullyReceivedAt: "2027-01-13T10:00:00Z", received: [2] });
+
+        // 15 Jan is not captured; 14 Jan is the latest day.
+        await seedStockDay(shopAId, "2027-01-08", [
+          { variant: V(1), location: LOCATION_MAIN, available: 0 },
+          { variant: V(1), location: LOC2, available: 0 },
+          { variant: V(2), location: LOCATION_MAIN, available: 0 },
+          { variant: V(2), location: LOC2, available: 5 },
+          { variant: V(3), location: LOCATION_MAIN, available: 0 },
+          { variant: V(3), location: LOC2, available: null },
+          { variant: V(4), location: LOCATION_MAIN, available: 0 },
+          { variant: V(5), location: LOCATION_MAIN, available: 0 },
+          { variant: V(5), location: LOC2, available: 0 },
+        ]);
+        await seedStockDay(shopAId, "2027-01-12", [{ variant: V(4), location: LOCATION_MAIN, available: 7 }]);
+        await seedStockDay(shopAId, "2027-01-14", [
+          { variant: V(1), location: LOCATION_MAIN, available: 4 },
+          { variant: V(2), location: LOCATION_MAIN, available: 0 },
+          { variant: V(2), location: LOC2, available: 5 },
+          { variant: V(3), location: LOCATION_MAIN, available: 9 },
+          { variant: V(4), location: LOCATION_MAIN, available: 0 },
+          { variant: V(5), location: LOC2, available: 3 },
+        ]);
+        await seedStockDay(shopAId, "2027-03-01", [{ variant: V(1), location: LOCATION_MAIN, available: 0 }]);
+        await seedStockDay(shopBId, "2027-01-08", [{ variant: V(1), location: LOCATION_MAIN, available: 0 }]);
+        await seedStockDay(shopBId, "2027-01-14", [{ variant: V(1), location: LOCATION_MAIN, available: 0 }]);
+      });
+
+      it("names orders received in full this week, newest first, with units", async () => {
+        const wins = await loadReceivedOrders(dbA, SINCE, 5);
+
+        expect(wins.count).toBe(3);
+        expect(wins.lines.map((line) => line.poNumber)).toEqual(["RC-NEW", "RC-MID", "RC-EDGE"]);
+        expect(wins.lines.map((line) => line.unitsReceived)).toEqual([15, 4, 2]);
+        expect(wins.lines[0]?.supplierName).toBe("Supplier RC-NEW");
+      });
+
+      it("counts every received order but names only as many as asked for", async () => {
+        const wins = await loadReceivedOrders(dbA, SINCE, 2);
+
+        expect(wins.count).toBe(3);
+        expect(wins.lines.map((line) => line.poNumber)).toEqual(["RC-NEW", "RC-MID"]);
+      });
+
+      it("keeps each shop's received orders to itself", async () => {
+        const wins = await loadReceivedOrders(dbB, SINCE, 5);
+
+        expect(wins.lines.map((line) => line.poNumber)).toEqual(["RC-B"]);
+      });
+
+      it("counts items at 0 a week ago and above 0 on the latest captured day", async () => {
+        const back = await loadBackInStock(dbA, TODAY);
+
+        // V1 (both locations 0, then 4) and V5 (0 and 0, then 3). V2 had stock
+        // in one location, V3 had an unreported location, V4 is still 0.
+        expect(back).toEqual({ count: 2, from: "2027-01-08", to: "2027-01-14" });
+      });
+
+      it("says nothing when the day a week ago was not captured", async () => {
+        expect(await loadBackInStock(dbA, "2027-02-01")).toBeNull();
+      });
+
+      it("says nothing when no day after it was captured", async () => {
+        expect(await loadBackInStock(dbA, "2027-03-08")).toBeNull();
+      });
+
+      it("keeps each shop's stock to itself", async () => {
+        expect(await loadBackInStock(dbB, TODAY)).toEqual({
+          count: 0,
+          from: "2027-01-08",
+          to: "2027-01-14",
+        });
+      });
+
+      it("loads both from one clock", async () => {
+        const wins = await loadSmallWins(dbA, NOW, TODAY, 1);
+
+        expect(wins.receivedOrders.count).toBe(3);
+        expect(wins.receivedOrders.lines).toHaveLength(1);
+        expect(wins.backInStock?.count).toBe(2);
       });
     });
 
