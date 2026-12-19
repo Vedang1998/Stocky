@@ -2027,6 +2027,24 @@ describe("reports analytics over canonical facts (RLS enforced)", () => {
         ]);
         expect(await loadFirstStockSnapshotDate(dbA)).toBe("2026-11-04");
       });
+
+      it("measures inventory turns between the first and last saved day in the range", async () => {
+        const result = await page("inventory-turns", HIST);
+
+        const row = table(result).find((r) => r.product === "Trail Shoe");
+        // 4 Nov closed with 10 units (one location reported nothing); 7 Nov was saved with no stock.
+        expect(row).toMatchObject({ opening: "10", closing: "0", average: "5.0" });
+        expect(result.notices.map((n) => n.heading)).toContain(
+          "Measured over the saved days only",
+        );
+      });
+
+      it("needs two saved days in the range for inventory turns", async () => {
+        const result = await page("inventory-turns", "range=custom&start=2026-11-05&end=2026-11-06");
+
+        expect(table(result)).toEqual([]);
+        expect(result.notices.map((n) => n.heading)).toContain("Two saved days are needed");
+      });
     });
 
     describe("low stock", () => {
