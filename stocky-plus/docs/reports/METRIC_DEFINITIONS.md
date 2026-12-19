@@ -606,6 +606,25 @@ records.
   shop-local days after it, averaged over late orders and rounded half up.
   Both are blank when they have nothing to measure.
 
+### 9.11.2 Supplier cost changes
+
+One row per item and supplier, over committed purchase orders (not drafts, not
+cancelled) created in the range. Lines with every unit cancelled are left out.
+Built on the purchase order facts of 9.9; read live from this app's records.
+
+- **First cost** and **Latest cost** are the unit cost typed on the line,
+  before discounts, tax and landed charges, on the first and on the most recent
+  order created in the range (ties broken by order id). It is not Shopify's
+  current cost.
+- **Change** is latest minus first (negative when cheaper). **Change %** is
+  change ÷ first cost, blank when the first cost is zero. **Lowest** and
+  **Highest** are over every order in the range.
+- A supplier's price is only compared with that same supplier's earlier price.
+  An item ordered once shows no change ("One order only").
+- Orders in a currency other than the shop's are left out and counted in a
+  notice: converting at each order's own frozen rate would show a change that
+  is only the exchange rate.
+
 ### 9.12 Totals, filters and export
 
 Totals are computed from the rows left after filters and search, across every

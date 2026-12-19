@@ -77,6 +77,7 @@ import { buildReceiptsReport } from "./receipt-reports";
 import { buildSellThroughReport } from "./sell-through-report";
 import { buildSuppliersReport } from "./supplier-reports";
 import { buildLeadTimeReport } from "./lead-time-report";
+import { buildCostChangeReport } from "./cost-change-report";
 import {
   SELLER_VIEWS,
   buildOrdersReport,
@@ -906,6 +907,31 @@ const REPORTS: readonly RegisteredReport[] = [
         ),
         timeZone: context.timeZone,
       }),
+  }),
+  register({
+    id: "cost-changes",
+    title: "Supplier cost changes",
+    description:
+      "For each item and supplier: the unit cost on the first and the latest purchase order in the range, and how much it moved.",
+    group: "Inventory",
+    usesDateRange: true,
+    defaultRangePreset: "last_90_days",
+    options: [],
+    load: async (context, request) => {
+      const orders = await loadPurchaseOrders(
+        context.db,
+        requestedUtcRange(context, request),
+      );
+      const { directory } = await loadVariantNames(
+        context,
+        orders.flatMap((order) => order.lines.map((line) => line.variantGid)),
+      );
+      return buildCostChangeReport({
+        orders,
+        directory,
+        currencyCode: context.currencyCode,
+      });
+    },
   }),
 ];
 

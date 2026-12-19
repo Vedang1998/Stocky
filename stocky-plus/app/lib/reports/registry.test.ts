@@ -49,6 +49,7 @@ describe("report registry", () => {
       "low-stock",
       "suppliers",
       "lead-times",
+      "cost-changes",
     ]);
   });
 
