@@ -49,6 +49,9 @@ function line(
     variantGid: variantGid(variant),
     expectedQty: expected,
     countedQty: counted,
+    movementBaselineQty: null,
+    unitCostAmount: null,
+    unitCostCurrencyCode: null,
     ...overrides,
   };
 }
@@ -147,5 +150,46 @@ describe("buildCountAccuracyReport", () => {
     expect(tiles["Stocktakes"]).toBe("2");
     expect(tiles["Lines counted"]).toBe("4");
     expect(tiles["Accuracy"]).toBe("75.00%");
+  });
+
+  it("measures a line counted after stock moved from the quantity Shopify showed then", () => {
+    const rows = rowsOf(
+      build([
+        // Expected 10, two sold during the count, Shopify showed 8, staff counted 8: exact.
+        line("a", 1, 10, 8, { movementBaselineQty: 8 }),
+        // Counted 7 after the same movement: one short, not three.
+        line("a", 1, 10, 7, { movementBaselineQty: 8 }),
+      ]),
+    );
+    expect(rows.get("a")).toMatchObject({
+      counted: 2,
+      exact: 1,
+      accuracy: "0.50",
+      unitsOver: 0,
+      unitsShort: 1,
+      valueShort: "5.00",
+    });
+  });
+
+  it("values a line at the cost saved when the count was completed, else today's cost", () => {
+    const rows = rowsOf(
+      build([
+        // Saved cost 4.00 beats today's 5.00.
+        line("a", 1, 5, 3, {
+          unitCostAmount: new Decimal("4.00"),
+          unitCostCurrencyCode: "USD",
+        }),
+        // Saved cost in another currency is ignored; today's 5.00 is used.
+        line("b", 1, 5, 3, {
+          unitCostAmount: new Decimal("4.00"),
+          unitCostCurrencyCode: "EUR",
+        }),
+        // No saved cost and no cost today: blank, and a warning.
+        line("c", 2, 5, 3),
+      ]),
+    );
+    expect(rows.get("a")?.valueShort).toBe("8.00");
+    expect(rows.get("b")?.valueShort).toBe("10.00");
+    expect(rows.get("c")?.valueShort).toBeNull();
   });
 });

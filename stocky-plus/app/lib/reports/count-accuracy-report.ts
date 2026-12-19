@@ -2,9 +2,11 @@
  * Count accuracy: one row per stocktake completed in the range, saying how
  * well the stock on record matched what was counted.
  *
- * A counted line is "exact" when the counted quantity equals the quantity that
- * was expected when the line joined the count. Lines never counted are left
- * out and named in a notice. Values use today's Shopify cost per item.
+ * A counted line is "exact" when its change is zero: counted minus the quantity
+ * expected when the line joined the count, or minus the quantity Shopify showed
+ * when stock moved during the count. Lines never counted are left
+ * out and named in a notice. A line is measured like the stocktake page does
+ * (`stocktakeLineDelta`). Values use the cost saved at completion, else today's.
  */
 import type { CatalogVariant } from "../analytics/catalog.server";
 import { Decimal, ZERO } from "../analytics/money";
@@ -12,6 +14,7 @@ import { localDateOf, type LocalDate } from "../analytics/shop-calendar";
 import type { StocktakeLine } from "../analytics/stock-documents.server";
 import type { StockLocation } from "../analytics/stock-levels.server";
 import { countOf, formatCell } from "./present";
+import { stocktakeLineDelta } from "../../services/stocktakes/stocktake-delta";
 import { locationNamer } from "./stock-document-reports";
 import { unitCostIn } from "./stock-reports";
 import type { ReportData, ReportNotice } from "./types";
@@ -43,6 +46,21 @@ export type CountAccuracyRow = {
   uncostedVariances: number;
 };
 
+/** The cost saved when the count was completed, else today's Shopify cost; shop currency only. */
+function costOf(
+  line: StocktakeLine,
+  input: CountAccuracyInput,
+): Decimal | null {
+  if (
+    line.unitCostAmount !== null &&
+    line.unitCostCurrencyCode === input.currencyCode
+  ) {
+    return line.unitCostAmount;
+  }
+  const variant = input.catalog.get(line.variantGid);
+  return variant ? unitCostIn(variant, input.currencyCode) : null;
+}
+
 function count(value: number): string {
   return formatCell("integer", value, "");
 }
@@ -71,15 +89,14 @@ export function buildCountAccuracyReport(
     let valueShort: Decimal | null = null;
     let uncosted = 0;
     for (const line of lines) {
-      const variance = line.countedQty! - line.expectedQty;
+      const variance = stocktakeLineDelta(line)!;
       if (variance === 0) {
         exact += 1;
         continue;
       }
       if (variance > 0) over += variance;
       else short += -variance;
-      const variant = input.catalog.get(line.variantGid);
-      const cost = variant ? unitCostIn(variant, input.currencyCode) : null;
+      const cost = costOf(line, input);
       if (cost === null) {
         uncosted += 1;
         continue;
@@ -184,7 +201,7 @@ export function buildCountAccuracyReport(
         label: "Value over",
         kind: "money",
         definition:
-          "Units over × today's cost per item. Blank when no line with units over has a cost.",
+          "Units over × cost per item. Blank when no line with units over has a cost.",
         value: (r) => r.valueOver,
       },
       {
@@ -192,7 +209,7 @@ export function buildCountAccuracyReport(
         label: "Value short",
         kind: "money",
         definition:
-          "Units short × today's cost per item: the cost of stock that was not there. Blank when no line with units short has a cost.",
+          "Units short × cost per item: the cost of stock that was not there. Blank when no line with units short has a cost.",
         value: (r) => r.valueShort,
       },
     ],
@@ -222,7 +239,7 @@ export function buildCountAccuracyReport(
         {
           label: "Value short",
           value: formatCell("money", short, input.currencyCode),
-          detail: "At today's cost. Lines without a cost are not included",
+          detail: "Lines without a cost are not included",
         },
       ];
     },
@@ -231,7 +248,8 @@ export function buildCountAccuracyReport(
     methodNotes: [
       "A stocktake is listed by the day it was completed, in your store's time zone. Stocktakes still in progress and cancelled stocktakes are not included.",
       "A line is exact only when the count equals the quantity expected when the line was added to the stocktake. A small miscount counts as a miss, so accuracy is a strict measure.",
-      "Value uses today's cost per item in Shopify, not the cost on the day of the count.",
+      "Value uses the cost per item saved when the count was completed. A line with none saved uses today's Shopify cost, so for those the value can move when costs change.",
+      "A count taken after stock moved in Shopify during the count is measured from the quantity Shopify showed when the movement was found, as on the stocktake page. Stock that sold during the count is not shrink.",
     ],
   };
 }
