@@ -9,6 +9,10 @@ import { requireAdminTenant } from "../tenant/require-admin-tenant.server";
 import { AnalyticsPrerequisiteError } from "../lib/analytics/errors";
 import { loadLowStockPreview } from "../lib/analytics/low-stock.server";
 import { loadOverdueOrdersPreview } from "../lib/analytics/overdue-orders.server";
+import {
+  activityWindow,
+  loadActivitySummary,
+} from "../lib/analytics/activity-summary.server";
 import { loadSmallWins } from "../lib/analytics/small-wins.server";
 import {
   localDateOf,
@@ -83,10 +87,12 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     ]);
   // One clock for the plan card, the gate, the banner and "overdue".
   const now = new Date();
-  const [setupGuide, syncDomains, today] = await Promise.all([
+  const range = activityWindow(now);
+  const [setupGuide, syncDomains, today, activity] = await Promise.all([
     loadSetupGuide(db),
     readCatalogSyncStatus(tenant),
     readShopToday(tenant, now),
+    loadActivitySummary(db, range.since, range.until),
   ]);
   const [overdue, smallWins] = today
     ? await Promise.all([
@@ -121,6 +127,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     },
     overdueOrders: overdue,
     smallWins,
+    activity,
     openPOs,
     supplierCount,
     cachedVariants,
@@ -168,6 +175,7 @@ export default function Dashboard() {
     lowStock,
     overdueOrders,
     smallWins,
+    activity,
     openPOs,
     supplierCount,
     cachedVariants,
@@ -353,6 +361,22 @@ export default function Dashboard() {
               in stock since {smallWins.backInStock.from}.
             </s-paragraph>
           ) : null}
+        </s-section>
+      ) : null}
+
+      {activity.ordersPlaced +
+        activity.receiptsPosted +
+        activity.countsCompleted >
+      0 ? (
+        <s-section heading="Your last 30 days">
+          <s-paragraph>
+            {activity.ordersPlaced}{" "}
+            {activity.ordersPlaced === 1 ? "order" : "orders"} placed,{" "}
+            {activity.receiptsPosted}{" "}
+            {activity.receiptsPosted === 1 ? "delivery" : "deliveries"}{" "}
+            received, {activity.countsCompleted} stock{" "}
+            {activity.countsCompleted === 1 ? "count" : "counts"} completed.
+          </s-paragraph>
         </s-section>
       ) : null}
 

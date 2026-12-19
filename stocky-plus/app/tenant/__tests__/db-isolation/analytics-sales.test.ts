@@ -4,6 +4,7 @@
  */
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { PrismaClient } from "@prisma/client";
+import { loadActivitySummary } from "../../../lib/analytics/activity-summary.server";
 import { loadAbcParityRun } from "../../../lib/analytics/abc-parity.server";
 import { loadCatalogVariants } from "../../../lib/analytics/catalog.server";
 import { AnalyticsPrerequisiteError } from "../../../lib/analytics/errors";
@@ -1421,6 +1422,145 @@ describe("reports analytics over canonical facts (RLS enforced)", () => {
         expect(wins.receivedOrders.count).toBe(3);
         expect(wins.receivedOrders.lines).toHaveLength(1);
         expect(wins.backInStock?.count).toBe(2);
+      });
+    });
+
+    describe("activity summary on Home", () => {
+      const SINCE = new Date("2027-01-01T00:00:00Z");
+      const UNTIL = new Date("2027-01-31T00:00:00Z");
+      let key = 0;
+
+      async function seedActivityOrder(
+        shopId: string,
+        domain: string,
+        input: {
+          poNumber: string;
+          status?: "DRAFT" | "SENT" | "ORDERED" | "CANCELLED" | "RECEIVED";
+          sentAt: string | null;
+          orderedAt?: string;
+          receipts?: Array<{
+            status: "POSTED" | "PARTIALLY_POSTED" | "PENDING";
+            postedAt: string | null;
+            reversedAt?: string;
+          }>;
+        },
+      ) {
+        const supplier = await migrationPrisma.supplier.create({
+          data: { shop: domain, shopId, name: `Supplier ${input.poNumber}` },
+        });
+        const order = await migrationPrisma.purchaseOrder.create({
+          data: {
+            shop: domain,
+            shopId,
+            supplierId: supplier.id,
+            locationId: LOCATION_MAIN,
+            poNumber: input.poNumber,
+            status: input.status ?? "SENT",
+            sentAt: input.sentAt ? new Date(input.sentAt) : null,
+            orderedAt: input.orderedAt ? new Date(input.orderedAt) : null,
+            createdAt: new Date("2025-06-01T15:00:00Z"),
+          },
+        });
+        let number = 0;
+        for (const receipt of input.receipts ?? []) {
+          number += 1;
+          key += 1;
+          await migrationPrisma.purchaseOrderReceipt.create({
+            data: {
+              shopId,
+              purchaseOrderId: order.id,
+              receiptNumber: number,
+              idempotencyKey: `activity-${key}`,
+              payloadDigest: "0".repeat(64),
+              status: receipt.status,
+              locationGid: LOCATION_MAIN,
+              actorChannel: "WEB",
+              postedAt: receipt.postedAt ? new Date(receipt.postedAt) : null,
+              reversedAt: receipt.reversedAt ? new Date(receipt.reversedAt) : null,
+            },
+          });
+        }
+      }
+
+      async function seedActivityCount(
+        shopId: string,
+        domain: string,
+        input: { name: string; status: "COMPLETED" | "CANCELLED" | "IN_PROGRESS"; completedAt: string | null },
+      ) {
+        await migrationPrisma.stocktake.create({
+          data: {
+            shop: domain,
+            shopId,
+            locationId: LOCATION_MAIN,
+            status: input.status,
+            name: input.name,
+            completedAt: input.completedAt ? new Date(input.completedAt) : null,
+          },
+        });
+      }
+
+      beforeAll(async () => {
+        const a = [shopAId, SHOP_A_DOMAIN] as const;
+        await seedActivityOrder(...a, { poNumber: "AC-SENT", sentAt: "2027-01-05T10:00:00Z" });
+        await seedActivityOrder(...a, { poNumber: "AC-CANCELLED", status: "CANCELLED", sentAt: "2027-01-10T10:00:00Z" });
+        await seedActivityOrder(...a, { poNumber: "AC-EDGE-START", sentAt: "2027-01-01T00:00:00Z" });
+        await seedActivityOrder(...a, { poNumber: "AC-EDGE-END", sentAt: "2027-01-31T00:00:00Z" });
+        await seedActivityOrder(...a, { poNumber: "AC-BEFORE", sentAt: "2026-12-31T23:59:59Z" });
+        await seedActivityOrder(...a, { poNumber: "AC-AFTER", sentAt: "2027-01-31T00:00:01Z" });
+        await seedActivityOrder(...a, {
+          poNumber: "AC-RECEIPTS",
+          status: "RECEIVED",
+          sentAt: "2026-11-01T10:00:00Z",
+          receipts: [
+            { status: "POSTED", postedAt: "2027-01-06T10:00:00Z" },
+            { status: "PARTIALLY_POSTED", postedAt: "2027-01-20T10:00:00Z" },
+            { status: "POSTED", postedAt: "2027-01-07T10:00:00Z", reversedAt: "2027-01-08T10:00:00Z" },
+            { status: "PENDING", postedAt: null },
+            { status: "POSTED", postedAt: "2026-12-30T10:00:00Z" },
+          ],
+        });
+        // Placed straight from Draft with "Mark as ordered": no sent time.
+        await seedActivityOrder(...a, { poNumber: "AC-ORDERED", status: "ORDERED", sentAt: null, orderedAt: "2027-01-09T10:00:00Z" });
+        // Sent before the window, then marked as ordered inside it: not placed again.
+        await seedActivityOrder(...a, { poNumber: "AC-SENT-THEN-ORDERED", status: "ORDERED", sentAt: "2026-12-20T10:00:00Z", orderedAt: "2027-01-09T11:00:00Z" });
+        // Sent and marked as ordered inside the window: once.
+        await seedActivityOrder(...a, { poNumber: "AC-BOTH", status: "ORDERED", sentAt: "2027-01-11T10:00:00Z", orderedAt: "2027-01-12T10:00:00Z" });
+        await seedActivityOrder(...a, { poNumber: "AC-DRAFT", status: "DRAFT", sentAt: null });
+        await seedActivityCount(...a, { name: "Jan count", status: "COMPLETED", completedAt: "2027-01-12T10:00:00Z" });
+        await seedActivityCount(...a, { name: "Late Jan count", status: "COMPLETED", completedAt: "2027-01-30T10:00:00Z" });
+        await seedActivityCount(...a, { name: "Dec count", status: "COMPLETED", completedAt: "2026-12-30T10:00:00Z" });
+        await seedActivityCount(...a, { name: "Cancelled count", status: "CANCELLED", completedAt: null });
+        await seedActivityCount(...a, { name: "Open count", status: "IN_PROGRESS", completedAt: null });
+        await seedActivityOrder(shopBId, SHOP_B_DOMAIN, { poNumber: "AC-B", sentAt: "2027-01-15T10:00:00Z" });
+      });
+
+      it("counts orders placed in the window, whatever became of them, edges included, each once", async () => {
+        // AC-SENT, AC-CANCELLED, the two sent exactly at the window's ends,
+        // AC-ORDERED (no sent time) and AC-BOTH (sent and ordered, once).
+        expect((await loadActivitySummary(dbA, SINCE, UNTIL)).ordersPlaced).toBe(6);
+      });
+
+      it("counts receipts recorded in the window and not taken back", async () => {
+        // The posted and the partly posted one; not the reversed, pending or old one.
+        expect((await loadActivitySummary(dbA, SINCE, UNTIL)).receiptsPosted).toBe(2);
+      });
+
+      it("counts completed stock counts in the window only", async () => {
+        expect((await loadActivitySummary(dbA, SINCE, UNTIL)).countsCompleted).toBe(2);
+      });
+
+      it("keeps each shop's activity to itself", async () => {
+        expect(await loadActivitySummary(dbB, SINCE, UNTIL)).toEqual({
+          ordersPlaced: 1,
+          receiptsPosted: 0,
+          countsCompleted: 0,
+        });
+      });
+
+      it("is all zero for a window with nothing in it", async () => {
+        expect(
+          await loadActivitySummary(dbA, new Date("2030-01-01T00:00:00Z"), new Date("2030-01-31T00:00:00Z")),
+        ).toEqual({ ordersPlaced: 0, receiptsPosted: 0, countsCompleted: 0 });
       });
     });
 
