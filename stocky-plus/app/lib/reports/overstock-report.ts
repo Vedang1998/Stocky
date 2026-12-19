@@ -2,7 +2,7 @@
  * Overstock: variants that sell, but whose stock on hand would last far longer
  * than a chosen number of days at the pace they sold in the range.
  *
- * Pace = net units sold in the range ÷ the days in the range. Days of cover =
+ * Pace = net units sold in the range ÷ the days in the range that the order history covers (a range starting before the history begins is counted from the history's first day). Days of cover =
  * units on hand now ÷ pace. A variant is listed when its cover is above the
  * chosen number of days. A variant with stock but no sales in the range is not
  * overstock here: it is Dead stock, which has its own report.
@@ -56,8 +56,17 @@ function dec(value: Decimal, places: number): string {
 export function buildOverstockReport(
   input: OverstockInput,
 ): ReportData<OverstockRow> {
-  const days =
-    diffLocalDays(input.history.startLocalDate, input.history.endLocalDate) + 1;
+  // Days before the order history begins are missing, not zero: counting them
+  // would lower the pace and stretch the cover.
+  const historyStart = input.history.coverage.historyStartLocalDate;
+  const paceStart =
+    historyStart && historyStart > input.history.startLocalDate
+      ? historyStart
+      : input.history.startLocalDate;
+  const days = Math.max(
+    1,
+    diffLocalDays(paceStart, input.history.endLocalDate) + 1,
+  );
   const sold = new Map(
     aggregateVariantWindow(input.history.events).map((w) => [
       w.variantGid,
@@ -138,7 +147,8 @@ export function buildOverstockReport(
         key: "unitsPerDay",
         label: "Units per day",
         kind: "text",
-        definition: "Net units sold ÷ days in the range, to two decimals.",
+        definition:
+          "Net units sold ÷ days in the range that the order history covers, to two decimals.",
         value: (r) => dec(r.unitsPerDay, 2),
       },
       {

@@ -439,13 +439,17 @@ Dead stock (9.4) covers variants that do not sell at all; this report covers the
 ones that do, slowly.
 
 ```
-units per day = net units sold in the range ÷ days in the range
+units per day = net units sold in the range ÷ days in the range that the order history covers
 days of cover = units on hand now ÷ units per day
 listed when days of cover > the chosen cover days (60, 90, 120 default, 180, 365)
 excess units  = floor(units on hand − units per day × cover days)
 excess at cost = excess units × today's Shopify cost
 ```
 
+- **Days that count.** Days before the stored order history begins are missing,
+  not zero, so the pace is counted from the later of the range start and the
+  first day the history covers (the same date the "history starts" notice
+  names). Otherwise a new shop would look slower, and its cover longer, than it is.
 - Net units are as in §2 (a variant whose returns outweigh its orders counts as
   zero). A variant with stock and zero net units in the range is **not**
   listed here, because there is no pace; a notice counts them and points to

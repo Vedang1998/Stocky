@@ -37,7 +37,12 @@ function sale(variant: number, order: number, units: number) {
 }
 
 function build(
-  overrides: { today?: string; endLocalDate?: string; coverDays?: number } = {},
+  overrides: {
+    today?: string;
+    endLocalDate?: string;
+    coverDays?: number;
+    historyStartLocalDate?: string | null;
+  } = {},
 ) {
   return buildOverstockReport({
     ...salesInput(
@@ -58,6 +63,10 @@ function build(
         ],
         startLocalDate: "2026-11-01",
         endLocalDate: overrides.endLocalDate ?? "2026-11-10",
+        coverage:
+          overrides.historyStartLocalDate === undefined
+            ? undefined
+            : { historyStartLocalDate: overrides.historyStartLocalDate },
       }),
       CATALOG,
     ),
@@ -131,6 +140,24 @@ describe("buildOverstockReport", () => {
       "Trail Shoe",
       "Uncosted",
     ]);
+  });
+
+  it("counts days from the start of the order history when the range starts before it", () => {
+    // History begins 6 Nov: 5 days (6 to 10 Nov) carry the 10 units, not 10 days.
+    const rows = cells(
+      build({ historyStartLocalDate: "2026-11-06", coverDays: 60 }),
+    );
+    expect(rows.get("Trail Shoe")).toMatchObject({
+      unitsPerDay: "2.00",
+      daysOfCover: "100.0",
+    });
+    expect(rows.get("Uncosted")).toMatchObject({ unitsPerDay: "1.00" });
+    // A history that began before the range changes nothing.
+    expect(
+      cells(build({ historyStartLocalDate: "2026-10-01", coverDays: 60 })).get(
+        "Trail Shoe",
+      ),
+    ).toMatchObject({ unitsPerDay: "1.00" });
   });
 
   it("warns that stock is today's when the range ended earlier", () => {
