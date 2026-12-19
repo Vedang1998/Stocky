@@ -38,6 +38,7 @@ import {
 } from "../../../lib/analytics/stock-documents.server";
 import {
   loadFirstStockSnapshotDate,
+  loadOutOfStockDays,
   loadStockDayTotals,
   loadStockSnapshotDays,
 } from "../../../lib/analytics/stock-history.server";
@@ -2112,6 +2113,63 @@ describe("reports analytics over canonical facts (RLS enforced)", () => {
         expect(row).toMatchObject({ sold: "2" });
         expect(result.notices.map((n) => n.heading)).toContain(
           "Measured over the saved days only",
+        );
+      });
+
+      it("finds the days a variant had no stock at any location, per shop", async () => {
+        const v = (n: number) => `gid://shopify/ProductVariant/${9100 + n}`;
+        const loc = (n: number) => `gid://shopify/Location/${n}`;
+        const days: Array<[string, Array<[number, number, number | null]>]> = [
+          // [variant, location, available]
+          ["2026-12-01", [[1, 71, 0], [1, 72, 5], [2, 71, 0], [2, 72, -1], [3, 71, 0], [3, 72, null]]],
+          ["2026-12-02", [[1, 71, 0], [1, 72, 0], [2, 71, 0], [2, 72, 0]]],
+        ];
+        for (const [localDate, levels] of days) {
+          await migrationPrisma.dailyStockSnapshot.create({
+            data: {
+              shopId: shopBId,
+              localDate,
+              timeZone: TZ,
+              dayEndedAt: new Date(`${localDate}T12:00:00Z`),
+              capturedAt: new Date(`${localDate}T14:00:00Z`),
+              levelCount: levels.length,
+            },
+          });
+          for (const [variant, location, available] of levels) {
+            await migrationPrisma.dailyStockLevel.create({
+              data: {
+                shopId: shopBId,
+                localDate,
+                variantGid: v(variant),
+                locationGid: loc(location),
+                availableQuantity: available,
+                onHandQuantity: available,
+                unitCostAmount: "4.00",
+                unitCostCurrencyCode: "USD",
+                priceAmount: "10.00",
+                priceCurrencyCode: "USD",
+              },
+            });
+          }
+        }
+
+        const out = await loadOutOfStockDays(dbB, "2026-12-01", "2026-12-05");
+        // v1: only 2 Dec (5 at one location on 1 Dec). v2: both days (a negative
+        // does not offset). v3: an unreported location is unknown, not out.
+        expect(out).toEqual([
+          { variantGid: v(1), localDate: "2026-12-02" },
+          { variantGid: v(2), localDate: "2026-12-01" },
+          { variantGid: v(2), localDate: "2026-12-02" },
+        ]);
+        expect(await loadOutOfStockDays(dbA, "2026-12-01", "2026-12-05")).toEqual([]);
+      });
+
+      it("runs the stockout days report: unknown and unreported days are not stockouts", async () => {
+        // 4 Nov had an unreported location, 6 Nov had 7 units, 7 Nov tracked nothing.
+        const result = await page("stockout-days", HIST);
+        expect(table(result)).toEqual([]);
+        expect(result.notices.map((n) => n.heading)).toContain(
+          "Some days in the saved span were not captured",
         );
       });
 

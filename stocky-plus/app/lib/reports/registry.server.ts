@@ -36,6 +36,7 @@ import {
   loadFirstStockSnapshotDate,
   loadStockDayTotals,
   loadStockLevelsOn,
+  loadOutOfStockDays,
   loadStockSnapshotDays,
 } from "../analytics/stock-history.server";
 import {
@@ -79,6 +80,7 @@ import { buildSuppliersReport } from "./supplier-reports";
 import { buildLeadTimeReport } from "./lead-time-report";
 import { buildCountAccuracyReport } from "./count-accuracy-report";
 import { buildInventoryTurnsReport } from "./inventory-turns-report";
+import { buildStockoutDaysReport } from "./stockout-days-report";
 import { buildCostChangeReport } from "./cost-change-report";
 import { buildDataQualityReport } from "./data-quality-report";
 import {
@@ -978,6 +980,37 @@ const REPORTS: readonly RegisteredReport[] = [
         locations,
         timeZone: context.timeZone,
         currencyCode: context.currencyCode,
+      });
+    },
+  }),
+  register({
+    id: "stockout-days",
+    title: "Stockout days",
+    description:
+      "For each variant, how many saved days in the range it had no stock at any location, how long the longest run was, and whether it is out now.",
+    group: "Inventory",
+    usesDateRange: true,
+    defaultRangePreset: "last_90_days",
+    options: [],
+    load: async (context, request) => {
+      const start = request.range.startLocalDate;
+      const end = request.range.endLocalDate;
+      const [snapshots, firstCapturedDate, outOfStock] = await Promise.all([
+        loadStockSnapshotDays(context.db, start, end),
+        loadFirstStockSnapshotDate(context.db),
+        loadOutOfStockDays(context.db, start, end),
+      ]);
+      const { catalog } = await loadVariantNames(
+        context,
+        new Set(outOfStock.map((day) => day.variantGid)),
+      );
+      return buildStockoutDaysReport({
+        requestedStart: start,
+        requestedEnd: end,
+        snapshots,
+        firstCapturedDate,
+        outOfStock,
+        catalog,
       });
     },
   }),

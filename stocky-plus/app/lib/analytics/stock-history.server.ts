@@ -151,3 +151,42 @@ export async function loadStockLevelsOn(
   }
   return levels;
 }
+
+export type OutOfStockDay = { variantGid: string; localDate: LocalDate };
+
+/**
+ * Every variant-and-day in the range with no stock at any location: each
+ * location's available quantity was reported and none is above 0 (a negative
+ * one does not offset a positive one at another location). A day where any
+ * location's quantity was not reported is unknown, not out of stock, and a
+ * variant with no rows that day was not tracked. Read in pages, in variant then
+ * date order, so a large catalogue never arrives in one result.
+ */
+export async function loadOutOfStockDays(
+  db: TenantDb,
+  start: LocalDate,
+  end: LocalDate,
+): Promise<OutOfStockDay[]> {
+  const days: OutOfStockDay[] = [];
+  for (let skip = 0; ; skip += PAGE_SIZE) {
+    const page: Array<{
+      variantGid: string;
+      localDate: string;
+      _count: { _all: number; availableQuantity: number };
+    }> = await db.dailyStockLevel.groupBy({
+      by: ["variantGid", "localDate"],
+      where: { localDate: { gte: start, lte: end } },
+      _count: { _all: true, availableQuantity: true },
+      having: { availableQuantity: { _max: { lte: 0 } } },
+      orderBy: [{ variantGid: "asc" }, { localDate: "asc" }],
+      skip,
+      take: PAGE_SIZE,
+    });
+    for (const group of page) {
+      if (group._count._all === group._count.availableQuantity) {
+        days.push({ variantGid: group.variantGid, localDate: group.localDate });
+      }
+    }
+    if (page.length < PAGE_SIZE) return days;
+  }
+}
