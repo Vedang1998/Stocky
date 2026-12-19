@@ -8,11 +8,12 @@ import { boundary } from "@shopify/shopify-app-react-router/server";
 import { requireAdminTenant } from "../tenant/require-admin-tenant.server";
 import { AnalyticsPrerequisiteError } from "../lib/analytics/errors";
 import { loadLowStockPreview } from "../lib/analytics/low-stock.server";
+import { loadOverdueOrdersPreview } from "../lib/analytics/overdue-orders.server";
 import {
   activityWindow,
   loadActivitySummary,
 } from "../lib/analytics/activity-summary.server";
-import { loadOverdueOrdersPreview } from "../lib/analytics/overdue-orders.server";
+import { loadSmallWins } from "../lib/analytics/small-wins.server";
 import {
   localDateOf,
   requireShopTimeZone,
@@ -44,25 +45,24 @@ import { PlanRequiredBanner } from "../components/PlanRequiredBanner";
 const LOW_STOCK_ON_HOME = 5;
 /** How many overdue orders Home lists; the purchase-order list's Overdue view has the rest. */
 const OVERDUE_ORDERS_ON_HOME = 5;
+/** How many recently received orders Home names; the rest are counted. */
+const RECEIVED_ORDERS_ON_HOME = 3;
 
 /**
- * Overdue purchase orders, or null until the shop's time zone has been synced:
- * "overdue" needs the shop's calendar day, and Home never guesses it.
+ * The shop's calendar day, or null until its time zone has been synced:
+ * "overdue" and "this week" need that day, and Home never guesses it.
  */
-async function readOverdueOrders(
+async function readShopToday(
   tenant: Parameters<typeof readShopReportingProfile>[0],
-  db: Parameters<typeof loadOverdueOrdersPreview>[0],
   now: Date,
 ) {
-  let today;
   try {
     const profile = await readShopReportingProfile(tenant);
-    today = localDateOf(now, requireShopTimeZone(profile.ianaTimezone));
+    return localDateOf(now, requireShopTimeZone(profile.ianaTimezone));
   } catch (error) {
     if (error instanceof AnalyticsPrerequisiteError) return null;
     throw error;
   }
-  return loadOverdueOrdersPreview(db, today, OVERDUE_ORDERS_ON_HOME);
 }
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
@@ -88,12 +88,18 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   // One clock for the plan card, the gate, the banner and "overdue".
   const now = new Date();
   const range = activityWindow(now);
-  const [setupGuide, syncDomains, overdue, activity] = await Promise.all([
+  const [setupGuide, syncDomains, today, activity] = await Promise.all([
     loadSetupGuide(db),
     readCatalogSyncStatus(tenant),
-    readOverdueOrders(tenant, db, now),
+    readShopToday(tenant, now),
     loadActivitySummary(db, range.since, range.until),
   ]);
+  const [overdue, smallWins] = today
+    ? await Promise.all([
+        loadOverdueOrdersPreview(db, today, OVERDUE_ORDERS_ON_HOME),
+        loadSmallWins(db, now, today, RECEIVED_ORDERS_ON_HOME),
+      ])
+    : [null, null];
   const planActive = snapshotAllowsChanges(settings, now);
   // Over the plan's location or active variant limit (owner decision 4).
   // Home's only action, a catalog sync, stays open then: it is how the
@@ -120,6 +126,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
       })),
     },
     overdueOrders: overdue,
+    smallWins,
     activity,
     openPOs,
     supplierCount,
@@ -167,6 +174,7 @@ export default function Dashboard() {
     overLimit,
     lowStock,
     overdueOrders,
+    smallWins,
     activity,
     openPOs,
     supplierCount,
@@ -324,6 +332,37 @@ export default function Dashboard() {
           See every overdue order
         </s-link>
       </s-section>
+
+      {smallWins &&
+      (smallWins.receivedOrders.count > 0 ||
+        (smallWins.backInStock?.count ?? 0) > 0) ? (
+        <s-section heading="Good news this week">
+          {smallWins.receivedOrders.lines.map((order) => (
+            <s-paragraph key={order.id}>
+              <s-link href={`/app/purchase-orders/${order.id}`}>
+                {order.poNumber}
+              </s-link>{" "}
+              from {order.supplierName} arrived in full ({order.unitsReceived}{" "}
+              units).
+            </s-paragraph>
+          ))}
+          {smallWins.receivedOrders.count >
+          smallWins.receivedOrders.lines.length ? (
+            <s-paragraph>
+              {smallWins.receivedOrders.count -
+                smallWins.receivedOrders.lines.length}{" "}
+              more arrived in full.
+            </s-paragraph>
+          ) : null}
+          {smallWins.backInStock && smallWins.backInStock.count > 0 ? (
+            <s-paragraph>
+              {smallWins.backInStock.count}{" "}
+              {smallWins.backInStock.count === 1 ? "item is" : "items are"} back
+              in stock since {smallWins.backInStock.from}.
+            </s-paragraph>
+          ) : null}
+        </s-section>
+      ) : null}
 
       {activity.ordersPlaced +
         activity.receiptsPosted +

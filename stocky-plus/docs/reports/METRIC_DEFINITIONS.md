@@ -487,6 +487,16 @@ the report cannot disagree with the purchase order screen or its PDF.
   five expected longest ago, with supplier, expected date and days late (today
   minus the expected date, shop-local). It reads the orders as they are now,
   changes nothing, and is blank until the shop's time zone has been synced.
+- **Good news this week on Home** shows two things, and nothing when both are
+  empty. *Orders arrived in full*: orders with status Received, not archived,
+  whose last unit arrived within the last 7 days (the instant of full receipt,
+  not a calendar day); it names the three most recent with supplier and units
+  received and counts the rest. *Items back in stock*: items (variants) whose
+  available stock, summed over locations, was exactly 0 on the captured day
+  seven shop-local days ago and is above 0 on the latest captured day after it
+  (up to today). An item with any location Shopify had not reported on the
+  first day is not counted. If either day was not captured the line is left
+  out, never shown as 0. Both read existing records; nothing is stored.
 - **Your last 30 days on Home** counts, over the 30 days (720 hours) up to the
   moment the page loads, both ends included: *orders placed* (purchase
   orders sent in the window, or marked as ordered in it without ever having
