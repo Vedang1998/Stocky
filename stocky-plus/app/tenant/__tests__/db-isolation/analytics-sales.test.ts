@@ -866,6 +866,15 @@ describe("reports analytics over canonical facts (RLS enforced)", () => {
       expect((await page("dead-stock", "days=60")).table.totalRows).toBe(0);
     });
 
+    it("lists overstock by days of cover at the pace of the range", async () => {
+      // Size 9: 5 net units in the 56 days to 9 Nov is 5/56 a day; 12 on hand is 134.4 days.
+      const result = await page("overstock", `${RANGE}&cover=120`);
+      expect(
+        table(result).map((row) => [row.variant, row.onHand, row.daysOfCover, row.excessUnits, row.excessAtCost]),
+      ).toEqual([["Size 9", "12", "134.4", "1", "$48.50"]]);
+      expect((await page("overstock", `${RANGE}&cover=365`)).table.totalRows).toBe(0);
+    });
+
     it("exports the same rows as CSV", async () => {
       const report = findReport("sales-by-variant");
       const result = await report?.export(

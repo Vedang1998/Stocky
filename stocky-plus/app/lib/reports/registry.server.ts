@@ -82,6 +82,11 @@ import { buildLeadTimeReport } from "./lead-time-report";
 import { buildCountAccuracyReport } from "./count-accuracy-report";
 import { buildInventoryTurnsReport } from "./inventory-turns-report";
 import { buildStockoutDaysReport } from "./stockout-days-report";
+import {
+  DEFAULT_OVERSTOCK_COVER_DAYS,
+  OVERSTOCK_COVER_DAYS,
+  buildOverstockReport,
+} from "./overstock-report";
 import { buildCostChangeReport } from "./cost-change-report";
 import { buildDataQualityReport } from "./data-quality-report";
 import {
@@ -241,6 +246,16 @@ const STOCKTAKE_VIEW_OPTION: ReportOption = {
   label: "Show",
   choices: STOCKTAKE_VIEWS,
   defaultValue: "variances",
+};
+
+const OVERSTOCK_OPTION: ReportOption = {
+  key: "cover",
+  label: "Cover above",
+  choices: OVERSTOCK_COVER_DAYS.map((days) => ({
+    value: String(days),
+    label: `${days} days`,
+  })),
+  defaultValue: String(DEFAULT_OVERSTOCK_COVER_DAYS),
 };
 
 const DEAD_STOCK_OPTION: ReportOption = {
@@ -694,6 +709,29 @@ const REPORTS: readonly RegisteredReport[] = [
         loadStockLevels(context.db),
       ]);
       return buildSellThroughReport({ ...sales, levels, today: context.today });
+    },
+  }),
+  register({
+    id: "overstock",
+    title: "Overstock",
+    description:
+      "Variants that sell but have far more stock than the range's pace will use in a chosen number of days, and the cost of the excess.",
+    group: "Inventory",
+    usesDateRange: true,
+    usesOrderHistory: true,
+    defaultRangePreset: "last_90_days",
+    options: [OVERSTOCK_OPTION],
+    load: async (context, request) => {
+      const [sales, levels] = await Promise.all([
+        loadSales(context, request, "all"),
+        loadStockLevels(context.db),
+      ]);
+      return buildOverstockReport({
+        ...sales,
+        levels,
+        today: context.today,
+        coverDays: Number(request.options[OVERSTOCK_OPTION.key]),
+      });
     },
   }),
   register({
