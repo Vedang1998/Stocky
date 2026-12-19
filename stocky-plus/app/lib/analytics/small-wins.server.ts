@@ -3,10 +3,11 @@
  * this week, and items that came back in stock. Read only; nothing is stored.
  *
  * "Back in stock" compares two captured days of the daily stock history
- * (`docs/reports/DAILY_STOCK_SNAPSHOTS.md`): an item counts when its available
- * stock, summed over locations, was 0 on the day a week ago and is above 0 on
- * the latest captured day. A day that was not captured is never filled in, so
- * without both days the figure is null, not 0.
+ * (`docs/reports/DAILY_STOCK_SNAPSHOTS.md`): an item counts when no location
+ * had stock on the day a week ago (every available quantity reported and 0 or
+ * below) and some location has stock (above 0) on the latest captured day. A
+ * day that was not captured is never filled in, so without both days the
+ * figure is null, not 0.
  */
 import type { TenantDb } from "../../tenant/tenant-db.server";
 import { addLocalDays, type LocalDate } from "./shop-calendar";
