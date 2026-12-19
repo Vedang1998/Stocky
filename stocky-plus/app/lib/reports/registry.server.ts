@@ -78,6 +78,7 @@ import { buildSellThroughReport } from "./sell-through-report";
 import { buildSuppliersReport } from "./supplier-reports";
 import { buildLeadTimeReport } from "./lead-time-report";
 import { buildCountAccuracyReport } from "./count-accuracy-report";
+import { buildInventoryTurnsReport } from "./inventory-turns-report";
 import { buildCostChangeReport } from "./cost-change-report";
 import { buildDataQualityReport } from "./data-quality-report";
 import {
@@ -977,6 +978,63 @@ const REPORTS: readonly RegisteredReport[] = [
         locations,
         timeZone: context.timeZone,
         currencyCode: context.currencyCode,
+      });
+    },
+  }),
+  register({
+    id: "inventory-turns",
+    title: "Inventory turns",
+    description:
+      "How many times each variant's stock was sold through between the first and last day of the range that the app saved stock for.",
+    group: "Inventory",
+    usesDateRange: true,
+    usesOrderHistory: true,
+    defaultRangePreset: "last_90_days",
+    options: [],
+    load: async (context, request) => {
+      const start = request.range.startLocalDate;
+      const end = request.range.endLocalDate;
+      const [snapshots, firstCapturedDate] = await Promise.all([
+        loadStockSnapshotDays(context.db, start, end),
+        loadFirstStockSnapshotDate(context.db),
+      ]);
+      const common = {
+        requestedStart: start,
+        requestedEnd: end,
+        firstCapturedDate,
+        currencyCode: context.currencyCode,
+      };
+      if (snapshots.length < 2) {
+        return buildInventoryTurnsReport({ ...common, window: null });
+      }
+      const openDate = snapshots[0]!.localDate;
+      const closeDate = snapshots[snapshots.length - 1]!.localDate;
+      const [openLevels, closeLevels, sales] = await Promise.all([
+        loadStockLevelsOn(context.db, openDate),
+        loadStockLevelsOn(context.db, closeDate),
+        loadSales(
+          context,
+          {
+            ...request,
+            range: {
+              ...request.range,
+              startLocalDate: addLocalDays(openDate, 1),
+              endLocalDate: closeDate,
+            },
+          },
+          "all",
+        ),
+      ]);
+      return buildInventoryTurnsReport({
+        ...common,
+        window: {
+          openDate,
+          closeDate,
+          closeCapturedAt: snapshots[snapshots.length - 1]!.capturedAt,
+          openLevels,
+          closeLevels,
+          sales,
+        },
       });
     },
   }),

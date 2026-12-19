@@ -2019,6 +2019,12 @@ describe("reports analytics over canonical facts (RLS enforced)", () => {
         await seedDay(shopBId, "2026-11-06", [
           { onHand: 999, location: LOCATION_MAIN },
         ]);
+        // Sales for the turns report: the opening day (already out of its closing
+        // stock), a day inside the window, and a day after the last saved day.
+        const a = { prisma: migrationPrisma, shopId: shopAId };
+        await seedOrder(a, simple(7001, "2026-11-04T15:00:00Z", VARIANT_OLD, 3, "100.00"));
+        await seedOrder(a, simple(7002, "2026-11-06T15:00:00Z", VARIANT_OLD, 2, "100.00"));
+        await seedOrder(a, simple(7003, "2026-11-08T15:00:00Z", VARIANT_OLD, 4, "100.00"));
       });
 
       it("marks the days the app did not capture instead of showing zeros", async () => {
@@ -2094,6 +2100,26 @@ describe("reports analytics over canonical facts (RLS enforced)", () => {
           { localDate: "2026-11-06", onHand: 999, unreportedLevels: 0 },
         ]);
         expect(await loadFirstStockSnapshotDate(dbA)).toBe("2026-11-04");
+      });
+
+      it("measures inventory turns between the first and last saved day in the range", async () => {
+        const result = await page("inventory-turns", HIST);
+
+        const row = table(result).find((r) => r.product === "Trail Shoe");
+        // 4 Nov closed with 10 units (one location reported nothing); 7 Nov was saved with no stock.
+        expect(row).toMatchObject({ opening: "10", closing: "0", average: "5.0" });
+        // Only the 6 Nov order: 4 Nov is the opening day and 8 Nov is after the last saved day.
+        expect(row).toMatchObject({ sold: "2" });
+        expect(result.notices.map((n) => n.heading)).toContain(
+          "Measured over the saved days only",
+        );
+      });
+
+      it("needs two saved days in the range for inventory turns", async () => {
+        const result = await page("inventory-turns", "range=custom&start=2026-11-05&end=2026-11-06");
+
+        expect(table(result)).toEqual([]);
+        expect(result.notices.map((n) => n.heading)).toContain("Two saved days are needed");
       });
     });
 

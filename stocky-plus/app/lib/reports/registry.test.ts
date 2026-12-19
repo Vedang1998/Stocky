@@ -52,6 +52,7 @@ describe("report registry", () => {
       "cost-changes",
       "data-quality",
       "count-accuracy",
+      "inventory-turns",
     ]);
   });
 
