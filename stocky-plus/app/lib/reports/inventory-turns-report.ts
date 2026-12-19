@@ -10,6 +10,10 @@
  *
  * Turns = net units sold ÷ average of opening and closing units. The cost
  * figures use today's Shopify cost for every unit, as the profit report does.
+ *
+ * GMROI (gross margin return on inventory) = gross profit ÷ average stock at
+ * cost, where gross profit is net revenue minus cost of goods sold, as the
+ * profit report defines it.
  */
 import { Decimal, ZERO } from "../analytics/money";
 import { aggregateVariantWindow } from "../analytics/net-units";
@@ -66,6 +70,12 @@ export type InventoryTurnsRow = {
   unitCost: Decimal | null;
   costOfGoodsSold: Decimal | null;
   averageStockValue: Decimal | null;
+  /** Net revenue from the same sales; zero when nothing sold. */
+  revenue: Decimal;
+  /** Revenue − cost of goods sold; null without a cost or with sales lacking revenue. */
+  grossProfit: Decimal | null;
+  /** Gross profit ÷ average stock at cost; null when either is missing or stock is zero. */
+  gmroi: Decimal | null;
 };
 
 function unitsByVariant(
@@ -113,11 +123,14 @@ export function buildInventoryTurnsReport(
   const days = diffLocalDays(window.openDate, window.closeDate);
   const opening = unitsByVariant(window.openLevels);
   const closing = unitsByVariant(window.closeLevels);
-  const sold = new Map(
+  const windowSales = new Map(
     aggregateVariantWindow(window.sales.history.events).map((w) => [
       w.variantGid,
-      Math.max(0, w.netUnits),
+      w,
     ]),
+  );
+  const sold = new Map(
+    [...windowSales].map(([gid, w]) => [gid, Math.max(0, w.netUnits)]),
   );
 
   const gids = new Set([...opening.keys(), ...closing.keys(), ...sold.keys()]);
@@ -135,6 +148,14 @@ export function buildInventoryTurnsReport(
     const unitCost = catalogVariant
       ? unitCostIn(catalogVariant, input.currencyCode)
       : null;
+    const saleTotals = windowSales.get(variantGid);
+    const revenue = saleTotals?.revenue ?? ZERO;
+    const costOfGoodsSold = unitCost ? unitCost.times(soldUnits) : null;
+    const averageStockValue = unitCost ? unitCost.times(average) : null;
+    const grossProfit =
+      costOfGoodsSold !== null && (saleTotals?.eventsWithoutRevenue ?? 0) === 0
+        ? revenue.minus(costOfGoodsSold)
+        : null;
     rows.push({
       info: window.sales.directory(variantGid),
       sold: soldUnits,
@@ -146,8 +167,14 @@ export function buildInventoryTurnsReport(
       daysOfStock:
         soldUnits === 0 ? null : average.times(days).dividedBy(soldUnits),
       unitCost,
-      costOfGoodsSold: unitCost ? unitCost.times(soldUnits) : null,
-      averageStockValue: unitCost ? unitCost.times(average) : null,
+      costOfGoodsSold,
+      averageStockValue,
+      revenue,
+      grossProfit,
+      gmroi:
+        grossProfit !== null && averageStockValue && !averageStockValue.isZero()
+          ? grossProfit.dividedBy(averageStockValue)
+          : null,
     });
   }
 
@@ -256,6 +283,30 @@ function buildData(
           "Average units × today's Shopify cost per item. Blank when there is no cost in the shop currency.",
         value: (r) => r.averageStockValue,
       },
+      {
+        key: "revenue",
+        label: "Net revenue",
+        kind: "money",
+        definition:
+          "Revenue from the net units sold in the measured days, at order unit prices, as in the profit report.",
+        value: (r) => r.revenue,
+      },
+      {
+        key: "grossProfit",
+        label: "Gross profit",
+        kind: "money",
+        definition:
+          "Net revenue − cost of goods sold. Blank when there is no cost or a sale has no revenue.",
+        value: (r) => r.grossProfit,
+      },
+      {
+        key: "gmroi",
+        label: "GMROI",
+        kind: "text",
+        definition:
+          "Gross profit ÷ average stock at cost, to two decimals: the gross profit earned per unit of money held in stock over the measured days. Blank when gross profit is unknown or average stock is zero.",
+        value: (r) => dec(r.gmroi, 2),
+      },
     ],
     rows,
     rowKey: (row) => row.info.variantGid,
@@ -275,6 +326,17 @@ function buildData(
       );
       const cogs = priced.reduce((t, r) => t.plus(r.costOfGoodsSold!), ZERO);
       const stock = priced.reduce((t, r) => t.plus(r.averageStockValue!), ZERO);
+      const profited = shown.filter(
+        (r) => r.grossProfit !== null && r.averageStockValue !== null,
+      );
+      const profit = profited.reduce((t, r) => t.plus(r.grossProfit!), ZERO);
+      const profitedStock = profited.reduce(
+        (t, r) => t.plus(r.averageStockValue!),
+        ZERO,
+      );
+      const gmroi = profitedStock.isZero()
+        ? null
+        : profit.dividedBy(profitedStock);
       const turns = stock.isZero() ? null : cogs.dividedBy(stock);
       const yearly = turns && days ? turns.times(365).dividedBy(days) : null;
       const detail =
@@ -298,6 +360,14 @@ function buildData(
           value: formatCell("money", cogs, input.currencyCode),
           detail,
         },
+        {
+          label: "GMROI",
+          value: gmroi ? (dec(gmroi, 2) ?? "—") : "—",
+          detail:
+            profited.length === shown.length
+              ? "Gross profit ÷ average stock at cost"
+              : `${profited.length} of ${shown.length} rows have a profit`,
+        },
       ];
     },
     notices,
@@ -311,6 +381,7 @@ function buildData(
       "Stock is the app's own end-of-day copy, so only the first and the last saved day in the range are used; stock in between is not sampled. A variant sold out and restocked inside the range can show a lower average than it really had.",
       "A day's stock is read shortly after midnight (up to six hours after the day ends), so sales made in those first hours are already out of the stock but are counted in the next day. The average can read a little low and turns a little high.",
       "Only variants with inventory tracking turned on are saved, so only those appear.",
+      "GMROI uses net revenue at order unit prices (before shipping and tax) less cost of goods sold at today's cost, divided by average stock at today's cost, so it moves with cost changes. It is over the measured days, not yearly.",
       "Cost is today's Shopify cost per item for every unit, in the shop currency. If a cost changed, the cost figures are an estimate; turns per variant do not depend on cost.",
       ...(window ? SALES_METHOD_NOTES.slice(0, 3) : []),
     ],
