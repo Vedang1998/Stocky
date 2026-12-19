@@ -40,6 +40,8 @@ import {
   snapshotHasEnded,
 } from "../billing/entitlements.server";
 import { PlanRequiredBanner } from "../components/PlanRequiredBanner";
+import { TrialEndBanner } from "../components/TrialEndBanner";
+import { trialEndNotice } from "../lib/trial-end-notice";
 
 /** How many low-stock variants Home lists; the report has the rest. */
 const LOW_STOCK_ON_HOME = 5;
@@ -138,6 +140,11 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
         lastSucceededAt: domain.lastSucceededAt?.toISOString() ?? null,
       })),
     ),
+    // The stored end can pass between plan reads, so it is compared to now.
+    // Never next to the plan-ended banner (a stale snapshot can show both).
+    trialNotice: planActive
+      ? trialEndNotice(settings?.trialEndsAt ?? null, now, activity)
+      : null,
     now: now.getTime(),
   };
 };
@@ -181,6 +188,7 @@ export default function Dashboard() {
     cachedVariants,
     setupGuide,
     syncStatus,
+    trialNotice,
     now,
   } = useLoaderData<typeof loader>();
   const navigation = useNavigation();
@@ -200,6 +208,7 @@ export default function Dashboard() {
           overLimit={overLimit}
         />
       )}
+      <TrialEndBanner notice={trialNotice} />
       {syncStatus.attention && (
         <SyncAttentionBanner attention={syncStatus.attention} />
       )}
