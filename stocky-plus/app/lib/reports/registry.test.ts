@@ -51,6 +51,7 @@ describe("report registry", () => {
       "lead-times",
       "cost-changes",
       "data-quality",
+      "inventory-turns",
     ]);
   });
 
