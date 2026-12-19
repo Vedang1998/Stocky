@@ -153,8 +153,8 @@ export function buildInventoryTurnsReport(
     const costOfGoodsSold = unitCost ? unitCost.times(soldUnits) : null;
     const averageStockValue = unitCost ? unitCost.times(average) : null;
     const grossProfit =
-      costOfGoodsSold !== null && (saleTotals?.eventsWithoutRevenue ?? 0) === 0
-        ? revenue.minus(costOfGoodsSold)
+      unitCost && (saleTotals?.eventsWithoutRevenue ?? 0) === 0
+        ? revenue.minus(unitCost.times(saleTotals?.netUnits ?? 0))
         : null;
     rows.push({
       info: window.sales.directory(variantGid),
@@ -296,7 +296,7 @@ function buildData(
         label: "Gross profit",
         kind: "money",
         definition:
-          "Net revenue − cost of goods sold. Blank when there is no cost or a sale has no revenue.",
+          "Net revenue − net units × today's cost, signed as in the Gross profit report, so a variant whose returns outweigh its orders shows the same profit in both. The Cost of goods sold column shows zero for such a variant. Blank when there is no cost or a sale has no revenue.",
         value: (r) => r.grossProfit,
       },
       {
