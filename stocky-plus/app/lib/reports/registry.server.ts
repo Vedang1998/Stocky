@@ -77,6 +77,7 @@ import { buildReceiptsReport } from "./receipt-reports";
 import { buildSellThroughReport } from "./sell-through-report";
 import { buildSuppliersReport } from "./supplier-reports";
 import { buildLeadTimeReport } from "./lead-time-report";
+import { buildDataQualityReport } from "./data-quality-report";
 import {
   SELLER_VIEWS,
   buildOrdersReport,
@@ -905,6 +906,21 @@ const REPORTS: readonly RegisteredReport[] = [
           requestedUtcRange(context, request),
         ),
         timeZone: context.timeZone,
+      }),
+  }),
+  register({
+    id: "data-quality",
+    title: "Catalog data quality",
+    description:
+      "Active variants that are missing a SKU, barcode, vendor or cost, or share a SKU with another variant.",
+    group: "Inventory",
+    usesDateRange: false,
+    options: [],
+    load: async (context) =>
+      buildDataQualityReport({
+        catalog: await loadCatalogVariants(context.db, {
+          timeZone: context.timeZone,
+        }),
       }),
   }),
 ];
