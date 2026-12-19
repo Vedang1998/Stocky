@@ -2,9 +2,11 @@
  * Overstock: variants that sell, but whose stock on hand would last far longer
  * than a chosen number of days at the pace they sold in the range.
  *
- * Pace = net units sold in the range ÷ the days in the range that the order history covers (a range starting before the history begins is counted from the history's first day). Days of cover =
- * units on hand now ÷ pace. A variant is listed when its cover is above the
- * chosen number of days. A variant with stock but no sales in the range is not
+ * Pace = net units sold in the range ÷ the days in the range that the order
+ * history covers (a range starting before the history begins is counted from
+ * the history's first day). Days of cover = units on hand now ÷ pace. A
+ * variant is listed when its cover is above the chosen number of days. A
+ * variant with stock but no sales in the range is not
  * overstock here: it is Dead stock, which has its own report.
  */
 import { Decimal, ZERO } from "../analytics/money";
