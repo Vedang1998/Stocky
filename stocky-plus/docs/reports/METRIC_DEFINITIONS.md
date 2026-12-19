@@ -628,6 +628,25 @@ Built on the purchase order facts of 9.9; read live from this app's records.
   notice: converting at each order's own frozen rate would show a change that
   is only the exchange rate.
 
+### 9.11.3 Catalog data quality
+
+One row per variant of an **active** product that fails at least one check;
+draft and archived products are left out of every check, including the
+duplicate-SKU one. Read from the catalog as last synced from Shopify, so a
+fix made in Shopify shows after the next sync. The freshness line is the
+latest Shopify change time among the active variants checked. It covers product
+details only; costs sync separately, so a cost fixed more recently may already
+be counted.
+
+- **SKU check**: Missing when blank; Duplicate when another active variant has
+  the same SKU (capitals and surrounding spaces ignored); otherwise OK.
+- **Barcode check** and **Vendor check**: Missing when blank.
+- **Cost check** uses Shopify's unit cost for the item: Missing when it has
+  none, Zero when it is 0, OK otherwise. When Shopify did not let the app read
+  costs (no permission, or the read failed) or the inventory item is not
+  synced, the check says Unknown and is **not** counted as a problem.
+- **Problems** is how many of those four checks failed (Unknown never counts).
+
 ### 9.12 Totals, filters and export
 
 Totals are computed from the rows left after filters and search, across every
