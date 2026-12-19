@@ -244,3 +244,18 @@ export function isPurchaseOrderStatus(
 ): value is PurchaseOrderStatus {
   return (PURCHASE_ORDER_STATUSES as readonly string[]).includes(value);
 }
+
+/**
+ * When the order was first placed with the supplier: the earlier of when it
+ * was sent and when it was marked as ordered. Either can be missing, because
+ * an order can be marked as ordered straight from Draft, or sent again later.
+ */
+export function firstPlacedAt(order: {
+  sentAt: Date | null;
+  orderedAt: Date | null;
+}): Date | null {
+  const { sentAt, orderedAt } = order;
+  if (!sentAt) return orderedAt;
+  if (!orderedAt) return sentAt;
+  return sentAt < orderedAt ? sentAt : orderedAt;
+}

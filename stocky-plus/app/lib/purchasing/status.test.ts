@@ -6,6 +6,7 @@ import {
   canEditLines,
   canPerform,
   finishingWithoutPlan,
+  firstPlacedAt,
   isIncoming,
   isPurchaseOrderStatus,
   nextStatusFor,
@@ -250,5 +251,21 @@ describe("what an order without an active plan can still do (owner decision 5)",
 
   it("does not offer receiving when nothing is left to come", () => {
     expect(sentence(state("ORDERED"), 0)).toBe("This order can still be cancelled.");
+  });
+});
+
+describe("firstPlacedAt", () => {
+  const sent = new Date("2026-12-01T09:00:00Z");
+  const ordered = new Date("2026-12-03T09:00:00Z");
+
+  it("takes the earlier of sent and marked as ordered", () => {
+    expect(firstPlacedAt({ sentAt: sent, orderedAt: ordered })).toEqual(sent);
+    expect(firstPlacedAt({ sentAt: ordered, orderedAt: sent })).toEqual(sent);
+  });
+
+  it("uses whichever one exists, as for an order marked ordered straight from Draft", () => {
+    expect(firstPlacedAt({ sentAt: null, orderedAt: ordered })).toEqual(ordered);
+    expect(firstPlacedAt({ sentAt: sent, orderedAt: null })).toEqual(sent);
+    expect(firstPlacedAt({ sentAt: null, orderedAt: null })).toBeNull();
   });
 });

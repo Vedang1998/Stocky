@@ -80,7 +80,9 @@ export function stockyOrderOutcome(order: StockyPurchaseOrder): Outcome {
     return { status: "DRAFT", open: false, fullyReceivedAt: null };
   }
   if (received > 0) {
-    return { status: "RECEIVED", open: false, fullyReceivedAt: lastReceivedAt ?? order.orderedAt };
+    // No receive time in the export means no known arrival day: leave it
+    // unset rather than borrow the ordered time, which reads as 0 days.
+    return { status: "RECEIVED", open: false, fullyReceivedAt: lastReceivedAt };
   }
   return { status: "CANCELLED", open: false, fullyReceivedAt: null };
 }

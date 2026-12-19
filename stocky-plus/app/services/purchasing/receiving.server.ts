@@ -12,6 +12,7 @@ import type { Prisma } from "@prisma/client";
 import { isInventoryWriteEnabled } from "../../lib/feature-flags.server";
 import { RECEIVING_OFF_MESSAGE } from "../../lib/po-display";
 import {
+  firstPlacedAt,
   receivingDenial,
   statusAfterReceiving,
   STATUS_LABELS,
@@ -673,21 +674,21 @@ async function noteUnfinished(
   );
 }
 
-/**
- * Record or drop the supplier's measured lead time when the order becomes, or
- * stops being, fully received, and refresh the supplier's rolling average.
- */
 /** Days from placing an order to its last units arriving, never below zero. */
 export function leadTimeDaysBetween(placedAt: Date, fullyReceivedAt: Date): number {
   return Math.max(0, (fullyReceivedAt.getTime() - placedAt.getTime()) / MS_PER_DAY);
 }
 
+/**
+ * Record or drop the supplier's measured lead time when the order becomes, or
+ * stops being, fully received, and refresh the supplier's rolling average.
+ */
 async function syncLeadTime(
   tx: TenantDb,
   po: PurchaseOrderRecord,
   fullyReceivedAt: Date | null,
 ): Promise<void> {
-  const placedAt = po.orderedAt ?? po.sentAt;
+  const placedAt = firstPlacedAt(po);
   const existing: { id: string } | null = await tx.leadTimeSnapshot.findFirst({
     where: { purchaseOrderId: po.id },
     select: { id: true },
