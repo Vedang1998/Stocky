@@ -60,6 +60,12 @@ export interface EntitlementSnapshot {
    * cancellation at the end of the cycle takes effect. Null otherwise.
    */
   subscriptionEndsAt: Date | null;
+  /**
+   * When the active subscription's free trial ends, while it is still
+   * running at the time of the read. Null once it has ended, or with no plan
+   * or no trial. A stored value can pass between reads: compare it to now.
+   */
+  trialEndsAt: Date | null;
 }
 
 function timestamp(iso: string | null): number {
@@ -135,12 +141,14 @@ export function hasCapability(
 
 export function entitlementSnapshot(
   entitlements: ShopEntitlements,
+  now: Date = new Date(),
 ): EntitlementSnapshot {
   return entitlements.state === "active"
     ? {
         subscriptionActive: true,
         subscriptionPlan: entitlements.plan.handle,
         subscriptionEndsAt: scheduledEnd(entitlements.subscription),
+        trialEndsAt: trialEndsAt(entitlements.subscription, now),
       }
     : { ...NO_PLAN_SNAPSHOT };
 }
@@ -149,6 +157,7 @@ export const NO_PLAN_SNAPSHOT: Readonly<EntitlementSnapshot> = {
   subscriptionActive: false,
   subscriptionPlan: null,
   subscriptionEndsAt: null,
+  trialEndsAt: null,
 };
 
 /** Shown when the stored plan was set to end and that end has passed. */
