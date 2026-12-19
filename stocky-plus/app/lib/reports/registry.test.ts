@@ -50,6 +50,7 @@ describe("report registry", () => {
       "suppliers",
       "lead-times",
       "data-quality",
+      "inventory-turns",
     ]);
   });
 

@@ -356,6 +356,38 @@ range or has units on hand now. A variant with neither is left out.
   available from daily snapshots.
 - Open on every plan. No schema, job or write path.
 
+### 9.4.2 Inventory turns
+
+How many times a variant's stock was sold through over the days the app saved
+stock for in the range. Stock is the app's own end-of-day copy (9.3.1), sales
+are the imported order history (net units, §2). Only variants with inventory
+tracking on have saved stock, so only they are listed.
+
+- **Measured days.** The first and the last saved day in the range. If the
+  range holds fewer than two saved days the report is empty and says so; if the
+  saved days are narrower than the range, a notice names them.
+- **Opening** and **Closing units** are the units on hand across locations at
+  the close of the first and the last saved day (negative counts as zero; a
+  location with no quantity from Shopify adds nothing).
+- **Net units sold** are counted from the day *after* the first saved day
+  through the last: a saved day is the stock the shop closed with, so that
+  day's own sales are already out of its opening stock. A variant whose
+  returns outweigh its orders counts as zero sold.
+- **Average units** = (opening + closing) ÷ 2. **Turns** = net units sold ÷
+  average units (two decimals; blank when the average is zero). **Turns per
+  year** = turns × 365 ÷ measured days. **Days of stock** = average units ×
+  measured days ÷ net units sold (blank when nothing sold).
+- **Cost of goods sold** = net units sold × today's Shopify cost per item;
+  **Average stock at cost** = average units × the same cost. Both are blank
+  without a cost in the shop currency. The **Turns at cost** tile is the sum of
+  cost of goods sold ÷ the sum of average stock at cost, over the rows shown
+  that have a cost (the tile says how many). Shopify keeps no cost history, so
+  the cost figures are an estimate if a cost changed; turns per variant do not
+  depend on cost.
+- Only the first and last saved day are used; stock between them is not
+  sampled, so a variant that sold out and was restocked inside the range can
+  show a lower average than it really had.
+
 ### 9.5 Gross profit
 
 Shopify stores one cost per inventory item and no history of it. Gross profit
