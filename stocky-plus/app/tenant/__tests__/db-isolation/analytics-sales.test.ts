@@ -1167,8 +1167,8 @@ describe("reports analytics over canonical facts (RLS enforced)", () => {
     });
 
     describe("delivery lead times", () => {
-      // Far from every other fixture so no other test's orders fall in range.
-      const leadRange = localRangeToUtc("2027-03-01", "2027-03-31", TZ);
+      // Before every other fixture's receipt dates (the small-wins test counts all receipts after its window start).
+      const leadRange = localRangeToUtc("2026-06-01", "2026-06-30", TZ);
 
       async function seedReceived(
         shopId: string,
@@ -1199,7 +1199,7 @@ describe("reports analytics over canonical facts (RLS enforced)", () => {
             orderedAt: input.orderedAt ? new Date(input.orderedAt) : null,
             expectedOn: input.expectedOn ? new Date(`${input.expectedOn}T00:00:00Z`) : null,
             fullyReceivedAt: input.fullyReceivedAt ? new Date(input.fullyReceivedAt) : null,
-            archivedAt: input.archived ? new Date("2027-03-20T00:00:00Z") : null,
+            archivedAt: input.archived ? new Date("2026-06-20T00:00:00Z") : null,
           },
         });
       }
@@ -1208,54 +1208,54 @@ describe("reports analytics over canonical facts (RLS enforced)", () => {
         const a = [shopAId, SHOP_A_DOMAIN] as const;
         await seedReceived(...a, {
           poNumber: "LT-SENT-FIRST",
-          fullyReceivedAt: "2027-03-10T15:00:00Z",
-          sentAt: "2027-03-02T15:00:00Z",
-          orderedAt: "2027-03-04T15:00:00Z",
-          expectedOn: "2027-03-09",
+          fullyReceivedAt: "2026-06-10T15:00:00Z",
+          sentAt: "2026-06-02T15:00:00Z",
+          orderedAt: "2026-06-04T15:00:00Z",
+          expectedOn: "2026-06-09",
         });
         await seedReceived(...a, {
           poNumber: "LT-ORDERED-FIRST",
-          fullyReceivedAt: "2027-03-11T15:00:00Z",
-          sentAt: "2027-03-06T15:00:00Z",
-          orderedAt: "2027-03-03T15:00:00Z",
+          fullyReceivedAt: "2026-06-11T15:00:00Z",
+          sentAt: "2026-06-06T15:00:00Z",
+          orderedAt: "2026-06-03T15:00:00Z",
         });
         await seedReceived(...a, {
           poNumber: "LT-UNPLACED",
           status: "CLOSED",
-          fullyReceivedAt: "2027-03-12T15:00:00Z",
+          fullyReceivedAt: "2026-06-12T15:00:00Z",
         });
         await seedReceived(...a, {
           poNumber: "LT-ARCHIVED",
-          fullyReceivedAt: "2027-03-13T15:00:00Z",
-          sentAt: "2027-03-12T15:00:00Z",
+          fullyReceivedAt: "2026-06-13T15:00:00Z",
+          sentAt: "2026-06-12T15:00:00Z",
           archived: true,
         });
         await seedReceived(...a, {
           poNumber: "LT-CANCELLED",
           status: "CANCELLED",
-          fullyReceivedAt: "2027-03-14T15:00:00Z",
-          sentAt: "2027-03-12T15:00:00Z",
+          fullyReceivedAt: "2026-06-14T15:00:00Z",
+          sentAt: "2026-06-12T15:00:00Z",
         });
         await seedReceived(...a, {
           poNumber: "LT-NOT-RECEIVED",
           status: "PARTIAL",
           fullyReceivedAt: null,
-          sentAt: "2027-03-12T15:00:00Z",
+          sentAt: "2026-06-12T15:00:00Z",
         });
         await seedReceived(...a, {
           poNumber: "LT-BEFORE",
-          fullyReceivedAt: "2027-02-28T12:00:00Z",
-          sentAt: "2027-02-20T15:00:00Z",
+          fullyReceivedAt: "2026-05-31T12:00:00Z",
+          sentAt: "2026-05-20T15:00:00Z",
         });
         await seedReceived(...a, {
           poNumber: "LT-AFTER",
-          fullyReceivedAt: "2027-04-01T12:00:00Z",
-          sentAt: "2027-03-20T15:00:00Z",
+          fullyReceivedAt: "2026-07-01T12:00:00Z",
+          sentAt: "2026-06-20T15:00:00Z",
         });
         await seedReceived(shopBId, SHOP_B_DOMAIN, {
           poNumber: "LT-B",
-          fullyReceivedAt: "2027-03-10T15:00:00Z",
-          sentAt: "2027-03-01T15:00:00Z",
+          fullyReceivedAt: "2026-06-10T15:00:00Z",
+          sentAt: "2026-06-01T15:00:00Z",
         });
       });
 
@@ -1269,10 +1269,10 @@ describe("reports analytics over canonical facts (RLS enforced)", () => {
           "LT-SENT-FIRST",
           "LT-UNPLACED",
         ]);
-        expect(byNumber.get("LT-SENT-FIRST")?.placedAt?.toISOString()).toBe("2027-03-02T15:00:00.000Z");
-        expect(byNumber.get("LT-ORDERED-FIRST")?.placedAt?.toISOString()).toBe("2027-03-03T15:00:00.000Z");
+        expect(byNumber.get("LT-SENT-FIRST")?.placedAt?.toISOString()).toBe("2026-06-02T15:00:00.000Z");
+        expect(byNumber.get("LT-ORDERED-FIRST")?.placedAt?.toISOString()).toBe("2026-06-03T15:00:00.000Z");
         expect(byNumber.get("LT-UNPLACED")?.placedAt).toBeNull();
-        expect(byNumber.get("LT-SENT-FIRST")?.expectedOn?.toISOString()).toBe("2027-03-09T00:00:00.000Z");
+        expect(byNumber.get("LT-SENT-FIRST")?.expectedOn?.toISOString()).toBe("2026-06-09T00:00:00.000Z");
         expect(byNumber.get("LT-SENT-FIRST")?.supplierName).toBe("Supplier LT-SENT-FIRST");
       });
 
