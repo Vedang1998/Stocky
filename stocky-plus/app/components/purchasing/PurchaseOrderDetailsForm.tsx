@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { formatDay } from "../../lib/purchasing/display";
 import type { FieldErrors } from "../../lib/purchasing/form-input";
 import { submitOnEnter } from "../../lib/submit-on-enter";
@@ -95,12 +96,15 @@ export function PurchaseOrderDetailsForm({
   shopCurrency,
   fieldErrors,
   failed,
+  editedVersion,
 }: {
   order: PurchaseOrderView;
   shopCurrency: string | null;
   fieldErrors: FieldErrors;
   /** The server refused the last save of these details. */
   failed: boolean;
+  /** The order version these edits started from (`useEditedVersion`). */
+  editedVersion: number;
 }) {
   if (!order.permissions.editHeader) {
     return (
@@ -123,7 +127,7 @@ export function PurchaseOrderDetailsForm({
         onKeyDown={submitOnEnter}
       >
         <input type="hidden" name="intent" value="saveDetails" />
-        <input type="hidden" name="version" value={order.version} />
+        <input type="hidden" name="version" value={editedVersion} />
         <s-stack direction="block" gap="base">
           {editTerms ? (
             <s-stack direction="inline" gap="base">
@@ -219,4 +223,29 @@ export function PurchaseOrderDetailsForm({
       </SaveBarForm>
     </s-section>
   );
+}
+
+/**
+ * The order version the details form was opened on. It follows the order,
+ * except after a refused save: a refusal because someone else changed the
+ * order reloads the page data at a newer version, and following it would
+ * remount the form and lose the merchant's unsaved edits with the save bar
+ * (PR 258 store test, item 8b). The form keeps them and its old version, so
+ * saving again is refused again until the page is reloaded, never applied
+ * over the other change.
+ */
+export function useEditedVersion(version: number, failed: boolean): number {
+  const [edited, setEdited] = useState(version);
+  const next = editedVersion(edited, version, failed);
+  if (next !== edited) setEdited(next);
+  return next;
+}
+
+/** `useEditedVersion`'s rule: hold the version while the save is refused. */
+export function editedVersion(
+  held: number,
+  version: number,
+  failed: boolean,
+): number {
+  return failed ? held : version;
 }

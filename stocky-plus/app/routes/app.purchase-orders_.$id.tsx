@@ -9,7 +9,10 @@ import { ActionFeedback } from "../components/ActionFeedback";
 import { PlanRequiredBanner } from "../components/PlanRequiredBanner";
 import { AddProducts } from "../components/purchasing/AddProducts";
 import { ChargesEditor } from "../components/purchasing/ChargesEditor";
-import { PurchaseOrderDetailsForm } from "../components/purchasing/PurchaseOrderDetailsForm";
+import {
+  PurchaseOrderDetailsForm,
+  useEditedVersion,
+} from "../components/purchasing/PurchaseOrderDetailsForm";
 import {
   PurchaseOrderLineEditor,
   PurchaseOrderLines,
@@ -202,6 +205,8 @@ export default function PurchaseOrderDetail() {
   const failure = actionData && !actionData.ok ? actionData : null;
   const errorsFor = (intent: string) =>
     failure?.intent === intent ? failure.fieldErrors : {};
+  const detailsFailed = failure?.intent === "saveDetails";
+  const detailsVersion = useEditedVersion(order.version, detailsFailed);
 
   const editedLine = order.permissions.editLines
     ? order.lines.find((line) => line.id === editLineId)
@@ -358,11 +363,12 @@ export default function PurchaseOrderDetail() {
       />
 
       <PurchaseOrderDetailsForm
-        key={`details-${order.version}`}
+        key={`details-${detailsVersion}`}
         order={order}
         shopCurrency={shopCurrency}
         fieldErrors={errorsFor("saveDetails")}
-        failed={failure?.intent === "saveDetails"}
+        failed={detailsFailed}
+        editedVersion={detailsVersion}
       />
 
       <s-section slot="aside" heading="Total">
