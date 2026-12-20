@@ -37,6 +37,10 @@ import {
   type InventoryOperationLineResult,
   type InventoryOperationResult,
 } from "../inventory-writes/types";
+import {
+  createAvailableQuantityReader,
+  type ReadAvailableQuantities,
+} from "../inventory-writes/shopify-levels.server";
 import type { AdminGraphQLClient } from "../shopify-gql.server";
 import type { PurchasingActor } from "./actor.server";
 import { applyAverageCosts, type CostMovement } from "./average-cost.server";
@@ -197,6 +201,11 @@ const units = (count: number) => `${count} ${count === 1 ? "unit" : "units"}`;
 
 const sum = (values: readonly number[]) =>
   values.reduce((total, value) => total + value, 0);
+
+export interface ReceivingOptions extends ExecuteInventoryOperationOptions {
+  /** Replaces the live read of the receiving location's stock (tests). */
+  readAvailable?: ReadAvailableQuantities;
+}
 
 function isSwitchedOn(options: ExecuteInventoryOperationOptions): boolean {
   return (options.isCapabilityEnabled ?? isInventoryWriteEnabled)(
@@ -610,6 +619,11 @@ type StockOutcome = {
   operationId: string | null;
   /** Ledger line results by inventory item; empty when nothing was sent. */
   lines: Map<string, InventoryOperationLineResult>;
+  /**
+   * Shopify's available units at the receiving location, read after the
+   * change, for applied lines Shopify answered without a quantity after.
+   */
+  availableAfter: Map<string, number | null>;
   failureCode: string | null;
   failureMessage: string | null;
 };
@@ -618,6 +632,7 @@ type StockOutcome = {
 const NO_STOCK_CHANGE: StockOutcome = {
   operationId: null,
   lines: new Map(),
+  availableAfter: new Map(),
   failureCode: null,
   failureMessage: null,
 };
@@ -629,9 +644,41 @@ function finishedOutcome(result: InventoryOperationResult): StockOutcome {
   return {
     operationId: result.operationId,
     lines: new Map(result.lines.map((line) => [line.inventoryItemId, line])),
+    availableAfter: new Map(),
     failureCode: refused?.errorCode ?? result.lastErrorCode ?? "NOT_APPLIED",
     failureMessage: refused?.errorMessage ?? result.lastErrorMessage,
   };
+}
+
+/**
+ * Shopify often answers a relative stock change without the quantity after
+ * it, and the stored inventory facts do not see the app's own write until the
+ * next sync. Read the receiving location's available units live for those
+ * lines, so the average is weighed against the stock the change landed on.
+ * Settling never waits on this: without a client, or when the read fails,
+ * the average falls back to the stored facts.
+ */
+async function readAvailableAfter(
+  admin: AdminGraphQLClient | null,
+  locationGid: string,
+  lines: Map<string, InventoryOperationLineResult>,
+  options: ReceivingOptions,
+): Promise<Map<string, number | null>> {
+  const unanswered = [...lines.values()]
+    .filter((line) => line.status === "APPLIED" && line.quantityAfterChange === null)
+    .map((line) => line.inventoryItemId);
+  const read =
+    options.readAvailable ?? (admin ? createAvailableQuantityReader(admin) : null);
+  if (unanswered.length === 0 || !read) return new Map();
+  try {
+    return await read(locationGid, unanswered);
+  } catch (error) {
+    console.warn("[average-cost] could not read stock after the receipt", {
+      locationGid,
+      error: error instanceof Error ? error.message : String(error),
+    });
+    return new Map();
+  }
 }
 
 /** The ledger refused the change before anything was sent to Shopify. */
@@ -639,6 +686,7 @@ function refusedOutcome(error: InventoryOperationValidationError): StockOutcome 
   return {
     operationId: null,
     lines: new Map(),
+    availableAfter: new Map(),
     failureCode: error.code,
     failureMessage: error.message,
   };
@@ -894,6 +942,7 @@ async function settleReceipt(
       currencyCode,
       movements,
       ledger: outcome.lines,
+      availableAfter: outcome.availableAfter,
       actor,
     });
     const moved = await refreshPurchaseOrderStatus(
@@ -1007,6 +1056,7 @@ async function settleReversal(
       currencyCode,
       movements,
       ledger: outcome.lines,
+      availableAfter: outcome.availableAfter,
       actor,
     });
     const moved = await refreshPurchaseOrderStatus(
@@ -1048,7 +1098,7 @@ async function advanceReceipt(
   db: TenantDb,
   admin: AdminGraphQLClient | null,
   receiptId: string,
-  options: ExecuteInventoryOperationOptions,
+  options: ReceivingOptions,
 ): Promise<ReceiptRecord> {
   const receipt = await loadReceipt(db, receiptId);
   if (receipt.status !== "PENDING" && receipt.status !== "REVERSING") {
@@ -1122,7 +1172,14 @@ async function advanceReceipt(
     options,
   );
   if (TERMINAL_OPERATION_STATUSES.has(result.status)) {
-    await settle(db, receipt, finishedOutcome(result));
+    const outcome = finishedOutcome(result);
+    outcome.availableAfter = await readAvailableAfter(
+      admin,
+      receipt.locationGid,
+      outcome.lines,
+      options,
+    );
+    await settle(db, receipt, outcome);
     if (admin) await sendCostsToShopify(db, admin, receipt);
   } else {
     await noteUnfinished(
@@ -1227,7 +1284,7 @@ export async function postPurchaseOrderReceipt(
   admin: AdminGraphQLClient | null,
   actor: InventoryActor,
   input: PostReceiptInput,
-  options: ExecuteInventoryOperationOptions = {},
+  options: ReceivingOptions = {},
 ): Promise<ReceivingResult> {
   const draft = normalizeReceipt(input);
 
@@ -1266,7 +1323,7 @@ export async function resumePurchaseOrderReceipt(
   db: TenantDb,
   admin: AdminGraphQLClient | null,
   receiptId: string,
-  options: ExecuteInventoryOperationOptions = {},
+  options: ReceivingOptions = {},
 ): Promise<ReceivingResult> {
   const before = await loadReceipt(db, receiptId);
   const reversing = [
@@ -1291,7 +1348,7 @@ export async function reversePurchaseOrderReceipt(
   admin: AdminGraphQLClient | null,
   actor: InventoryActor,
   input: { receiptId: string; note?: string | null },
-  options: ExecuteInventoryOperationOptions = {},
+  options: ReceivingOptions = {},
 ): Promise<ReceivingResult> {
   const note = optionalText(input.note, 2000, "Note");
   const receipt = await loadReceipt(db, input.receiptId);

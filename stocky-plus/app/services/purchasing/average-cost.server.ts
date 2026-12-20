@@ -75,14 +75,17 @@ async function lockAverages(
 
 /**
  * Available units of each inventory item across all locations just before
- * the movement. The receiving location's figure comes from Shopify's answer
- * to the stock change; the other locations' from the stored inventory facts.
+ * the movement. The receiving location's figure is the quantity after the
+ * change less the change: Shopify's answer to it, else the live read taken
+ * after it. The other locations' figures, and the receiving location's when
+ * neither is known, come from the stored inventory facts.
  */
 async function stockBefore(
   tx: TenantDb,
   locationGid: string,
   movements: CostMovement[],
   ledger: Map<string, InventoryOperationLineResult>,
+  availableAfter: Map<string, number | null>,
 ): Promise<Map<string, number>> {
   const itemGids = [...new Set(movements.map((m) => m.inventoryItemGid))];
   const facts: Array<{
@@ -100,10 +103,11 @@ async function stockBefore(
   const stock = new Map<string, number>();
   for (const itemGid of itemGids) {
     const sent = ledger.get(itemGid);
-    const here =
-      sent?.quantityAfterChange != null
-        ? sent.quantityAfterChange - sent.delta
-        : null;
+    const after =
+      sent?.quantityAfterChange ??
+      (sent?.status === "APPLIED" ? availableAfter.get(itemGid) : null) ??
+      null;
+    const here = sent && after !== null ? after - sent.delta : null;
     let total = 0;
     for (const fact of facts) {
       if (fact.inventoryItemGid !== itemGid) continue;
@@ -215,6 +219,8 @@ export async function applyAverageCosts(
     currencyCode: string | null;
     movements: CostMovement[];
     ledger: Map<string, InventoryOperationLineResult>;
+    /** Live available units after the change, for lines Shopify answered without one. */
+    availableAfter: Map<string, number | null>;
     actor: PurchasingActor;
   },
 ): Promise<AverageCostOutcome> {
@@ -231,7 +237,13 @@ export async function applyAverageCosts(
     tx,
     movements.map((m) => m.variantGid),
   );
-  const stock = await stockBefore(tx, input.locationGid, movements, input.ledger);
+  const stock = await stockBefore(
+    tx,
+    input.locationGid,
+    movements,
+    input.ledger,
+    input.availableAfter,
+  );
   const starting =
     kind === "RECEIPT"
       ? await shopifyStartingCosts(tx, movements, averages, currencyCode)
