@@ -40,6 +40,7 @@ describe("report registry", () => {
       "stock-on-date",
       "dead-stock",
       "sell-through",
+      "overstock",
       "transfers",
       "stocktake-variances",
       "inventory-adjustments",
@@ -48,6 +49,12 @@ describe("report registry", () => {
       "receiving",
       "low-stock",
       "suppliers",
+      "lead-times",
+      "cost-changes",
+      "data-quality",
+      "count-accuracy",
+      "stockout-days",
+      "inventory-turns",
     ]);
   });
 
