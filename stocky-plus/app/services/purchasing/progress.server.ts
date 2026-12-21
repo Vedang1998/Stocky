@@ -2,9 +2,10 @@
  * How far a shop has come with purchasing, for the setup checklist, the
  * first-run tour and the "first purchase order in week one" measure.
  *
- * Read-only. "Placed" means a merchant marked a purchase order sent or
- * ordered in ProPo: orders imported from Stocky record no such event, so
- * history brought over from Stocky never counts as a first order.
+ * Read-only. "Placed" means a merchant took a purchase order from draft to
+ * sent or ordered in ProPo. Orders imported from Stocky never were drafts
+ * here, so history brought over from Stocky never counts as a first order,
+ * even when one of those orders is marked sent again.
  */
 import type { TenantDb } from "../../tenant/tenant-db.server";
 import { TRANSITION_EVENTS } from "./purchase-orders.server";
@@ -32,7 +33,11 @@ export async function getPurchasingProgress(db: TenantDb): Promise<PurchasingPro
       select: { id: true },
     }),
     db.purchasingEvent.findFirst({
-      where: { subjectType: "PURCHASE_ORDER", action: { in: PLACED_ACTIONS } },
+      where: {
+        subjectType: "PURCHASE_ORDER",
+        action: { in: PLACED_ACTIONS },
+        details: { path: ["fromStatus"], equals: "DRAFT" },
+      },
       orderBy: [{ createdAt: "asc" }, { id: "asc" }],
       select: { createdAt: true, subjectId: true },
     }),

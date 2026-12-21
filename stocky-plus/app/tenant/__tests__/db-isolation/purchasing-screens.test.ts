@@ -1714,15 +1714,18 @@ describe("purchase-order pages", () => {
       const supplier = await createSupplier(dbA, BUYER, supplierProfile("Acme Supply"));
       // An order brought over from elsewhere: already ordered, no "sent" or
       // "ordered" event recorded in ProPo.
-      await dbA.purchaseOrder.create({
+      const imported = await dbA.purchaseOrder.create({
         data: {
           supplierId: supplier.id,
           locationId: WAREHOUSE,
           poNumber: "STOCKY-1",
           status: "ORDERED",
           orderedAt: new Date("2026-01-05T00:00:00Z"),
+          lineItems: { create: [{ shopifyVariantId: BLUE, orderedQty: 2, unitCost: new Prisma.Decimal("3") }] },
         },
       });
+      // Sending it again records "sent", but it was not placed in ProPo.
+      await transitionPurchaseOrder(dbA, BUYER, imported.id, imported.version, "markSent", { today: TODAY });
       const supplierB = await createSupplier(dbB, BUYER, supplierProfile("Shop B Supply"));
       const draftB = await createPurchaseOrderDraft(
         dbB,
