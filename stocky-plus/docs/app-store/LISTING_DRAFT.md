@@ -180,7 +180,7 @@ Add `stocktake` or `receiving` in place of one of these only if that gated featu
 - Support email: `OWNER TO FILL` (must not contain the word "Shopify", per the submission page)
 - FAQ / help docs: `OWNER TO FILL` (optional; link a dedicated page, not a landing page or shared cloud document)
 - Terms of service URL (optional, shown in the install modal): `OWNER TO FILL`
-- App submission contact email (where review emails go): `OWNER TO FILL` — add `noreply@shopify.com` to its allowed senders.
+- App submission contact email (where review emails go): `Vee@propohq.com` (the owner, Vee, gave this address on 2026-12-21; `OWNER TO CONFIRM` it is the one for review mail). Add `noreply@shopify.com` to its allowed senders.
 - Demo store URL (optional, BP 5.B.2): `OWNER TO FILL` or leave empty.
 
 App URLs and the API contact email must not contain "Shopify" or "Example" (submission page, Configuration setup). `OWNER TO FILL:` production app URL.
