@@ -1,5 +1,5 @@
 import type { ActionFunctionArgs, HeadersFunction, LoaderFunctionArgs } from "react-router";
-import { Form, useActionData, useLoaderData, useNavigation } from "react-router";
+import { useActionData, useLoaderData, useNavigation } from "react-router";
 import { boundary } from "@shopify/shopify-app-react-router/server";
 import {
   entitlementsOverLimit,
@@ -8,6 +8,7 @@ import {
   requireCapabilityToStart,
 } from "../billing/entitlements.server";
 import { PlanRequiredBanner } from "../components/PlanRequiredBanner";
+import { SaveBarForm } from "../components/SaveBarForm";
 import { MAX_LEAD_TIME_DAYS, type FieldErrors } from "../lib/replenishment/form";
 import {
   DEFAULTABLE_METHODS,
@@ -94,7 +95,11 @@ export default function ReplenishmentSettings() {
         </s-banner>
       )}
 
-      <Form method="post">
+      <SaveBarForm
+        id="replenishment-settings-save-bar"
+        failed={result?.ok === false}
+        saveDisabled={Boolean(overLimit)}
+      >
         <s-stack direction="block" gap="base">
           <s-section heading="What a new worksheet opens with">
             <s-stack direction="block" gap="base">
@@ -213,7 +218,7 @@ export default function ReplenishmentSettings() {
             </s-button>
           </s-stack>
         </s-stack>
-      </Form>
+      </SaveBarForm>
     </s-page>
   );
 }
