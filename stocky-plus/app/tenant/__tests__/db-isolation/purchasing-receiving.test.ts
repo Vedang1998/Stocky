@@ -4,12 +4,13 @@
  * what is counted as received, when, and what happens when Shopify refuses,
  * goes quiet or is switched off.
  */
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { RECEIVING_OFF_MESSAGE } from "../../../lib/po-display";
 import { saveCostSyncSetting } from "../../../lib/replenishment/settings.server";
 import { STAFF_REQUIRED_MESSAGE } from "../../../services/inventory-writes/actor.server";
 import type { ExecuteInventoryOperationOptions } from "../../../services/inventory-writes/execute.server";
+import type { ReadAvailableQuantities } from "../../../services/inventory-writes/shopify-levels.server";
 import type { InventoryActor } from "../../../services/inventory-writes/types";
 import type { PurchasingActor } from "../../../services/purchasing/actor.server";
 import {
@@ -41,6 +42,7 @@ import {
   resumePurchaseOrderReceipt,
   reversePurchaseOrderReceipt,
   type ReceiptLineInput,
+  type ReceivingOptions,
   type ReceivingResult,
 } from "../../../services/purchasing/receiving.server";
 import { createSupplier } from "../../../services/purchasing/suppliers.server";
@@ -231,7 +233,7 @@ describe("purchase-order receiving", () => {
     purchaseOrderId: string,
     lines: ReceiptLineInput[],
     extra: { key?: string; allowOverReceipt?: boolean; actor?: InventoryActor } = {},
-    options: ExecuteInventoryOperationOptions = enabled(),
+    options: ReceivingOptions = enabled(),
   ): Promise<ReceivingResult> {
     return postPurchaseOrderReceipt(
       dbA,
@@ -1279,6 +1281,96 @@ describe("purchase-order receiving", () => {
       ]);
       expect(await getAverageCostHistory(dbB, BLUE, 1)).toBeNull();
       expect((await listAverageCosts(dbB, 1)).rows).toEqual([]);
+    });
+
+    describe("when Shopify answers without the quantity after the change", () => {
+      /** Shopify applies the next change but leaves quantityAfterChange out, as it does for relative changes. */
+      function answerWithoutQuantityAfter() {
+        shopify.next((request) => {
+          const outcome = shopify.apply(request);
+          return outcome.kind === "applied"
+            ? {
+                ...outcome,
+                changes: outcome.changes.map((change) => ({ ...change, quantityAfterChange: null })),
+              }
+            : outcome;
+        });
+      }
+      const gidNumber = (gid: string) => Number(gid.split("/").pop());
+      const liveRead: ReadAvailableQuantities = async (locationGid, itemGids) =>
+        new Map(itemGids.map((gid) => [gid, shopify.level(gidNumber(gid), gidNumber(locationGid))]));
+
+      /** The warehouse's stored fact, last synced before either delivery: 4 Blue. */
+      async function staleWarehouseFact() {
+        await prisma.shopifyInventoryLevelFact.create({
+          data: completeInventoryLevelData({
+            id: "blue-warehouse",
+            shopId: shopAId,
+            itemId: String(BLUE_ITEM),
+            locationId: String(WAREHOUSE_NUMBER),
+            available: 4,
+          }),
+        });
+      }
+
+      it("weighs a second receipt in a row with the stock the first one left, read live", async () => {
+        await setShopifyCost("10");
+        await stockElsewhere(26);
+        await staleWarehouseFact();
+        const po = await orderedAt("8", 30);
+        const options = { ...enabled(), readAvailable: liveRead };
+
+        answerWithoutQuantityAfter();
+        await receive(po.id, [{ lineItemId: po.lineId, acceptedQty: 15 }], {}, options);
+        answerWithoutQuantityAfter();
+        await receive(po.id, [{ lineItemId: po.lineId, acceptedQty: 15 }], {}, options);
+
+        const receipts = (await events()).filter((event) => event.kind === "RECEIPT");
+        expect(receipts.map((event) => [event.stockBefore, event.averageAfter.toString()])).toEqual([
+          [30, "9.333333"],
+          [45, "9"],
+        ]);
+        expect(stock(BLUE_ITEM)).toBe(34);
+      });
+
+      it("takes a reversal back out of the stock read live", async () => {
+        await setShopifyCost("10");
+        await stockElsewhere(26);
+        await staleWarehouseFact();
+        const po = await orderedAt("8");
+        const options = { ...enabled(), readAvailable: liveRead };
+        answerWithoutQuantityAfter();
+        const posted = await receive(po.id, [{ lineItemId: po.lineId, acceptedQty: 15 }], {}, options);
+
+        answerWithoutQuantityAfter();
+        await reversePurchaseOrderReceipt(dbA, null, RECEIVER, { receiptId: posted.receipt!.id }, options);
+
+        expect((await events()).at(-1)).toMatchObject({ kind: "RECEIPT_REVERSAL", stockBefore: 45 });
+        expect(await average()).toBe("10");
+      });
+
+      it("still settles the receipt from the stored facts when the live read fails", async () => {
+        await setShopifyCost("10");
+        await stockElsewhere(26);
+        await staleWarehouseFact();
+        const po = await orderedAt("8");
+        const failing: ReadAvailableQuantities = async () => {
+          throw new Error("Throttled");
+        };
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+        answerWithoutQuantityAfter();
+        const result = await receive(
+          po.id,
+          [{ lineItemId: po.lineId, acceptedQty: 15 }],
+          {},
+          { ...enabled(), readAvailable: failing },
+        );
+
+        warn.mockRestore();
+        expect(result.complete).toBe(true);
+        expect((await events()).at(-1)).toMatchObject({ kind: "RECEIPT", stockBefore: 30 });
+      });
     });
 
     it("takes a reversed delivery back out at the cost it arrived at", async () => {

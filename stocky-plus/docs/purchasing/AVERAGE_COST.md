@@ -16,9 +16,13 @@ average becomes
 ```
 
 - **Stock** is the variant's available quantity across all locations just
-  before the delivery. The receiving location's figure is Shopify's own answer
-  to the stock change (quantity after the change, less the change); the other
-  locations come from the stored inventory facts.
+  before the delivery. The receiving location's figure is the quantity after
+  the change, less the change. That quantity is Shopify's own answer to the
+  stock change when it gives one; Shopify usually leaves it out of a relative
+  change, so the app then reads the location's available quantity live right
+  after the change. The other locations come from the stored inventory facts,
+  as does the receiving location if the live read fails (the receipt still
+  settles; the app logs the failed read).
 - **Landed unit cost** is the purchase-order line's net unit cost (after its
   discount) plus its share of the allocated charges, the same figure the
   purchase order shows, converted to shop currency with the order's frozen
