@@ -104,7 +104,7 @@ Included in the launch listing (owner decision 2026-12-11). Their switches are o
 7. `Stocktakes that compare counted to expected stock before updating Shopify` (73) — needs `FEATURE_STOCKTAKE_INVENTORY_WRITES`.
 8. `Move stock between locations with tracked pick, ship and receive steps` (70) — needs `FEATURE_TRANSFER_WRITES`. No extra scope: transfers are managed by the app and move stock with `inventoryAdjustQuantities` (`write_inventory`).
 
-9. `Look up stock, receive deliveries and count stock from Shopify POS` (68) — the ProPo POS tile (`extensions/propo-pos`). Stock lookup works on every plan; receiving, counting and receiving transfers at POS need the same switches as lines 6, 7 and 8.
+9. `Look up stock, receive deliveries and count stock from Shopify POS` (68) — the ProPo POS tile (`extensions/propo-pos`). The POS tile is a Growth and Pro feature (decided 2026-12-21 by the coordinator, following `11_PRICING_AND_PACKAGING_STRATEGY.md`; the app does not gate it yet, owner decision pending). Receiving, counting and receiving transfers at POS need the same switches as lines 6, 7 and 8.
 
 `OWNER TO FILL:` the number of feature lines the submission form accepts. If it is fewer than the lines above, keep 1, 2 and 4 first.
 
@@ -114,30 +114,26 @@ Pricing appears here only [4.2.3]. It must list every option, including trial le
 
 **All figures below are the current proposal** from `docs/product/11_PRICING_AND_PACKAGING_STRATEGY.md`, which marks prices and limits as provisional (Q-007). `OWNER TO FILL:` confirm each price and limit before entering them.
 
-Billing method: Recurring charge. Free trial: 14 days on every paid plan.
+Billing method: Recurring charge. Free trial: 14 days. Shopify gives the trial on a store's first plan and counts trial days already used in the last 180 days, including on another ProPo plan or before a reinstall, so say "14-day free trial" and never "on every plan change".
 
 **Decided 2026-12-18 (owner delegated the call):** 14-day trial, no free plan, Essentials at $29 with all four workflows (suppliers and purchase orders, replenishment worksheets, receiving, stock counts and transfers). The Stocky import is free on every plan; add it to the plan text once #251 is merged. **Migration help** (decided 2026-12-18): offered on request only. Listing text, if used: "Free migration help is available. Just reach out." No step-by-step offer.
 
 | Plan | Price (proposal) | Plan text for the listing |
 |---|---|---|
-| Essentials | $29 / month | 1 location · Up to 2,500 active variants · Suppliers and purchase orders · Replenishment worksheets · Receiving, stock counts and transfers · Reports with CSV export |
-| Growth (recommended) | $79 / month | Up to 5 locations · Up to 15,000 active variants · Everything in Essentials |
+| Essentials | $29 / month | 1 location · Up to 2,500 active variants · 50 purchase orders a month · Suppliers and purchase orders · Replenishment worksheets · Receiving and stock counts · Transfers (need a second location) · Reports with CSV export |
+| Growth (recommended) | $79 / month | Up to 5 locations · Up to 15,000 active variants · Unlimited purchase orders · Shopify POS tile · Everything in Essentials |
 | Pro | $149 / month | Up to 15 locations · Up to 50,000 active variants · Everything in Growth |
 
-**Description of additional charges** (BP 3.B puts enterprise pricing here):
-
-```
-Enterprise: for more than 15 locations or 50,000 active variants, contact us for a custom plan billed through Shopify.
-```
+**Description of additional charges:** none. No Enterprise line: the app recognizes only Essentials, Growth and Pro, and any other plan resolves to "Subscription not recognized" (`findSelfServePlan`), so a custom plan needs code before it can be offered (decided 2026-12-21 by the coordinator).
 
 Notes for the owner:
 
-- **Plans list limits, not different features.** The strategy puts all core workflows in every plan (§2.1). The POS tile is in every plan. Of the Growth and Pro extras it describes, only Smart Forecast (Pro) is built; Shopify Flow, approvals, AI credits and accounting export are not, so they are left out [2], [4.2.1]. `OWNER TO FILL:` whether the Pro plan text names Smart Forecast.
+- **Plans list limits, not different features.** The strategy puts all core workflows in every plan (§2.1). A transfer needs two locations and Essentials includes one, so the Essentials text says so. The POS tile is listed with Growth, as the strategy places it (owner to confirm; the app does not gate it today). Of the Growth and Pro extras it describes, only Smart Forecast (Pro) is built; Shopify Flow, approvals, AI credits and accounting export are not, so they are left out [2], [4.2.1]. `OWNER TO FILL:` whether the Pro plan text names Smart Forecast.
 - **Users per plan are left out.** The proposal caps users (3 / 10 / unlimited), but ProPo uses offline access tokens only and has no staff accounts or roles, so it cannot count or enforce users.
 - **Months of reporting history are left out** (owner decision 2026-12-11). The app imports the last 60 days of orders at install and keeps facts from then on; it enforces no history limit per plan.
-- **Limits must be enforced before they are published.** Locations and active variants are enforced (#228): a store over either cannot start new work until it is back within its plan. Purchase orders per month is enforced only for orders created from a replenishment worksheet, so leave it out of the plan text.
+- **Limits must be enforced before they are published.** Locations and active variants are enforced (#228): a store over either cannot start new work until it is back within its plan. Essentials' 50 purchase orders per billing month is enforced today when a worksheet creates orders, and Billing shows it, so the plan text states it (decided 2026-12-21 by the coordinator). `OWNER TO CONFIRM` the limit stays: if it is dropped, remove "50 purchase orders a month" and "Unlimited purchase orders" from the table, and the code limit first.
 - **Annual billing** ($290 / $790 / $1,490 a year in the proposal) is optional; Shopify App Pricing supports monthly plans with a yearly discount. Leave it out unless the owner wants it at launch.
-- **Enterprise by contract** can be offered as a private plan; Shopify App Pricing allows up to eight public plans and unlimited private plans.
+- **Enterprise by contract** could later be offered as a private plan (Shopify App Pricing allows up to eight public plans and unlimited private plans), but only after the app recognizes it.
 - `OWNER TO FILL:` link to a public pricing page, if there is one (BP 5.C, item 8).
 
 ## 8. Category and tags
