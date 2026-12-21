@@ -27,6 +27,7 @@ import {
   createSupplier,
   deleteSupplier,
   listSuppliers,
+  removePriceTier,
   removeSupplierProduct,
   saveSupplierProduct,
 } from "../../../services/purchasing/suppliers.server";
@@ -717,37 +718,11 @@ describe("supplier pages", () => {
       const id = await supplier("Twice Supply");
       // The second request reads the supplier, then the first one deletes it
       // before the second deletes: a double submit.
-      let raced = false;
-      const racing = new Proxy(dbA, {
-        get(target, key, receiver) {
-          if (key !== "$transaction") return Reflect.get(target, key, receiver);
-          return (fn: (tx: TenantDb) => Promise<unknown>) =>
-            target.$transaction((tx) =>
-              fn(
-                new Proxy(tx as TenantDb, {
-                  get(txTarget, txKey, txReceiver) {
-                    const value = Reflect.get(txTarget, txKey, txReceiver);
-                    if (txKey !== "supplier" || raced) return value;
-                    return new Proxy(value as object, {
-                      get(rows, rowKey, rowsReceiver) {
-                        const method = Reflect.get(rows, rowKey, rowsReceiver);
-                        if (rowKey !== "deleteMany" || raced) return method;
-                        return async (args: unknown) => {
-                          raced = true;
-                          await prisma.supplier.delete({ where: { id } });
-                          return (method as (a: unknown) => Promise<unknown>).call(rows, args);
-                        };
-                      },
-                    });
-                  },
-                }),
-              ),
-            );
-        },
-      }) as TenantDb;
+      const race = raceBeforeDelete(dbA, "supplier", () => prisma.supplier.delete({ where: { id } }));
+      const racing = race.db;
 
       await expect(deleteSupplier(racing, BUYER, id)).resolves.toBeUndefined();
-      expect(raced).toBe(true);
+      expect(race.raced()).toBe(true);
       expect(await prisma.supplier.count()).toBe(0);
       // The losing request records nothing; the page then goes to the list.
       expect(
@@ -770,41 +745,40 @@ describe("supplier pages", () => {
       const [mapping] = await mappings(id);
       // The second request reads the product, then the first one removes it
       // before the second deletes: a double submit.
-      let raced = false;
-      const racing = new Proxy(dbA, {
-        get(target, key, receiver) {
-          if (key !== "$transaction") return Reflect.get(target, key, receiver);
-          return (fn: (tx: TenantDb) => Promise<unknown>) =>
-            target.$transaction((tx) =>
-              fn(
-                new Proxy(tx as TenantDb, {
-                  get(txTarget, txKey, txReceiver) {
-                    const value = Reflect.get(txTarget, txKey, txReceiver);
-                    if (txKey !== "supplierSkuMapping" || raced) return value;
-                    return new Proxy(value as object, {
-                      get(rows, rowKey, rowsReceiver) {
-                        const method = Reflect.get(rows, rowKey, rowsReceiver);
-                        if (rowKey !== "deleteMany" || raced) return method;
-                        return async (args: unknown) => {
-                          raced = true;
-                          await removeSupplierProduct(dbA, BUYER, id, mapping!.id);
-                          return (method as (a: unknown) => Promise<unknown>).call(rows, args);
-                        };
-                      },
-                    });
-                  },
-                }),
-              ),
-            );
-        },
-      }) as TenantDb;
+      const race = raceBeforeDelete(dbA, "supplierSkuMapping", () => removeSupplierProduct(dbA, BUYER, id, mapping!.id));
+      const racing = race.db;
 
       await expect(removeSupplierProduct(racing, BUYER, id, mapping!.id)).resolves.toBeUndefined();
-      expect(raced).toBe(true);
+      expect(race.raced()).toBe(true);
       expect(await mappings(id)).toEqual([]);
       expect(
         await prisma.purchasingEvent.count({
           where: { subjectId: id, action: "supplier.product_removed" },
+        }),
+      ).toBe(1);
+    });
+
+    it("records one removal when the same price tier is removed twice at once", async () => {
+      const id = await supplier("Twice Tier Supply");
+      await addSupplierProducts(dbA, BUYER, id, [BLUE]);
+      await addPriceTier(dbA, BUYER, id, {
+        variantGid: BLUE,
+        minQty: 10,
+        maxQty: null,
+        unitCost: new Prisma.Decimal("4.00"),
+      });
+      const tier = await prisma.volumePriceTier.findFirstOrThrow({ where: { supplierId: id } });
+      // The second request reads the tier, then the first one removes it
+      // before the second deletes: a double submit (R215-N2).
+      const race = raceBeforeDelete(dbA, "volumePriceTier", () => removePriceTier(dbA, BUYER, id, tier.id));
+      const racing = race.db;
+
+      await expect(removePriceTier(racing, BUYER, id, tier.id)).resolves.toBeUndefined();
+      expect(race.raced()).toBe(true);
+      expect(await prisma.volumePriceTier.count({ where: { supplierId: id } })).toBe(0);
+      expect(
+        await prisma.purchasingEvent.count({
+          where: { subjectId: id, action: "supplier.price_tier_removed" },
         }),
       ).toBe(1);
     });
@@ -1115,3 +1089,43 @@ describe("supplier pages", () => {
     });
   });
 });
+
+/**
+ * `base` with one race: the first `deleteMany` on `model` inside a transaction
+ * runs `competitor` first, as a second request (a double submit) would.
+ */
+function raceBeforeDelete(
+  base: TenantDb,
+  model: string,
+  competitor: () => Promise<unknown>,
+): { db: TenantDb; raced: () => boolean } {
+  let raced = false;
+  const db = new Proxy(base, {
+    get(target, key, receiver) {
+      if (key !== "$transaction") return Reflect.get(target, key, receiver);
+      return (fn: (tx: TenantDb) => Promise<unknown>) =>
+        target.$transaction((tx) =>
+          fn(
+            new Proxy(tx as TenantDb, {
+              get(txTarget, txKey, txReceiver) {
+                const value = Reflect.get(txTarget, txKey, txReceiver);
+                if (txKey !== model || raced) return value;
+                return new Proxy(value as object, {
+                  get(rows, rowKey, rowsReceiver) {
+                    const method = Reflect.get(rows, rowKey, rowsReceiver);
+                    if (rowKey !== "deleteMany" || raced) return method;
+                    return async (args: unknown) => {
+                      raced = true;
+                      await competitor();
+                      return (method as (a: unknown) => Promise<unknown>).call(rows, args);
+                    };
+                  },
+                });
+              },
+            }),
+          ),
+        );
+    },
+  }) as TenantDb;
+  return { db, raced: () => raced };
+}
