@@ -1162,7 +1162,7 @@ describe("purchase-order pages", () => {
       // matching products dropped it).
       const fillers = Array.from({ length: 201 }, (_, i) =>
         completeProductData({
-          id: String(1000 + i),
+          id: String(100000 + i),
           shopId: shopAId,
           title: `Widget filler ${i}`,
         }),
