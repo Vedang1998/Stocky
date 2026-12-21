@@ -36,4 +36,6 @@ On the purchase order, under its receipts, click **Reverse receipt**, give a **R
 
 ## At Shopify POS (Growth and Pro plans)
 
+`OWNER TO CONFIRM: plan, see Plans and billing.`
+
 Tap the **ProPo** tile, then **Receive a delivery**. POS lists the purchase orders for the location you are at.

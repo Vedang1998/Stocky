@@ -34,4 +34,6 @@ If Shopify refuses part of the update, ProPo shows **This count is partly applie
 
 ## At Shopify POS (Growth and Pro plans)
 
+`OWNER TO CONFIRM: plan, see Plans and billing.`
+
 Tap the **ProPo** tile, then **Count stock**, to count at the location you are in.

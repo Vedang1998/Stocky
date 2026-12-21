@@ -9,7 +9,7 @@ ProPo is billed through Shopify, so charges appear on your Shopify bill. ProPo n
 - A store's first ProPo subscription includes a 14-day free trial. If this store used part of that trial in the last 180 days, Shopify gives only the days that are left.
 - Plans are billed monthly, or yearly at a lower price. `OWNER TO CONFIRM: keep "yearly" only if yearly plans are set up in the Partner Dashboard.`
 - Every plan includes the complete purchasing, receiving, stocktake and transfer workflow. A transfer needs two locations, and the Essentials plan includes one.
-- The Shopify POS tile comes with the Growth and Pro plans.
+- The Shopify POS tile comes with the Growth and Pro plans. `OWNER TO CONFIRM: POS tile on Growth and Pro only (pricing strategy). The app does not limit POS by plan today; if POS stays on every plan, drop "(Growth and Pro plans)" from the POS headings and this line.`
 - Plans differ in how many **active locations** and **active product variants** they cover. The Essentials plan allows **50 purchase orders per billing month**; when they are used up, a worksheet cannot create more until the next billing month or a plan change. `OWNER TO CONFIRM: remove this sentence if the limit is dropped.`
 
 ## Choose or change a plan
