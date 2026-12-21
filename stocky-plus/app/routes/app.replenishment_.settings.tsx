@@ -203,7 +203,12 @@ export default function ReplenishmentSettings() {
           </s-section>
 
           <s-stack direction="inline" gap="base">
-            <s-button type="submit" variant="primary" {...(saving ? { loading: true } : {})}>
+            <s-button
+              type="submit"
+              variant="primary"
+              {...(overLimit ? { disabled: true } : {})}
+              {...(saving ? { loading: true } : {})}
+            >
               Save settings
             </s-button>
           </s-stack>

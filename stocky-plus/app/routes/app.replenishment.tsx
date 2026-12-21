@@ -316,7 +316,7 @@ export default function Replenishment() {
             <s-button
               type="submit"
               variant="primary"
-              {...(storeDetailsMissing ? { disabled: true } : {})}
+              {...(storeDetailsMissing || overLimit ? { disabled: true } : {})}
               {...(submitting ? { loading: true } : {})}
             >
               Generate worksheet
@@ -360,6 +360,7 @@ export default function Replenishment() {
                         commandFor={DELETE_MODAL_ID}
                         command="--show"
                         accessibilityLabel={`Delete the worksheet generated ${worksheet.generatedAt}`}
+                        {...(overLimit ? { disabled: true } : {})}
                         onClick={() => setPendingDelete(worksheet)}
                       >
                         Delete

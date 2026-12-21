@@ -14,7 +14,10 @@ const db = {
   shopifyVariantFact: { count: variantCount },
 } as unknown as TenantDb;
 
-import { requireActivePlanSnapshot } from "../../billing/entitlements.server";
+import {
+  PLAN_REFUSAL_HEADER,
+  requireActivePlanSnapshot,
+} from "../../billing/entitlements.server";
 import {
   PLAN_STEPS,
   type PlanStep,
@@ -295,6 +298,40 @@ describe("requirePlanFor (owner decision 2026-12-11, 5)", () => {
       expect(await outcome(step as unknown as PlanStep)).toBe("refused");
     },
   );
+
+  it("start without options refuses a shop over its plan's limits, and finish lets it through (R228-14)", async () => {
+    vi.spyOn(console, "info").mockImplementation(() => {});
+    findUnique.mockResolvedValue({
+      subscriptionActive: true,
+      subscriptionPlan: "essentials",
+      subscriptionEndsAt: null,
+    });
+    locationCount.mockResolvedValue(2);
+    variantCount.mockResolvedValue(10);
+
+    const refusal = await requirePlanFor("start", db).catch(
+      (thrown: unknown) => thrown,
+    );
+    expect(refusal).toBeInstanceOf(Response);
+    expect((refusal as Response).status).toBe(403);
+    expect((refusal as Response).headers.get(PLAN_REFUSAL_HEADER)).toBe(
+      "over_limit",
+    );
+    expect(await outcome("finish")).toBe("allowed");
+  });
+
+  it("names the document being finished in the log line", async () => {
+    const info = vi.spyOn(console, "info").mockImplementation(() => {});
+    findUnique.mockResolvedValue(null);
+    await requirePlanFor("finish", db, undefined, {
+      document: "purchase order receipt",
+    });
+    expect(info).toHaveBeenCalledWith(
+      "[billing] finishing a document without an active plan",
+      { shopId: "shop-a", document: "purchase order receipt" },
+    );
+    info.mockRestore();
+  });
 
   it("finish never reads Shopify, even for an ended plan", async () => {
     const admin = vi.fn();
