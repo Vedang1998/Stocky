@@ -2,8 +2,8 @@
  * Built for Shopify 4.3.3: red is for errors and destructive actions. A
  * badge written red in markup must name a state that blocks the merchant;
  * a state that only asks for attention, such as an overdue purchase order,
- * uses the warning tone. Badges whose tone comes from a status map are
- * covered by the tests of those maps.
+ * uses the warning tone. This scan reads one-line markup badges only; the
+ * purchase order status map is checked below.
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -12,6 +12,7 @@ import {
   listProductionTypeScriptModulesRecursive as sourceFiles,
   toPosixRelative,
 } from "./order-facts/admin-read/safety/production-modules";
+import { STATUS_TONES } from "./purchasing/status";
 
 const ROOT = join(__dirname, "..", "..");
 
@@ -43,5 +44,11 @@ describe("red badges", () => {
 
   it("show an overdue purchase order as a warning", () => {
     expect(redBadges().map((badge) => badge.label)).not.toContain("Overdue");
+  });
+
+  it("never mark a purchase order status red", () => {
+    // Cancelled is an end state the merchant chose, like Closed.
+    expect(STATUS_TONES.CANCELLED).toBe("neutral");
+    expect(Object.values(STATUS_TONES)).not.toContain("critical");
   });
 });
