@@ -14,6 +14,7 @@ import { loadAbcParityRun } from "../analytics/abc-parity.server";
 import { loadCatalogVariants } from "../analytics/catalog.server";
 import { loadLowStock } from "../analytics/low-stock.server";
 import { loadPurchaseOrders } from "../analytics/purchase-orders.server";
+import { loadReceivedOrderTimes } from "../analytics/lead-times.server";
 import { requireShopCurrency } from "../analytics/errors";
 import {
   loadSalesCoverage,
@@ -35,7 +36,9 @@ import {
   loadFirstStockSnapshotDate,
   loadStockDayTotals,
   loadStockLevelsOn,
+  loadOutOfStockDays,
   loadStockSnapshotDays,
+  loadTrackedDayCounts,
 } from "../analytics/stock-history.server";
 import {
   loadLastOrderedAt,
@@ -75,6 +78,18 @@ import {
 import { buildReceiptsReport } from "./receipt-reports";
 import { buildSellThroughReport } from "./sell-through-report";
 import { buildSuppliersReport } from "./supplier-reports";
+import { buildLeadTimeReport } from "./lead-time-report";
+import { buildCountAccuracyReport } from "./count-accuracy-report";
+import { buildInventoryTurnsReport } from "./inventory-turns-report";
+import { buildStockoutDaysReport } from "./stockout-days-report";
+import {
+  DEFAULT_OVERSTOCK_COVER_DAYS,
+  OVERSTOCK_COVER_DAYS,
+  buildOverstockReport,
+} from "./overstock-report";
+import { buildCostChangeReport } from "./cost-change-report";
+import { buildVendorSalesReport } from "./vendor-sales-report";
+import { buildDataQualityReport } from "./data-quality-report";
 import {
   SELLER_VIEWS,
   buildOrdersReport,
@@ -232,6 +247,16 @@ const STOCKTAKE_VIEW_OPTION: ReportOption = {
   label: "Show",
   choices: STOCKTAKE_VIEWS,
   defaultValue: "variances",
+};
+
+const OVERSTOCK_OPTION: ReportOption = {
+  key: "cover",
+  label: "Cover above",
+  choices: OVERSTOCK_COVER_DAYS.map((days) => ({
+    value: String(days),
+    label: `${days} days`,
+  })),
+  defaultValue: String(DEFAULT_OVERSTOCK_COVER_DAYS),
 };
 
 const DEAD_STOCK_OPTION: ReportOption = {
@@ -450,6 +475,18 @@ const REPORTS: readonly RegisteredReport[] = [
     options: [],
     load: async (context, request) =>
       buildProductSalesReport(await loadSales(context, request, "sold")),
+  }),
+  register({
+    id: "sales-by-vendor",
+    title: "Sales by vendor",
+    description:
+      "Net units, revenue and share of revenue for each vendor, across all of their products.",
+    group: "Sales",
+    usesDateRange: true,
+    usesOrderHistory: true,
+    options: [],
+    load: async (context, request) =>
+      buildVendorSalesReport(await loadSales(context, request, "sold")),
   }),
   register({
     id: "sale-items",
@@ -688,6 +725,29 @@ const REPORTS: readonly RegisteredReport[] = [
     },
   }),
   register({
+    id: "overstock",
+    title: "Overstock",
+    description:
+      "Variants that sell but have far more stock than the range's pace will use in a chosen number of days, and the cost of the excess.",
+    group: "Inventory",
+    usesDateRange: true,
+    usesOrderHistory: true,
+    defaultRangePreset: "last_90_days",
+    options: [OVERSTOCK_OPTION],
+    load: async (context, request) => {
+      const [sales, levels] = await Promise.all([
+        loadSales(context, request, "all"),
+        loadStockLevels(context.db),
+      ]);
+      return buildOverstockReport({
+        ...sales,
+        levels,
+        today: context.today,
+        coverDays: Number(request.options[OVERSTOCK_OPTION.key]),
+      });
+    },
+  }),
+  register({
     id: "transfers",
     title: "Transfers",
     description:
@@ -886,6 +946,184 @@ const REPORTS: readonly RegisteredReport[] = [
         currencyCode: context.currencyCode,
         today: context.today,
       }),
+  }),
+  register({
+    id: "lead-times",
+    title: "Delivery lead times",
+    description:
+      "For each supplier: how many days orders took from being placed to fully received, and how many came late.",
+    group: "Inventory",
+    usesDateRange: true,
+    defaultRangePreset: "last_90_days",
+    options: [],
+    load: async (context, request) =>
+      buildLeadTimeReport({
+        orders: await loadReceivedOrderTimes(
+          context.db,
+          requestedUtcRange(context, request),
+        ),
+        timeZone: context.timeZone,
+      }),
+  }),
+  register({
+    id: "cost-changes",
+    title: "Supplier cost changes",
+    description:
+      "For each item and supplier: the unit cost on the first and the latest purchase order in the range, and how much it moved.",
+    group: "Inventory",
+    usesDateRange: true,
+    defaultRangePreset: "last_90_days",
+    options: [],
+    load: async (context, request) => {
+      const orders = await loadPurchaseOrders(
+        context.db,
+        requestedUtcRange(context, request),
+      );
+      const { directory } = await loadVariantNames(
+        context,
+        orders.flatMap((order) => order.lines.map((line) => line.variantGid)),
+      );
+      return buildCostChangeReport({
+        orders,
+        directory,
+        currencyCode: context.currencyCode,
+      });
+    },
+  }),
+  register({
+    id: "data-quality",
+    title: "Catalog data quality",
+    description:
+      "Active variants that are missing a SKU, barcode, vendor or cost, or share a SKU with another variant.",
+    group: "Inventory",
+    usesDateRange: false,
+    options: [],
+    load: async (context) =>
+      buildDataQualityReport({
+        catalog: await loadCatalogVariants(context.db, {
+          timeZone: context.timeZone,
+        }),
+      }),
+  }),
+  register({
+    id: "count-accuracy",
+    title: "Count accuracy",
+    description:
+      "For each completed stocktake: how many counted lines matched what was expected, and the units and cost of stock found short or over.",
+    group: "Inventory",
+    usesDateRange: true,
+    defaultRangePreset: "last_90_days",
+    options: [],
+    load: async (context, request) => {
+      const [lines, locations] = await Promise.all([
+        loadCompletedStocktakeLines(
+          context.db,
+          requestedUtcRange(context, request),
+        ),
+        loadStockLocations(context.db),
+      ]);
+      const { catalog } = await loadVariantNames(
+        context,
+        lines.map((line) => line.variantGid),
+      );
+      return buildCountAccuracyReport({
+        lines,
+        catalog,
+        locations,
+        timeZone: context.timeZone,
+        currencyCode: context.currencyCode,
+      });
+    },
+  }),
+  register({
+    id: "stockout-days",
+    title: "Stockout days",
+    description:
+      "For each variant, how many saved days in the range it had no stock at any location, how long the longest run was, and whether it is out now.",
+    group: "Inventory",
+    usesDateRange: true,
+    defaultRangePreset: "last_90_days",
+    options: [],
+    load: async (context, request) => {
+      const start = request.range.startLocalDate;
+      const end = request.range.endLocalDate;
+      const [snapshots, firstCapturedDate, outOfStock] = await Promise.all([
+        loadStockSnapshotDays(context.db, start, end),
+        loadFirstStockSnapshotDate(context.db),
+        loadOutOfStockDays(context.db, start, end),
+      ]);
+      const flagged = [...new Set(outOfStock.map((day) => day.variantGid))];
+      const [{ catalog }, trackedDays] = await Promise.all([
+        loadVariantNames(context, flagged),
+        loadTrackedDayCounts(context.db, start, end, flagged),
+      ]);
+      return buildStockoutDaysReport({
+        requestedStart: start,
+        requestedEnd: end,
+        snapshots,
+        firstCapturedDate,
+        outOfStock,
+        trackedDays,
+        catalog,
+      });
+    },
+  }),
+  register({
+    id: "inventory-turns",
+    title: "Inventory turns",
+    description:
+      "How many times each variant's stock was sold through between the first and last day of the range that the app saved stock for.",
+    group: "Inventory",
+    usesDateRange: true,
+    usesOrderHistory: true,
+    defaultRangePreset: "last_90_days",
+    options: [],
+    load: async (context, request) => {
+      const start = request.range.startLocalDate;
+      const end = request.range.endLocalDate;
+      const [snapshots, firstCapturedDate] = await Promise.all([
+        loadStockSnapshotDays(context.db, start, end),
+        loadFirstStockSnapshotDate(context.db),
+      ]);
+      const common = {
+        requestedStart: start,
+        requestedEnd: end,
+        firstCapturedDate,
+        currencyCode: context.currencyCode,
+      };
+      if (snapshots.length < 2) {
+        return buildInventoryTurnsReport({ ...common, window: null });
+      }
+      const openDate = snapshots[0]!.localDate;
+      const closeDate = snapshots[snapshots.length - 1]!.localDate;
+      const [openLevels, closeLevels, sales] = await Promise.all([
+        loadStockLevelsOn(context.db, openDate),
+        loadStockLevelsOn(context.db, closeDate),
+        loadSales(
+          context,
+          {
+            ...request,
+            range: {
+              ...request.range,
+              startLocalDate: addLocalDays(openDate, 1),
+              endLocalDate: closeDate,
+            },
+          },
+          "all",
+        ),
+      ]);
+      return buildInventoryTurnsReport({
+        ...common,
+        window: {
+          openDate,
+          closeDate,
+          closeCapturedAt: snapshots[snapshots.length - 1]!.capturedAt,
+          openLevels,
+          closeLevels,
+          sales,
+        },
+      });
+    },
   }),
 ];
 
