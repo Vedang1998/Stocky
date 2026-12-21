@@ -269,11 +269,26 @@ function stocktakeLine(
     variantGid: variantGid(1),
     expectedQty: 10,
     countedQty: 10,
+    movementBaselineQty: null,
+    unitCostAmount: null,
+    unitCostCurrencyCode: null,
     ...overrides,
   };
 }
 
 describe("buildStocktakeVarianceReport", () => {
+  it("measures a line counted after stock moved from the quantity Shopify showed then", () => {
+    const rows = report([
+      // Expected 10, two sold during the count, Shopify showed 8, staff counted 8.
+      stocktakeLine("moved-exact", { expectedQty: 10, movementBaselineQty: 8, countedQty: 8 }),
+      stocktakeLine("moved-short", { expectedQty: 10, movementBaselineQty: 8, countedQty: 7 }),
+    ]);
+    expect(rows.rows.map((r) => [r.line.lineId, r.variance])).toEqual([["moved-short", -1]]);
+    // Expected shows the Shopify quantity, so counted − expected = variance.
+    const expectedCol = rows.columns.find((c) => c.key === "expected")!;
+    expect(expectedCol.value(rows.rows[0])).toBe(8);
+  });
+
   function report(lines: StocktakeLine[], view = "variances") {
     return buildStocktakeVarianceReport({
       lines,
