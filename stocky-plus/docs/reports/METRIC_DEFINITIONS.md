@@ -169,6 +169,7 @@ table, sorting, filtering, the totals and the export.
 | Sale items | Unit event | Date range | Unit events, net revenue |
 | Orders | Order | Date range | Unit events, net revenue |
 | Sales statistics | Shop-local day | Date range | Unit events, net revenue |
+| Sales by vendor | Vendor | Date range | Unit events, net revenue, catalog vendor |
 | Gross profit | Variant | Date range | Unit events, net revenue, current unit cost (§7) |
 | ABC analysis | Catalog variant | Last 56 complete days | ABC/U (§6) |
 | Stock on hand | Variant and location | Now | Inventory level facts, catalog (§7) |
@@ -222,6 +223,15 @@ recorded on the order line, which can differ from the catalog today.
 The Orders report lists product units and product revenue only. It is not the
 order total: shipping, duties, tips and order-level adjustments are not in it.
 No customer data is read or shown.
+
+**Sales by vendor** groups the same events by the vendor on the variant's
+catalog entry today (the vendor recorded on the order line when the variant has
+left the catalog); sales with no vendor are grouped as "No vendor". Net units,
+net revenue and share of revenue are as above; **Products sold** and **Variants
+sold** count those with at least one sale or return in the range; **Orders**
+counts orders in which the vendor's net units are above zero, so an order with
+items from two vendors counts once for each. A product whose vendor changed is
+counted under its current vendor for the whole range.
 
 **Order history import.** The sales reports above, gross profit, ABC analysis
 and dead stock read the imported order history. While it is missing or arriving

@@ -875,6 +875,16 @@ describe("reports analytics over canonical facts (RLS enforced)", () => {
       expect((await page("overstock", `${RANGE}&cover=365`)).table.totalRows).toBe(0);
     });
 
+    it("rolls sales up by vendor", async () => {
+      const result = await page("sales-by-vendor", `${RANGE}&sort=revenue&dir=desc`);
+      // The same $829.00 and 12 units as the Sales by variant report for this range.
+      expect(table(result).map((row) => [row.vendor, row.netUnits, row.revenue])).toEqual([
+        ["Northwind", "11", "$820.00"],
+        ["No vendor", "1", "$9.00"],
+      ]);
+      expect(tiles(result)).toMatchObject({ "Net revenue": "$829.00", "Net units": "12", Vendors: "2" });
+    });
+
     it("exports the same rows as CSV", async () => {
       const report = findReport("sales-by-variant");
       const result = await report?.export(

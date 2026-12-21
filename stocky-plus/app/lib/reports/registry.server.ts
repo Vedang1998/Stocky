@@ -88,6 +88,7 @@ import {
   buildOverstockReport,
 } from "./overstock-report";
 import { buildCostChangeReport } from "./cost-change-report";
+import { buildVendorSalesReport } from "./vendor-sales-report";
 import { buildDataQualityReport } from "./data-quality-report";
 import {
   SELLER_VIEWS,
@@ -474,6 +475,18 @@ const REPORTS: readonly RegisteredReport[] = [
     options: [],
     load: async (context, request) =>
       buildProductSalesReport(await loadSales(context, request, "sold")),
+  }),
+  register({
+    id: "sales-by-vendor",
+    title: "Sales by vendor",
+    description:
+      "Net units, revenue and share of revenue for each vendor, across all of their products.",
+    group: "Sales",
+    usesDateRange: true,
+    usesOrderHistory: true,
+    options: [],
+    load: async (context, request) =>
+      buildVendorSalesReport(await loadSales(context, request, "sold")),
   }),
   register({
     id: "sale-items",
