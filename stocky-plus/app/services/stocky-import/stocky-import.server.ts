@@ -37,6 +37,10 @@ import type {
 } from "./stocky-export.server";
 
 const LOOKUP_CHUNK = 500;
+const INSERT_CHUNK = 1000;
+// A supplier can sell tens of thousands of products, all added in one
+// transaction; Prisma's 5 s default is too short for that.
+const SUPPLIER_TRANSACTION = { timeout: 60_000, maxWait: 10_000 };
 const NAME_CHUNK = 100;
 const SUPPLIERS_FILE = "suppliers.csv";
 /** Averages set per transaction; each one locks its variant's row. */
@@ -46,7 +50,16 @@ const AVERAGE_TRANSACTION = { timeout: 30_000, maxWait: 10_000 };
 export type StockyImportCounts = {
   suppliers: { created: number; reused: number; archived: number };
   supplierProducts: { added: number; alreadyLinked: number; notInCatalog: number };
-  levels: { variants: number; notInCatalog: number };
+  levels: {
+    /** Distinct catalog variants with Stocky levels. */
+    variants: number;
+    /** Of the level rows for those variants: store-wide ones, and per-location ones. */
+    storeWide: number;
+    atLocations: number;
+    notInCatalog: number;
+    /** After an import: every level already had Stocky's values, so nothing changed. */
+    alreadySet: boolean;
+  };
   averageCosts: { set: number; alreadySet: number; notInCatalog: number };
   problems: StockyProblem[];
 };
@@ -253,12 +266,7 @@ export async function previewStockyImport(
       }
     }
   }
-  for (const group of levelGroups(data).values()) {
-    for (const gid of group.variantGids) {
-      if (live.has(gid)) counts.levels.variants++;
-      else counts.levels.notInCatalog++;
-    }
-  }
+  countLevels(counts, data, live);
   const averages = liveAverages(data, live, counts);
   for (let i = 0; i < averages.length; i += LOOKUP_CHUNK) {
     const chunk = averages.slice(i, i + LOOKUP_CHUNK).map((average) => average.variantGid);
@@ -267,6 +275,23 @@ export async function previewStockyImport(
     counts.averageCosts.set += chunk.length - alreadySet;
   }
   return counts;
+}
+
+/** The level rows that will be set, by catalog variant and by scope. */
+function countLevels(counts: StockyImportCounts, data: StockyExport, live: Set<string>): void {
+  const variants = new Set<string>();
+  for (const group of levelGroups(data).values()) {
+    for (const gid of group.variantGids) {
+      if (!live.has(gid)) {
+        counts.levels.notInCatalog++;
+        continue;
+      }
+      variants.add(gid);
+      if (group.scopeKey === SHOP_SCOPE) counts.levels.storeWide++;
+      else counts.levels.atLocations++;
+    }
+  }
+  counts.levels.variants = variants.size;
 }
 
 /** The average costs of catalog variants, one per variant; counts the rest. */
@@ -283,7 +308,7 @@ function emptyCounts(problems: StockyProblem[]): StockyImportCounts {
   return {
     suppliers: { created: 0, reused: 0, archived: 0 },
     supplierProducts: { added: 0, alreadyLinked: 0, notInCatalog: 0 },
-    levels: { variants: 0, notInCatalog: 0 },
+    levels: { variants: 0, storeWide: 0, atLocations: 0, notInCatalog: 0, alreadySet: false },
     averageCosts: { set: 0, alreadySet: 0, notInCatalog: 0 },
     problems,
   };
@@ -333,9 +358,9 @@ export async function applyStockyImport(
         supplierId = created.id;
       }
       let added = 0;
-      for (let i = 0; i < products.length; i += LOOKUP_CHUNK) {
+      for (let i = 0; i < products.length; i += INSERT_CHUNK) {
         const created: { count: number } = await tx.supplierSkuMapping.createMany({
-          data: products.slice(i, i + LOOKUP_CHUNK).map((product) => ({
+          data: products.slice(i, i + INSERT_CHUNK).map((product) => ({
             supplierId: supplierId!,
             shopifyVariantId: product.variantGid,
             vendorSku: product.supplierCode,
@@ -366,12 +391,14 @@ export async function applyStockyImport(
         });
       }
       return { supplierId, added };
-    });
+    }, SUPPLIER_TRANSACTION);
     if (reuseId === null) createdByName.set(key, result.supplierId);
     counts.supplierProducts.added += result.added;
     counts.supplierProducts.alreadyLinked += products.length - result.added;
   }
 
+  countLevels(counts, data, live);
+  let levelsChanged = false;
   for (const group of levelGroups(data).values()) {
     for (let i = 0; i < group.variantGids.length; i += MAX_BULK_RULE_VARIANTS) {
       const outcome = await applyRuleChanges(db, {
@@ -380,8 +407,7 @@ export async function applyStockyImport(
         changes: group.changes,
         byUserId: actor.id,
       });
-      counts.levels.variants += outcome.updated + outcome.created;
-      counts.levels.notInCatalog += outcome.skipped;
+      if (outcome.batchId !== null) levelsChanged = true;
       if (outcome.missed > 0) {
         problems.push({
           file: "levels",
@@ -407,5 +433,6 @@ export async function applyStockyImport(
     counts.averageCosts.set += outcome.set;
     counts.averageCosts.alreadySet += outcome.kept;
   }
+  counts.levels.alreadySet = counts.levels.variants > 0 && !levelsChanged;
   return counts;
 }

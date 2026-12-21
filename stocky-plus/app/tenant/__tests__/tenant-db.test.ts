@@ -200,6 +200,28 @@ describe("tenant-bound database contract (PR 2)", () => {
     ).rejects.toMatchObject({ code: "foreign_parent" });
   });
 
+  it("child-model createMany checks every distinct parent, even after an owned one", async () => {
+    const own = await dbA.supplier.create({ data: { name: "Acme" } });
+    const foreign = await dbB.supplier.create({ data: { name: "Other" } });
+    const created = await dbA.supplierSkuMapping.createMany({
+      data: ["1", "2", "3"].map((n) => ({
+        supplierId: own.id,
+        shopifyVariantId: `gid://shopify/ProductVariant/${n}`,
+      })),
+    });
+    expect(created.count).toBe(3);
+
+    await expect(
+      dbA.supplierSkuMapping.createMany({
+        data: [own.id, own.id, foreign.id].map((supplierId, n) => ({
+          supplierId,
+          shopifyVariantId: `gid://shopify/ProductVariant/${10 + n}`,
+        })),
+      }),
+    ).rejects.toMatchObject({ code: "foreign_parent" });
+    expect(await dbA.supplierSkuMapping.count()).toBe(3);
+  });
+
   it("update cannot assign a different shopId", async () => {
     const row = await dbA.supplier.create({ data: { name: "Acme" } });
     await expect(
