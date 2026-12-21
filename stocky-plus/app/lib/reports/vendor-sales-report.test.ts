@@ -104,6 +104,53 @@ describe("buildVendorSalesReport", () => {
     });
   });
 
+  it("matches vendors ignoring case and keeps a vendor named No vendor apart", () => {
+    const data = buildVendorSalesReport(
+      salesInput(
+        salesHistory({
+          events: [
+            unitEvent({
+              variant: 1,
+              order: 1,
+              localDate: "2026-11-01",
+              units: 1,
+            }),
+            unitEvent({
+              variant: 2,
+              order: 2,
+              localDate: "2026-11-01",
+              units: 1,
+            }),
+            unitEvent({
+              variant: 3,
+              order: 3,
+              localDate: "2026-11-01",
+              units: 1,
+            }),
+            unitEvent({
+              variant: 4,
+              order: 4,
+              localDate: "2026-11-01",
+              units: 1,
+            }),
+          ],
+          startLocalDate: "2026-11-01",
+          endLocalDate: "2026-11-30",
+        }),
+        [
+          catalogVariant(1, { vendor: "Acme" }),
+          catalogVariant(2, { vendor: " ACME " }),
+          catalogVariant(3, { vendor: "No vendor" }),
+          catalogVariant(4, { vendor: null }),
+        ],
+      ),
+    );
+    expect(data.rows).toHaveLength(3);
+    const acme = data.rows.find((r) => r.vendor === "Acme");
+    expect(acme?.netUnits).toBe(2);
+    expect(data.rows.filter((r) => r.vendor === "No vendor")).toHaveLength(2);
+  });
+
   it("gives each vendor its share of revenue", () => {
     const byVendor = rows(build());
     // 90 + 10 + 10 = 110.
