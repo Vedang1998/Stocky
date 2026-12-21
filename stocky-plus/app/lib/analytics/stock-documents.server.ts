@@ -7,6 +7,7 @@
  * they are and never change them.
  */
 import type { TenantDb } from "../../tenant/tenant-db.server";
+import { toDecimalOrNull, type Decimal } from "./money";
 import type { UtcRange } from "./shop-calendar";
 
 const PAGE_SIZE = 500;
@@ -43,6 +44,15 @@ export type StocktakeLine = {
   expectedQty: number;
   /** Null when the line was never counted. */
   countedQty: number | null;
+  /**
+   * Shopify's quantity when stock moved during the count and the count was
+   * taken after the movement; the line is then measured from this, not from
+   * `expectedQty` (see `stocktakeLineDelta`).
+   */
+  movementBaselineQty: number | null;
+  /** Shopify's cost per item when the count was completed; kept only on lines whose count changed stock. */
+  unitCostAmount: Decimal | null;
+  unitCostCurrencyCode: string | null;
 };
 
 type TransferRow = {
@@ -78,6 +88,9 @@ type StocktakeLineRow = {
   shopifyVariantId: string;
   expectedQty: number;
   countedQty: number | null;
+  movementBaselineQty: number | null;
+  unitCostAmount: Decimal | null;
+  unitCostCurrencyCode: string | null;
 };
 
 export type InventoryChangeKind =
@@ -258,6 +271,9 @@ export async function loadCompletedStocktakeLines(
       shopifyVariantId: true,
       expectedQty: true,
       countedQty: true,
+      movementBaselineQty: true,
+      unitCostAmount: true,
+      unitCostCurrencyCode: true,
     },
   );
 
@@ -273,6 +289,9 @@ export async function loadCompletedStocktakeLines(
       variantGid: line.shopifyVariantId,
       expectedQty: line.expectedQty,
       countedQty: line.countedQty,
+      movementBaselineQty: line.movementBaselineQty,
+      unitCostAmount: toDecimalOrNull(line.unitCostAmount),
+      unitCostCurrencyCode: line.unitCostCurrencyCode,
     };
   });
 }
