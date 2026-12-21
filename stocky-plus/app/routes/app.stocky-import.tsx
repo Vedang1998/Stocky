@@ -110,10 +110,22 @@ function Summary({ result }: { result: Extract<ActionResult, { ok: true }> }) {
     `${plural(counts.supplierProducts.added, "supplier product", "supplier products")} ${
       will ? "will be added" : "added"
     }; ${counts.supplierProducts.alreadyLinked.toLocaleString("en-US")} already linked.`,
-    `${plural(counts.levels.variants, "variant", "variants")} ${
-      will ? "will get" : "got"
-    } Stocky's planning levels.`,
   ];
+  const { levels } = counts;
+  if (levels.variants > 0) {
+    const where = [
+      levels.storeWide > 0 ? "store-wide" : null,
+      levels.atLocations > 0 ? `at ${plural(levels.atLocations, "location setting", "location settings")}` : null,
+    ]
+      .filter(Boolean)
+      .join(" and ");
+    const verb = will ? "will be set for" : levels.alreadySet ? "were already set for" : "set for";
+    items.push(
+      `Stocky's planning levels ${verb} ${plural(levels.variants, "variant", "variants")} (${where})${
+        !will && levels.alreadySet ? "; nothing changed" : ""
+      }.`,
+    );
+  }
   const notInCatalog = counts.supplierProducts.notInCatalog + counts.levels.notInCatalog;
   return (
     <s-banner tone={will ? "info" : "success"} heading={will ? "What the import will do" : "Import finished"}>

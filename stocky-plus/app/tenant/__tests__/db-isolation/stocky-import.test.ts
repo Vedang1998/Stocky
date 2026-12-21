@@ -184,7 +184,7 @@ describe("Stocky import", () => {
     expect(counts).toMatchObject({
       suppliers: { created: 3, reused: 0, archived: 1 },
       supplierProducts: { added: 2, alreadyLinked: 0, notInCatalog: 1 },
-      levels: { variants: 3, notInCatalog: 1 },
+      levels: { variants: 2, storeWide: 2, atLocations: 1, notInCatalog: 1, alreadySet: false },
     });
     expect(counts.problems.map((p) => p.message)).toEqual([
       "Bad Email Co: Contact email is not a valid address. It was left out.",
@@ -199,7 +199,7 @@ describe("Stocky import", () => {
     expect(counts).toMatchObject({
       suppliers: { created: 3, reused: 0, archived: 1 },
       supplierProducts: { added: 2, alreadyLinked: 0, notInCatalog: 1 },
-      levels: { variants: 3, notInCatalog: 1 },
+      levels: { variants: 2, storeWide: 2, atLocations: 1, notInCatalog: 1, alreadySet: false },
     });
     const suppliers = await suppliersOf(dbA);
     expect(suppliers).toMatchObject([
@@ -261,6 +261,7 @@ describe("Stocky import", () => {
     expect(again).toMatchObject({
       suppliers: { created: 0, reused: 3, archived: 0 },
       supplierProducts: { added: 0, alreadyLinked: 2, notInCatalog: 1 },
+      levels: { variants: 2, storeWide: 2, atLocations: 1, alreadySet: true },
     });
     expect(await prisma.supplier.count()).toBe(3);
     const blue = await prisma.supplierSkuMapping.findFirstOrThrow({ where: { shopifyVariantId: BLUE } });
@@ -335,7 +336,7 @@ describe("Stocky import", () => {
       expect(counts).toMatchObject({
         suppliers: { created: 1 },
         supplierProducts: { added: COUNT, notInCatalog: 0 },
-        levels: { variants: COUNT, notInCatalog: 0 },
+        levels: { variants: COUNT, storeWide: COUNT, atLocations: 0, notInCatalog: 0 },
       });
       expect(await prisma.supplierSkuMapping.count()).toBe(COUNT);
       // A bound for CI runners, well above what a merchant would wait for an upload.
