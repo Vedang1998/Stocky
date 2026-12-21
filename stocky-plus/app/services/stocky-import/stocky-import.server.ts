@@ -53,7 +53,16 @@ export type StockyImportCounts = {
   /** fromVendors: created for purchase orders Stocky made out to a vendor. */
   suppliers: { created: number; reused: number; archived: number; fromVendors: number };
   supplierProducts: { added: number; alreadyLinked: number; notInCatalog: number };
-  levels: { variants: number; notInCatalog: number };
+  levels: {
+    /** Distinct catalog variants with Stocky levels. */
+    variants: number;
+    /** Of the level rows for those variants: store-wide ones, and per-location ones. */
+    storeWide: number;
+    atLocations: number;
+    notInCatalog: number;
+    /** After an import: every level already had Stocky's values, so nothing changed. */
+    alreadySet: boolean;
+  };
   purchaseOrders: StockyPurchaseOrderCounts;
   problems: StockyProblem[];
 };
@@ -259,12 +268,7 @@ export async function previewStockyImport(
       }
     }
   }
-  for (const group of levelGroups(data).values()) {
-    for (const gid of group.variantGids) {
-      if (live.has(gid)) counts.levels.variants++;
-      else counts.levels.notInCatalog++;
-    }
-  }
+  countLevels(counts, data, live);
   const planned = new Set(suppliers.map((s) => s.source.stockyId));
   counts.purchaseOrders = await previewStockyPurchaseOrders(
     db,
@@ -278,6 +282,23 @@ export async function previewStockyImport(
     vendors.map(lowerName).filter((name) => !existing.has(name)),
   ).size;
   return counts;
+}
+
+/** The level rows that will be set, by catalog variant and by scope. */
+function countLevels(counts: StockyImportCounts, data: StockyExport, live: Set<string>): void {
+  const variants = new Set<string>();
+  for (const group of levelGroups(data).values()) {
+    for (const gid of group.variantGids) {
+      if (!live.has(gid)) {
+        counts.levels.notInCatalog++;
+        continue;
+      }
+      variants.add(gid);
+      if (group.scopeKey === SHOP_SCOPE) counts.levels.storeWide++;
+      else counts.levels.atLocations++;
+    }
+  }
+  counts.levels.variants = variants.size;
 }
 
 /**
@@ -300,7 +321,7 @@ function emptyCounts(problems: StockyProblem[]): StockyImportCounts {
   return {
     suppliers: { created: 0, reused: 0, archived: 0, fromVendors: 0 },
     supplierProducts: { added: 0, alreadyLinked: 0, notInCatalog: 0 },
-    levels: { variants: 0, notInCatalog: 0 },
+    levels: { variants: 0, storeWide: 0, atLocations: 0, notInCatalog: 0, alreadySet: false },
     purchaseOrders: { added: 0, alreadyImported: 0, open: 0, deleted: 0 },
     problems,
   };
@@ -391,6 +412,8 @@ export async function applyStockyImport(
     counts.supplierProducts.alreadyLinked += products.length - result.added;
   }
 
+  countLevels(counts, data, live);
+  let levelsChanged = false;
   for (const group of levelGroups(data).values()) {
     for (let i = 0; i < group.variantGids.length; i += MAX_BULK_RULE_VARIANTS) {
       const outcome = await applyRuleChanges(db, {
@@ -399,8 +422,7 @@ export async function applyStockyImport(
         changes: group.changes,
         byUserId: actor.id,
       });
-      counts.levels.variants += outcome.updated + outcome.created;
-      counts.levels.notInCatalog += outcome.skipped;
+      if (outcome.batchId !== null) levelsChanged = true;
       if (outcome.missed > 0) {
         problems.push({
           file: "levels",
@@ -439,6 +461,7 @@ export async function applyStockyImport(
     shopCurrency,
     problems,
   );
+  counts.levels.alreadySet = counts.levels.variants > 0 && !levelsChanged;
   return counts;
 }
 

@@ -358,7 +358,10 @@ async function assertParentIdOwned(
   state: ClientState,
   parentModel: MerchantOwnedModel,
   parentId: string,
+  owned?: Set<string>,
 ): Promise<void> {
+  const key = `${parentModel}:${parentId}`;
+  if (owned?.has(key)) return;
   const { client, authority, scopeMemo } = state;
   const delegate = getDelegate(client, parentModel);
   const scope = await tenantScopeWhere(
@@ -378,23 +381,25 @@ async function assertParentIdOwned(
       `Parent ${parentModel} ${parentId} is not owned by the current tenant`,
     );
   }
+  owned?.add(key);
 }
 
 async function assertParentOwnership(
   state: ClientState,
   model: string,
   data: Record<string, unknown>,
+  owned?: Set<string>,
 ): Promise<void> {
   const rule = PARENT_OWNERSHIP_RULES[model];
   if (!rule) return;
 
   const parentId = data[rule.foreignKey];
   if (typeof parentId === "string" && parentId) {
-    await assertParentIdOwned(state, rule.parentModel, parentId);
+    await assertParentIdOwned(state, rule.parentModel, parentId, owned);
   } else {
     const connect = data[fkToRelationName(rule.foreignKey)];
     if (isPlainObject(connect) && typeof connect.id === "string") {
-      await assertParentIdOwned(state, rule.parentModel, connect.id);
+      await assertParentIdOwned(state, rule.parentModel, connect.id, owned);
     } else if (
       isPlainObject(connect) &&
       isPlainObject(connect.connect) &&
@@ -404,12 +409,13 @@ async function assertParentOwnership(
         state,
         rule.parentModel,
         connect.connect.id,
+        owned,
       );
     }
   }
 
   if (model === "LeadTimeSnapshot" && typeof data.purchaseOrderId === "string") {
-    await assertParentIdOwned(state, "PurchaseOrder", data.purchaseOrderId);
+    await assertParentIdOwned(state, "PurchaseOrder", data.purchaseOrderId, owned);
   }
 }
 
@@ -1764,13 +1770,15 @@ async function runScopedOperation(
         const records = args.data;
         if (Array.isArray(records)) {
           const data = [];
+          // Rows in one batch usually share a parent; check each parent once.
+          const owned = new Set<string>();
           for (const row of records) {
             let injected = injectOwnership(
               model,
               row as Record<string, unknown>,
               txState.authority,
             );
-            await assertParentOwnership(txState, model, injected);
+            await assertParentOwnership(txState, model, injected, owned);
             injected = await validateNestedRelationWrites(
               txState,
               model,

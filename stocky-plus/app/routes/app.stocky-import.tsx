@@ -110,9 +110,6 @@ function Summary({ result }: { result: Extract<ActionResult, { ok: true }> }) {
     `${plural(counts.supplierProducts.added, "supplier product", "supplier products")} ${
       will ? "will be added" : "added"
     }; ${counts.supplierProducts.alreadyLinked.toLocaleString("en-US")} already linked.`,
-    `${plural(counts.levels.variants, "variant", "variants")} ${
-      will ? "will get" : "got"
-    } Stocky's planning levels.`,
     `${plural(counts.purchaseOrders.added, "purchase order", "purchase orders")} ${
       will ? "will be added" : "added"
     }${
@@ -121,6 +118,21 @@ function Summary({ result }: { result: Extract<ActionResult, { ok: true }> }) {
         : ""
     }; ${counts.purchaseOrders.alreadyImported.toLocaleString("en-US")} already imported.`,
   ];
+  const { levels } = counts;
+  if (levels.variants > 0) {
+    const where = [
+      levels.storeWide > 0 ? "store-wide" : null,
+      levels.atLocations > 0 ? `at ${plural(levels.atLocations, "location setting", "location settings")}` : null,
+    ]
+      .filter(Boolean)
+      .join(" and ");
+    const verb = will ? "will be set for" : levels.alreadySet ? "were already set for" : "set for";
+    items.push(
+      `Stocky's planning levels ${verb} ${plural(levels.variants, "variant", "variants")} (${where})${
+        !will && levels.alreadySet ? "; nothing changed" : ""
+      }.`,
+    );
+  }
   if (counts.suppliers.fromVendors > 0) {
     items.push(
       `${plural(counts.suppliers.fromVendors, "supplier", "suppliers")} ${
