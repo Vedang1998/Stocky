@@ -1077,7 +1077,7 @@ export async function replacePurchaseOrderCharges(
 
 // ─── Lifecycle ──────────────────────────────────────────────────────────────
 
-const TRANSITION_EVENTS: Record<Exclude<PurchaseOrderAction, "delete">, string> = {
+export const TRANSITION_EVENTS: Record<Exclude<PurchaseOrderAction, "delete">, string> = {
   markSent: "purchase_order.sent",
   markOrdered: "purchase_order.ordered",
   cancel: "purchase_order.cancelled",

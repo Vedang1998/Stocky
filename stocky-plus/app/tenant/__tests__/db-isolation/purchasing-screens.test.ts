@@ -44,6 +44,7 @@ import {
 } from "../../../services/purchasing/documents.server";
 import { exportPurchaseOrders } from "../../../services/purchasing/purchase-order-list.server";
 import { getPurchaseOrderView } from "../../../services/purchasing/purchase-order-view.server";
+import { getPurchasingProgress } from "../../../services/purchasing/progress.server";
 import {
   createPurchaseOrderDraft,
   transitionPurchaseOrder,
@@ -1224,6 +1225,45 @@ describe("purchase-order pages", () => {
       expect(html + empty).not.toMatch(/NaN|\[object Object\]|undefined/);
     });
 
+    it("shows a shop with no purchase orders how to make its first one", async () => {
+      const route = await import("../../../routes/app.purchase-orders");
+
+      const noSupplier = await renderRoute(
+        route.default,
+        await route.loader(loaderArgs("/app/purchase-orders")),
+      );
+      await createSupplier(dbA, BUYER, supplierProfile("Acme Supply"));
+      const withSupplier = await renderRoute(
+        route.default,
+        await route.loader(loaderArgs("/app/purchase-orders")),
+      );
+      const searched = await renderRoute(
+        route.default,
+        await route.loader(loaderArgs("/app/purchase-orders?q=acme")),
+      );
+
+      expect(noSupplier).toContain("Make your first purchase order");
+      expect(noSupplier).toContain('href="/app/suppliers/new"');
+      expect(noSupplier).not.toContain('href="/app/replenishment"');
+      expect(withSupplier).toContain('href="/app/replenishment"');
+      expect(withSupplier).not.toContain('href="/app/suppliers/new"');
+      expect(searched).not.toContain("Make your first purchase order");
+      expect(searched).toContain("No open purchase orders match “acme”.");
+    });
+
+    it("keeps the first-order steps away once the shop has any purchase order", async () => {
+      await purchaseOrder();
+      const route = await import("../../../routes/app.purchase-orders");
+
+      const cancelledView = await renderRoute(
+        route.default,
+        await route.loader(loaderArgs("/app/purchase-orders?view=cancelled")),
+      );
+
+      expect(cancelledView).not.toContain("Make your first purchase order");
+      expect(cancelledView).toContain("No cancelled purchase orders.");
+    });
+
     it("shows an order with exact money, its history and the actions its status allows", async () => {
       const po = await purchaseOrder();
       succeeded(
@@ -1654,6 +1694,80 @@ describe("purchase-order pages", () => {
       expect(await prisma.purchaseOrder.count()).toBe(1);
       expect(await current(po.id)).toMatchObject({ version: po.version });
       expect(await prisma.purchaseOrderReceipt.count()).toBe(0);
+    });
+  });
+
+  describe("purchasing progress", () => {
+    it("starts empty for a new shop", async () => {
+      expect(await getPurchasingProgress(dbA)).toEqual({
+        activeSuppliers: 0,
+        latestDraftId: null,
+        firstOrderPlaced: null,
+        firstReceiptPosted: null,
+      });
+    });
+
+    it("tracks the first order placed and the first delivery received", async () => {
+      const draft = await purchaseOrder();
+      const drafted = await getPurchasingProgress(dbA);
+      expect(drafted).toMatchObject({
+        activeSuppliers: 1,
+        latestDraftId: draft.id,
+        firstOrderPlaced: null,
+        firstReceiptPosted: null,
+      });
+
+      await transitionPurchaseOrder(dbA, BUYER, draft.id, 1, "markSent", { today: TODAY });
+      const sent = await getPurchasingProgress(dbA);
+      expect(sent.latestDraftId).toBeNull();
+      expect(sent.firstOrderPlaced?.purchaseOrderId).toBe(draft.id);
+      expect(sent.firstOrderPlaced?.at).toBeInstanceOf(Date);
+
+      const receipt = await receive(draft.id, {
+        idempotencyKey: "progress-received-1",
+        [`accepted-${draft.blueLineId}`]: "4",
+      });
+      expect(receipt).toMatchObject({ ok: true });
+      const received = await getPurchasingProgress(dbA);
+      expect(received.firstReceiptPosted?.purchaseOrderId).toBe(draft.id);
+      expect(received.firstOrderPlaced).toEqual(sent.firstOrderPlaced);
+    });
+
+    it("does not count an order that only arrived with history, or another shop's orders", async () => {
+      const supplier = await createSupplier(dbA, BUYER, supplierProfile("Acme Supply"));
+      // An order brought over from elsewhere: already ordered, no "sent" or
+      // "ordered" event recorded in ProPo.
+      const imported = await dbA.purchaseOrder.create({
+        data: {
+          supplierId: supplier.id,
+          locationId: WAREHOUSE,
+          poNumber: "STOCKY-1",
+          status: "ORDERED",
+          orderedAt: new Date("2026-01-05T00:00:00Z"),
+          lineItems: { create: [{ shopifyVariantId: BLUE, orderedQty: 2, unitCost: new Prisma.Decimal("3") }] },
+        },
+      });
+      // Sending it again records "sent", but it was not placed in ProPo.
+      await transitionPurchaseOrder(dbA, BUYER, imported.id, imported.version, "markSent", { today: TODAY });
+      const supplierB = await createSupplier(dbB, BUYER, supplierProfile("Shop B Supply"));
+      const draftB = await createPurchaseOrderDraft(
+        dbB,
+        BUYER,
+        {
+          supplierId: supplierB.id,
+          locationGid: "gid://shopify/Location/411",
+          lines: [{ variantGid: SHOP_B_VARIANT, quantity: 1, unitCost: new Prisma.Decimal("1") }],
+        },
+        { today: TODAY },
+      );
+      await transitionPurchaseOrder(dbB, BUYER, draftB.id, 1, "markOrdered", { today: TODAY });
+
+      expect(await getPurchasingProgress(dbA)).toMatchObject({
+        activeSuppliers: 1,
+        latestDraftId: null,
+        firstOrderPlaced: null,
+      });
+      expect((await getPurchasingProgress(dbB)).firstOrderPlaced?.purchaseOrderId).toBe(draftB.id);
     });
   });
 
