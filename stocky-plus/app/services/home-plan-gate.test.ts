@@ -7,8 +7,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
 import { forgetPlanLimitCountsForTests } from "../billing/plan-limits.server";
 
-const { db, enqueueCatalogSync, enqueueOrderFactsSync, loadLowStockPreview } =
-  vi.hoisted(() => ({
+const {
+  db,
+  enqueueCatalogSync,
+  enqueueOrderFactsSync,
+  loadActivitySummary,
+  loadLowStockPreview,
+  loadOverdueOrdersPreview,
+  loadSmallWins,
+  readShopReportingProfile,
+} = vi.hoisted(() => ({
     db: {
       authority: {
         shopId: "shop-home",
@@ -28,7 +36,11 @@ const { db, enqueueCatalogSync, enqueueOrderFactsSync, loadLowStockPreview } =
     },
     enqueueCatalogSync: vi.fn(),
     enqueueOrderFactsSync: vi.fn(),
+    loadActivitySummary: vi.fn(),
     loadLowStockPreview: vi.fn(),
+    loadOverdueOrdersPreview: vi.fn(),
+    loadSmallWins: vi.fn(),
+    readShopReportingProfile: vi.fn(),
   }));
 
 const page = vi.hoisted(() => ({ loaderData: undefined as unknown }));
@@ -58,6 +70,17 @@ vi.mock("../jobs/queue.server", () => ({
   enqueueOrderFactsSync,
 }));
 vi.mock("../lib/analytics/low-stock.server", () => ({ loadLowStockPreview }));
+vi.mock("../lib/analytics/overdue-orders.server", () => ({
+  loadOverdueOrdersPreview,
+}));
+vi.mock("../lib/analytics/small-wins.server", () => ({ loadSmallWins }));
+vi.mock("../lib/analytics/activity-summary.server", async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import("../lib/analytics/activity-summary.server")
+  >()),
+  loadActivitySummary,
+}));
+vi.mock("../tenant/bootstrap.server", () => ({ readShopReportingProfile }));
 vi.mock("../services/setup-guide.server", () => ({
   loadSetupGuide: vi.fn(async () => ({
     steps: [],
@@ -110,6 +133,25 @@ describe("Home page plan gate (SEC-18)", () => {
       lowCount: 0,
       lines: [],
     });
+    readShopReportingProfile.mockResolvedValue({
+      ianaTimezone: "America/New_York",
+      currencyCode: "USD",
+      installedAt: new Date("2026-01-01T00:00:00Z"),
+    });
+    loadOverdueOrdersPreview.mockResolvedValue({ count: 0, lines: [] });
+    loadActivitySummary.mockResolvedValue({
+      ordersPlaced: 0,
+      receiptsPosted: 0,
+      countsCompleted: 0,
+    });
+    loadSmallWins.mockResolvedValue({
+      receivedOrders: { count: 0, lines: [] },
+      backInStock: null,
+    });
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
   });
 
   it.each([
@@ -353,5 +395,192 @@ describe("Home page plan gate (SEC-18)", () => {
 
     expect(data.lowStock).toMatchObject({ hasWorksheet: false, lines: [] });
     expect(data.lowStock.generatedAt).toBeNull();
+  });
+  it("asks for overdue orders on the shop's own calendar day, five at most", async () => {
+    db.shopSettings.findUnique.mockResolvedValue({ subscriptionActive: true });
+    // 02:00 UTC on the 11th is still the evening of the 10th in New York.
+    vi.useFakeTimers({ now: new Date("2026-12-11T02:00:00Z") });
+
+    await load();
+
+    expect(loadOverdueOrdersPreview).toHaveBeenCalledWith(
+      db,
+      "2026-12-10",
+      5,
+    );
+  });
+
+  it("hands Home the overdue count and lines, and shows them with a link to each order", async () => {
+    db.shopSettings.findUnique.mockResolvedValue({ subscriptionActive: true });
+    loadOverdueOrdersPreview.mockResolvedValue({
+      count: 7,
+      lines: [
+        {
+          id: "po-1",
+          poNumber: "PO-1001",
+          supplierName: "Northwind",
+          expectedOn: "2026-12-01",
+          daysLate: 9,
+        },
+      ],
+    });
+    page.loaderData = await load();
+    const { default: Dashboard } = await import("../routes/app._index");
+
+    const html = renderToStaticMarkup(createElement(Dashboard));
+
+    expect(html).toContain('heading="Overdue orders"');
+    expect(html).toContain("7 purchase orders are past the expected date");
+    expect(html).toContain('href="/app/purchase-orders/po-1"');
+    expect(html).toContain("PO-1001");
+    expect(html).toContain("Northwind");
+    expect(html).toContain("2026-12-01");
+    expect(html).toContain(">9<");
+    // The list's Overdue view uses the same rule and has no date range, so
+    // its count agrees with Home's (R262-1).
+    expect(html).toContain('href="/app/purchase-orders?view=overdue"');
+    expect(html).not.toContain("/app/reports/purchase-orders");
+  });
+
+  it("says nothing is overdue instead of showing an empty table", async () => {
+    db.shopSettings.findUnique.mockResolvedValue({ subscriptionActive: true });
+    page.loaderData = await load();
+    const { default: Dashboard } = await import("../routes/app._index");
+
+    const html = renderToStaticMarkup(createElement(Dashboard));
+
+    expect(html).toContain("No purchase order is past its expected date");
+    expect(html).not.toContain("Days late");
+  });
+
+  it("still loads Home, without overdue orders, until the shop's time zone is synced", async () => {
+    db.shopSettings.findUnique.mockResolvedValue({ subscriptionActive: true });
+    readShopReportingProfile.mockResolvedValue({
+      ianaTimezone: null,
+      currencyCode: null,
+      installedAt: new Date("2026-01-01T00:00:00Z"),
+    });
+    page.loaderData = await load();
+    const { default: Dashboard } = await import("../routes/app._index");
+
+    const html = renderToStaticMarkup(createElement(Dashboard));
+
+    expect((page.loaderData as { overdueOrders: unknown }).overdueOrders).toBeNull();
+    expect(loadOverdueOrdersPreview).not.toHaveBeenCalled();
+    expect(html).toContain("once your store&#x27;s time zone has been");
+  });
+
+  it("asks for the week's good news on the shop's own calendar day, three orders at most", async () => {
+    db.shopSettings.findUnique.mockResolvedValue({ subscriptionActive: true });
+    vi.useFakeTimers({ now: new Date("2026-12-11T02:00:00Z") });
+
+    await load();
+
+    expect(loadSmallWins).toHaveBeenCalledWith(
+      db,
+      new Date("2026-12-11T02:00:00Z"),
+      "2026-12-10",
+      3,
+    );
+  });
+
+  it("shows received orders and items back in stock, and counts the orders it does not name", async () => {
+    db.shopSettings.findUnique.mockResolvedValue({ subscriptionActive: true });
+    loadSmallWins.mockResolvedValue({
+      receivedOrders: {
+        count: 4,
+        lines: [
+          {
+            id: "po-9",
+            poNumber: "PO-1042",
+            supplierName: "Northwind",
+            unitsReceived: 120,
+          },
+        ],
+      },
+      backInStock: { count: 3, from: "2026-12-03", to: "2026-12-10" },
+    });
+    page.loaderData = await load();
+    const { default: Dashboard } = await import("../routes/app._index");
+
+    const html = renderToStaticMarkup(createElement(Dashboard));
+
+    expect(html).toContain('heading="Good news this week"');
+    expect(html).toContain('href="/app/purchase-orders/po-9"');
+    expect(html).toContain("PO-1042");
+    expect(html).toContain("arrived in full");
+    expect(html).toContain("120");
+    expect(html).toContain("3 more arrived in full.");
+    expect(html).toContain("3 items are");
+    expect(html).toContain("back in stock since 2026-12-03");
+  });
+
+  it("shows no good-news card when there is none", async () => {
+    db.shopSettings.findUnique.mockResolvedValue({ subscriptionActive: true });
+    loadSmallWins.mockResolvedValue({
+      receivedOrders: { count: 0, lines: [] },
+      backInStock: { count: 0, from: "2026-12-03", to: "2026-12-10" },
+    });
+    page.loaderData = await load();
+    const { default: Dashboard } = await import("../routes/app._index");
+
+    expect(renderToStaticMarkup(createElement(Dashboard))).not.toContain(
+      "Good news this week",
+    );
+  });
+
+  it("asks for no good news until the shop's time zone is synced", async () => {
+    db.shopSettings.findUnique.mockResolvedValue({ subscriptionActive: true });
+    readShopReportingProfile.mockResolvedValue({
+      ianaTimezone: null,
+      currencyCode: null,
+      installedAt: new Date("2026-01-01T00:00:00Z"),
+    });
+
+    const data = (await load()) as { smallWins: unknown };
+
+    expect(data.smallWins).toBeNull();
+    expect(loadSmallWins).not.toHaveBeenCalled();
+  });
+
+  it("asks for the last 30 days of activity up to the one clock Home uses", async () => {
+    db.shopSettings.findUnique.mockResolvedValue({ subscriptionActive: true });
+    vi.useFakeTimers({ now: new Date("2026-12-11T02:00:00Z") });
+
+    await load();
+
+    expect(loadActivitySummary).toHaveBeenCalledWith(
+      db,
+      new Date("2026-11-11T02:00:00Z"),
+      new Date("2026-12-11T02:00:00Z"),
+    );
+  });
+
+  it("tells the merchant what they did, with singular and plural wording", async () => {
+    db.shopSettings.findUnique.mockResolvedValue({ subscriptionActive: true });
+    loadActivitySummary.mockResolvedValue({
+      ordersPlaced: 1,
+      receiptsPosted: 3,
+      countsCompleted: 1,
+    });
+    page.loaderData = await load();
+    const { default: Dashboard } = await import("../routes/app._index");
+
+    const html = renderToStaticMarkup(createElement(Dashboard));
+
+    expect(html).toContain('heading="Your last 30 days"');
+    expect(html).toContain("1 order placed");
+    expect(html).toContain("3 deliveries");
+    expect(html).toContain("1 stock count completed");
+  });
+
+  it("shows no activity card when nothing was done", async () => {
+    db.shopSettings.findUnique.mockResolvedValue({ subscriptionActive: true });
+    page.loaderData = await load();
+    const { default: Dashboard } = await import("../routes/app._index");
+
+    expect(renderToStaticMarkup(createElement(Dashboard))).not.toContain(
+      "Your last 30 days",
+    );
   });
 });
