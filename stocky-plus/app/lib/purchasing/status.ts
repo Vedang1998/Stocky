@@ -45,7 +45,8 @@ export const STATUS_TONES: Record<
   PARTIAL: "warning",
   RECEIVED: "success",
   CLOSED: "neutral",
-  CANCELLED: "critical",
+  // An end state the merchant chose, not a failure (Built for Shopify 4.3.3).
+  CANCELLED: "neutral",
 };
 
 export type PurchaseOrderAction =

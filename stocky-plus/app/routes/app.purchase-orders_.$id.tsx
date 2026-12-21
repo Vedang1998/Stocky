@@ -311,7 +311,7 @@ export default function PurchaseOrderDetail() {
               {STATUS_LABELS[order.status]}
             </s-badge>
             {order.archived && <s-badge>Archived</s-badge>}
-            {order.overdue && <s-badge tone="critical">Overdue</s-badge>}
+            {order.overdue && <s-badge tone="warning">Overdue</s-badge>}
             <s-text color="subdued">Version {order.version}</s-text>
           </s-stack>
           <PurchaseOrderLines
