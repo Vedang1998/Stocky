@@ -8,8 +8,12 @@ import { useEffect } from "react";
 export function useReviewRequest(ask: boolean): void {
   useEffect(() => {
     if (!ask || typeof shopify === "undefined") return;
-    shopify.reviews.request().catch(() => {
-      // The merchant's work is done either way; nothing to tell them.
-    });
+    void (async () => {
+      try {
+        await shopify.reviews.request();
+      } catch {
+        // The merchant's work is done either way; nothing to tell them.
+      }
+    })();
   }, [ask]);
 }

@@ -32,7 +32,7 @@ import {
   getReceivingWorksheet,
   type ReceivableLine,
 } from "../services/purchasing/receiving.server";
-import { isFirstFullReceipt } from "../services/review-prompt.server";
+import { asksForReview } from "../services/review-prompt.server";
 import { requireAdminTenant } from "../tenant/require-admin-tenant.server";
 
 export const loader = async ({ request, params }: LoaderFunctionArgs) => {
@@ -84,12 +84,7 @@ export const action = async ({ request, params }: ActionFunctionArgs) => {
   });
   const result = await receiveDelivery(context, params.id ?? "", form);
   if (!result.ok) return result;
-  // The shop's first delivery that Shopify confirmed in full: ask for a review.
-  return {
-    ...result,
-    askForReview:
-      result.warning === null && (await isFirstFullReceipt(context.db)),
-  };
+  return { ...result, askForReview: await asksForReview(context.db, result) };
 };
 
 function labelsHref(

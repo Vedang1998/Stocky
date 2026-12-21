@@ -34,7 +34,7 @@ import {
   type ReceivingResult,
 } from "../../../services/purchasing/receiving.server";
 import { createSupplier } from "../../../services/purchasing/suppliers.server";
-import { isFirstFullReceipt } from "../../../services/review-prompt.server";
+import { asksForReview } from "../../../services/review-prompt.server";
 import { FakeShopify } from "../../../../scripts/tenant-enforcement/tests/fake-shopify-inventory";
 import {
   completeInventoryItemData,
@@ -432,21 +432,28 @@ describe("purchase-order receiving", () => {
   });
 
   describe("the App Store review moment", () => {
-    it("is the shop's first receipt Shopify confirmed in full, and only this shop's", async () => {
+    // What the receive action passes for a delivery Shopify confirmed in full.
+    const stocked = { warning: null, received: [{ units: 1 }] };
+
+    it("is the shop's first receipt that put stock in, and only this shop's", async () => {
       const po = await orderedPo();
-      expect(await isFirstFullReceipt(dbA)).toBe(false);
+      expect(await asksForReview(dbA, stocked)).toBe(false);
+
+      await receive(po.id, [{ lineItemId: po.lineId(RED), acceptedQty: 0, rejectedQty: 6 }]);
+      expect(await asksForReview(dbA, { warning: null, received: [] })).toBe(false);
+      expect(await asksForReview(dbA, stocked)).toBe(false);
 
       refuseNextChangeAt(0);
       const refused = await receive(po.id, [{ lineItemId: po.lineId(BLUE), acceptedQty: 1 }]);
       expect(refused.complete).toBe(false);
-      expect(await isFirstFullReceipt(dbA)).toBe(false);
+      expect(await asksForReview(dbA, stocked)).toBe(false);
 
       await receive(po.id, [{ lineItemId: po.lineId(BLUE), acceptedQty: 2 }]);
-      expect(await isFirstFullReceipt(dbA)).toBe(true);
-      expect(await isFirstFullReceipt(dbB)).toBe(false);
+      expect(await asksForReview(dbA, stocked)).toBe(true);
+      expect(await asksForReview(dbB, stocked)).toBe(false);
 
       await receive(po.id, [{ lineItemId: po.lineId(RED), acceptedQty: 1 }]);
-      expect(await isFirstFullReceipt(dbA)).toBe(false);
+      expect(await asksForReview(dbA, stocked)).toBe(false);
     });
   });
 

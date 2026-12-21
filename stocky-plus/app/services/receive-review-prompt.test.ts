@@ -1,6 +1,7 @@
 /**
  * Retention plan item 3: the receiving page asks for an App Store review only
- * after the shop's first delivery that Shopify confirmed in full.
+ * after the shop's first delivery that Shopify confirmed in full and that
+ * put stock in.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ActionFunctionArgs } from "react-router";
@@ -59,7 +60,7 @@ describe("review prompt after receiving", () => {
 
     expect(await receive()).toEqual({ ...RECEIVED, askForReview: true });
     expect(db.purchaseOrderReceipt.count).toHaveBeenCalledWith({
-      where: { status: "POSTED" },
+      where: { status: "POSTED", lines: { some: { postedQty: { gt: 0 } } } },
       take: 2,
     });
   });
@@ -80,6 +81,28 @@ describe("review prompt after receiving", () => {
 
     expect(await receive()).toMatchObject({ askForReview: false });
     expect(db.purchaseOrderReceipt.count).not.toHaveBeenCalled();
+  });
+
+  it("does not ask when the delivery was rejected in full", async () => {
+    receiveDelivery.mockResolvedValue({
+      ...RECEIVED,
+      notice: "Receipt 1: 6 units rejected. No stock changed.",
+      received: [],
+    });
+    db.purchaseOrderReceipt.count.mockResolvedValue(1);
+
+    expect(await receive()).toMatchObject({ askForReview: false });
+    expect(db.purchaseOrderReceipt.count).not.toHaveBeenCalled();
+  });
+
+  it("still reports the posted receipt when the count fails", async () => {
+    receiveDelivery.mockResolvedValue(RECEIVED);
+    db.purchaseOrderReceipt.count.mockRejectedValue(
+      new Error("connection lost"),
+    );
+    vi.spyOn(console, "error").mockImplementation(() => {});
+
+    expect(await receive()).toEqual({ ...RECEIVED, askForReview: false });
   });
 
   it("passes a refused receipt through untouched", async () => {
