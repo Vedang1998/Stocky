@@ -12,8 +12,9 @@ import { initialSaveBarState, saveBarReducer } from "../lib/save-bar-state";
 /**
  * A POST form that shows the admin's contextual save bar while it holds
  * unsaved edits (Built for Shopify 4.1.5). Save submits the form like its own
- * submit button; Discard puts the loaded values back. The bar stays up when
- * the server refuses the save, so pass `failed` for this form's refusal.
+ * submit button; Discard puts the loaded values back and calls `onDiscard`.
+ * The bar stays up when the server refuses the save, so pass `failed` for this
+ * form's refusal.
  *
  * The bar is driven from the page instead of `data-save-bar`, which would
  * treat a refused save as saved. Fields edited by code rather than by the
@@ -23,12 +24,14 @@ export function SaveBarForm({
   id,
   failed,
   saveDisabled = false,
+  onDiscard,
   onKeyDown,
   children,
 }: {
   id: string;
   failed: boolean;
   saveDisabled?: boolean;
+  onDiscard?: () => void;
   onKeyDown?: ComponentProps<typeof Form>["onKeyDown"];
   children: ReactNode;
 }) {
@@ -70,7 +73,10 @@ export function SaveBarForm({
         </button>
         <button
           disabled={state.saving}
-          onClick={() => dispatch({ type: "discarded" })}
+          onClick={() => {
+            dispatch({ type: "discarded" });
+            onDiscard?.();
+          }}
         >
           Discard
         </button>

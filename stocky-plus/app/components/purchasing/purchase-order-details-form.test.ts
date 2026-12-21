@@ -32,6 +32,12 @@ describe("editedVersion", () => {
     // Another tab saved (3 -> 4); this form's save was refused as stale.
     expect(editedVersion(3, 4, true)).toBe(3);
   });
+
+  it("follows the reloaded order after Discard releases the hold (R258-2)", () => {
+    // Discard moved the held version up to the order (3 -> 4); the refusal
+    // still stands, so the next save posts 4 and is not refused again.
+    expect(editedVersion(4, 4, true)).toBe(4);
+  });
 });
 
 describe("PurchaseOrderDetailsForm", () => {

@@ -66,4 +66,10 @@ describe("contextual save bar state", () => {
   it("a save from the page's own button with no edits leaves it hidden", () => {
     expect(run(submitted, busy, refused).dirty).toBe(false);
   });
+
+  it("hides after two quick submits once the router settles (R258-1)", () => {
+    // Enter pressed twice: the router stays busy across both submissions.
+    const state = run(edited, submitted, busy, submitted, savedOk);
+    expect(state).toMatchObject({ dirty: false, saving: false });
+  });
 });

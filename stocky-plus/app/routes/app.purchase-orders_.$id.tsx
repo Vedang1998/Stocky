@@ -206,7 +206,7 @@ export default function PurchaseOrderDetail() {
   const errorsFor = (intent: string) =>
     failure?.intent === intent ? failure.fieldErrors : {};
   const detailsFailed = failure?.intent === "saveDetails";
-  const detailsVersion = useEditedVersion(order.version, detailsFailed);
+  const details = useEditedVersion(order.version, detailsFailed);
 
   const editedLine = order.permissions.editLines
     ? order.lines.find((line) => line.id === editLineId)
@@ -363,12 +363,13 @@ export default function PurchaseOrderDetail() {
       />
 
       <PurchaseOrderDetailsForm
-        key={`details-${detailsVersion}`}
+        key={`details-${details.version}`}
         order={order}
         shopCurrency={shopCurrency}
         fieldErrors={errorsFor("saveDetails")}
         failed={detailsFailed}
-        editedVersion={detailsVersion}
+        editedVersion={details.version}
+        onDiscard={details.release}
       />
 
       <s-section slot="aside" heading="Total">

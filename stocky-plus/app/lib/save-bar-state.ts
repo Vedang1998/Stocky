@@ -45,7 +45,9 @@ export function saveBarReducer(
       return {
         ...state,
         saving: true,
-        sawBusy: false,
+        // A second submit while one is in flight: the router stays busy and
+        // reports no new busy, so keep waiting for the idle that ends it.
+        sawBusy: state.saving && state.sawBusy,
         editedWhileSaving: false,
       };
     case "navigation":
