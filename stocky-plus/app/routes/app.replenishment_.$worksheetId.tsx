@@ -12,6 +12,7 @@ import {
   LineDetailModal,
   type LineDetailContext,
 } from "../components/replenishment/LineDetailModal";
+import { WhyThisNumber } from "../components/replenishment/WhyThisNumber";
 import { PlanRequiredBanner } from "../components/PlanRequiredBanner";
 import { OrderPanel } from "../components/replenishment/OrderPanel";
 import type {
@@ -665,6 +666,7 @@ function WorksheetPage() {
             </s-stack>
           ) : (
             <>
+              <WhyThisNumber lines={lines} detailModalId={DETAIL_MODAL_ID} onOpenDetail={setSelected} />
               <WorksheetTable
                 lines={lines}
                 columns={columns}
