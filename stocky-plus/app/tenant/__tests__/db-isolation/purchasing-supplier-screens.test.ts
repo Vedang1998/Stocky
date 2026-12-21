@@ -30,6 +30,8 @@ import {
   listSuppliers,
   removeSupplierProduct,
   saveSupplierProduct,
+  setSupplierArchived,
+  updateSupplier,
 } from "../../../services/purchasing/suppliers.server";
 import { renderRoute, unsafeWirePaths } from "../../../test-utils/render-route";
 import {
@@ -144,6 +146,18 @@ function redirectedTo(result: PurchasingActionResult | Response): string {
     );
   }
   return result.headers.get("Location") ?? "";
+}
+
+/** Waits until some backend is blocked on a lock, such as an INSERT behind an uncommitted duplicate key. */
+async function waitForBlockedBackend(prisma: PrismaClient): Promise<void> {
+  const deadline = Date.now() + 10_000;
+  while (Date.now() < deadline) {
+    const [{ n }] = await prisma.$queryRaw<{ n: number }[]>`
+      SELECT count(*)::int AS n FROM pg_locks WHERE NOT granted`;
+    if (n > 0) return;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  throw new Error("no backend blocked on a lock within 10 seconds");
 }
 
 describe("supplier pages", () => {
@@ -410,23 +424,59 @@ describe("supplier pages", () => {
       expect(await prisma.supplier.count()).toBe(2);
     });
 
-    it("creates one supplier when several people add the same name at once (R201-2)", async () => {
-      const names = ["Race Supply", "RACE SUPPLY", "race supply", "Race Supply", "race SUPPLY", "Race supply"];
-
-      const results = await Promise.allSettled(
-        names.map((name) => createSupplier(dbA, BUYER, profileInput(name))),
+    // R201-2/R261-1: the name check reads before writing, so a second request
+    // can pass it while the first is still saving. Each test holds a
+    // transaction open with "Race Supply" inserted, starts the write, waits
+    // until the write is blocked on the unique index, then commits: the write
+    // must end with the name-field message, not the database error.
+    async function raceAgainstHeldName(write: () => Promise<unknown>) {
+      let release!: () => void;
+      const released = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      let inserted!: () => void;
+      const insertedName = new Promise<void>((resolve) => {
+        inserted = resolve;
+      });
+      const holder = dbA.$transaction(
+        async (tx) => {
+          await tx.supplier.create({ data: { name: "Race Supply" } });
+          inserted();
+          await released;
+        },
+        { timeout: 20_000 },
       );
+      await insertedName;
+      const outcome = write().then(
+        () => undefined,
+        (error: unknown) => error,
+      );
+      await waitForBlockedBackend(prisma);
+      release();
+      await holder;
+      const error = await outcome;
+      expect(error).toBeInstanceOf(PurchasingError);
+      expect((error as PurchasingError).fieldErrors.name).toMatch(
+        /^A supplier named "race supply" already exists\.$/i,
+      );
+    }
 
-      expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
-      for (const result of results) {
-        if (result.status === "fulfilled") continue;
-        // Refused by the check or by the database: the same field message either way.
-        expect(result.reason).toBeInstanceOf(PurchasingError);
-        expect((result.reason as PurchasingError).fieldErrors.name).toMatch(
-          /^A supplier named "race supply" already exists\.$/i,
-        );
-      }
+    it("refuses a new supplier whose name another request saved at the same moment (R201-2)", async () => {
+      await raceAgainstHeldName(() => createSupplier(dbA, BUYER, profileInput("race supply")));
       expect(await prisma.supplier.count()).toBe(1);
+    });
+
+    it("refuses a rename to a name another request saved at the same moment", async () => {
+      const { id } = await createSupplier(dbA, BUYER, profileInput("Other Supply"));
+      await raceAgainstHeldName(() => updateSupplier(dbA, BUYER, id, profileInput("RACE SUPPLY")));
+      expect((await prisma.supplier.findUniqueOrThrow({ where: { id } })).name).toBe("Other Supply");
+    });
+
+    it("refuses a restore when another request saved the same name at that moment", async () => {
+      const { id } = await createSupplier(dbA, BUYER, profileInput("Race Supply"));
+      await setSupplierArchived(dbA, BUYER, id, true);
+      await raceAgainstHeldName(() => setSupplierArchived(dbA, BUYER, id, false));
+      expect((await prisma.supplier.findUniqueOrThrow({ where: { id } })).status).toBe("ARCHIVED");
     });
 
     it("lets the database hold one active supplier per name, archived ones aside", async () => {
