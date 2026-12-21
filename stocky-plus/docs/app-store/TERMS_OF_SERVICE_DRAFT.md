@@ -9,10 +9,10 @@
 
 | Statement in the terms | Where it is on `main` |
 |---|---|
-| Billed by Shopify, 14-day free trial, monthly or yearly | `app/billing/plans.ts` (`TRIAL_DAYS = 14`, monthly and annual prices); Shopify App Pricing hosts plan selection |
-| Plan limits on active locations and active product variants | `app/billing/plan-limits.server.ts` (#228) |
-| Over the limits, or without an active plan: records stay viewable and exportable, work already started can be finished, new work is refused | `app/components/PlanRequiredBanner.tsx` ("can still be viewed and exported"), `app/billing/plan-steps.ts` (finishing steps), `requirePlanFor` (#222, #232, #237) |
-| ProPo changes Shopify inventory only when a staff member completes a receipt, stock count, transfer step or adjustment | Inventory change ledger (`docs/DATA_AUTHORITY_MAP.md`, write surfaces). Each write kind has its own switch (`app/lib/feature-flags.server.ts`) |
+| Billed by Shopify, a 14-day free trial on the store's first plan (Shopify counts trial days already used), monthly or yearly | `app/billing/plans.ts` (`TRIAL_DAYS = 14`, monthly and annual prices); Shopify App Pricing hosts plan selection |
+| Plan limits on active locations and active product variants; Essentials also allows 50 purchase orders per billing month, enforced when a worksheet creates orders | `app/billing/plan-limits.server.ts` (#228); `monthlyPurchaseOrders` in `app/billing/plans.ts`, shown on Billing (`app/billing/plan-display.ts`), checked by `checkPurchaseOrderAllowance` (`app/lib/replenishment/worksheet/order-limit.server.ts`) |
+| Over the limits, or without an active plan: records stay viewable and reports exportable, work already started can be finished, new work is refused. Not yet true for worksheets and planning levels without an active plan (open item 9) | `app/components/PlanRequiredBanner.tsx`, `app/services/inventory-writes/plan-steps.ts` (finishing steps), `requirePlanFor` (#222, #232, #237); worksheet and levels loaders call `requireCapability(…, "core.replenishment")`, which needs an active plan |
+| ProPo changes Shopify inventory only when a staff member completes or reverses a receipt, stock count, transfer step or adjustment | Inventory change ledger (`docs/DATA_AUTHORITY_MAP.md`, write surfaces). Each write kind has its own switch (`app/lib/feature-flags.server.ts`) |
 | ProPo does not send purchase orders to suppliers; they download as PDF | No email or other outbound service on `main`; the app calls only Shopify's APIs. PDF: `app/routes/app.purchase-orders_.$id_.pdf.tsx` |
 | CSV export of reports and worksheets | **Download CSV** on reports (`app/routes/app.reports.$reportId_.export.tsx`) and worksheet export |
 | Reorder suggestions are calculated by fixed formulas and shown with their steps | `docs/replenishment/PARITY_ENGINE.md`; **View** on a worksheet line |
@@ -30,6 +30,7 @@
 | 6 | How changes to the terms are announced (email or in-app notice). ProPo stores no merchant email address today, so "we will email you" needs a source for the address. | `OWNER TO FILL` |
 | 7 | Stocky import (#251): add a line under section 4 when it merges. Import is the merchant's choice and copies the file's suppliers, supplier products and planning levels into ProPo. Nothing is written to Shopify. | App Store lane |
 | 8 | Migration help (section 7): files sent for assisted migration may be processed with outside AI tools named in the privacy policy. **Counsel question:** is the consent wording in section 7 enough, and do the tools need a data processing agreement? See privacy checklist item 7. | Counsel |
+| 9 | Today the replenishment worksheets, planning levels and the worksheet CSV refuse a store with no active plan (`requireCapability(…, "core.replenishment")`), so sections 3 and 4 promise more than the app does. Decided 2026-12-21 (coordinator): keep "can still view and export"; the replenishment lane is changing the app to match. Do not publish sections 3 and 4 until that change merges. | Replenishment lane (code), App Store lane (remove this row) |
 
 ---
 
@@ -48,8 +49,8 @@ ProPo needs an active Shopify store and the permissions you approve when you ins
 ## 2. Plans, trial and billing
 
 - **Billing through Shopify.** ProPo's plans are billed by Shopify, on your Shopify invoice, in the currency Shopify uses for your store. We never receive your card or bank details.
-- **Free trial.** Each paid plan starts with a 14-day free trial. You are not charged if you uninstall ProPo or cancel the plan before the trial ends.
-- **Plan prices and limits** are shown on Shopify's plan selection page and on the ProPo App Store listing. Each plan has limits on the number of active locations and active product variants.
+- **Free trial.** A store's first ProPo plan starts with a 14-day free trial. Shopify counts trial days the store has already used, including on another ProPo plan or before a reinstall, and gives only the days that are left. You are not charged if you uninstall ProPo or cancel the plan before the trial ends.
+- **Plan prices and limits** are shown on Shopify's plan selection page and on the ProPo App Store listing. Each plan has limits on the number of active locations and active product variants. The Essentials plan also allows 50 purchase orders per billing month; once they are used, a replenishment worksheet cannot create more until the next billing month or a plan change. `OWNER TO CONFIRM` this limit stays (remove this sentence if it is dropped).
 - **Changing or cancelling.** You can change plan from the Billing page in ProPo, and cancel by cancelling the plan or uninstalling the app. When Shopify ends a cancelled plan at the end of its billing period, ProPo keeps the plan active until that date.
 - **Refunds.** `OWNER TO FILL with counsel.`
 - **Price changes.** We may change prices. A new price applies to an existing plan only as Shopify's billing rules allow. `COUNSEL TO CONFIRM` against Shopify's App Pricing rules for existing subscribers.
@@ -58,7 +59,7 @@ ProPo needs an active Shopify store and the permissions you approve when you ins
 
 If your store has no active plan, or is over its plan's limits:
 
-- your records in ProPo stay viewable, and reports can still be exported;
+- your records in ProPo stay viewable, and reports and replenishment worksheets can still be exported (`DO NOT PUBLISH` this line until open item 9 is closed);
 - work already under way can be finished, for example receiving stock on a transfer that is already on its way;
 - new work, such as a new purchase order, transfer or stock count, cannot be started until the store has an active plan and is back within its limits.
 
@@ -67,14 +68,14 @@ ProPo shows a notice on the affected pages and links to the Billing page.
 ## 4. Your data
 
 - **You own your data.** This means your store's products, stock, orders, suppliers, purchase orders and the other records you create in ProPo. You give us permission to process it only to provide ProPo to you, as the privacy policy describes.
-- **Export.** ProPo's reports and replenishment worksheets can be downloaded as CSV files, and purchase orders as PDF files, while ProPo is installed.
+- **Export.** ProPo's reports and replenishment worksheets can be downloaded as CSV files, and purchase orders as PDF files, while ProPo is installed (`DO NOT PUBLISH` until open item 9 is closed).
 - **Deletion.** When you uninstall ProPo, we stop processing your store and delete your store's data as section 6 of the privacy policy describes. Deleted data cannot be recovered, so export anything you want to keep before you uninstall.
 - **Supplier contacts.** If you enter details of people at your suppliers, you confirm that you may share those details with us for this purpose.
 
 ## 5. Your responsibilities
 
 - **Check before you order.** Reorder suggestions and forecasts are estimates based on your sales history, stock and the settings you choose. ProPo shows the steps behind each suggestion. You decide what to order, and you are responsible for the purchase orders you send.
-- **Stock changes in Shopify.** ProPo changes inventory quantities in your Shopify store only when a member of your staff completes a step that changes stock: a receipt, a stock count, a transfer step or an adjustment. Shopify remains the record of your sellable stock. Check counts and receipts before you complete them.
+- **Stock changes in Shopify.** ProPo changes inventory quantities in your Shopify store only when a member of your staff completes a step that changes stock, or reverses one: a receipt, a stock count, a transfer step or an adjustment. Shopify remains the record of your sellable stock. Check counts and receipts before you complete them.
 - **Purchase orders to suppliers.** ProPo creates purchase orders and lets you download them as PDF files. It does not send them to your suppliers or place orders for you.
 - **Your staff.** Anyone with access to ProPo in your Shopify admin or Shopify POS can use it. Control that access in Shopify.
 - **Lawful use.** Use ProPo only for your own store's business, in line with the law and Shopify's terms. Do not try to reach other stores' data, interfere with the service, test its security without our written permission, copy or resell it, or use it to build a competing product.
@@ -89,7 +90,7 @@ We may suspend a store's access if it breaks these terms or puts the service or 
 
 Contact us at `OWNER TO CONFIRM: support@propohq.com`. `OWNER TO FILL: support hours and response time, if any.`
 
-**Migration help.** If you ask, we help you move from Stocky at no charge. You send us your Stocky export, and we import it with you, or for you if you give us collaborator access to your store. By sending the files you agree that we may process them for that purpose, including with the outside AI tools named in our privacy policy. When we import with you, you see the summary before anything is imported. The import writes nothing to Shopify.
+**Migration help.** If you ask, we help you move from Stocky at no charge. You send us your Stocky export, and we import it with you, or for you if you give us collaborator access to your store. By sending the files you agree that we may process them for that purpose, including with the outside AI tools named in our privacy policy. When we import with you, we show you the summary before anything is imported. The import writes nothing to Shopify.
 
 ## 8. Warranties and liability
 
