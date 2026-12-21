@@ -1,6 +1,6 @@
 # Replenishment worksheets
 
-> Draft, checked against `main` at `34b09cf`. Formulas: `docs/replenishment/PARITY_ENGINE.md`. Remove this box before publishing.
+> Draft, checked against `main` at `e58f598`. Formulas: `docs/replenishment/PARITY_ENGINE.md`. Remove this box before publishing.
 
 A worksheet lists a supplier's products with ProPo's suggested order quantity for each, and turns the quantities you settle on into draft purchase orders.
 
@@ -38,6 +38,8 @@ You can choose a sales period of up to two years. ProPo imports the last 60 days
 ## Create purchase orders
 
 Under **Purchase orders**, choose **Deliver to** and click **Create draft** on the supplier's row. Each line's cost comes from the supplier's terms and price tiers. The draft opens in **Purchase orders**, where you can add charges such as shipping and duties, then mark it as sent.
+
+The Essentials plan allows **50 purchase orders per billing month**; when they are used up, a worksheet cannot create more until the next billing month or a plan change. `OWNER TO CONFIRM: remove this sentence if the limit is dropped.`
 
 ## Smart Forecast (Pro plan)
 

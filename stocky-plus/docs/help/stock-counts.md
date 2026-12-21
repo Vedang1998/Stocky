@@ -1,8 +1,8 @@
 # Stock counts (stocktakes)
 
-> Draft, checked against `main` at `34b09cf`. Needs the stock count switch on in production. Remove this box before publishing.
+> Draft, checked against `main` at `e58f598`. Needs the stock count switch on in production. Remove this box before publishing.
 
-A stock count compares what you count with what ProPo expects at a location. When you complete it, ProPo sets Shopify's stock to the counted quantities.
+A stock count compares what you count with what ProPo expects at a location. When you complete it, ProPo applies the difference between what you counted and what was expected to Shopify's stock.
 
 ## Start a count
 
@@ -11,7 +11,7 @@ A stock count compares what you count with what ProPo expects at a location. Whe
 3. Under **Expected quantities**, choose **Show while counting**, or **Hide while counting (blind count)** so counters are not influenced by the expected figures.
 4. Click **Start count**.
 
-Expected quantities come from the last sync with Shopify. If Shopify's quantity for an item changes while you count, ProPo shows **Stock moved during this count**; review those items before completing the count.
+Expected quantities are read from Shopify when the count starts, or for a large count as each item is counted. If Shopify's quantity for an item changes while you count, ProPo shows **Stock moved during this count**; review those items before completing the count.
 
 ## Count
 
@@ -26,12 +26,12 @@ Under **Finish the count**:
 - **Complete count** once every item is counted.
 - If some items were not counted, choose what happens to them: **Mark them as zero**, or **Complete and leave them unchanged** in Shopify.
 
-The **Difference** column shows counted minus expected for each item. After completion, Shopify's stock matches the count.
+The **Difference** column shows counted minus expected for each item. Completing the count applies each difference to Shopify's stock.
 
 If Shopify refuses part of the update, ProPo shows **This count is partly applied** and lists what is left. Complete the count again to send the rest.
 
 **Print labels for the units counted** downloads labels for what you counted. **Cancel count** stops a count without changing Shopify.
 
-## At Shopify POS
+## At Shopify POS (Growth and Pro plans)
 
 Tap the **ProPo** tile, then **Count stock**, to count at the location you are in.

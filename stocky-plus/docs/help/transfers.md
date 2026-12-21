@@ -1,6 +1,6 @@
 # Transfers between locations
 
-> Draft, checked against `main` at `34b09cf`. Needs the transfer switch on in production. Remove this box before publishing.
+> Draft, checked against `main` at `e58f598`. Needs the transfer switch on in production. Remove this box before publishing.
 
 A transfer moves stock from one of your locations to another. ProPo takes the units out of stock at the source when the transfer ships, and adds them at the destination when they are received.
 
@@ -44,6 +44,6 @@ When every shipped unit is received, click **Finish transfer**. If units will ne
 
 **Download transfer report (CSV)** exports a transfer. **Print labels for these items** prints labels for the transfer's items.
 
-## At Shopify POS
+## At Shopify POS (Growth and Pro plans)
 
 Tap the **ProPo** tile, then **Receive a transfer**, to receive at the location you are in.

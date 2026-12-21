@@ -1,6 +1,6 @@
 # Receiving purchase orders
 
-> Draft, checked against `main` at `34b09cf`. Needs the receiving switch on in production. Remove this box before publishing.
+> Draft, checked against `main` at `e58f598`. Needs the receiving switch on in production. Remove this box before publishing.
 
 Receiving adds the units that arrived to your stock in Shopify at the purchase order's **Deliver to** location.
 
@@ -34,6 +34,6 @@ On the purchase order, under its receipts, click **Reverse receipt**, give a **R
 - **Close order** when nothing more is coming.
 - **Cancel order** stops its units counting as incoming stock. A cancelled order cannot be reopened; duplicate it to order again.
 
-## At Shopify POS
+## At Shopify POS (Growth and Pro plans)
 
 Tap the **ProPo** tile, then **Receive a delivery**. POS lists the purchase orders for the location you are at.

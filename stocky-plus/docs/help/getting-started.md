@@ -1,13 +1,13 @@
 # Getting started with ProPo
 
-> Draft, checked against `main` at `34b09cf`. Remove this box before publishing.
+> Draft, checked against `main` at `e58f598`. Remove this box before publishing.
 
 ProPo works inside your Shopify admin. There is no separate ProPo account or password: it signs in with your store.
 
 ## 1. Install and choose a plan
 
 1. Install ProPo from the Shopify App Store and approve the permissions Shopify shows.
-2. Choose a plan on Shopify's plan page. Every paid plan starts with a 14-day free trial. See [Plans and billing](billing.md).
+2. Choose a plan on Shopify's plan page. A store's first ProPo subscription includes a 14-day free trial. If this store used part of that trial in the last 180 days, Shopify gives only the days that are left. See [Plans and billing](billing.md).
 3. You land on ProPo's **Home** page.
 
 ## 2. Let ProPo sync your catalog and sales
@@ -30,8 +30,8 @@ Open **Replenishment** and generate a worksheet for a supplier. See [Replenishme
 
 ## What ProPo changes in Shopify
 
-ProPo reads your products, stock and orders from Shopify. It changes stock quantities in Shopify only when someone on your team completes a step that changes stock: posting a receipt, completing a stock count, shipping or receiving a transfer, or saving an adjustment. Everything else, such as worksheets, suppliers and draft purchase orders, stays in ProPo.
+ProPo reads your products, stock and orders from Shopify. It changes stock quantities in Shopify only when someone on your team completes a step that changes stock: posting a receipt, completing a stock count, shipping or receiving a transfer, saving an adjustment, reversing a receipt or an adjustment, or putting stock back when a transfer is closed or cancelled. Everything else, such as worksheets, suppliers and draft purchase orders, stays in ProPo.
 
-## Shopify POS
+## Shopify POS (Growth and Pro plans)
 
 Add the **ProPo** tile to your POS home screen to look up stock, receive deliveries, count stock and receive transfers at the store you are in. The **ProPo stock** block on a product's details shows its stock.

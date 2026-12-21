@@ -1,6 +1,6 @@
 # ProPo help pages — DRAFT
 
-> **Draft for `propohq.com/help`.** Written 2026-12-18 against `main` at `34b09cf`. Button and field names are copied from the app's screens; recheck them before publishing. Remove these boxes from the public pages. Receiving, stock counts and transfers change stock in Shopify only when their switch is on in the production build (owner decision 2026-12-11: on at launch, once each feature's release gate has passed). If one is off at launch, take its page out.
+> **Draft for `propohq.com/help`.** Written 2026-12-18; rechecked 2026-12-21 against `main` at `e58f598`. Button and field names are copied from the app's screens; recheck them before publishing. Remove these boxes from the public pages. Receiving, stock counts and transfers change stock in Shopify only when their switch is on in the production build (owner decision 2026-12-11: on at launch, once each feature's release gate has passed). If one is off at launch, take its page out.
 
 | Page                                      | What it covers                                                                       |
 | ----------------------------------------- | ------------------------------------------------------------------------------------ |
