@@ -180,6 +180,7 @@ describe("purchase-order pages", () => {
   let prisma: PrismaClient;
   let dbA: TenantDb;
   let dbB: TenantDb;
+  let shopAId: string;
   let shopify: FakeShopify;
 
   const shopA = () => ({
@@ -205,6 +206,7 @@ describe("purchase-order pages", () => {
     await ctx.runtimePrisma.$disconnect();
     const shops = await seedTwoShops(prisma);
     await seedActivePlans(prisma, [shops.shopA, shops.shopB]);
+    shopAId = shops.shopA.id;
 
     await prisma.shopifyProductFact.createMany({
       data: [
@@ -1151,6 +1153,27 @@ describe("purchase-order pages", () => {
         await prisma.shopifyVariantFact.updateMany({
           where: { shopifyGid: RED },
           data: { sku: "W-RED" },
+        });
+      }
+    });
+
+    it("finds a product's variants when many other product names match too", async () => {
+      // 201 products whose ids sort before the Widget's (an old cap of 200
+      // matching products dropped it).
+      const fillers = Array.from({ length: 201 }, (_, i) =>
+        completeProductData({
+          id: String(100000 + i),
+          shopId: shopAId,
+          title: `Widget filler ${i}`,
+        }),
+      );
+      await prisma.shopifyProductFact.createMany({ data: fillers });
+      try {
+        const found = await searchVariants(dbA, "widget");
+        expect(found.variants.map((v) => v.variantGid)).toEqual([BLUE, RED]);
+      } finally {
+        await prisma.shopifyProductFact.deleteMany({
+          where: { id: { in: fillers.map((filler) => filler.id) } },
         });
       }
     });
