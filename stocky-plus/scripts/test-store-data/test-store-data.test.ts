@@ -1,7 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { buildCatalogue, VENDOR_NAMES } from "./catalogue";
+import { buildCatalogue, MAX_VARIANTS_PER_PRODUCT, VENDOR_NAMES } from "./catalogue";
 import { orderCountFor, planDay, weekdayOf } from "./sales-plan";
+import { assertTestStore, createAdminClient, fetchAccessToken, TEST_STORE_DOMAIN, UncertainWriteError } from "./shopify";
 import { allocateOrder, openingStock, restockDeltas } from "./stock";
 
 const catalogue = buildCatalogue();
@@ -120,5 +121,48 @@ describe("weekday", () => {
   it("reads the day of week of a calendar day", () => {
     expect(weekdayOf("2026-12-22")).toBe(2);
     expect(weekdayOf("2027-01-03")).toBe(0);
+  });
+});
+
+describe("test store guard", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  const json = (body: unknown, status = 200) =>
+    new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+
+  it("only ever calls the test store host", async () => {
+    const fetchMock = vi.fn(async (input: string | URL | Request) => {
+      const url = String(input);
+      return url.endsWith("/admin/oauth/access_token")
+        ? json({ access_token: "token" })
+        : json({ data: { shop: { myshopifyDomain: TEST_STORE_DOMAIN, ianaTimezone: "America/New_York", currencyCode: "USD" } } });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const client = createAdminClient(await fetchAccessToken("id", "secret"));
+    await assertTestStore(client);
+    for (const [input] of fetchMock.mock.calls) {
+      expect(new URL(String(input)).host).toBe(TEST_STORE_DOMAIN);
+    }
+  });
+
+  it("refuses to go on when the token belongs to another shop", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => json({ data: { shop: { myshopifyDomain: "other-shop.myshopify.com", ianaTimezone: "UTC", currencyCode: "USD" } } })),
+    );
+    await expect(assertTestStore(createAdminClient("token"))).rejects.toThrow(/Refusing to write/);
+  });
+
+  it("never resends a non-idempotent write after a server error", async () => {
+    const fetchMock = vi.fn(async () => json({}, 502));
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(
+      createAdminClient("token").graphql("mutation { x }", {}, { notIdempotent: true }),
+    ).rejects.toBeInstanceOf(UncertainWriteError);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps every product within one page of variants", () => {
+    for (const product of catalogue) expect(product.variants.length).toBeLessThanOrEqual(MAX_VARIANTS_PER_PRODUCT);
   });
 });

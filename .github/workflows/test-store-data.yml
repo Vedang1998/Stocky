@@ -47,6 +47,10 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22.19.0"
+      - name: Install locked dependencies
+        run: |
+          npm install -g npm@11.5.2
+          npm ci --ignore-scripts
       - name: Run
         env:
           TEST_STORE_CLIENT_ID: ${{ secrets.TEST_STORE_CLIENT_ID }}
@@ -61,4 +65,4 @@ jobs:
           if [ "$COMMAND" = sell ] && [ -n "$FROM_DAY" ]; then
             args+=(--from "$FROM_DAY" --to "${TO_DAY:-$FROM_DAY}")
           fi
-          npx -y tsx@4.19.3 scripts/test-store-data/run.ts "${args[@]}"
+          npx --no-install tsx scripts/test-store-data/run.ts "${args[@]}"

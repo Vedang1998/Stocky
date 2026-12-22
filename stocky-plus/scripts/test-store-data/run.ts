@@ -12,7 +12,7 @@
  */
 import { parseArgs } from "node:util";
 
-import { buildCatalogue, SAMPLE_TAG, type CatalogueProduct } from "./catalogue";
+import { buildCatalogue, MAX_VARIANTS_PER_PRODUCT, SAMPLE_TAG, type CatalogueProduct } from "./catalogue";
 import {
   addLocalDays,
   assertLocalDate,
@@ -27,6 +27,7 @@ import {
   createAdminClient,
   fetchAccessToken,
   sleep,
+  UncertainWriteError,
   type AdminClient,
   type ShopInfo,
 } from "./shopify";
@@ -93,21 +94,24 @@ async function existingSampleVariants(
         sku: string | null;
         inventoryItem: {
           id: string;
-          inventoryLevels: { nodes: { location: { id: string }; quantities: { quantity: number }[] }[] };
+          main: { quantities: { quantity: number }[] } | null;
+          second: { quantities: { quantity: number }[] } | null;
         };
       }[];
     };
   };
   const products = await collectAll<{ products: { nodes: Node[]; pageInfo: never } }, Node>(
     client,
-    `query($after: String) {
-      products(first: 10, after: $after, query: "tag:${SAMPLE_TAG}") {
-        nodes { handle variants(first: 20) { nodes { id sku inventoryItem { id
-          inventoryLevels(first: 5) { nodes { location { id } quantities(names: ["available"]) { quantity } } } } } } }
+    // Kept small: Shopify refuses a single query estimated above 1,000 points.
+    `query($after: String, $main: ID!, $second: ID!) {
+      products(first: 5, after: $after, query: "tag:${SAMPLE_TAG}") {
+        nodes { handle variants(first: ${MAX_VARIANTS_PER_PRODUCT}) { nodes { id sku inventoryItem { id
+          main: inventoryLevel(locationId: $main) { quantities(names: ["available"]) { quantity } }
+          second: inventoryLevel(locationId: $second) { quantities(names: ["available"]) { quantity } } } } } }
         pageInfo { hasNextPage endCursor }
       }
     }`,
-    {},
+    { main: locations[0].id, second: (locations[1] ?? locations[0]).id },
     (data) => data.products,
   );
   const handles = new Set<string>();
@@ -116,10 +120,9 @@ async function existingSampleVariants(
     handles.add(product.handle);
     for (const v of product.variants.nodes) {
       if (!v.sku) continue;
-      const levels = locations.map(
-        (loc) =>
-          v.inventoryItem.inventoryLevels.nodes.find((n) => n.location.id === loc.id)?.quantities[0]?.quantity ?? 0,
-      );
+      const levels = [v.inventoryItem.main, v.inventoryItem.second]
+        .slice(0, locations.length)
+        .map((level) => level?.quantities[0]?.quantity ?? 0);
       variants.set(v.sku, { variantId: v.id, inventoryItemId: v.inventoryItem.id, levels });
     }
   }
@@ -235,27 +238,57 @@ async function restock(
   console.log(`${day}: supplier delivery restocked ${deltas.length} variants`);
 }
 
-type CreateResult = "created" | "limit" | "failed";
+type CreateResult = "created" | "limit" | "uncertain" | "failed";
+const UNCERTAIN_RECHECK_MS = 15_000;
 
 async function createOrder(
   client: AdminClient,
   order: Record<string, unknown>,
 ): Promise<CreateResult> {
-  const { orderCreate } = await client.graphql<{
-    orderCreate: { order: { id: string } | null; userErrors: { message: string }[] };
-  }>(
-    `mutation($order: OrderCreateOrderInput!, $options: OrderCreateOptionsInput) {
-      orderCreate(order: $order, options: $options) { order { id } userErrors { message } }
-    }`,
-    {
-      order,
-      options: { inventoryBehaviour: "DECREMENT_OBEYING_POLICY", sendReceipt: false, sendFulfillmentReceipt: false },
-    },
-  );
+  let data: { orderCreate: { order: { id: string } | null; userErrors: { message: string }[] } };
+  try {
+    data = await client.graphql(
+      `mutation($order: OrderCreateOrderInput!, $options: OrderCreateOptionsInput) {
+        orderCreate(order: $order, options: $options) { order { id } userErrors { message } }
+      }`,
+      {
+        order,
+        options: { inventoryBehaviour: "DECREMENT_OBEYING_POLICY", sendReceipt: false, sendFulfillmentReceipt: false },
+      },
+      { notIdempotent: true },
+    );
+  } catch (error) {
+    if (error instanceof UncertainWriteError) return "uncertain";
+    throw error;
+  }
+  const { orderCreate } = data;
   if (orderCreate.order) return "created";
   const message = orderCreate.userErrors.map((e) => e.message).join("; ");
   if (/too many|limit|exceeded|throttl/i.test(message)) return "limit";
   console.warn(`Order ${String(order.sourceIdentifier)} refused: ${message}`);
+  return "failed";
+}
+
+/**
+ * Creates one order, waiting out the dev-store order limit. orderCreate has no
+ * idempotency key, so after a server error it looks the order up by its
+ * source identifier before trying again; it is never sent twice blind.
+ */
+async function placeOrder(
+  client: AdminClient,
+  order: Record<string, unknown> & { sourceIdentifier: string },
+  day: string,
+): Promise<CreateResult> {
+  for (let attempt = 0; attempt < 6; attempt++) {
+    const result = await createOrder(client, order);
+    if (result === "limit") {
+      await sleep(ORDER_LIMIT_PAUSE_MS);
+      continue;
+    }
+    if (result !== "uncertain") return result;
+    await sleep(UNCERTAIN_RECHECK_MS);
+    if ((await existingOrderIndexes(client, day)).has(order.sourceIdentifier)) return "created";
+  }
   return "failed";
 }
 
@@ -334,12 +367,7 @@ async function sellDays(requestedDays: string[] | null, baseOrders: number, maxM
         fulfillment: { locationId: locations[allocation.locationIndex].id, notifyCustomer: false },
       };
 
-      let result = await createOrder(client, order);
-      for (let retry = 0; result === "limit" && retry < 5; retry++) {
-        await sleep(ORDER_LIMIT_PAUSE_MS);
-        result = await createOrder(client, order);
-      }
-      if (result === "created") {
+      if ((await placeOrder(client, order, day)) === "created") {
         created++;
       } else {
         // Put the stock back: the order was not placed.

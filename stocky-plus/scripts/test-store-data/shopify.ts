@@ -8,9 +8,21 @@ export const TEST_STORE_DOMAIN = "stocky-test-store.myshopify.com";
 const API_VERSION = "2026-07";
 const MAX_ATTEMPTS = 5;
 
-export type AdminClient = {
-  graphql<T>(query: string, variables?: Record<string, unknown>): Promise<T>;
+export type GraphqlOptions = {
+  /**
+   * For writes Shopify cannot deduplicate (orderCreate): a server error or a
+   * dropped connection may still have applied the write, so throw
+   * UncertainWriteError instead of sending it again.
+   */
+  notIdempotent?: boolean;
 };
+
+export type AdminClient = {
+  graphql<T>(query: string, variables?: Record<string, unknown>, options?: GraphqlOptions): Promise<T>;
+};
+
+/** The write may or may not have happened; check before sending it again. */
+export class UncertainWriteError extends Error {}
 
 type GraphqlResponse<T> = {
   data?: T;
@@ -43,13 +55,23 @@ export async function fetchAccessToken(clientId: string, clientSecret: string): 
 export function createAdminClient(accessToken: string): AdminClient {
   const url = `https://${TEST_STORE_DOMAIN}/admin/api/${API_VERSION}/graphql.json`;
   return {
-    async graphql<T>(query: string, variables: Record<string, unknown> = {}) {
+    async graphql<T>(query: string, variables: Record<string, unknown> = {}, options: GraphqlOptions = {}) {
       for (let attempt = 1; ; attempt++) {
-        const response = await fetch(url, {
-          method: "POST",
-          headers: { "Content-Type": "application/json", "X-Shopify-Access-Token": accessToken },
-          body: JSON.stringify({ query, variables }),
-        });
+        let response: Response;
+        try {
+          response = await fetch(url, {
+            method: "POST",
+            headers: { "Content-Type": "application/json", "X-Shopify-Access-Token": accessToken },
+            body: JSON.stringify({ query, variables }),
+          });
+        } catch (error) {
+          if (options.notIdempotent) throw new UncertainWriteError("Connection failed during a write");
+          throw error;
+        }
+        if (options.notIdempotent && response.status >= 500) {
+          throw new UncertainWriteError(`Shopify answered HTTP ${response.status} during a write`);
+        }
+        // 429 and THROTTLED mean the request was not run, so repeating it is safe.
         const retryable = response.status === 429 || response.status >= 500;
         const body = retryable || !response.ok ? null : ((await response.json()) as GraphqlResponse<T>);
         const throttled = body?.errors?.some((e) => e.extensions?.code === "THROTTLED") ?? false;

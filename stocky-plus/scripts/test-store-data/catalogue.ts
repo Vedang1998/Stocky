@@ -10,6 +10,8 @@ import { createRandom, type Random } from "./random";
 export const SAMPLE_TAG = "propo-sample";
 const CATALOGUE_SEED = "propo-test-store-catalogue-v1";
 const PRODUCTS_PER_VENDOR = 25;
+/** The run reads variants one page per product; the catalogue must stay within it. */
+export const MAX_VARIANTS_PER_PRODUCT = 12;
 
 type OptionScheme = { name: string; values: string[]; priceStep: number }[];
 
