@@ -145,53 +145,63 @@ export function PurchaseOrderLineEditor({
           <input type="hidden" name="version" value={order.version} />
           <input type="hidden" name="lineId" value={line.id} />
           <s-stack direction="block" gap="base">
-            <s-stack direction="inline" gap="base">
-              <s-number-field
-                label="Quantity"
-                name="quantity"
-                value={String(line.orderedQty)}
-                min={Math.max(1, line.receivedQty + line.cancelledQty)}
-                step={1}
-                error={fieldErrors.quantity}
-                required
-              />
-              <s-number-field
-                label={`Unit cost (${order.currency})`}
-                name="unitCost"
-                value={line.manualCost || priceLocked ? line.unitCostInput : ""}
-                placeholder={line.manualCost ? undefined : line.unitCostInput}
-                min={0}
-                step={0.0001}
-                details={
-                  priceLocked
-                    ? "Fixed, because stock has been received on this line."
-                    : "Leave empty to use the supplier's price for this quantity. Enter 0 for a free item."
-                }
-                readOnly={priceLocked}
-                error={fieldErrors.unitCost}
-              />
-              {priceLocked ? <input type="hidden" name="costShownReadOnly" value="on" /> : null}
-              <s-number-field
-                label="Discount %"
-                name="discountPercent"
-                value={line.discountPercentInput}
-                min={0}
-                max={100}
-                step={0.0001}
-                readOnly={priceLocked}
-                error={fieldErrors.discountPercent}
-              />
-              <s-number-field
-                label="Tax rate %"
-                name="taxRatePercent"
-                value={line.taxRatePercentInput}
-                min={0}
-                max={100}
-                step={0.0001}
-                readOnly={priceLocked}
-                error={fieldErrors.taxRatePercent}
-              />
-            </s-stack>
+            <s-query-container>
+              <s-grid
+                gridTemplateColumns="@container (inline-size > 800px) 1fr 1fr 1fr 1fr, 1fr"
+                gap="base"
+                alignItems="start"
+              >
+                <s-number-field
+                  label="Quantity"
+                  name="quantity"
+                  value={String(line.orderedQty)}
+                  min={Math.max(1, line.receivedQty + line.cancelledQty)}
+                  step={1}
+                  error={fieldErrors.quantity}
+                  required
+                />
+                <s-number-field
+                  label={`Unit cost (${order.currency})`}
+                  name="unitCost"
+                  value={
+                    line.manualCost || priceLocked ? line.unitCostInput : ""
+                  }
+                  placeholder={line.manualCost ? undefined : line.unitCostInput}
+                  min={0}
+                  step={0.0001}
+                  details={
+                    priceLocked
+                      ? "Fixed, because stock has been received on this line."
+                      : "Leave empty to use the supplier's price for this quantity. Enter 0 for a free item."
+                  }
+                  readOnly={priceLocked}
+                  error={fieldErrors.unitCost}
+                />
+                {priceLocked ? (
+                  <input type="hidden" name="costShownReadOnly" value="on" />
+                ) : null}
+                <s-number-field
+                  label="Discount %"
+                  name="discountPercent"
+                  value={line.discountPercentInput}
+                  min={0}
+                  max={100}
+                  step={0.0001}
+                  readOnly={priceLocked}
+                  error={fieldErrors.discountPercent}
+                />
+                <s-number-field
+                  label="Tax rate %"
+                  name="taxRatePercent"
+                  value={line.taxRatePercentInput}
+                  min={0}
+                  max={100}
+                  step={0.0001}
+                  readOnly={priceLocked}
+                  error={fieldErrors.taxRatePercent}
+                />
+              </s-grid>
+            </s-query-container>
             <s-text-field
               label="Line note"
               name="note"
@@ -203,10 +213,7 @@ export function PurchaseOrderLineEditor({
               <s-button type="submit" variant="primary">
                 Save line
               </s-button>
-              <s-button
-                href={pageHref}
-                variant="tertiary"
-              >
+              <s-button href={pageHref} variant="tertiary">
                 Done
               </s-button>
             </s-stack>

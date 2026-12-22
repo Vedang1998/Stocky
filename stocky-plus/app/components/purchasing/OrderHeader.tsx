@@ -32,6 +32,10 @@ function leadTimeText(supplier: SupplierFacts): string | null {
     : `Lead time ${days}`;
 }
 
+function joined(parts: ReadonlyArray<string | null | undefined>): string {
+  return parts.filter(Boolean).join(" · ");
+}
+
 /** Who the order is from, where it goes, how much has arrived and what it costs. */
 export function OrderHeader({
   order,
@@ -48,14 +52,18 @@ export function OrderHeader({
   const linesReceived = order.lines.filter(
     (line) => line.receivedQty > 0 && line.remainingQty === 0,
   ).length;
-  const supplierDetails = [
+  const contact = joined([
     supplier?.contactName,
     order.supplier.contactEmail,
     supplier?.contactPhone,
-    supplier && leadTimeText(supplier),
-    supplier?.minimumOrder &&
-      `Minimum order ${formatMoney(supplier.minimumOrder.amount, supplier.minimumOrder.currency)}`,
-  ].filter((text): text is string => Boolean(text));
+  ]);
+  const terms = supplier
+    ? joined([
+        leadTimeText(supplier),
+        supplier.minimumOrder &&
+          `Minimum order ${formatMoney(supplier.minimumOrder.amount, supplier.minimumOrder.currency)}`,
+      ])
+    : "";
 
   return (
     <s-section accessibilityLabel="Order summary">
@@ -71,7 +79,7 @@ export function OrderHeader({
 
         <s-query-container>
           <s-grid
-            gridTemplateColumns="@container (inline-size > 700px) 1.5fr 1fr 1fr 1fr 1fr, 1fr 1fr"
+            gridTemplateColumns="@container (inline-size > 700px) 2fr 4fr, 1fr"
             gap="base"
           >
             <Fact
@@ -83,38 +91,40 @@ export function OrderHeader({
               }
             >
               {order.supplier.archived && <s-badge>Archived supplier</s-badge>}
-              {supplierDetails.map((text) => (
-                <s-text key={text} color="subdued">
-                  {text}
+              {contact && <s-text color="subdued">{contact}</s-text>}
+              {terms && <s-text color="subdued">{terms}</s-text>}
+            </Fact>
+            <s-grid
+              gridTemplateColumns="@container (inline-size > 700px) 1fr 1fr 1fr 1fr, 1fr 1fr"
+              gap="base"
+            >
+              <Fact label="Deliver to" value={destinationName(order)} />
+              <Fact
+                label="Expected"
+                value={
+                  order.header.expectedOn
+                    ? formatDay(order.header.expectedOn)
+                    : MISSING_VALUE
+                }
+              />
+              <Fact
+                label="Received"
+                value={`${totals.receivedUnits} of ${totals.units} units`}
+              >
+                <s-text color="subdued">
+                  {linesReceived} of {order.lines.length}{" "}
+                  {order.lines.length === 1 ? "line" : "lines"} complete
                 </s-text>
-              ))}
-            </Fact>
-            <Fact label="Deliver to" value={destinationName(order)} />
-            <Fact
-              label="Expected"
-              value={
-                order.header.expectedOn
-                  ? formatDay(order.header.expectedOn)
-                  : MISSING_VALUE
-              }
-            />
-            <Fact
-              label="Received"
-              value={`${totals.receivedUnits} of ${totals.units} units`}
-            >
-              <s-text color="subdued">
-                {linesReceived} of {order.lines.length}{" "}
-                {order.lines.length === 1 ? "line" : "lines"} complete
-              </s-text>
-            </Fact>
-            <Fact
-              label="Total"
-              value={formatMoney(totals.totalAmount, order.currency)}
-            >
-              {order.header.paymentTerms && (
-                <s-text color="subdued">{order.header.paymentTerms}</s-text>
-              )}
-            </Fact>
+              </Fact>
+              <Fact
+                label="Total"
+                value={formatMoney(totals.totalAmount, order.currency)}
+              >
+                {order.header.paymentTerms && (
+                  <s-text color="subdued">{order.header.paymentTerms}</s-text>
+                )}
+              </Fact>
+            </s-grid>
           </s-grid>
         </s-query-container>
 

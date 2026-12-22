@@ -265,7 +265,9 @@ export default function PurchaseOrderPreview() {
                 <s-stack direction="block" gap="base">
                   <ReadOnlyDetails order={order} />
                   {editHeader && (
-                    <s-button onClick={() => setEditingVersion(details.version)}>
+                    <s-button
+                      onClick={() => setEditingVersion(details.version)}
+                    >
                       Edit details
                     </s-button>
                   )}

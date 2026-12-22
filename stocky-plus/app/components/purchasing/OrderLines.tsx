@@ -132,13 +132,13 @@ export function OrderLines({
     },
     {
       key: "sold60",
-      label: "60 days",
+      label: "Sold 60 days",
       format: "numeric",
       render: salesText((numbers) => numbers.sold[60]),
     },
     {
       key: "sold90",
-      label: "90 days",
+      label: "Sold 90 days",
       format: "numeric",
       render: salesText((numbers) => numbers.sold[90]),
     },
@@ -338,9 +338,9 @@ function LineNumbers({
               ))}
             </s-ordered-list>
             <s-text color="subdued">
-              Sales are counted for the whole store because Shopify does not
-              say which location made each sale, so days of stock uses the
-              stock at all locations. Today&apos;s sales count from tomorrow.
+              Sales are counted for the whole store because Shopify does not say
+              which location made each sale, so days of stock uses the stock at
+              all locations. Today&apos;s sales count from tomorrow.
             </s-text>
           </>
         ) : (

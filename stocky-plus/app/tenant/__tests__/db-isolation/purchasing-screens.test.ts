@@ -59,6 +59,7 @@ import { renderRoute, unsafeWirePaths } from "../../../test-utils/render-route";
 import { FakeShopify } from "../../../../scripts/tenant-enforcement/tests/fake-shopify-inventory";
 import {
   completeInventoryItemData,
+  completeInventoryLevelData,
   completeLocationData,
   completeProductData,
   completeVariantData,
@@ -2333,6 +2334,363 @@ describe("purchase-order pages", () => {
         /^PO-1001,Ordered,No,Acme Supply,Warehouse,,No,10,0,10,USD,25\.00,/,
       );
       expect(otherShop.trimEnd().split("\r\n")).toHaveLength(1);
+    });
+  });
+
+  /** The page at /preview: the same order, forms and rules in a new layout. */
+  describe("redesigned order page", () => {
+    const observed = {
+      existenceState: "LIVE",
+      existenceKind: "LIVE_FULL_SYNC_PRESENT",
+      existenceObservedAt: new Date("2026-11-01T00:00:00Z"),
+      sourceKind: "FULL_SYNC",
+    } as const;
+
+    beforeAll(async () => {
+      await prisma.shopifyLocationFact.create({
+        data: {
+          ...completeLocationData({ id: "402", shopId: shopAId }),
+          name: "Store",
+        },
+      });
+      await prisma.shopifyProductFact.updateMany({
+        where: { shopId: shopAId },
+        data: { featuredMediaUrl: "https://cdn.example.test/widget.png" },
+      });
+      await prisma.shopifyInventoryLevelFact.createMany({
+        data: [
+          ["level-1", "301", "401", 4],
+          ["level-2", "301", "402", 8],
+        ].map(([id, itemId, locationId, available]) =>
+          completeInventoryLevelData({
+            id: String(id),
+            shopId: shopAId,
+            itemId: String(itemId),
+            locationId: String(locationId),
+            available: Number(available),
+          }),
+        ),
+      });
+      // 15 Blue sold ten days ago; the shop is new, so 60 days are covered
+      // from the import window before its install.
+      const soldAt = new Date(Date.now() - 10 * 86_400_000);
+      const order = "gid://shopify/Order/701";
+      await prisma.shopifyOrderFact.create({
+        data: {
+          shopId: shopAId,
+          shopifyGid: order,
+          name: "#701",
+          processedAt: soldAt,
+          processedAtShopify: soldAt.toISOString(),
+          shopifyUpdatedAt: soldAt,
+          closed: false,
+          edited: false,
+          test: false,
+          confirmed: true,
+          shopCurrencyCode: "USD",
+          taxesIncluded: false,
+          accessScopeSnapshot: ["read_orders"],
+          ...observed,
+        },
+      });
+      await prisma.shopifyOrderLineFact.create({
+        data: {
+          shopId: shopAId,
+          shopifyGid: "gid://shopify/LineItem/70101",
+          shopifyOrderGid: order,
+          quantity: 15,
+          currentQuantity: 15,
+          refundableQuantity: 15,
+          isGiftCard: false,
+          title: "Widget",
+          variantGidAtSale: BLUE,
+          productGidAtSale: "gid://shopify/Product/101",
+          orderProcessedAt: soldAt,
+          orderTest: false,
+          orderShopCurrencyCode: "USD",
+          accessScopeSnapshot: ["read_orders"],
+          ...observed,
+        },
+      });
+      await prisma.shopifyOrderAgreementFact.create({
+        data: {
+          shopId: shopAId,
+          shopifyGid: "gid://shopify/OrderAgreement/701",
+          shopifyOrderGid: order,
+          happenedAt: soldAt,
+          agreementTypename: "OrderAgreement",
+          reason: "ORDER",
+          accessScopeSnapshot: ["read_orders"],
+          ...observed,
+        },
+      });
+      await prisma.shopifyOrderAgreementSaleFact.create({
+        data: {
+          shopId: shopAId,
+          shopifyGid: "gid://shopify/ProductSale/701",
+          shopifyAgreementGid: "gid://shopify/OrderAgreement/701",
+          shopifyOrderGid: order,
+          shopifyLineItemGid: "gid://shopify/LineItem/70101",
+          lineType: "PRODUCT",
+          actionType: "ORDER",
+          saleTypename: "ProductSale",
+          quantity: 15,
+          happenedAt: soldAt,
+          accessScopeSnapshot: ["read_orders"],
+          ...observed,
+        },
+      });
+    });
+
+    const context = (shopId: string, db: TenantDb, domain: string) => ({
+      admin,
+      db,
+      tenant: issueTenantAuthority({
+        shopId,
+        myshopifyDomain: domain,
+        source: "verified_admin_request",
+      }),
+    });
+
+    beforeEach(() => {
+      requireAdminTenant.mockResolvedValue(
+        context(shopAId, dbA, SHOP_A_DOMAIN),
+      );
+    });
+
+    const request = (id: string, search = "") => ({
+      request: new Request(
+        `https://app.example.test/app/purchase-orders/${id}/preview${search}`,
+      ),
+      params: { id },
+      context: {},
+    });
+
+    async function load(id: string, search = "") {
+      const route =
+        await import("../../../routes/app.purchase-orders_.$id_.preview");
+      const { sales, ...page } = await route.loader(
+        request(id, search) as unknown as LoaderFunctionArgs,
+      );
+      return { route, data: { ...page, sales: await sales } };
+    }
+
+    async function render(id: string, search = "", actionData?: unknown) {
+      const { route, data } = await load(id, search);
+      return renderRoute(route.default, data, actionData);
+    }
+
+    it("shows each line's photo, stock, other orders and recent sales beside its cost", async () => {
+      const other = await purchaseOrder({
+        ordered: true,
+        supplier: "Other Supply",
+      });
+      const po = await purchaseOrder();
+      const { data } = await load(po.id);
+
+      expect(data.stock?.get(BLUE)).toEqual({
+        imageUrl: "https://cdn.example.test/widget.png",
+        availableHere: 4,
+        availableTotal: 12,
+        onOtherOrders: 10,
+      });
+      expect(data.sales?.byVariant.get(BLUE)).toEqual({
+        30: 15,
+        60: 15,
+        90: 15,
+      });
+
+      const html = await render(po.id);
+      const cells = [...html.matchAll(/<s-table-cell>(.*?)<\/s-table-cell>/gs)]
+        .map((match) => match[1])
+        .slice(1, 13);
+      // Ordered, received, available here, on other orders, sold 30, 60 and
+      // 90, per day, days of stock (12 ÷ 0.5), cost, total and margin.
+      expect(cells.slice(0, 5)).toEqual(["10", "0", "4", "10", "15"]);
+      expect(cells.slice(7)).toEqual([
+        "0.50",
+        "24.0",
+        "$2.50",
+        "$25.00",
+        expect.stringMatching(/%$/),
+      ]);
+      expect(html).toContain('src="https://cdn.example.test/widget.png"');
+      expect(html).toContain("0 of 10 units");
+      expect(html).not.toMatch(/NaN|\[object |undefined/);
+      expect(other.id).not.toBe(po.id);
+    });
+
+    it("does not count an order's own units as coming on other orders", async () => {
+      const po = await purchaseOrder({ ordered: true });
+      const { data } = await load(po.id);
+      expect(data.stock?.get(BLUE)?.onOtherOrders).toBe(0);
+    });
+
+    it("shows the received count on the line and in the header after a delivery", async () => {
+      const po = await purchaseOrder({ ordered: true });
+      const receipt = await receive(po.id, {
+        idempotencyKey: "preview-receipt-0001",
+        [`accepted-${po.blueLineId}`]: "4",
+      });
+      expect(receipt).toMatchObject({ ok: true });
+      const html = await render(po.id);
+      expect(html).toContain("4 of 10 units");
+      expect(html).toContain("0 of 1 line complete");
+    });
+
+    it("shows the supplier's contact, lead time and minimum, and warns below the minimum while it can still be edited", async () => {
+      const po = await purchaseOrder();
+      await prisma.supplier.updateMany({
+        where: { name: "Acme Supply" },
+        data: {
+          contactName: "Rosa Diaz",
+          contactPhone: "555 0100",
+          defaultLeadTimeDays: 9,
+          minimumOrderValue: new Prisma.Decimal("100"),
+        },
+      });
+      const draft = await render(po.id);
+      for (const text of [
+        "Rosa Diaz",
+        "555 0100",
+        "Lead time 9 days",
+        "Minimum order $100.00",
+        "Below the supplier&#x27;s minimum order",
+      ]) {
+        expect(draft).toContain(text);
+      }
+
+      await prisma.supplier.updateMany({
+        where: { name: "Acme Supply" },
+        data: { minimumOrderValue: new Prisma.Decimal("25.00") },
+      });
+      expect(await render(po.id)).not.toContain("Below the supplier");
+      // A minimum in another currency says nothing about this order.
+      await prisma.supplier.updateMany({
+        where: { name: "Acme Supply" },
+        data: {
+          minimumOrderValue: new Prisma.Decimal("100"),
+          currency: "EUR",
+        },
+      });
+      const euro = await render(po.id);
+      expect(euro).toContain("Minimum order €100.00");
+      expect(euro).not.toContain("Below the supplier");
+    });
+
+    it("keeps its links and confirmations on the new page", async () => {
+      const po = await purchaseOrder();
+      const page = `/app/purchase-orders/${po.id}/preview`;
+      const html = await render(po.id, "?confirm=delete&find=widget");
+      expect(html).toContain(
+        `href="${page}?edit=${encodeURIComponent(po.blueLineId)}"`,
+      );
+      expect(html).toContain(`href="${page}?confirm=delete"`);
+      expect(html).toContain("Delete this draft?");
+      expect(html).toContain("Widget - Red");
+      // Only the way back and the files point at the current page.
+      const elsewhere = [
+        ...html.matchAll(
+          new RegExp(`href="/app/purchase-orders/${po.id}([^"]*)"`, "g"),
+        ),
+      ]
+        .map((match) => match[1])
+        .filter((path) => !path.startsWith("/preview"));
+      expect(new Set(elsewhere)).toEqual(
+        new Set(["", "/pdf", "/receiver", "/csv"]),
+      );
+    });
+
+    it("saves a line through the same action as the current page, and reopens refused details with the error", async () => {
+      const po = await purchaseOrder();
+      const editing = await render(
+        po.id,
+        `?edit=${encodeURIComponent(po.blueLineId)}`,
+      );
+      expect(editing).toContain("Edit Widget - Blue");
+      expect(editing).not.toContain("Save details");
+
+      const route =
+        await import("../../../routes/app.purchase-orders_.$id_.preview");
+      const post = (fields: Record<string, string>) =>
+        route.action({
+          ...request(po.id),
+          request: new Request(
+            `https://app.example.test/app/purchase-orders/${po.id}/preview`,
+            { method: "POST", body: new URLSearchParams(fields) },
+          ),
+        } as unknown as ActionFunctionArgs);
+      succeeded(
+        await post({
+          intent: "saveLine",
+          version: po.version,
+          lineId: po.blueLineId,
+          quantity: "24",
+          unitCost: "3.00",
+        }),
+      );
+      const saved = await render(po.id);
+      expect(saved).toContain("$72.00");
+      expect(saved).toContain("0 of 24 units");
+
+      const refused = failed(
+        await post({
+          intent: "saveDetails",
+          version: String(Number(po.version) + 1),
+          locationGid: WAREHOUSE,
+          currency: "not a currency",
+        }),
+      );
+      const html = await render(po.id, "", refused);
+      expect(html).toContain("Save details");
+      expect(html).toContain("Purchase order not updated");
+    });
+
+    it("opens without the sales and stock numbers when they cannot be read", async () => {
+      const po = await purchaseOrder();
+      const { route, data } = await load(po.id);
+      const html = await renderRoute(route.default, {
+        ...data,
+        stock: null,
+        supplier: null,
+        sales: null,
+      });
+      expect(html).toContain("Stock levels could not be loaded.");
+      expect(html).toContain("Recent sales could not be loaded.");
+      expect(html).toContain("$25.00");
+      expect(html).toContain("Acme Supply");
+    });
+
+    it("shows how to start an order that has no products", async () => {
+      const po = await purchaseOrder();
+      succeeded(
+        await submit(po.id, {
+          intent: "removeLine",
+          version: po.version,
+          lineId: po.blueLineId,
+        }),
+      );
+      const html = await render(po.id);
+      expect(html).toContain("No products yet. Search below");
+      expect(html).toContain("Find a product");
+    });
+
+    it("tells a shop with no plan what is unavailable", async () => {
+      const po = await purchaseOrder({ ordered: true });
+      await withoutPlan(prisma, SHOP_A_DOMAIN, async () => {
+        expect(await render(po.id)).toContain(PLAN_REQUIRED_HEADING);
+      });
+    });
+
+    it("answers 404 for a purchase order of another shop", async () => {
+      const po = await purchaseOrder();
+      const shopB = await prisma.shop.findUniqueOrThrow({
+        where: { myshopifyDomain: SHOP_B_DOMAIN },
+      });
+      requireAdminTenant.mockResolvedValue(
+        context(shopB.id, dbB, SHOP_B_DOMAIN),
+      );
+      await expect(load(po.id)).rejects.toMatchObject({ status: 404 });
     });
   });
 });
