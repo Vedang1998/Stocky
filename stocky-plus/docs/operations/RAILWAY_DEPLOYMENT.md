@@ -1,6 +1,6 @@
 # Deploying ProPo on Railway
 
-How the production host is laid out and how a deploy is run. Nothing here has been deployed yet: the Railway project holds PostgreSQL and Redis only. A deploy needs the owner's approval each time until he says otherwise.
+How the production host is laid out and how a deploy is run. Nothing has been deployed yet. Since 2026-12-22 the Railway project holds the `web`, `worker` and `release` services with the settings and variables below and no source connected, beside PostgreSQL and Redis. A deploy needs the owner's approval each time until he says otherwise.
 
 Railway reads none of this from the repository. Its `railway.json` / `railway.toml` support is deprecated and new services cannot use it, so the settings below are entered on each service (dashboard or the Railway connector) and this page is the record of them. Change the page in the same pull request as any change to how the app is started or released.
 
@@ -25,6 +25,9 @@ Names and where each value comes from. Values are entered in Railway by the owne
 Shared by the environment (generate each with `openssl rand -hex 32`, which is safe inside a URL):
 
 - `STOCKY_RUNTIME_ROLE_PASSWORD`, `STOCKY_CONTROL_PLANE_ROLE_PASSWORD`: the passwords the two app roles are created with. The release reads them only when it creates a role, which is the first release on a database. Changing one here later does not change the role; see "Changing a role password". That first release sends each password to PostgreSQL inside its `CREATE ROLE` statement, so leave `log_statement` at its default `none` on the Postgres service until both roles exist; if the release fails while creating a role, treat the PostgreSQL log as holding that password and change it.
+- `TENANT_JOB_ENVELOPE_SECRET`, `SESSION_TOKEN_ENCRYPTION_KEY`, `SHOPIFY_API_KEY`, `SHOPIFY_API_SECRET`: one value each, read by `web` and `worker` (generation in the table below).
+
+A service reads a shared variable through a reference, `${{shared.NAME}}`, either as the whole value or inside a URL. The services were given their references before the values existed, so check that all six shared variables are present before the first deploy.
 
 `release`:
 
@@ -42,14 +45,16 @@ Shared by the environment (generate each with `openssl rand -hex 32`, which is s
 | `DATABASE_RUNTIME_URL` | `stocky_runtime` with the shared runtime password, in the URL form below, plus the pool size for the service (see "Connection pools"). |
 | `DATABASE_CONTROL_PLANE_URL` | `stocky_control_plane` with the shared control-plane password, same form, plus its pool size. |
 | `REDIS_URL` | `${{Redis.REDIS_URL}}?family=0`. Railway's private network needs `family=0` for this Redis client; without it the host name does not resolve. |
-| `TENANT_JOB_ENVELOPE_SECRET` | `openssl rand -base64 48`. The same value on both. |
-| `SESSION_TOKEN_ENCRYPTION_KEY` | `openssl rand -base64 32`. The same value on both. |
-| `SHOPIFY_API_KEY`, `SHOPIFY_API_SECRET` | The ProPo app's client credentials (Dev Dashboard). |
+| `STOCKY_REQUIRE_RUNTIME_DB_URL` | `1`. The app refuses to start without `DATABASE_RUNTIME_URL` instead of falling back to another URL. Production mode does the same; this keeps it true if `NODE_ENV` is ever wrong. |
+| `TENANT_JOB_ENVELOPE_SECRET` | `openssl rand -base64 48`. Reference to the shared variable. |
+| `SESSION_TOKEN_ENCRYPTION_KEY` | `openssl rand -base64 32`. Reference to the shared variable. |
+| `SHOPIFY_API_KEY`, `SHOPIFY_API_SECRET` | The ProPo app's client credentials (Dev Dashboard). References to the shared variables. |
 | `SCOPES`, `SHOPIFY_APP_HANDLE` | As in the deployed app configuration. |
 | `SHOPIFY_APP_URL` | `https://app.propohq.com` |
-| `FEATURE_*`, `PRIVACY_UNINSTALLED_RETENTION_DAYS` and the rest | As listed in `.env.example`. Leave `STOCKY_DEV_PLAN_OVERRIDE` unset. |
+| `FEATURE_*` | All `false` for the first deploy. `FEATURE_RECEIPT_WRITES`, `FEATURE_STOCKTAKE_INVENTORY_WRITES` and `FEATURE_TRANSFER_WRITES` go on for the App Store review build, after a healthy first deploy (owner's decision of 2026-12-11). `FEATURE_COST_SYNC` stays off. |
+| `PRIVACY_UNINSTALLED_RETENTION_DAYS` and the rest | As listed in `.env.example`. Leave `STOCKY_DEV_PLAN_OVERRIDE` unset. |
 
-`worker` also needs `STOCKY_DISPATCHER_PROCESS_COUNT=1`. `web` also needs `SHOPIFY_PARTNER_ORG_ID`, `SHOPIFY_PARTNER_API_ACCESS_TOKEN` and `SHOPIFY_APP_GID` for billing (see `../app-store/APP_STORE_READINESS.md`). Neither service gets `DATABASE_URL`, `DATABASE_MIGRATION_URL` or a role password: the migration credentials exist on `release` only.
+`worker` also needs `STOCKY_DISPATCHER_PROCESS_COUNT=1`. `web` also needs `PORT=3000` (the port its domain targets), `SHOPIFY_PARTNER_ORG_ID`, `SHOPIFY_PARTNER_API_ACCESS_TOKEN` and `SHOPIFY_APP_GID` for billing (see `../app-store/APP_STORE_READINESS.md`). Neither service gets `DATABASE_URL`, `DATABASE_MIGRATION_URL` or a role password: the migration credentials exist on `release` only. `release` holds the migration owner's password in a variable of its own, `STOCKY_MIGRATION_OWNER_PASSWORD` (`openssl rand -hex 32`), and its `DATABASE_MIGRATION_URL` reads it as `${{STOCKY_MIGRATION_OWNER_PASSWORD}}`. It is not a shared variable, so `web` and `worker` cannot reference it.
 
 Leave `STOCKY_RUNTIME_ROLE` and `STOCKY_CONTROL_PLANE_ROLE` unset everywhere. They rename the two app roles, and the release looks for connected sessions under the names its own service is given: a name set on `web` or `worker` but not on `release` would let the release run while the app is serving.
 
