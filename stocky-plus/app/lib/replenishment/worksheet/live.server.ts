@@ -8,6 +8,7 @@ import { readShopReportingProfile } from "../../../tenant/bootstrap.server";
 import type { TenantDb } from "../../../tenant/tenant-db.server";
 import { AnalyticsPrerequisiteError, requireShopCurrency } from "../../analytics/errors";
 import { requireShopTimeZone } from "../../analytics/shop-calendar";
+import { SHOP_SCOPE } from "../scope";
 import { getReplenishmentDefaults } from "../settings.server";
 import { generateWorksheet, WorksheetError } from "./generate.server";
 import { MAX_WORKSHEET_VARIANTS } from "./limits";
@@ -24,7 +25,11 @@ const DEFAULTS_INCOMPLETE =
 export type RunForecastResult =
   { ok: true; worksheetId: string } | { ok: false; message: string; tooManyVariants?: true };
 
-/** Reads the location and products from the submitted form and runs the forecast. */
+/**
+ * Runs a forecast for the location and products named in the form. With
+ * none named and a forecast shown, that forecast is re-run exactly as it was
+ * set up, product type filter included.
+ */
 export async function runLiveForecast(
   db: TenantDb,
   tenant: TenantAuthority,
@@ -37,13 +42,20 @@ export async function runLiveForecast(
     const value = form.get(name);
     if (typeof value === "string") fields.set(name, value);
   }
-  const choice = parseLiveChoice(fields) ?? { scopeKey: "SHOP", supplierId: null, vendor: null };
+  const choice = parseLiveChoice(fields);
 
   const [defaults, profile] = await Promise.all([
     getReplenishmentDefaults(db),
     readShopReportingProfile(tenant),
   ]);
-  const settings = forecastSettings(base, defaults, choice);
+  const settings =
+    !choice && base
+      ? base
+      : forecastSettings(
+          base,
+          defaults,
+          choice ?? { scopeKey: SHOP_SCOPE, supplierId: null, vendor: null },
+        );
   if (!settings) return { ok: false, message: DEFAULTS_INCOMPLETE };
 
   try {

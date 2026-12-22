@@ -74,6 +74,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
 
 export default function LiveReplenishmentStart() {
   const data = useLoaderData<typeof loader>();
+  const { locked, planEnded, overLimit } = data;
   const result = useActionData<typeof action>();
   const navigation = useNavigation();
   const running = navigation.state !== "idle" && navigation.formMethod === "POST";
@@ -83,12 +84,8 @@ export default function LiveReplenishmentStart() {
       <s-button slot="secondary-actions" href="/app/replenishment/settings">
         Settings
       </s-button>
-      {data.locked && (
-        <PlanRequiredBanner
-          records="Your forecasts"
-          ended={data.planEnded}
-          overLimit={data.overLimit}
-        />
+      {locked && (
+        <PlanRequiredBanner records="Your forecasts" ended={planEnded} overLimit={overLimit} />
       )}
       {data.storeDetailsMissing && (
         <s-banner tone="warning" heading="Store details are still syncing">
@@ -133,9 +130,7 @@ export default function LiveReplenishmentStart() {
             <s-button
               type="submit"
               variant="primary"
-              {...(data.storeDetailsMissing || data.locked || !data.method
-                ? { disabled: true }
-                : {})}
+              {...(data.storeDetailsMissing || locked || !data.method ? { disabled: true } : {})}
               {...(running ? { loading: true } : {})}
             >
               Run forecast
