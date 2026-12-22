@@ -8,6 +8,7 @@ import {
   type WorksheetShow,
   type WorksheetView,
 } from "../../lib/replenishment/worksheet/view";
+import { plural } from "./format";
 
 type ViewChanges = Parameters<typeof worksheetViewSearch>[1];
 
@@ -15,10 +16,6 @@ type ViewChanges = Parameters<typeof worksheetViewSearch>[1];
 export function viewHref(path: string, view: WorksheetView, changes: ViewChanges): string {
   const search = worksheetViewSearch(view, changes).toString();
   return search ? `${path}?${search}` : path;
-}
-
-function plural(count: number, one: string, many: string): string {
-  return `${count.toLocaleString("en-US")} ${count === 1 ? one : many}`;
 }
 
 /** Search, filter, page size, and the buttons for columns and bulk levels. */

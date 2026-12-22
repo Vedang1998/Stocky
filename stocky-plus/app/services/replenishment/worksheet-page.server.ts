@@ -7,6 +7,7 @@ import type {
   PreviewFormValues,
   WorksheetActionResult,
 } from "../../components/replenishment/types";
+import { plural } from "../../components/replenishment/format";
 import { AnalyticsPrerequisiteError } from "../../lib/analytics/errors";
 import { localDateOf } from "../../lib/analytics/shop-calendar";
 import {
@@ -33,7 +34,10 @@ import {
   formatLocalDate,
 } from "../../lib/replenishment/worksheet/describe";
 import { WorksheetError } from "../../lib/replenishment/worksheet/generate.server";
-import { loadSetupOptions } from "../../lib/replenishment/worksheet/options.server";
+import {
+  loadSetupOptions,
+  type SetupOptions,
+} from "../../lib/replenishment/worksheet/options.server";
 import { checkPurchaseOrderAllowance } from "../../lib/replenishment/worksheet/order-limit.server";
 import {
   createDraftOrders,
@@ -67,7 +71,6 @@ import { PurchasingError } from "../purchasing/errors";
 import { readShopReportingProfile } from "../../tenant/bootstrap.server";
 import { smartForecastColumn } from "../../lib/smart-forecast/worksheet.server";
 import type { TenantDb } from "../../tenant/tenant-db.server";
-
 import type { ShopEntitlements } from "../../billing/entitlements";
 import type { PurchasingContext } from "../purchasing/actor.server";
 import type { TenantAuthority } from "../../tenant/authority.server";
@@ -107,12 +110,15 @@ export async function loadWorksheetScreen({
   entitlements,
   worksheet,
   search,
+  options: loadingOptions = loadSetupOptions(db),
 }: {
   db: TenantDb;
   tenant: TenantAuthority;
   entitlements: ShopEntitlements;
   worksheet: WorksheetHeader;
   search: URLSearchParams;
+  /** The shop's options, when the caller is already loading them. */
+  options?: Promise<SetupOptions>;
 }) {
   const access = await pagePlanLock(db, entitlements);
   const view = parseWorksheetView(search);
@@ -122,7 +128,7 @@ export async function loadWorksheetScreen({
     loadWorksheetPage(db, worksheet.id, view),
     getWorksheetTotals(db, worksheet.id),
     getOrderGroups(db, worksheet.id),
-    loadSetupOptions(db),
+    loadingOptions,
     getReplenishmentDefaults(db),
     selection?.supplierId ? purchasingSources.listSuppliers(db) : [],
     getWorksheetColumns(db),
@@ -210,10 +216,6 @@ export async function loadWorksheetScreen({
 const LEVELS_NOT_SAVED = "Levels were not saved. Try again.";
 const LEVELS_VIEW_CHANGED =
   "The rows this would change are not the ones the dialog showed. Reload the page and try again.";
-
-function plural(count: number, one: string, many: string): string {
-  return `${count.toLocaleString("en-US")} ${count === 1 ? one : many}`;
-}
 
 function field(form: FormData, name: string): string {
   const value = form.get(name);

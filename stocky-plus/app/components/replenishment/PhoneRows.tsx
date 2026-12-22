@@ -2,16 +2,8 @@ import { formatDecimal } from "../../lib/decimal-format";
 import { variantLabel } from "../../lib/replenishment/worksheet/labels";
 import type { WorksheetLine } from "../../lib/replenishment/worksheet/store.server";
 import { quantity } from "./format";
+import { Metric } from "./Metric";
 import { QuantityCell, StatusBadges, TickCell } from "./WorksheetTable";
-
-function KeyNumber({ label, value }: { label: string; value: string }) {
-  return (
-    <s-stack direction="block" gap="none">
-      <s-text color="subdued">{label}</s-text>
-      <s-text type="strong">{value}</s-text>
-    </s-stack>
-  );
-}
 
 /**
  * The worksheet on a phone: one compact card per variant with the numbers a
@@ -48,10 +40,10 @@ export function PhoneRows({
               </s-grid>
               <StatusBadges line={line} />
               <s-grid gridTemplateColumns="repeat(4, 1fr)" gap="small-200">
-                <KeyNumber label="Available" value={quantity(line.availableQuantity)} />
-                <KeyNumber label="Per day" value={formatDecimal(line.unitsPerDay)} />
-                <KeyNumber label="Days left" value={formatDecimal(line.daysOfStock)} />
-                <KeyNumber label="Suggested" value={quantity(line.suggestedQuantity)} />
+                <Metric label="Available" value={quantity(line.availableQuantity)} />
+                <Metric label="Per day" value={formatDecimal(line.unitsPerDay)} />
+                <Metric label="Days left" value={formatDecimal(line.daysOfStock)} />
+                <Metric label="Suggested" value={quantity(line.suggestedQuantity)} />
               </s-grid>
               <s-grid gridTemplateColumns="auto 1fr auto" gap="small-200" alignItems="center">
                 <s-text color="subdued">Order</s-text>

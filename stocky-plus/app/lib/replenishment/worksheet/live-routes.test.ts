@@ -271,7 +271,6 @@ describe("Run forecast from the empty table", () => {
     );
     await expect(startAction(startPost({}))).resolves.toEqual({
       ok: false,
-      tooManyVariants: true,
       message:
         "These products have more than 5,000 variants, more than one forecast can hold, so no forecast was made. Choose one supplier or vendor under Products and run the forecast for each in turn.",
     });
@@ -316,7 +315,7 @@ describe("the forecast table", () => {
     mocks.getWorksheet.mockResolvedValue(forecast("ws_1"));
     mocks.listWorksheets.mockResolvedValue([forecast("ws_1")]);
     const data = await tableLoader(tableGet());
-    expect(data.age).toEqual({ days: 3, label: "3 days ago", badge: "3 days ago", stale: true });
+    expect(data.age).toEqual({ label: "3 days ago", badge: "3 days ago", stale: true });
     expect(data.newerForecastId).toBeNull();
     expect(data.tab).toBe("product");
   });

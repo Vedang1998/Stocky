@@ -7,19 +7,18 @@ import {
   requireCapabilityToRead,
   requireCapabilityToStart,
 } from "../billing/entitlements.server";
-import {
-  LineDetailModal,
-  type LineDetailContext,
-} from "../components/replenishment/LineDetailModal";
+import { LineDetailModal, lineDetailContext } from "../components/replenishment/LineDetailModal";
 import { WhyThisNumber } from "../components/replenishment/WhyThisNumber";
 import { PlanRequiredBanner } from "../components/PlanRequiredBanner";
+import { quantity } from "../components/replenishment/format";
+import { Metric } from "../components/replenishment/Metric";
 import { OrderPanel } from "../components/replenishment/OrderPanel";
 import type { WorksheetActionResult } from "../components/replenishment/types";
 import { ChangesLockedContext } from "../components/replenishment/changes-locked";
 import { ColumnsModal } from "../components/replenishment/ColumnsModal";
 import { LevelsBulkModal } from "../components/replenishment/LevelsBulkModal";
 import { WorksheetTable } from "../components/replenishment/WorksheetTable";
-import { WorksheetNotices } from "../components/replenishment/WorksheetNotices";
+import { SalesCounted, WorksheetNotices } from "../components/replenishment/WorksheetNotices";
 import {
   NoMatchingRows,
   WorksheetFilters,
@@ -64,19 +63,6 @@ const DETAIL_MODAL_ID = "worksheet-line-detail";
 const COLUMNS_MODAL_ID = "worksheet-columns";
 const LEVELS_MODAL_ID = "worksheet-levels";
 
-function Metric({ label, value }: { label: string; value: number }) {
-  return (
-    <s-stack direction="block" gap="none">
-      <s-text color="subdued">{label}</s-text>
-      <s-text type="strong">{value.toLocaleString("en-US")}</s-text>
-    </s-stack>
-  );
-}
-
-function plural(count: number, one: string, many: string): string {
-  return `${count.toLocaleString("en-US")} ${count === 1 ? one : many}`;
-}
-
 export default function Worksheet() {
   // Without an active plan, or over its limits, every action here is
   // refused, so its forms are disabled (R228-15); the worksheet stays
@@ -114,16 +100,7 @@ function WorksheetPage() {
   const detailLine = selected
     ? (lines.find((line) => line.id === selected.id) ?? selected)
     : null;
-  const detailContext: LineDetailContext = {
-    worksheetId: worksheet.id,
-    currencyCode: summary?.currencyCode ?? null,
-    salesPeriod: summary?.salesPeriod ?? "",
-    salesDays: summary?.salesDays ?? null,
-    abcPeriod: summary?.abcPeriod ?? null,
-    scope: { key: worksheet.scopeKey, name: worksheet.scope },
-  };
-
-  const excluded = summary?.excludedOrders;
+  const detailContext = lineDetailContext(worksheet, summary);
 
   return (
     <s-page heading="Replenishment worksheet" inlineSize="large">
@@ -161,33 +138,16 @@ function WorksheetPage() {
                 .filter(Boolean)
                 .join(" · ")}
             </s-text>
-            {summary && (
-              <s-text color="subdued">
-                {[
-                  `Sales period: ${summary.salesPeriod}`,
-                  excluded && excluded.test > 0
-                    ? `${plural(excluded.test, "test order", "test orders")} left out`
-                    : "",
-                  excluded && excluded.cancelled > 0
-                    ? `${plural(excluded.cancelled, "cancelled order", "cancelled orders")} left out`
-                    : "",
-                  summary.notStockedAtLocation > 0
-                    ? `${plural(summary.notStockedAtLocation, "variant", "variants")} not stocked at this location left out`
-                    : "",
-                ]
-                  .filter(Boolean)
-                  .join(" · ")}
-              </s-text>
-            )}
+            <SalesCounted summary={summary} />
           </s-stack>
           <s-grid gridTemplateColumns="repeat(auto-fit, minmax(130px, 1fr))" gap="base">
-            <Metric label="Variants" value={totals.variants} />
-            <Metric label="Rows to order" value={totals.toOrder} />
-            <Metric label="Units to order" value={totals.unitsToOrder} />
-            <Metric label="Low or out of stock" value={totals.lowStock} />
-            <Metric label="With warnings" value={totals.withWarnings} />
-            <Metric label="Edited by you" value={totals.edited} />
-            <Metric label="On purchase orders" value={totals.ordered} />
+            <Metric label="Variants" value={quantity(totals.variants)} />
+            <Metric label="Rows to order" value={quantity(totals.toOrder)} />
+            <Metric label="Units to order" value={quantity(totals.unitsToOrder)} />
+            <Metric label="Low or out of stock" value={quantity(totals.lowStock)} />
+            <Metric label="With warnings" value={quantity(totals.withWarnings)} />
+            <Metric label="Edited by you" value={quantity(totals.edited)} />
+            <Metric label="On purchase orders" value={quantity(totals.ordered)} />
           </s-grid>
         </s-stack>
       </s-section>

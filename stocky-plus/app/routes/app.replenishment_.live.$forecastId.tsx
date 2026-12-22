@@ -11,21 +11,20 @@ import { PlanRequiredBanner } from "../components/PlanRequiredBanner";
 import { ChangesLockedContext } from "../components/replenishment/changes-locked";
 import { ColumnsModal } from "../components/replenishment/ColumnsModal";
 import { LevelsBulkModal } from "../components/replenishment/LevelsBulkModal";
-import {
-  LineDetailModal,
-  type LineDetailContext,
-} from "../components/replenishment/LineDetailModal";
+import { LineDetailModal, lineDetailContext } from "../components/replenishment/LineDetailModal";
 import {
   ForecastPicker,
   LIVE_PATH,
   TICK_FIELD,
   TickedOrderBar,
 } from "../components/replenishment/LiveForecast";
+import { quantity } from "../components/replenishment/format";
+import { Metric } from "../components/replenishment/Metric";
 import { OrderPanel } from "../components/replenishment/OrderPanel";
 import { PhoneRows } from "../components/replenishment/PhoneRows";
 import type { WorksheetActionResult } from "../components/replenishment/types";
 import { WhyThisNumber } from "../components/replenishment/WhyThisNumber";
-import { WorksheetNotices } from "../components/replenishment/WorksheetNotices";
+import { SalesCounted, WorksheetNotices } from "../components/replenishment/WorksheetNotices";
 import { WorksheetTable } from "../components/replenishment/WorksheetTable";
 import {
   NoMatchingRows,
@@ -76,10 +75,18 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
   if (!worksheet) throw redirect(LIVE_PATH);
 
   const url = new URL(request.url);
+  const loadingOptions = loadSetupOptions(db);
   const [screen, worksheets, options, suppliers] = await Promise.all([
-    loadWorksheetScreen({ db, tenant, entitlements, worksheet, search: url.searchParams }),
+    loadWorksheetScreen({
+      db,
+      tenant,
+      entitlements,
+      worksheet,
+      search: url.searchParams,
+      options: loadingOptions,
+    }),
     listWorksheets(db),
-    loadSetupOptions(db),
+    loadingOptions,
     purchasingSources.listSuppliers(db),
   ]);
   const choice = choiceOf(worksheet);
@@ -127,15 +134,6 @@ const LEVELS_MODAL_ID = "live-levels";
 
 /** Desktop table from this width up; a card per variant below it. */
 const WIDE = "@container (inline-size > 640px)";
-
-function Metric({ label, value }: { label: string; value: number }) {
-  return (
-    <s-stack direction="block" gap="none">
-      <s-text color="subdued">{label}</s-text>
-      <s-text type="strong">{value.toLocaleString("en-US")}</s-text>
-    </s-stack>
-  );
-}
 
 function TabButtons({ tab, path, suppliers }: { tab: Tab; path: string; suppliers: number }) {
   const labels: Record<Tab, string> = {
@@ -185,14 +183,7 @@ function LiveReplenishmentPage() {
   const runForecast = () => submit({ intent: "runForecast" }, { method: "post" });
 
   const detailLine = selected ? (lines.find((line) => line.id === selected.id) ?? selected) : null;
-  const detailContext: LineDetailContext = {
-    worksheetId: worksheet.id,
-    currencyCode: summary?.currencyCode ?? null,
-    salesPeriod: summary?.salesPeriod ?? "",
-    salesDays: summary?.salesDays ?? null,
-    abcPeriod: summary?.abcPeriod ?? null,
-    scope: { key: worksheet.scopeKey, name: worksheet.scope },
-  };
+  const detailContext = lineDetailContext(worksheet, summary);
   const choice: LiveChoice = data.picker.choice;
 
   return (
@@ -270,13 +261,14 @@ function LiveReplenishmentPage() {
                 .filter(Boolean)
                 .join(" · ")}
             </s-text>
+            <SalesCounted summary={summary} />
           </s-stack>
           {totals && (
             <s-grid gridTemplateColumns="repeat(auto-fit, minmax(120px, 1fr))" gap="base">
-              <Metric label="To order" value={totals.toOrder} />
-              <Metric label="Units to order" value={totals.unitsToOrder} />
-              <Metric label="Low or out of stock" value={totals.lowStock} />
-              <Metric label="On purchase orders" value={totals.ordered} />
+              <Metric label="To order" value={quantity(totals.toOrder)} />
+              <Metric label="Units to order" value={quantity(totals.unitsToOrder)} />
+              <Metric label="Low or out of stock" value={quantity(totals.lowStock)} />
+              <Metric label="On purchase orders" value={quantity(totals.ordered)} />
             </s-grid>
           )}
         </s-stack>

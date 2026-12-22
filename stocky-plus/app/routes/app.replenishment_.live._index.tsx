@@ -16,8 +16,9 @@ import {
   forecastSettings,
   newestForecast,
   parseLiveChoice,
+  STORE_DETAILS_MISSING,
 } from "../lib/replenishment/worksheet/live";
-import { runLiveForecast, STORE_DETAILS_MISSING } from "../lib/replenishment/worksheet/live.server";
+import { runLiveForecast } from "../lib/replenishment/worksheet/live.server";
 import { loadSetupOptions } from "../lib/replenishment/worksheet/options.server";
 import { purchasingSources } from "../lib/replenishment/worksheet/purchasing.server";
 import { listWorksheets } from "../lib/replenishment/worksheet/store.server";

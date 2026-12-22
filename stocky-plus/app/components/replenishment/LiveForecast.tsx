@@ -31,7 +31,7 @@ function withProducts(choice: LiveChoice, value: string): LiveChoice {
   };
 }
 
-export function liveChoiceHref(choice: LiveChoice): string {
+function liveChoiceHref(choice: LiveChoice): string {
   const search = liveChoiceSearch(choice).toString();
   return search ? `${LIVE_PATH}?${search}` : LIVE_PATH;
 }

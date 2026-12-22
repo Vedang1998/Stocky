@@ -2,12 +2,9 @@ import { useState } from "react";
 import { useFetcher } from "react-router";
 import { useChangesLocked } from "./changes-locked";
 import { formatMoney } from "../../lib/decimal-format";
+import { plural } from "./format";
 import type { OrderGroup } from "../../lib/replenishment/worksheet/orders.server";
 import type { WorksheetActionResult } from "./types";
-
-function plural(count: number, one: string, many: string): string {
-  return `${count.toLocaleString("en-US")} ${count === 1 ? one : many}`;
-}
 
 function estimatedCost(group: OrderGroup): string {
   if (group.costByCurrency.length === 0) return "No supplier costs";

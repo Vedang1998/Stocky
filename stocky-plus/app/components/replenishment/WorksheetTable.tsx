@@ -14,15 +14,12 @@ import {
 } from "../../lib/replenishment/worksheet/describe";
 import type { WorksheetColumn } from "../../lib/replenishment/worksheet/columns";
 import type { WorksheetLine } from "../../lib/replenishment/worksheet/store.server";
-import {
-  worksheetViewSearch,
-  type WorksheetSortKey,
-  type WorksheetView,
-} from "../../lib/replenishment/worksheet/view";
+import type { WorksheetSortKey, WorksheetView } from "../../lib/replenishment/worksheet/view";
 import type { SmartForecastColumn, WorksheetActionResult } from "./types";
 import { lowestPlanWith } from "../../billing/plans";
 import { money, percent, quantity, units } from "./format";
 import type { LineDetailContext } from "./LineDetailModal";
+import { viewHref } from "./WorksheetViewControls";
 
 const STATUS_TONES = {
   OUT_OF_STOCK: "critical",
@@ -51,14 +48,13 @@ function SortableHeader({
 }) {
   const active = view.sort.key === sortKey;
   const ascending = view.sort.direction === "asc";
-  const search = worksheetViewSearch(view, { sortKey }).toString();
   return (
     <s-table-header
       {...(numeric ? { format: "numeric" as const } : {})}
       {...(listSlot ? { listSlot } : {})}
     >
       <s-link
-        href={search ? `${path}?${search}` : path}
+        href={viewHref(path, view, { sortKey })}
         accessibilityLabel={
           active
             ? `${label}, sorted ${ascending ? "ascending" : "descending"}. Reverse the order.`

@@ -1,13 +1,17 @@
+import { plural } from "./format";
+
 type NoticeSummary = {
   salesPeriod: string;
   coverage: "FULL" | "PARTIAL" | "NONE";
   historyStart: string | null;
-  excludedOrders: { inconsistentUnits: number; missingSalesRecords: number };
+  notStockedAtLocation: number;
+  excludedOrders: {
+    test: number;
+    cancelled: number;
+    inconsistentUnits: number;
+    missingSalesRecords: number;
+  };
 };
-
-function plural(count: number, one: string, many: string): string {
-  return `${count.toLocaleString("en-US")} ${count === 1 ? one : many}`;
-}
 
 /**
  * Why a worksheet's numbers may be incomplete: settings this version can't
@@ -64,4 +68,19 @@ export function WorksheetNotices({
       )}
     </>
   );
+}
+
+/** The sales period behind the numbers, and the orders and variants left out of it. */
+export function SalesCounted({ summary }: { summary: NoticeSummary | null }) {
+  if (!summary) return null;
+  const { excludedOrders: excluded, notStockedAtLocation } = summary;
+  const parts = [
+    `Sales period: ${summary.salesPeriod}`,
+    excluded.test > 0 && `${plural(excluded.test, "test order", "test orders")} left out`,
+    excluded.cancelled > 0 &&
+      `${plural(excluded.cancelled, "cancelled order", "cancelled orders")} left out`,
+    notStockedAtLocation > 0 &&
+      `${plural(notStockedAtLocation, "variant", "variants")} not stocked at this location left out`,
+  ];
+  return <s-text color="subdued">{parts.filter(Boolean).join(" · ")}</s-text>;
 }

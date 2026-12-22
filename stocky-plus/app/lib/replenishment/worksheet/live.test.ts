@@ -158,7 +158,6 @@ describe("what Run forecast runs", () => {
 describe("how old a forecast is", () => {
   it("is current on the day it was run", () => {
     expect(forecastAge("2026-12-22", "2026-12-22")).toEqual({
-      days: 0,
       label: "today",
       badge: "Today",
       stale: false,
@@ -167,13 +166,11 @@ describe("how old a forecast is", () => {
 
   it("is out of date from the next day", () => {
     expect(forecastAge("2026-12-21", "2026-12-22")).toEqual({
-      days: 1,
       label: "yesterday",
       badge: "Yesterday",
       stale: true,
     });
     expect(forecastAge("2026-12-01", "2026-12-22")).toEqual({
-      days: 21,
       label: "21 days ago",
       badge: "21 days ago",
       stale: true,
@@ -181,6 +178,6 @@ describe("how old a forecast is", () => {
   });
 
   it("never reads as from the future when clocks disagree", () => {
-    expect(forecastAge("2026-12-23", "2026-12-22").days).toBe(0);
+    expect(forecastAge("2026-12-23", "2026-12-22").label).toBe("today");
   });
 });
