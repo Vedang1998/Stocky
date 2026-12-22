@@ -14,7 +14,10 @@ import {
   buildStocktakeVarianceReport,
   buildTransfersReport,
 } from "./stock-document-reports";
-import { buildStockOnDateReport } from "./stock-history-reports";
+import {
+  buildStockHistoryReport,
+  buildStockOnDateReport,
+} from "./stock-history-reports";
 import { buildStockOnHandReport } from "./stock-reports";
 import { buildStockoutDaysReport } from "./stockout-days-report";
 import { buildSuppliersReport } from "./supplier-reports";
@@ -53,6 +56,18 @@ const REPORTS: Array<[string, ReportData<any>]> = [
   ["Transfers", build(buildTransfersReport)],
   ["Stocktake variances", build(buildStocktakeVarianceReport)],
   ["Inventory changes", build(buildInventoryChangesReport)],
+  [
+    "Daily stock",
+    buildStockHistoryReport({
+      start: "2026-01-01",
+      end: "2026-01-03",
+      snapshots: [],
+      totals: [],
+      firstCapturedDate: null,
+      today: "2026-01-02",
+      timeZone: "UTC",
+    } as never),
+  ],
   ["Stock on a past date", build(buildStockOnDateReport)],
   ["Stock on hand", build(buildStockOnHandReport)],
   ["Stockout days", build(buildStockoutDaysReport)],
@@ -64,7 +79,7 @@ const isNumber = (kind: ColumnKind) =>
 
 describe("phoneCard on the real report columns", () => {
   it("checks the reports it can build", () => {
-    expect(REPORTS.length).toBeGreaterThanOrEqual(14);
+    expect(REPORTS.length).toBeGreaterThanOrEqual(15);
   });
 
   for (const [title, data] of REPORTS) {
@@ -77,7 +92,15 @@ describe("phoneCard on the real report columns", () => {
       );
 
       if (hasProduct) expect(card.nameKey).toBe("product");
-      expect(kinds.get(card.nameKey)).not.toBe("date");
+      if (kinds.get(card.nameKey) === "date") {
+        // Only when there is no label to name it by (a day-by-day report).
+        expect(
+          data.columns.some(
+            (c) =>
+              c.kind === "text" && !["status", "capturedAt"].includes(c.key),
+          ),
+        ).toBe(false);
+      }
       expect(card.figureKeys.length).toBeGreaterThan(0);
       expect(card.figureKeys.length).toBeLessThanOrEqual(3);
       expect(card.figureKeys).not.toContain(card.nameKey);
@@ -106,6 +129,14 @@ describe("phoneCard on the real report columns", () => {
     const card = phoneCard(data.columns, data.defaultSort);
     expect(card.nameKey).toBe("product");
     expect(card.figureKeys).toEqual(["date", "change", "after"]);
+  });
+
+  it("Daily stock: the day names the card, however it is sorted", () => {
+    const data = REPORTS.find(([t]) => t === "Daily stock")![1];
+    for (const key of ["date", "onHand", "levelCount"]) {
+      const card = phoneCard(data.columns, { key, direction: "desc" });
+      expect(card.nameKey, key).toBe("date");
+    }
   });
 
   it("Purchase orders: named by the PO number, not the date", () => {
