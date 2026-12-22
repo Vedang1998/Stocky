@@ -2143,6 +2143,12 @@ describe("Transfer page", () => {
       Received: "3",
       "Still to account for": "14",
     });
+    // Four tiles: four columns once there is room, two on a phone. Polaris
+    // ignores a repeat() inside the container query, so the columns are
+    // written out.
+    expect(html).toContain(
+      'gridTemplateColumns="@container (inline-size &gt; 480px) 1fr 1fr 1fr 1fr, 1fr 1fr"',
+    );
     expect(html).toContain("2 counted in and not posted · 1 rejected");
     expect(html).toContain("Scanning counts units in at Shop floor.");
     expect(html).toContain("Count in all 14 units still to");
@@ -2420,7 +2426,7 @@ describe("Transfer page", () => {
         Shipped: "14",
         "Still to ship": "6",
         Received: "1",
-        "Still to account for": expect.any(String),
+        "Still to account for": "13",
       });
       expect(html).toContain("Still to ship");
       expect(html).toContain("Ship now");

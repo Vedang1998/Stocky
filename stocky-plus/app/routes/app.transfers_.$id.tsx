@@ -907,7 +907,7 @@ export default function TransferDetail() {
             <>
               <s-query-container>
                 <s-grid
-                  gridTemplateColumns={`@container (inline-size > 480px) repeat(${tiles.length}, 1fr), 1fr 1fr`}
+                  gridTemplateColumns={`@container (inline-size > 480px) ${tiles.map(() => "1fr").join(" ")}, 1fr 1fr`}
                   gap="small-200"
                 >
                   {tiles.map(({ label, value }) => (
