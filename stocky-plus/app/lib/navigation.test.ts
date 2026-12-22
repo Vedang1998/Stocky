@@ -40,8 +40,8 @@ describe("app navigation", () => {
 
   it("lists Suppliers and Reports among the first items and Settings last", () => {
     const labels = APP_NAV_ITEMS.map((item) => item.label);
-    expect(labels.indexOf("Suppliers")).toBeLessThan(4);
-    expect(labels.indexOf("Reports")).toBeLessThan(4);
+    expect(labels.indexOf("Suppliers")).toBeLessThan(5);
+    expect(labels.indexOf("Reports")).toBeLessThan(5);
     expect(labels.at(-1)).toBe("Settings");
   });
 

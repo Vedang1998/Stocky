@@ -9,21 +9,22 @@ export const APP_HOME: AppNavItem = { label: "Home", href: "/app" };
 /**
  * Sidebar order puts the daily buying and stock-moving work first and the
  * rarely visited pages last. Shopify shows the first few items and folds the
- * rest under "View more", so Suppliers and Reports come before the stock
- * movements and Settings is the last item. Labels, Bundles, Average costs,
- * Billing and the replenishment defaults live on the Settings page. An item
- * is listed only once its page exists; navigation.test.ts enforces that.
+ * rest under "View more", so Receiving, Suppliers and Reports come before the
+ * other stock movements and Settings is the last item. Labels, Bundles,
+ * Average costs, Billing and the replenishment defaults live on the Settings
+ * page. An item is listed only once its page exists; navigation.test.ts
+ * enforces that.
  */
 export const APP_NAV_ITEMS: readonly AppNavItem[] = [
   { label: "Replenishment", href: "/app/replenishment" },
   { label: "Purchase orders", href: "/app/purchase-orders" },
+  { label: "Receiving", href: "/app/warehouse" },
   { label: "Suppliers", href: "/app/suppliers" },
   { label: "Reports", href: "/app/reports" },
   { label: "Transfers", href: "/app/transfers" },
   { label: "Stocktakes", href: "/app/stocktakes" },
   { label: "Adjustments", href: "/app/adjustments" },
   { label: "Inventory", href: "/app/inventory" },
-  { label: "Receiving", href: "/app/warehouse" },
   { label: "Settings", href: "/app/settings" },
 ];
 

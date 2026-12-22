@@ -101,7 +101,9 @@ export default function Suppliers() {
               <s-paragraph>
                 {search
                   ? `No ${archived ? "archived" : "active"} suppliers match “${search}”.`
-                  : "No archived suppliers."}
+                  : archived
+                    ? "No archived suppliers."
+                    : "No more suppliers."}
               </s-paragraph>
             ) : (
               <EmptyState

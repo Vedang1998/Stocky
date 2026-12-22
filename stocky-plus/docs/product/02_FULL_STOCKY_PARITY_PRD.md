@@ -13,13 +13,13 @@ The application must reproduce every documented Stocky workflow that remains com
 - Home
 - Replenishment
 - Purchase orders
+- Receiving
 - Suppliers
 - Reports
 - Transfers
 - Stocktakes
 - Adjustments
 - Inventory
-- Receiving
 - Alerts
 - Settings (plan and billing, replenishment defaults, average costs, adjustment reasons, labels, bundles)
 
