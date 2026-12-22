@@ -45,16 +45,20 @@ function leadTime(days: number | null, measured: number | null): string {
 export default function Suppliers() {
   const { suppliers, page, hasNextPage, archived, search } =
     useLoaderData<typeof loader>();
+  // The empty state carries its own "Add supplier" button.
+  const firstUse = suppliers.length === 0 && !search && !archived && page === 1;
 
   return (
     <s-page heading="Suppliers">
-      <s-button
-        slot="primary-action"
-        variant="primary"
-        href="/app/suppliers/new"
-      >
-        Add supplier
-      </s-button>
+      {!firstUse && (
+        <s-button
+          slot="primary-action"
+          variant="primary"
+          href="/app/suppliers/new"
+        >
+          Add supplier
+        </s-button>
+      )}
 
       <s-section>
         <s-stack direction="block" gap="base">
@@ -93,7 +97,7 @@ export default function Suppliers() {
           </Form>
 
           {suppliers.length === 0 ? (
-            search || archived ? (
+            !firstUse ? (
               <s-paragraph>
                 {search
                   ? `No ${archived ? "archived" : "active"} suppliers match “${search}”.`

@@ -1761,8 +1761,9 @@ describe("purchase-order pages", () => {
       requireAdminTenant.mockResolvedValue({ admin, db: dbB });
       const otherShop = await page("/app/warehouse");
       expect(otherShop.data.orders).toEqual([]);
+      expect(otherShop.html).toContain("Nothing to receive");
       expect(otherShop.html).toContain(
-        "Nothing to receive. Purchase orders appear here once they are sent to the supplier.",
+        "Purchase orders appear here once they are sent to the supplier.",
       );
     });
 
