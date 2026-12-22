@@ -11,6 +11,8 @@ export default defineConfig({
       "scripts/tenant-enforcement/tests/**/*.test.ts",
       // D-048 claim-index concurrent rollout tests
       "scripts/sync-control-plane/tests/claim-indexes*.test.ts",
+      // Release step: who from the app is still connected
+      "scripts/release/tests/**/*.test.ts",
       // Reporter unit regression (P3-D047-R11) — no skip/todo probes here
       "scripts/vitest/fail-on-zero-passed-name-filter.test.ts",
     ],

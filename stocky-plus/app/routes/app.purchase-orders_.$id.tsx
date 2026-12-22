@@ -41,7 +41,7 @@ import {
 } from "../services/inventory-writes/plan-access.server";
 import { purchaseOrderPlanStep } from "../services/inventory-writes/plan-steps";
 import { actionFailure } from "../services/purchasing/action-result.server";
-import { requirePurchasingContext } from "../services/purchasing/actor.server";
+import { requireUploadContext } from "../services/purchasing/upload-context.server";
 import {
   purchaseOrderPdfParts,
   supplierEmailHref,
@@ -140,8 +140,12 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
 const MAX_FORM_BYTES = 2_000_000;
 
 export const action = async ({ request, params }: ActionFunctionArgs) => {
-  const context = await requirePurchasingContext({ request, params });
-  if (Number(request.headers.get("Content-Length") ?? 0) > MAX_FORM_BYTES) {
+  const context = await requireUploadContext({
+    request,
+    params,
+    maxFormBytes: MAX_FORM_BYTES,
+  });
+  if (!context) {
     return actionFailure("importLines", "The file is larger than 1 MB.");
   }
   const form = await request.formData();

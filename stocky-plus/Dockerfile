@@ -1,6 +1,8 @@
 # Three targets:
 #   runtime (default)  web server and background worker, production dependencies only
 #   release            migrations and role provisioning, run once per deploy
+#                      (Dockerfile.release is the same step for hosts that
+#                      cannot build a named target)
 #   build              intermediate
 #
 # The runtime image holds the schema but not the migrations, and nothing in
@@ -23,7 +25,7 @@ RUN npx prisma generate && NODE_ENV=production npm run build
 
 FROM build AS release
 USER node
-CMD ["npx", "prisma", "migrate", "deploy"]
+CMD ["npm", "run", "release"]
 
 FROM base AS runtime
 ENV NODE_ENV=production
