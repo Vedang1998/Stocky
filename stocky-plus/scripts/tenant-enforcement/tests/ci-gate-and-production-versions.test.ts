@@ -136,6 +136,12 @@ describe("CI Gate", () => {
     );
   });
 
+  it("runs even when a job it waits for failed", () => {
+    // Without `if: always()` a failed job leaves the gate skipped, and the
+    // branch rule counts a skipped required check as passed.
+    expect(workflowJob(yaml, "gate").body).toMatch(/^ {4}if: always\(\)\s*$/m);
+  });
+
   it("passes when every full-CI job succeeded", () => {
     expect(gateExitCode(yaml, fullCiRun(yaml))).toBe(0);
   });
@@ -180,6 +186,12 @@ describe("CI Gate", () => {
 
     expect(withoutMigrations).not.toBe(yaml);
     expect(jobsTheGateLetsThrough(withoutMigrations)).toEqual(["migrations"]);
+  });
+});
+
+describe("the workflow", () => {
+  it("lets no step or job fail without failing its job", () => {
+    expect(readCiWorkflow()).not.toMatch(/continue-on-error/);
   });
 });
 

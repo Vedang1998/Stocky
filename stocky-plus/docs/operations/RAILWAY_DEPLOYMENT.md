@@ -24,7 +24,7 @@ Names and where each value comes from. Values are entered in Railway by the owne
 
 Shared by the environment (generate each with `openssl rand -hex 32`, which is safe inside a URL):
 
-- `STOCKY_RUNTIME_ROLE_PASSWORD`, `STOCKY_CONTROL_PLANE_ROLE_PASSWORD`: the passwords the two app roles are created with. The release reads them only when it creates a role, which is the first release on a database. Changing one here later does not change the role; see "Changing a role password".
+- `STOCKY_RUNTIME_ROLE_PASSWORD`, `STOCKY_CONTROL_PLANE_ROLE_PASSWORD`: the passwords the two app roles are created with. The release reads them only when it creates a role, which is the first release on a database. Changing one here later does not change the role; see "Changing a role password". That first release sends each password to PostgreSQL inside its `CREATE ROLE` statement, so leave `log_statement` at its default `none` on the Postgres service until both roles exist; if the release fails while creating a role, treat the PostgreSQL log as holding that password and change it.
 
 `release`:
 
