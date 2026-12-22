@@ -266,7 +266,7 @@ describe("every other page", () => {
     });
   });
 
-  it("is not given a larger limit: only the two upload pages ask for one", () => {
+  it("is not given a larger limit: only the upload pages ask for one", () => {
     const appDir = join(__dirname, "..");
     const sources: string[] = [];
     const walk = (dir: string) => {
@@ -293,8 +293,9 @@ describe("every other page", () => {
       .sort();
 
     expect(asking).toEqual([
-      // The two pages that take a file.
+      // The pages that take a file.
       "routes/app.purchase-orders_.$id.tsx",
+      "routes/app.stocky-import.tsx",
       "routes/app.suppliers_.$id.tsx",
       // What carries their limit to the guard.
       "services/purchasing/actor.server.ts",
