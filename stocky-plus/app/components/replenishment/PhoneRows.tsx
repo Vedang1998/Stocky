@@ -51,10 +51,10 @@ export function PhoneRows({
                 <s-button
                   commandFor={detailModalId}
                   command="--show"
-                  accessibilityLabel={`Details and how the quantity for ${label} was calculated`}
+                  accessibilityLabel={`How the quantity for ${label} was calculated`}
                   onClick={() => onOpenDetail(line)}
                 >
-                  Details
+                  View
                 </s-button>
               </s-grid>
             </s-stack>
