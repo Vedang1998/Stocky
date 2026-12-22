@@ -32,7 +32,7 @@ Shared by the environment (generate each with `openssl rand -hex 32`, which is s
 |---|---|
 | `DATABASE_MIGRATION_URL` | The migration owner's direct connection, in the URL form below. See "Migration owner". |
 | `STOCKY_RUNTIME_ROLE_PASSWORD`, `STOCKY_CONTROL_PLANE_ROLE_PASSWORD` | References to the shared variables. |
-| `STOCKY_REQUIRE_NONSUPERUSER_OWNER` | `1` once the migration owner is no longer a superuser. Unset until then. |
+| `STOCKY_REQUIRE_NONSUPERUSER_OWNER` | `1`. The verifiers then fail if the migration owner is a superuser. |
 
 `web` and `worker`:
 
@@ -105,11 +105,23 @@ Deploy notes that say "run `tenant:enforcement:apply` and `sync:roles:provision`
 
 ## Migration owner
 
-The release step is written for a migration owner that is not a superuser (`STOCKY_REQUIRE_NONSUPERUSER_OWNER=1`), as `../phases/phase-1/PR3_DATABASE_ENFORCEMENT_RUNBOOK.md` requires. On `main` today that owner cannot finish the release once the sync roles own functions: `tenant:enforcement:apply` fails at `roles_prepared` with `permission denied to change default privileges`. The security lane has the fix.
+The release runs as a migration owner that is not a superuser, as `../phases/phase-1/PR3_DATABASE_ENFORCEMENT_RUNBOOK.md` requires; its section "Migration owner that is not a superuser" has the detail. CI runs `npm run release` twice as such an owner on every full run (`non-superuser-owner-release.test.ts`).
 
-Until it lands, the only route that passes is the stopgap: `DATABASE_MIGRATION_URL` is Railway's `postgres` superuser and `STOCKY_REQUIRE_NONSUPERUSER_OWNER` stays unset. This is an open risk, not the intended setup. After the fix: create the owner role, move the database and schema to it, point `DATABASE_MIGRATION_URL` at it and set the flag. Nothing in the release command changes.
+Set the owner up once, before the first release, while the database is still empty. Connected with `psql` as Railway's `postgres` superuser:
 
-A migration that replaces a function owned by `stocky_privacy_erasure_owner` or `stocky_receipt_probe_owner` has to run as that owner or a superuser. Check this before the first release under the narrower owner.
+```sql
+CREATE ROLE stocky_migration LOGIN NOSUPERUSER NOCREATEDB CREATEROLE NOBYPASSRLS NOINHERIT;
+\password stocky_migration
+ALTER DATABASE railway OWNER TO stocky_migration;
+```
+
+`\password` asks for the password (`openssl rand -hex 32`) and sends only its hash. `railway` is the database name in `${{Postgres.PGDATABASE}}`. Schema `public` belongs to whoever owns the database, so it needs no statement of its own.
+
+Then, on `release`: `DATABASE_MIGRATION_URL` is `stocky_migration` with that password, in the URL form above, and `STOCKY_REQUIRE_NONSUPERUSER_OWNER=1`. Nothing in the release command changes. The first release creates `stocky_runtime`, `stocky_control_plane` and the two function-owner roles as that owner. The `postgres` superuser is not used again and its URL is on no service.
+
+A database that a superuser has already released holds tables, functions and roles the new owner neither owns nor administers. Moving it is a longer job than the three statements above (every object changes owner, and each of the four roles needs the one-time grant in the PR3 runbook). Do not start the first production release as `postgres` and plan to narrow it later.
+
+A migration that replaces `stocky_privacy_erase_shop_batch` or `stocky_has_application_receipt` after the first release wraps its statements in the two blocks the PR3 runbook gives under "A later migration that changes a handed-over function".
 
 ## PostgreSQL 18
 
