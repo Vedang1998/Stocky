@@ -83,7 +83,7 @@ Shopify's submission rules of 2026-11-10 (same changelog, checked 2026-12-22):
 
 - A rejected app waits before it can be resubmitted, and the wait gets longer with each repeated rejection. The post gives no durations; it points to the "App submission paused" section of the review guide. Submit only when every row above is done, and fix all review feedback before resubmitting.
 - An app with zero installs six months after listing is removed from the App Store automatically. Line up pilot installs for launch.
-- The minimum of 10 installs on full-priced Shopify stores applies before a developer lists an additional app. It does not apply to ProPo, which is IVYY's first app.
+- The minimum of 10 installs on full-priced Shopify stores applies before a developer lists an additional app. It does not apply to ProPo, IVYY's first App Store listing.
 
 ## Deployment requirements
 
