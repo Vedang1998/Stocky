@@ -64,6 +64,7 @@ describe("runNightlyOrderFactsReconcile", () => {
       enqueued: 1,
       notDue: 0,
       waiting: 0,
+      stalled: 0,
       failed: 0,
     });
     expect(d.enqueue).toHaveBeenCalledWith(
@@ -116,6 +117,39 @@ describe("runNightlyOrderFactsReconcile", () => {
     expect((await runNightlyOrderFactsReconcile(busy, MORNING)).waiting).toBe(
       1,
     );
+  });
+
+  it("logs a shop whose reconcile has been in the way for more than a day", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const blockedBy = (createdAt: string) =>
+      deps({
+        enqueue: vi.fn(async () => ({
+          enqueued: false,
+          reason: "already_pending",
+          pending: { jobId: "job-9", state: "RUNNING", createdAt: new Date(createdAt) },
+        })),
+      });
+
+    // Created last night: still within a day, nothing logged.
+    expect(
+      await runNightlyOrderFactsReconcile(blockedBy("2026-12-15T12:00:00Z"), MORNING),
+    ).toMatchObject({ waiting: 1, stalled: 0 });
+    expect(warn).not.toHaveBeenCalled();
+
+    // Created two nights ago and still RUNNING: a stalled shop, logged.
+    expect(
+      await runNightlyOrderFactsReconcile(blockedBy("2026-12-14T09:00:00Z"), MORNING),
+    ).toMatchObject({ waiting: 1, stalled: 1 });
+    expect(warn).toHaveBeenCalledWith(
+      "Nightly order reconcile for shop-a.myshopify.com is blocked by job job-9 (RUNNING) created 2026-12-14T09:00:00.000Z",
+    );
+
+    // Later passes that night count it but do not log it again.
+    expect(
+      await runNightlyOrderFactsReconcile(blockedBy("2026-12-14T09:00:00Z"), MORNING),
+    ).toMatchObject({ stalled: 1 });
+    expect(warn).toHaveBeenCalledTimes(1);
+    warn.mockRestore();
   });
 
   it("goes on to the next shop when one fails", async () => {

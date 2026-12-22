@@ -12,12 +12,24 @@
 import { createHash } from "node:crypto";
 import { localDateOf } from "../../analytics/shop-calendar";
 import type { TenantAuthority } from "../../../tenant/authority.server";
+import type { PendingReconcile } from "../../../jobs/queue.server";
 import { ORDER_FACTS_NIGHTLY_MAX_ATTEMPTS } from "./constants";
 
 /** Local hour the nightly window opens. */
 export const NIGHTLY_RECONCILE_START_HOUR = 3;
 /** Shops are spread over this many minutes after the window opens. */
 export const NIGHTLY_RECONCILE_SPREAD_MINUTES = 120;
+/**
+ * A reconcile still in the way after this long has missed at least one night:
+ * a worker may have died with it RUNNING (RISK_REGISTER R-196), or its retries
+ * have backed off for hours. Nothing heals that on its own, so it is logged.
+ * This covers the nightly reconcile only; R-196 itself (any job type left
+ * RUNNING) is the job runner's to fix.
+ */
+export const NIGHTLY_RECONCILE_STALL_MS = 24 * 60 * 60_000;
+
+/** Shop id to the local date its stall was logged: once a night per process. */
+const stallLogged = new Map<string, string>();
 
 export type NightlyShop = {
   shopId: string;
@@ -33,7 +45,11 @@ export type NightlyReconcileDeps = {
     tenant: TenantAuthority,
     payload: Record<string, unknown>,
     options: { idempotencyKey: string; maxAttempts: number },
-  ) => Promise<{ enqueued: boolean; reason?: string }>;
+  ) => Promise<{
+    enqueued: boolean;
+    reason?: string;
+    pending?: PendingReconcile;
+  }>;
 };
 
 export type NightlyReconcileSummary = {
@@ -44,6 +60,8 @@ export type NightlyReconcileSummary = {
   notDue: number;
   /** Time zone unknown, history not imported yet, or a reconcile already running. */
   waiting: number;
+  /** Of `waiting`: blocked by a reconcile created more than a day ago. */
+  stalled: number;
   failed: number;
 };
 
@@ -96,6 +114,7 @@ export async function runNightlyOrderFactsReconcile(
     enqueued: 0,
     notDue: 0,
     waiting: 0,
+    stalled: 0,
     failed: 0,
   };
   for (const shop of await deps.planShops()) {
@@ -123,9 +142,18 @@ export async function runNightlyOrderFactsReconcile(
           maxAttempts: ORDER_FACTS_NIGHTLY_MAX_ATTEMPTS,
         },
       );
-      if (result.enqueued) summary.enqueued += 1;
-      else if (result.reason === "already_created") summary.notDue += 1;
-      else summary.waiting += 1;
+      if (result.enqueued) {
+        summary.enqueued += 1;
+        stallLogged.delete(shop.shopId);
+      } else if (result.reason === "already_created") {
+        summary.notDue += 1;
+      } else {
+        summary.waiting += 1;
+        if (result.pending && isStalled(result.pending, now)) {
+          summary.stalled += 1;
+          logStallOncePerNight(shop, localDate, result.pending);
+        }
+      }
     } catch (error) {
       summary.failed += 1;
       console.error(
@@ -135,4 +163,20 @@ export async function runNightlyOrderFactsReconcile(
     }
   }
   return summary;
+}
+
+function isStalled(pending: PendingReconcile, now: Date): boolean {
+  return now.getTime() - pending.createdAt.getTime() > NIGHTLY_RECONCILE_STALL_MS;
+}
+
+function logStallOncePerNight(
+  shop: NightlyShop,
+  localDate: string,
+  pending: PendingReconcile,
+): void {
+  if (stallLogged.get(shop.shopId) === localDate) return;
+  stallLogged.set(shop.shopId, localDate);
+  console.warn(
+    `Nightly order reconcile for ${shop.myshopifyDomain} is blocked by job ${pending.jobId} (${pending.state}) created ${pending.createdAt.toISOString()}`,
+  );
 }
