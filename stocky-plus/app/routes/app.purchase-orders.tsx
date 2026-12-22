@@ -173,7 +173,7 @@ export default function PurchaseOrders() {
                 <s-clickable
                   key={key}
                   href={listHref(key, "")}
-                  accessibilityLabel={`${count} ${label.toLowerCase()} purchase orders`}
+                  accessibilityLabel={`${label} purchase orders: ${count}`}
                   border="base"
                   borderRadius="base"
                   padding="base"

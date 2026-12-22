@@ -1233,7 +1233,7 @@ describe("purchase-order pages", () => {
       expect(html).toContain('href="/app/purchase-orders?view=incoming"');
       expect(html).toContain('href="/app/purchase-orders?view=overdue"');
       expect(html).toContain('href="/app/purchase-orders?view=draft"');
-      expect(html).toContain("1 incoming purchase orders");
+      expect(html).toContain("Incoming purchase orders: 1");
       expect(empty).toContain("No open purchase orders match “nothing-here”.");
       expect(html + empty).not.toMatch(/NaN|\[object Object\]|undefined/);
     });
