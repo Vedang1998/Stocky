@@ -43,6 +43,22 @@ export async function readCsvFile(
 }
 
 /**
+ * The CSV text of an uploaded form file, or the message to show beside the
+ * file field when there is no file or it is too large.
+ */
+export async function readUploadedCsv(
+  formData: FormData,
+  field: string,
+): Promise<{ csv: string } | { error: string }> {
+  const file = formData.get(field);
+  if (!(file instanceof Blob) || file.size === 0) return { error: "Choose a CSV file to import." };
+  const csv = await readCsvFile(file);
+  return csv === null
+    ? { error: `The file is larger than ${MAX_CSV_IMPORT_BYTES / 1_000_000} MB.` }
+    : { csv };
+}
+
+/**
  * The file's records. A text CSV never holds a NUL; a spreadsheet or a
  * UTF-16 export does, and PostgreSQL cannot look one up or store it.
  */
@@ -58,8 +74,12 @@ export function readCsvRecords(csv: string): string[][] {
 /**
  * RFC 4180 records: comma separated, fields optionally quoted with doubled
  * quotes inside, CRLF or LF line ends. A leading byte-order mark is ignored.
+ * With `maxRows`, reading stops with an error as soon as there would be more
+ * rows than that after the header (the first record), so a file of millions
+ * of tiny or empty lines costs no more than the limit allows.
  */
-export function parseCsvRecords(text: string): string[][] {
+export function parseCsvRecords(text: string, maxRows = Infinity): string[][] {
+  const maxRecords = maxRows + 1;
   const source = text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
   const records: string[][] = [];
   let record: string[] = [];
@@ -90,6 +110,7 @@ export function parseCsvRecords(text: string): string[][] {
       field = "";
     } else if (char === "\n" || char === "\r") {
       record.push(field);
+      if (records.length >= maxRecords) throw tooManyRows(maxRows);
       records.push(record);
       record = [];
       field = "";
@@ -104,9 +125,14 @@ export function parseCsvRecords(text: string): string[][] {
   }
   if (field !== "" || record.length > 0) {
     record.push(field);
+    if (records.length >= maxRecords) throw tooManyRows(maxRows);
     records.push(record);
   }
   return records;
+}
+
+function tooManyRows(maxRows: number) {
+  return invalidInput(`The file has more than ${maxRows.toLocaleString("en-US")} rows.`);
 }
 
 /** Each column's index, found by any of its accepted header names. */

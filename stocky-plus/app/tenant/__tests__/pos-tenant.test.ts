@@ -250,6 +250,29 @@ describe("POS tenant authority", () => {
     expect(ctx.tenant.shopId).toBe(shopAId);
   });
 
+  it("accepts a destination with a trailing slash", async () => {
+    const ctx = await requirePosTenant({
+      request: posRequest(),
+      authenticatePos: posAuth({ dest: `https://${SHOP_A_DOMAIN}/` }),
+      apiKey: API_KEY,
+    });
+    expect(ctx.tenant.shopId).toBe(shopAId);
+  });
+
+  it("rejects an upper-case destination even with a matching issuer", async () => {
+    const host = SHOP_A_DOMAIN.toUpperCase();
+    await expect(
+      requirePosTenant({
+        request: posRequest(),
+        authenticatePos: posAuth({
+          dest: `https://${host}`,
+          iss: `https://${host}/admin`,
+        }),
+        apiKey: API_KEY,
+      }),
+    ).rejects.toMatchObject({ code: "token_issuer_mismatch" });
+  });
+
   it("fails closed for a shop with no canonical record", async () => {
     await expect(
       requirePosTenant({

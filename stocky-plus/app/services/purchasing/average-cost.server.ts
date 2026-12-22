@@ -1,13 +1,15 @@
 /**
  * Average unit cost, Stocky's way (Q-005). Receiving moves a variant's
- * average and records why; nothing else does. The arithmetic and Stocky's
+ * average and records why; the Stocky import can start one that a variant
+ * does not have yet; nothing else sets it. The arithmetic and Stocky's
  * exceptions are in `lib/purchasing/average-cost.ts`; the rules are in
  * docs/purchasing/AVERAGE_COST.md.
  *
- * Runs inside the transaction that settles a receipt or its reversal, after
- * the receipt was claimed, so each receipt line moves the average once. It
- * must never fail that settlement: a line whose cost cannot be used is left
- * out and counted, and the statements are batched where the order allows.
+ * Receiving runs inside the transaction that settles a receipt or its
+ * reversal, after the receipt was claimed, so each receipt line moves the
+ * average once. It must never fail that settlement: a line whose cost cannot
+ * be used is left out and counted, and the statements are batched where the
+ * order allows.
  */
 import { randomUUID } from "node:crypto";
 import type { Prisma } from "@prisma/client";
@@ -427,14 +429,18 @@ export async function setOpeningAverages(
   if (open.length === 0) return { set: 0, kept: costs.length };
   // Locked before writing; a receipt may have set one since the read above.
   const averages = await lockAverages(tx, open.map((entry) => entry.variantGid));
-  let set = 0;
-  for (const { variantGid, cost } of open) {
-    const row = averages.get(variantGid);
-    if (row?.averageCost && row.currencyCode === currencyCode) continue;
-    const opening: { id: string } = await tx.averageCostEvent.create({
-      data: {
+  const openings = open
+    .filter(({ variantGid }) => {
+      const row = averages.get(variantGid);
+      return !row?.averageCost || row.currencyCode !== currencyCode;
+    })
+    .map((entry) => ({ ...entry, eventId: randomUUID() }));
+  if (openings.length > 0) {
+    await tx.averageCostEvent.createMany({
+      data: openings.map(({ variantGid, cost, eventId }) => ({
+        id: eventId,
         variantGid,
-        kind: "OPENING",
+        kind: "OPENING" as const,
         rule: "OPENING" satisfies AverageCostRule,
         quantity: 0,
         unitCost: cost,
@@ -443,16 +449,16 @@ export async function setOpeningAverages(
         source: input.source,
         actorType: input.actor.type,
         actorId: input.actor.id,
-      },
-      select: { id: true },
+      })),
     });
+  }
+  for (const { variantGid, cost, eventId } of openings) {
     await tx.variantAverageCost.updateMany({
       where: { variantGid },
-      data: { averageCost: cost, currencyCode, lastEventId: opening.id, shopifyCostPending: true },
+      data: { averageCost: cost, currencyCode, lastEventId: eventId, shopifyCostPending: true },
     });
-    set += 1;
   }
-  return { set, kept: costs.length - set };
+  return { set: openings.length, kept: costs.length - openings.length };
 }
 
 /** Which of these variants already have an average in the shop's currency. */

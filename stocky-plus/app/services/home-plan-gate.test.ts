@@ -290,6 +290,97 @@ describe("Home page plan gate (SEC-18)", () => {
     });
   });
 
+  describe("a shop close to its plan's limits", () => {
+    beforeEach(() => {
+      db.shopSettings.findUnique.mockResolvedValue({
+        subscriptionActive: true,
+        subscriptionPlan: "essentials",
+        subscriptionEndsAt: null,
+      });
+      db.shopifyVariantFact.count.mockResolvedValue(2_000);
+    });
+    afterEach(() => {
+      db.shopifyVariantFact.count.mockResolvedValue(1);
+    });
+
+    it("warns before the block, without pausing anything", async () => {
+      page.loaderData = await load();
+      const { default: Dashboard } = await import("../routes/app._index");
+
+      const html = renderToStaticMarkup(createElement(Dashboard));
+
+      expect(page.loaderData).toMatchObject({
+        planActive: true,
+        overLimit: null,
+      });
+      expect(html).toContain(
+        'heading="Close to your ProPo plan&#x27;s limits"',
+      );
+      expect(html).toContain(
+        "Close to the Essentials plan&#x27;s limits: 2,000 active variants of 2,500.",
+      );
+      expect(html).not.toContain("over its ProPo plan");
+      expect(html).toContain(
+        '<s-link href="/app/billing">Open Billing</s-link>',
+      );
+      // One count per limit serves both the block check and the warning.
+      expect(db.shopifyVariantFact.count).toHaveBeenCalledTimes(1);
+      expect(await post(WRITES[0])).toEqual({ synced: true });
+    });
+
+    it("warns no one when every limit is below 80% (R267-2)", async () => {
+      db.shopifyVariantFact.count.mockResolvedValue(1_999);
+
+      page.loaderData = await load();
+      const { default: Dashboard } = await import("../routes/app._index");
+      const html = renderToStaticMarkup(createElement(Dashboard));
+
+      expect(page.loaderData).toMatchObject({
+        overLimit: null,
+        nearLimit: null,
+      });
+      expect(html).not.toContain("Close to your ProPo plan");
+    });
+
+    it("shows only the block when one limit is over and another near (R267-2)", async () => {
+      db.shopSettings.findUnique.mockResolvedValue({
+        subscriptionActive: true,
+        subscriptionPlan: "growth",
+        subscriptionEndsAt: null,
+      });
+      // Growth: 6 of 5 locations is over; 12,000 of 15,000 variants is near.
+      db.shopifyLocationFact.count.mockResolvedValue(6);
+      db.shopifyVariantFact.count.mockResolvedValue(12_000);
+
+      const data = await load();
+
+      expect(data.overLimit).toContain("Over the Growth plan");
+      expect(data.nearLimit).toBeNull();
+      db.shopifyLocationFact.count.mockResolvedValue(1);
+    });
+
+    it("shows only the block once a limit is exceeded", async () => {
+      db.shopifyVariantFact.count.mockResolvedValue(2_600);
+
+      const data = await load();
+
+      expect(data.overLimit).toContain("Over the Essentials plan");
+      expect(data.nearLimit).toBeNull();
+    });
+
+    it("warns no one without an active plan", async () => {
+      db.shopSettings.findUnique.mockResolvedValue({
+        subscriptionActive: false,
+        subscriptionPlan: "essentials",
+      });
+
+      const data = await load();
+
+      expect(data.nearLimit).toBeNull();
+      expect(db.shopifyVariantFact.count).not.toHaveBeenCalled();
+    });
+  });
+
   it("hands Home a few low-stock lines with a readable name, not the alert table", async () => {
     db.shopSettings.findUnique.mockResolvedValue({ subscriptionActive: true });
     loadLowStockPreview.mockResolvedValue({
@@ -543,5 +634,83 @@ describe("Home page plan gate (SEC-18)", () => {
     expect(renderToStaticMarkup(createElement(Dashboard))).not.toContain(
       "Your last 30 days",
     );
+  });
+
+  describe("trial-end reminder", () => {
+    const NOW = new Date("2026-12-20T12:00:00Z");
+    const settingsEndingIn = (hours: number | null) => ({
+      subscriptionActive: true,
+      subscriptionPlan: "growth",
+      subscriptionEndsAt: null,
+      trialEndsAt:
+        hours === null ? null : new Date(NOW.getTime() + hours * 3_600_000),
+    });
+
+    it("hands Home a notice with the days left and what the shop did, in the last three days", async () => {
+      vi.useFakeTimers({ now: NOW });
+      db.shopSettings.findUnique.mockResolvedValue(settingsEndingIn(50));
+      loadActivitySummary.mockResolvedValue({
+        ordersPlaced: 2,
+        receiptsPosted: 0,
+        countsCompleted: 1,
+      });
+
+      page.loaderData = await load();
+      const { default: Dashboard } = await import("../routes/app._index");
+      const html = renderToStaticMarkup(createElement(Dashboard));
+
+      expect(
+        (page.loaderData as { trialNotice: unknown }).trialNotice,
+      ).toEqual({
+        daysLeft: 3,
+        activitySummary: "2 orders placed and 1 stock count completed",
+      });
+      expect(html).toContain('heading="Your free trial ends in 3 days"');
+      expect(html).toContain("2 orders placed and 1 stock count completed");
+    });
+
+    it("shows nothing more than three days out, after the end passed since the last plan read, or without a trial", async () => {
+      vi.useFakeTimers({ now: NOW });
+      for (const hours of [73, -2, null]) {
+        db.shopSettings.findUnique.mockResolvedValue(settingsEndingIn(hours));
+        page.loaderData = await load();
+        const { default: Dashboard } = await import("../routes/app._index");
+
+        expect(
+          (page.loaderData as { trialNotice: unknown }).trialNotice,
+        ).toBeNull();
+        expect(renderToStaticMarkup(createElement(Dashboard))).not.toContain(
+          "Your free trial",
+        );
+      }
+    });
+
+    it("shows nothing beside the plan-ended banner when a stale snapshot still holds a trial end", async () => {
+      vi.useFakeTimers({ now: NOW });
+      db.shopSettings.findUnique.mockResolvedValue({
+        ...settingsEndingIn(50),
+        subscriptionEndsAt: new Date(NOW.getTime() - 3_600_000),
+      });
+
+      page.loaderData = await load();
+      const { default: Dashboard } = await import("../routes/app._index");
+      const html = renderToStaticMarkup(createElement(Dashboard));
+
+      expect(
+        (page.loaderData as { planActive: boolean }).planActive,
+      ).toBe(false);
+      expect(
+        (page.loaderData as { trialNotice: unknown }).trialNotice,
+      ).toBeNull();
+      expect(html).not.toContain("Your free trial");
+    });
+
+    it("shows nothing for a shop with no settings row yet", async () => {
+      db.shopSettings.findUnique.mockResolvedValue(null);
+
+      const data = (await load()) as { trialNotice: unknown };
+
+      expect(data.trialNotice).toBeNull();
+    });
   });
 });

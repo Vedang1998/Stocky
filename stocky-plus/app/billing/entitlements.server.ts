@@ -3,6 +3,7 @@
  * what a shop may do; they never compare plan names or prices themselves.
  */
 import { Prisma } from "@prisma/client";
+import { HttpResponseError } from "@shopify/shopify-api";
 import type { AdminGraphQLClient } from "../services/shopify-gql.server";
 import type { TenantDb } from "../tenant/tenant-db.server";
 import {
@@ -11,13 +12,17 @@ import {
   NO_PLAN_SNAPSHOT,
   PLAN_ENDED_MESSAGE,
   planLimitMessage,
+  planLimitWarningMessage,
   resolveEntitlements,
   snapshotAllowsChanges,
   snapshotHasEnded,
   type EntitlementSnapshot,
   type ShopEntitlements,
 } from "./entitlements";
-import { findPlanLimitBreaches } from "./plan-limits.server";
+import {
+  findPlanLimitBreaches,
+  findPlanLimitStatus,
+} from "./plan-limits.server";
 import { findSelfServePlan, type CapabilityKey } from "./plans";
 import { subscriptionSourceFor } from "./subscription-source.server";
 
@@ -185,7 +190,8 @@ function sameSnapshot(a: EntitlementSnapshot, b: EntitlementSnapshot): boolean {
   return (
     a.subscriptionActive === b.subscriptionActive &&
     a.subscriptionPlan === b.subscriptionPlan &&
-    a.subscriptionEndsAt?.getTime() === b.subscriptionEndsAt?.getTime()
+    a.subscriptionEndsAt?.getTime() === b.subscriptionEndsAt?.getTime() &&
+    a.trialEndsAt?.getTime() === b.trialEndsAt?.getTime()
   );
 }
 
@@ -199,6 +205,7 @@ async function readSnapshot(
       subscriptionActive: true,
       subscriptionPlan: true,
       subscriptionEndsAt: true,
+      trialEndsAt: true,
     },
   });
 }
@@ -301,6 +308,7 @@ async function storeIfUnchanged(
       subscriptionActive: expected.subscriptionActive,
       subscriptionPlan: expected.subscriptionPlan,
       subscriptionEndsAt: expected.subscriptionEndsAt,
+      trialEndsAt: expected.trialEndsAt,
     },
     data: next,
   });
@@ -323,8 +331,11 @@ async function storeIfUnchanged(
  * the next request sees a renewed plan or no plan and reads Shopify no more
  * (a subscription still listed past its end counts as no plan, R207-4). A
  * failed or slow read is logged and the stored plan decides. Requests of one
- * shop share the read in flight, and after a failure they decide on the
- * stored plan for `ENDED_PLAN_READ_PAUSE_MS` before reading again (R212-3).
+ * shop share the read in flight, including making its client, all under the
+ * same time limit (R299-2, R299-5). After Shopify fails or does not answer
+ * they decide on the stored plan for `ENDED_PLAN_READ_PAUSE_MS` before
+ * reading again (R212-3). A client that cannot be made in time, and Shopify
+ * refusing the session (401, 403), pause no one (R244-1, R299-1).
  */
 export async function readPlanSnapshot(
   db: TenantDb,
@@ -336,6 +347,7 @@ export async function readPlanSnapshot(
       subscriptionActive: true,
       subscriptionPlan: true,
       subscriptionEndsAt: true,
+      trialEndsAt: true,
     },
   });
   if (!admin || !stored || !snapshotHasEnded(stored)) return stored;
@@ -346,11 +358,16 @@ export async function readPlanSnapshot(
     if (Date.now() - earlier.failedAt < ENDED_PLAN_READ_PAUSE_MS) return stored;
     endedPlanReads.delete(shopId);
   }
-  const read = earlier?.read ?? startEndedPlanRead(db, admin, stored);
+  const shared =
+    earlier?.read !== undefined
+      ? earlier
+      : startEndedPlanRead(db, admin, stored);
   try {
-    return await withTimeout(read, ENDED_PLAN_READ_TIMEOUT_MS);
+    return await withTimeout(shared.read, ENDED_PLAN_READ_TIMEOUT_MS);
   } catch (error) {
-    pauseEndedPlanReads(shopId);
+    // No client in time: the next request makes its own, and no one pauses.
+    if (!shared.built) forget(shopId, shared.read);
+    else if (pausesReads(error)) pauseAfter(shopId, shared.read);
     console.error(
       "[billing] reading an ended plan again failed:",
       describeFailure(error),
@@ -369,42 +386,98 @@ export async function readPlanSnapshot(
 export const ENDED_PLAN_READ_PAUSE_MS = 30_000;
 
 /**
+ * A gate read of an ended plan in flight. `built` turns true once its client
+ * is made, so a failure after that is Shopify's, not the client's.
+ */
+type SharedRead = {
+  read: Promise<EntitlementSnapshot | null>;
+  built: boolean;
+  failedAt?: undefined;
+};
+
+/**
  * Per shop, in this process: the gate read of an ended plan in flight, which
  * every request of that shop shares, or when the last one failed.
  */
 const endedPlanReads = new Map<
   string,
-  | { read: Promise<EntitlementSnapshot | null>; failedAt?: undefined }
-  | { read?: undefined; failedAt: number }
+  SharedRead | { read?: undefined; failedAt: number }
 >();
 
 function startEndedPlanRead(
   db: TenantDb,
   admin: PlanReadAdmin,
   stored: EntitlementSnapshot,
-): Promise<EntitlementSnapshot | null> {
+): SharedRead {
   const { shopId } = db.authority;
-  const read = Promise.resolve(typeof admin === "function" ? admin() : admin)
-    .then((client) => readShopEntitlements({ admin: client, db }))
-    .then((entitlements) =>
-      storeIfUnchanged(db, stored, entitlementSnapshot(entitlements)),
-    );
-  endedPlanReads.set(shopId, { read });
-  // When the read lands, even after its waiters stopped waiting, it ends the
-  // shop's entry: a success clears it, so the next ended request reads again,
-  // and a failure pauses. A newer read already in flight is left alone.
-  const settle = (next: () => void) => () => {
-    const entry = endedPlanReads.get(shopId);
-    if (!entry?.read || entry.read === read) next();
+  const shared: SharedRead = {
+    built: false,
+    // Inside the chain: a builder that throws at once fails this read like
+    // one that rejects (R244-4).
+    read: Promise.resolve()
+      .then(() => (typeof admin === "function" ? admin() : admin))
+      .then((client) => {
+        shared.built = true;
+        return readShopEntitlements({ admin: client, db });
+      })
+      .then((entitlements) =>
+        storeIfUnchanged(db, stored, entitlementSnapshot(entitlements)),
+      ),
   };
+  const { read } = shared;
+  endedPlanReads.set(shopId, shared);
+  // When the read lands, even after its waiters stopped waiting: a success
+  // ends the shop's entry or its pause, so the next ended request reads
+  // again; a failure pauses only if this read is still the shop's current
+  // one. A newer read in flight is left alone.
   read.then(
-    settle(() => endedPlanReads.delete(shopId)),
-    settle(() => pauseEndedPlanReads(shopId)),
+    () => {
+      const entry = endedPlanReads.get(shopId);
+      if (!entry?.read || entry.read === read) endedPlanReads.delete(shopId);
+    },
+    (error: unknown) => {
+      if (shared.built && pausesReads(error)) pauseAfter(shopId, read);
+      else forget(shopId, read);
+    },
   );
-  return read;
+  return shared;
 }
 
-function pauseEndedPlanReads(shopId: string): void {
+/**
+ * Shopify down, throttling or not answering pauses the shop's reads. Shopify
+ * refusing the request's session (401, 403) does not: the next request, with
+ * its own session, reads again (R244-1). The embedded client throws these as
+ * a `Response`, the offline client used for POS as `HttpResponseError`
+ * (R299-1, R299-3).
+ */
+function pausesReads(error: unknown): boolean {
+  const status =
+    error instanceof Response
+      ? error.status
+      : error instanceof HttpResponseError
+        ? error.response.code
+        : undefined;
+  return status !== 401 && status !== 403;
+}
+
+/** Ends the shop's entry if `read` is still the one in flight. */
+function forget(
+  shopId: string,
+  read: Promise<EntitlementSnapshot | null>,
+): void {
+  if (endedPlanReads.get(shopId)?.read === read) endedPlanReads.delete(shopId);
+}
+
+/**
+ * Starts the pause only while `read` is still the shop's read in flight: a
+ * pause already running is not moved forward by a later waiter's time-out,
+ * and a read that fails after its pause ended starts none (R244-3).
+ */
+function pauseAfter(
+  shopId: string,
+  read: Promise<EntitlementSnapshot | null>,
+): void {
+  if (endedPlanReads.get(shopId)?.read !== read) return;
   endedPlanReads.set(shopId, { failedAt: Date.now() });
 }
 
@@ -457,6 +530,22 @@ export async function planLimitRefusal(
   const breaches = await findPlanLimitBreaches(db, plan);
   return breaches.length > 0
     ? planLimitMessage(plan.displayName, breaches)
+    : null;
+}
+
+/**
+ * Home's warning for a shop that may still start new work but is close to
+ * its plan's location or active variant limit, or null.
+ */
+export async function planLimitWarning(
+  db: TenantDb,
+  settings: EntitlementSnapshot | null,
+): Promise<string | null> {
+  const plan = findSelfServePlan(settings?.subscriptionPlan);
+  if (!plan) return null;
+  const { nearing } = await findPlanLimitStatus(db, plan);
+  return nearing.length > 0
+    ? planLimitWarningMessage(plan.displayName, nearing)
     : null;
 }
 

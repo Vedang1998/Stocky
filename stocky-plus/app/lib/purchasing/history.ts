@@ -101,13 +101,21 @@ export function describePurchasingEvent(
       const origin =
         details.source === "replenishment"
           ? " from replenishment suggestions"
-          : details.source === "duplicate" &&
+          : details.source === "file_import"
+            ? " from an imported file"
+            : details.source === "duplicate" &&
               typeof details.copiedFrom === "string"
             ? ` as a copy of ${details.copiedFrom}`
             : "";
       return lines === null
         ? `Draft created${origin}.`
         : `Draft created${origin} with ${plural(lines, "line", "lines")}.`;
+    }
+    case "purchase_order.imported": {
+      const lines = count(details.lineCount);
+      return lines === null
+        ? "Imported from Stocky."
+        : `Imported from Stocky with ${plural(lines, "line", "lines")}.`;
     }
     case "purchase_order.header_updated": {
       const fields = fieldList(details.fields, HEADER_FIELD_LABELS);
