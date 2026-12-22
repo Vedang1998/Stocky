@@ -22,6 +22,9 @@ export type LineSalesNumbers = SalesPace & {
   sold: Record<RecentSalesWindow, string>;
 };
 
+/** "tooMany" when the products are on more orders than one page reads. */
+export type LineSalesRead = RecentSales | "tooMany";
+
 /** Null for a variant the read did not ask about. */
 export function lineSalesNumbers(
   sales: RecentSales,

@@ -192,6 +192,7 @@ export default function PurchaseOrderPreview() {
           order={order}
           stock={stock}
           sales={sales}
+          timeZone={timeZone}
           editLineId={editedLine?.id ?? null}
           pageHref={pageHref}
         />

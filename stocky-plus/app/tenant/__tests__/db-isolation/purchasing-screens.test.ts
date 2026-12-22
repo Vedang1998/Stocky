@@ -16,7 +16,10 @@ import { Prisma, type PrismaClient } from "@prisma/client";
 import * as reactPdf from "@react-pdf/renderer";
 import { createElement, isValidElement } from "react";
 import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
-import { OrderLines } from "../../../components/purchasing/OrderLines";
+import {
+  OrderLines,
+  type LineSalesState,
+} from "../../../components/purchasing/OrderLines";
 import { RECEIVING_OFF_MESSAGE } from "../../../lib/po-display";
 import {
   formatCalendarDate,
@@ -29,6 +32,7 @@ import {
   STALE_PAGE_MESSAGE,
   type PurchasingActionResult,
 } from "../../../services/purchasing/action-result.server";
+import { loadLineSales } from "../../../services/purchasing/line-insights.server";
 import type { PurchasingActor } from "../../../services/purchasing/actor.server";
 import {
   receiveDelivery,
@@ -2476,6 +2480,25 @@ describe("purchase-order pages", () => {
       return { route, page, sales: await sales };
     }
 
+    function renderLines(
+      page: Awaited<ReturnType<typeof load>>["page"],
+      sales: LineSalesState,
+      stock = page.stock,
+    ) {
+      return renderRoute(
+        () =>
+          createElement(OrderLines, {
+            order: page.order,
+            stock,
+            sales,
+            timeZone: page.timeZone,
+            editLineId: null,
+            pageHref: "/preview",
+          }),
+        null,
+      );
+    }
+
     async function render(id: string, search = "", actionData?: unknown) {
       const { route, page } = await load(id, search);
       return renderRoute(route.default, page, actionData, search);
@@ -2495,23 +2518,10 @@ describe("purchase-order pages", () => {
         availableTotal: 12,
         onOtherOrders: 10,
       });
-      expect(sales?.byVariant.get(BLUE)).toEqual({
-        30: 15,
-        60: 15,
-        90: 15,
-      });
+      if (sales === null || sales === "tooMany") throw new Error("not read");
+      expect(sales.byVariant.get(BLUE)).toEqual({ 30: 15, 60: 15, 90: 15 });
 
-      const html = await renderRoute(
-        () =>
-          createElement(OrderLines, {
-            order: page.order,
-            stock: page.stock,
-            sales: sales ?? "failed",
-            editLineId: null,
-            pageHref: "/preview",
-          }),
-        null,
-      );
+      const html = await renderLines(page, sales);
       const cells = [...html.matchAll(/<s-table-cell>(.*?)<\/s-table-cell>/gs)]
         .map((match) => match[1])
         .slice(1, 13);
@@ -2665,20 +2675,41 @@ describe("purchase-order pages", () => {
     it("shows the order without the sales and stock numbers when they cannot be read", async () => {
       const po = await purchaseOrder();
       const { page } = await load(po.id);
-      const html = await renderRoute(
-        () =>
-          createElement(OrderLines, {
-            order: page.order,
-            stock: null,
-            sales: "failed",
-            editLineId: null,
-            pageHref: "/preview",
-          }),
-        null,
-      );
+      const html = await renderLines(page, "failed", null);
       expect(html).toContain("Stock levels could not be loaded.");
       expect(html).toContain("Recent sales could not be loaded.");
       expect(html).toContain("$25.00");
+    });
+
+    it("says how fresh the sales are and which orders they leave out", async () => {
+      const po = await purchaseOrder();
+      const { page, sales } = await load(po.id);
+      if (sales === null || sales === "tooMany") throw new Error("not read");
+      const complete = await renderLines(page, sales);
+      expect(complete).toMatch(/Last order change: \w{3} \d+, \d{4}/);
+      expect(complete).not.toContain("left out");
+
+      const partial = await renderLines(page, {
+        ...sales,
+        leftOut: { inconsistentOrders: 2, stillSyncing: 3 },
+      });
+      expect(partial).toContain("contradict each other: 2.");
+      expect(partial).toContain("not counted yet: 3.");
+    });
+
+    it("opens the order and says so when there are too many recent orders to count", async () => {
+      const po = await purchaseOrder();
+      const { page } = await load(po.id);
+      const sales = await loadLineSales(dbA, page.order, {
+        timeZone: page.timeZone,
+        installedAt: null,
+        maxOrders: 0,
+      });
+      expect(sales).toBe("tooMany");
+      const html = await renderLines(page, "tooMany");
+      expect(html).toContain("too many recent orders to count on this page");
+      expect(html).toContain("$25.00");
+      expect(html).not.toContain("could not be loaded");
     });
 
     it("reads the order again after a save or a search, not to open a line", async () => {

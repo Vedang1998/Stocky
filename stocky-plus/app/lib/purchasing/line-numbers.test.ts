@@ -14,7 +14,9 @@ function sales(historyStart: string | null, sold: Array<[string, number]>) {
       localDate: localDate,
       netUnits,
     })),
-    historyStartLocalDate: historyStart ? historyStart : null,
+    historyStartLocalDate: historyStart,
+    leftOut: { inconsistentOrders: 0, stillSyncing: 0 },
+    latestOrderChangeAt: null,
   });
 }
 

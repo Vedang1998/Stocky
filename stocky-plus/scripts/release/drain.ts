@@ -49,14 +49,15 @@ const DEFAULT_DRAIN_WAIT: DrainWait = { attempts: 15, delayMs: 2_000 };
  */
 export async function waitForStoppedApp(
   read: () => Promise<AppSessions[]>,
-  wait: DrainWait = DEFAULT_DRAIN_WAIT,
+  wait: Partial<DrainWait> = {},
 ): Promise<AppSessions[]> {
+  const { attempts, delayMs } = { ...DEFAULT_DRAIN_WAIT, ...wait };
   const sleep =
     wait.sleep ??
     ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   for (let attempt = 1; ; attempt += 1) {
     const connected = await read();
-    if (connected.length === 0 || attempt >= wait.attempts) return connected;
-    await sleep(wait.delayMs);
+    if (connected.length === 0 || attempt >= attempts) return connected;
+    await sleep(delayMs);
   }
 }

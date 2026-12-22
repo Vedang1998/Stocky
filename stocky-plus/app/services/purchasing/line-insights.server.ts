@@ -8,12 +8,13 @@
  */
 import type { TenantDb } from "../../tenant/tenant-db.server";
 import { loadCatalogVariants } from "../../lib/analytics/catalog.server";
-import type { RecentSales } from "../../lib/analytics/recent-sales";
 import { loadRecentVariantSales } from "../../lib/analytics/recent-sales.server";
+import { SalesHistoryTooLargeError } from "../../lib/analytics/sales-history.server";
 import {
   addQuantity,
   loadStockLevels,
 } from "../../lib/analytics/stock-levels.server";
+import type { LineSalesRead } from "../../lib/purchasing/line-numbers";
 import { getIncomingQuantities } from "./planning.server";
 import type { PurchaseOrderView } from "./purchase-order-view.server";
 
@@ -83,13 +84,22 @@ export async function loadLineStock(
 }
 
 /** Units sold in the last 30, 60 and 90 days, for every line of the order. */
-export function loadLineSales(
+export async function loadLineSales(
   db: TenantDb,
   order: PurchaseOrderView,
-  shop: { timeZone: string | null; installedAt: Date | null },
-): Promise<RecentSales> {
-  return loadRecentVariantSales(db, {
-    variantGids: orderVariantGids(order),
-    ...shop,
-  });
+  input: {
+    timeZone: string | null;
+    installedAt: Date | null;
+    maxOrders?: number;
+  },
+): Promise<LineSalesRead> {
+  try {
+    return await loadRecentVariantSales(db, {
+      variantGids: orderVariantGids(order),
+      ...input,
+    });
+  } catch (error) {
+    if (error instanceof SalesHistoryTooLargeError) return "tooMany";
+    throw error;
+  }
 }

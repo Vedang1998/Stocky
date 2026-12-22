@@ -1,10 +1,11 @@
 import { memo, useEffect, useState } from "react";
-import type { RecentSales } from "../../lib/analytics/recent-sales";
+import { leftOutText } from "../../lib/analytics/recent-sales";
 import { formatMoney, MISSING_VALUE } from "../../lib/decimal-format";
-import { destinationName } from "../../lib/purchasing/display";
+import { destinationName, formatMoment } from "../../lib/purchasing/display";
 import {
   lineSalesNumbers,
   type LineSalesNumbers,
+  type LineSalesRead,
 } from "../../lib/purchasing/line-numbers";
 import type { LineStock } from "../../services/purchasing/line-insights.server";
 import type {
@@ -25,19 +26,19 @@ import {
 const NUMBERS_MODAL_ID = "purchase-order-line-numbers";
 
 /** Sales arrive after the page; "failed" when they could not be read. */
-export type LineSalesState = RecentSales | "loading" | "failed";
+export type LineSalesState = LineSalesRead | "loading" | "failed";
 
 /**
  * The state of sales that are still being read when the page opens. After a
  * change to the order the earlier numbers stay until the new ones arrive.
  */
 export function useLineSales(
-  read: Promise<RecentSales | null>,
+  read: Promise<LineSalesRead | null>,
 ): LineSalesState {
   const [state, setState] = useState<LineSalesState>("loading");
   useEffect(() => {
     let current = true;
-    const settle = (sales: RecentSales | null) => {
+    const settle = (sales: LineSalesRead | null) => {
       if (current) setState(sales ?? "failed");
     };
     read.then(settle, () => settle(null));
@@ -53,6 +54,8 @@ type OrderLinesProps = {
   /** Null when stock could not be read. */
   stock: ReadonlyMap<string, LineStock> | null;
   sales: LineSalesState;
+  /** The shop's; dates the last order change behind the sales. */
+  timeZone: string | null;
   editLineId: string | null;
   pageHref: string;
 };
@@ -62,7 +65,7 @@ type OrderLinesProps = {
  * sales beside the quantity and cost.
  */
 export function OrderLines(props: OrderLinesProps) {
-  const { order, stock, sales } = props;
+  const { order, stock, sales, timeZone } = props;
   const [openLineId, setOpenLineId] = useState<string | null>(null);
   const openLine = order.lines.find((line) => line.id === openLineId);
 
@@ -74,7 +77,11 @@ export function OrderLines(props: OrderLinesProps) {
   return (
     <s-stack direction="block" gap="base">
       <LinesTable {...props} onExplain={setOpenLineId} />
-      <InsightNote stockRead={stock !== null} sales={sales} />
+      <InsightNote
+        stockRead={stock !== null}
+        sales={sales}
+        timeZone={timeZone}
+      />
       <s-modal
         id={NUMBERS_MODAL_ID}
         heading={openLine?.name ?? "How these numbers are worked out"}
@@ -104,7 +111,7 @@ function salesOf(
   line: PurchaseOrderLineView,
   stock: LineStock | null | undefined,
 ): LineSalesNumbers | null {
-  if (sales === "loading" || sales === "failed") return null;
+  if (typeof sales === "string") return null;
   return lineSalesNumbers(
     sales,
     line.variantGid,
@@ -127,7 +134,7 @@ const LinesTable = memo(function LinesTable({
     return { line, stock: lineStock, sales: salesOf(sales, line, lineStock) };
   });
   type Row = (typeof rows)[number];
-  const noSales = sales === "failed" ? MISSING_VALUE : "…";
+  const noSales = sales === "loading" ? "…" : MISSING_VALUE;
   const salesText =
     (pick: (numbers: LineSalesNumbers) => string | null) => (row: Row) =>
       row.sales ? (pick(row.sales) ?? MISSING_VALUE) : noSales;
@@ -266,25 +273,54 @@ const LinesTable = memo(function LinesTable({
   );
 });
 
+const TOO_MANY_ORDERS =
+  "These products are on too many recent orders to count on this page. A replenishment worksheet or the Sales by variant report shows their sales.";
+
+/** What the numbers cover, what they leave out, and what could not be read. */
 function InsightNote({
   stockRead,
   sales,
+  timeZone,
 }: {
   stockRead: boolean;
   sales: LineSalesState;
+  timeZone: string | null;
 }) {
-  const problems = [
+  const failures = [
     stockRead ? null : "Stock levels could not be loaded.",
     sales === "failed" ? "Recent sales could not be loaded." : null,
   ].filter(Boolean);
+  const read = typeof sales === "string" ? null : sales;
+  const leftOut = read && leftOutText(read.leftOut);
   return (
-    <s-text color="subdued">
-      {problems.length > 0
-        ? `${problems.join(" ")} The order itself is complete; reload the page to try again.`
-        : "Sales are for the whole store, up to yesterday. Per day and days of stock use the last 30 days."}
-    </s-text>
+    <s-stack direction="block" gap="small-200">
+      {failures.length > 0 && (
+        <s-text color="subdued">
+          {failures.join(" ")} The order itself is complete; reload the page to
+          try again.
+        </s-text>
+      )}
+      {sales === "tooMany" && (
+        <s-text color="subdued">{TOO_MANY_ORDERS}</s-text>
+      )}
+      {(read || sales === "loading") && (
+        <s-text color="subdued">
+          Sales are for the whole store, up to yesterday. Per day and days of
+          stock use the last 30 days.
+          {read?.latestOrderChangeAt &&
+            ` Last order change: ${formatMoment(read.latestOrderChangeAt, timeZone)}.`}
+        </s-text>
+      )}
+      {leftOut && <s-text tone="caution">{leftOut}</s-text>}
+    </s-stack>
   );
 }
+
+const NO_SALES_TEXT = {
+  loading: "Loading recent sales.",
+  failed: "Recent sales could not be loaded. Reload the page to try again.",
+  tooMany: TOO_MANY_ORDERS,
+} as const;
 
 /** "Why this number": where a line's stock and sales numbers come from. */
 function LineNumbers({
@@ -339,9 +375,9 @@ function LineNumbers({
           </>
         ) : (
           <s-text color="subdued">
-            {sales === "failed"
-              ? "Recent sales could not be loaded. Reload the page to try again."
-              : "Loading recent sales."}
+            {typeof sales === "string"
+              ? NO_SALES_TEXT[sales]
+              : "This product was added after the sales were read. Reload the page to see its sales."}
           </s-text>
         )}
       </s-stack>
