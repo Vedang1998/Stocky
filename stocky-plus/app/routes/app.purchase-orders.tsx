@@ -125,9 +125,9 @@ function importNotice(result: PurchaseOrderImportResult): string {
 
 /** The three counts that lead the page; each opens that view. */
 const SUMMARY_VIEWS = [
-  { key: "incoming", label: "Incoming", hint: "Sent, not fully received" },
-  { key: "overdue", label: "Overdue", hint: "Past the expected date" },
-  { key: "draft", label: "Drafts", hint: "Not sent yet" },
+  { key: "incoming", label: "Incoming", hint: "Sent, open" },
+  { key: "overdue", label: "Overdue", hint: "Late" },
+  { key: "draft", label: "Drafts", hint: "Not sent" },
 ] as const;
 
 function listHref(view: string, search: string, page = 1): string {
