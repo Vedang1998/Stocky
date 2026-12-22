@@ -81,6 +81,7 @@ describe("development plan override", () => {
       subscriptionActive: true,
       subscriptionPlan: "growth",
       subscriptionEndsAt: null,
+      trialEndsAt: null,
     });
     expect(admin.graphql).not.toHaveBeenCalled();
   });
