@@ -22,6 +22,7 @@ import {
   createSupplierFromForm,
   runSupplierIntent,
 } from "../../../services/purchasing/supplier-actions.server";
+import { lockSupplier } from "../../../services/purchasing/supplier-records.server";
 import {
   addPriceTier,
   addSupplierProducts,
@@ -965,10 +966,87 @@ describe("supplier pages", () => {
         ]);
         const [added, removed] = results.map(outcome);
         expect(removed).toBe("ok");
-        expect(["ok", "invalid_input", "conflict"]).toContain(added);
+        expect(["ok", "invalid_input"]).toContain(added);
         expect(await mappings(id)).toEqual([]);
         expect(await prisma.volumePriceTier.count({ where: { supplierId: id } })).toBe(0);
       }
+    });
+
+    /** Holds the supplier's lock while `waiting` queues behind it, then runs `last` and lets go. */
+    async function behindTheLock<T>(
+      id: string,
+      waiting: () => Promise<T>,
+      last: (tx: TenantDb) => Promise<unknown> = async () => {},
+    ): Promise<PromiseSettledResult<T>> {
+      let result!: Promise<[PromiseSettledResult<T>]>;
+      await dbA.$transaction(async (tx) => {
+        await lockSupplier(tx, id);
+        result = Promise.allSettled([waiting()]);
+        await waitForBlockedBackend(prisma);
+        await last(tx);
+      });
+      return (await result)[0];
+    }
+
+    it("adds a price tier after waiting for an unrelated change to the supplier (R246-1)", async () => {
+      const id = await supplier("Patient Supply");
+      await addSupplierProducts(dbA, BUYER, id, [BLUE]);
+
+      const added = await behindTheLock(id, () =>
+        addPriceTier(dbA, BUYER, id, {
+          variantGid: BLUE,
+          minQty: 10,
+          maxQty: null,
+          unitCost: new Prisma.Decimal("4.00"),
+        }),
+      );
+
+      expect(outcome(added)).toBe("ok");
+      expect(await prisma.volumePriceTier.count({ where: { supplierId: id } })).toBe(1);
+    });
+
+    it("adds only one of two overlapping price tiers sent at once", async () => {
+      for (let pair = 0; pair < PAIRS; pair++) {
+        const id = await supplier(`Overlap Race ${pair}`);
+        await addSupplierProducts(dbA, BUYER, id, [BLUE]);
+        const add = (minQty: number) =>
+          addPriceTier(dbA, BUYER, id, {
+            variantGid: BLUE,
+            minQty,
+            maxQty: null,
+            unitCost: new Prisma.Decimal("4.00"),
+          });
+        const results = await Promise.allSettled([add(10), add(20)]);
+        expect(results.map(outcome).sort()).toEqual(["invalid_input", "ok"]);
+        expect(await prisma.volumePriceTier.count({ where: { supplierId: id } })).toBe(1);
+      }
+    });
+
+    it("finds the supplier gone when an archive waited for its delete (R246-4)", async () => {
+      const id = await supplier("Deleted First");
+
+      const archived = await behindTheLock(
+        id,
+        () => setSupplierArchived(dbA, BUYER, id, true),
+        (tx) => tx.supplier.deleteMany({ where: { id } }),
+      );
+
+      expect(outcome(archived)).toBe("not_found");
+    });
+
+    it("asks to try again when the supplier's lock is held for too long (R246-2)", async () => {
+      const id = await supplier("Busy Supply");
+
+      const late = await behindTheLock(
+        id,
+        () => dbA.$transaction((tx) => lockSupplier(tx, id), { timeout: 500 }),
+        () => new Promise((resolve) => setTimeout(resolve, 1_000)),
+      );
+
+      expect(outcome(late)).toBe("conflict");
+      expect((late as PromiseRejectedResult).reason.message).toBe(
+        "Someone else is changing this supplier. Nothing was saved. Try again in a moment.",
+      );
     });
 
     it("refuses an intent the page does not have", async () => {

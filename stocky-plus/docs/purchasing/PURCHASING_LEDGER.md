@@ -209,11 +209,15 @@ supplier last received.
 
 Changes to a supplier (profile, archive, restore, delete, its products and
 price tiers) and every new or duplicated purchase order take the supplier's
-row lock (`lockSupplier`) first, before any purchase order's lock. Two of them
-at once run one after the other, so the second gets a plain answer: a
+row lock (`lockSupplier`) first. Nothing that holds it goes on to lock an
+existing purchase order; keep it that way, because a receipt takes the locks
+in the other order (the order's, then the supplier's when it records the lead
+time). Two supplier changes at once run one after the other, so the second gets a plain answer: a
 supplier deleted while an order was being created is "not found" for the
 order, an order created first stops the delete, and a price tier added while
-its product is removed is refused instead of being left behind.
+its product is removed is refused instead of being left behind. A change that
+waits longer than its transaction may run, for instance behind a large price
+list import, saves nothing and asks the merchant to try again.
 
 ## Documents and exports
 

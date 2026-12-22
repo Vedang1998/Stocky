@@ -806,59 +806,47 @@ export async function addPriceTier(
   input: PriceTierInput,
 ): Promise<{ id: string }> {
   assertPriceTier(input);
-  try {
-    return await db.$transaction(
-      async (tx) => {
-        await lockActiveSupplier(tx, supplierId);
-        const mapping: { id: string } | null = await tx.supplierSkuMapping.findFirst({
-          where: { supplierId, shopifyVariantId: input.variantGid },
-          select: { id: true },
-        });
-        if (!mapping) {
-          throw invalidInput("Add the product to this supplier before pricing it.");
-        }
-        const tiers: Array<{ minQty: number; maxQty: number | null }> =
-          await tx.volumePriceTier.findMany({
-            where: { supplierId, variantId: input.variantGid },
-            select: { minQty: true, maxQty: true },
-          });
-        const clash = tiers.find((tier) => tiersOverlap(tier, input));
-        if (clash) {
-          const range = clash.maxQty === null ? `${clash.minQty}+` : `${clash.minQty}-${clash.maxQty}`;
-          throw invalidInput("Fix the highlighted field.", {
-            minQty: `This range overlaps the existing ${range} tier.`,
-          });
-        }
-        const tier: VolumePriceTier = await tx.volumePriceTier.create({
-          data: {
-            supplierId,
-            variantId: input.variantGid,
-            minQty: input.minQty,
-            maxQty: input.maxQty,
-            unitCost: input.unitCost,
-          },
-        });
-        await recordPurchasingEvent(tx, {
-          subjectType: "SUPPLIER",
-          subjectId: supplierId,
-          action: "supplier.price_tier_added",
-          actor,
-          details: { variantGid: input.variantGid, minQty: input.minQty, maxQty: input.maxQty },
-        });
-        return { id: tier.id };
-      },
-      // Two overlapping tiers added at once must not both pass the overlap check.
-      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
-    );
-  } catch (error) {
-    if ((error as { code?: unknown }).code === "P2034") {
-      throw new PurchasingError(
-        "conflict",
-        "Pricing for this product was changed at the same time. Try again.",
-      );
+  // The supplier's lock keeps two overlapping tiers added at once from both
+  // passing the overlap check.
+  return db.$transaction(async (tx) => {
+    await lockActiveSupplier(tx, supplierId);
+    const mapping: { id: string } | null = await tx.supplierSkuMapping.findFirst({
+      where: { supplierId, shopifyVariantId: input.variantGid },
+      select: { id: true },
+    });
+    if (!mapping) {
+      throw invalidInput("Add the product to this supplier before pricing it.");
     }
-    throw error;
-  }
+    const tiers: Array<{ minQty: number; maxQty: number | null }> =
+      await tx.volumePriceTier.findMany({
+        where: { supplierId, variantId: input.variantGid },
+        select: { minQty: true, maxQty: true },
+      });
+    const clash = tiers.find((tier) => tiersOverlap(tier, input));
+    if (clash) {
+      const range = clash.maxQty === null ? `${clash.minQty}+` : `${clash.minQty}-${clash.maxQty}`;
+      throw invalidInput("Fix the highlighted field.", {
+        minQty: `This range overlaps the existing ${range} tier.`,
+      });
+    }
+    const tier: VolumePriceTier = await tx.volumePriceTier.create({
+      data: {
+        supplierId,
+        variantId: input.variantGid,
+        minQty: input.minQty,
+        maxQty: input.maxQty,
+        unitCost: input.unitCost,
+      },
+    });
+    await recordPurchasingEvent(tx, {
+      subjectType: "SUPPLIER",
+      subjectId: supplierId,
+      action: "supplier.price_tier_added",
+      actor,
+      details: { variantGid: input.variantGid, minQty: input.minQty, maxQty: input.maxQty },
+    });
+    return { id: tier.id };
+  });
 }
 
 export async function removePriceTier(
