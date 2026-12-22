@@ -3,7 +3,13 @@ type StockHealthProps = {
   outOfStock: number;
   atRisk: number;
   healthy: number;
+  /** Stocked variants with no recent sales; not in the bar. */
+  notSelling: number;
   overstocked: number;
+  /** When the worksheet was made, as "3 days ago". */
+  age: string;
+  /** What the worksheet leaves out; empty when it covers everything. */
+  limits: readonly string[];
   overstockDays: number;
 };
 
@@ -54,7 +60,9 @@ export function StockHealth(props: StockHealthProps) {
           <div
             role="img"
             aria-label={counts
-              .map((segment) => `${segment.count} ${segment.label.toLowerCase()}`)
+              .map(
+                (segment) => `${segment.count} ${segment.label.toLowerCase()}`,
+              )
               .join(", ")}
             style={{
               display: "flex",
@@ -95,9 +103,22 @@ export function StockHealth(props: StockHealthProps) {
           </s-grid>
         </s-query-container>
         <s-text color="subdued">
-          Overstocked means more than {props.overstockDays} days of stock at the
-          current pace.
+          From the replenishment worksheet created {props.age}. Overstocked
+          means more than {props.overstockDays} days of stock at the current
+          pace.
+          {props.notSelling > 0 &&
+            ` ${props.notSelling} stocked ${props.notSelling === 1 ? "product has" : "products have"} no recent sales and ${props.notSelling === 1 ? "is" : "are"} not counted.`}
         </s-text>
+        {props.limits.length > 0 && (
+          <s-banner
+            tone="warning"
+            heading="This worksheet covers only part of your catalogue"
+          >
+            <s-paragraph>
+              {`It was limited to: ${props.limits.join("; ")}. Make a new worksheet for all products to see the whole shop.`}
+            </s-paragraph>
+          </s-banner>
+        )}
         {needsOrder > 0 && (
           <s-stack direction="inline">
             <s-button variant="primary" href="/app/replenishment">

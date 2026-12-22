@@ -127,6 +127,7 @@ describe("Home page plan gate (SEC-18)", () => {
       outOfStockCount: 0,
       lowCount: 0,
       healthyCount: 0,
+      notSellingCount: 0,
       overstockedCount: 0,
       lines: [],
     });
@@ -388,10 +389,14 @@ describe("Home page plan gate (SEC-18)", () => {
     loadLowStockPreview.mockResolvedValue({
       worksheet: {
         generatedAt: new Date("2026-12-04T10:00:00Z"),
+        allLocations: false,
+        locationName: "Main street",
+        selection: { vendor: "Acme", productType: null, supplierId: null },
       },
       outOfStockCount: 2,
       lowCount: 7,
       healthyCount: 30,
+      notSellingCount: 5,
       overstockedCount: 4,
       lines: [
         {
@@ -424,7 +429,9 @@ describe("Home page plan gate (SEC-18)", () => {
       outOfStockCount: 2,
       lowCount: 7,
       healthyCount: 30,
+      notSellingCount: 5,
       overstockedCount: 4,
+      limits: ["Main street only", "vendor Acme"],
       lines: [
         {
           variantGid: "gid://shopify/ProductVariant/1",

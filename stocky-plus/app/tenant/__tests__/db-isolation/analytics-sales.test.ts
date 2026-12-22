@@ -2352,6 +2352,7 @@ describe("reports analytics over canonical facts (RLS enforced)", () => {
             { variantGid: "gid://shopify/ProductVariant/16", title: "Days unknown", status: "LOW", daysOfStock: null },
             { variantGid: "gid://shopify/ProductVariant/17", title: "Fine", status: "OK" },
             { variantGid: "gid://shopify/ProductVariant/18", title: "Heavy", status: "OK", daysOfStock: "200.0" },
+            { variantGid: "gid://shopify/ProductVariant/19", title: "Steady", status: "OK", daysOfStock: "30.0" },
           ]);
         });
 
@@ -2363,9 +2364,11 @@ describe("reports analytics over canonical facts (RLS enforced)", () => {
           );
           expect(preview.outOfStockCount).toBe(3);
           expect(preview.lowCount).toBe(3);
-          // "Fine" has no days of stock, so it is healthy; "Heavy" lasts 200
-          // days, past the 120-day cover.
+          // "Fine" has no days of stock, so it is not selling (neither healthy
+          // nor overstocked); "Steady" lasts 30 days; "Heavy" lasts 200 days,
+          // past the 120-day cover.
           expect(preview.healthyCount).toBe(1);
+          expect(preview.notSellingCount).toBe(1);
           expect(preview.overstockedCount).toBe(1);
           // Fastest sellers first; a variant with no selling rate sorts last.
           // Low ones follow, running out soonest first.
@@ -2424,6 +2427,7 @@ describe("reports analytics over canonical facts (RLS enforced)", () => {
             outOfStockCount: 0,
             lowCount: 0,
             healthyCount: 0,
+            notSellingCount: 0,
             overstockedCount: 0,
             lines: [],
           });

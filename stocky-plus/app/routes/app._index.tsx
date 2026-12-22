@@ -8,6 +8,7 @@ import { boundary } from "@shopify/shopify-app-react-router/server";
 import { requireAdminTenant } from "../tenant/require-admin-tenant.server";
 import { AnalyticsPrerequisiteError } from "../lib/analytics/errors";
 import { loadLowStockPreview } from "../lib/analytics/low-stock.server";
+import { describeWorksheetLimits } from "../lib/analytics/worksheet-limits";
 import { DEFAULT_OVERSTOCK_COVER_DAYS } from "../lib/reports/overstock-report";
 import { loadOverdueOrdersPreview } from "../lib/analytics/overdue-orders.server";
 import {
@@ -127,6 +128,8 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
       outOfStockCount: lowStock.outOfStockCount,
       lowCount: lowStock.lowCount,
       healthyCount: lowStock.healthyCount,
+      notSellingCount: lowStock.notSellingCount,
+      limits: lowStock.worksheet ? describeWorksheetLimits(lowStock.worksheet) : [],
       overstockedCount: lowStock.overstockedCount,
       lines: lowStock.lines.map((line) => ({
         variantGid: line.variantGid,
@@ -239,6 +242,9 @@ export default function Dashboard() {
         outOfStock={lowStock.outOfStockCount}
         atRisk={lowStock.lowCount}
         healthy={lowStock.healthyCount}
+        notSelling={lowStock.notSellingCount}
+        age={formatAge(lowStock.generatedAt, now) ?? "earlier"}
+        limits={lowStock.limits}
         overstocked={lowStock.overstockedCount}
         overstockDays={DEFAULT_OVERSTOCK_COVER_DAYS}
       />

@@ -14,8 +14,11 @@ const render = (props: Partial<Parameters<typeof StockHealth>[0]> = {}) =>
       outOfStock: 2,
       atRisk: 7,
       healthy: 30,
+      notSelling: 0,
       overstocked: 4,
       overstockDays: 120,
+      age: "2 days ago",
+      limits: [],
       ...props,
     }),
   );
@@ -53,5 +56,20 @@ describe("StockHealth", () => {
   it("draws no bar for an empty worksheet", () => {
     const html = render({ outOfStock: 0, atRisk: 0, healthy: 0, overstocked: 0 });
     expect(html).not.toContain('role="img"');
+  });
+
+  it("says how old the worksheet is and that products without sales are left out", () => {
+    const html = render({ notSelling: 12 });
+    expect(html).toContain("created 2 days ago");
+    expect(html).toContain("12 stocked products have no recent sales and are not counted");
+    expect(render({ notSelling: 1 })).toContain("1 stocked product has no recent sales and is not counted");
+    expect(render()).not.toContain("no recent sales");
+  });
+
+  it("warns when the worksheet covers only part of the catalogue", () => {
+    const html = render({ limits: ["Main street only", "vendor Acme"] });
+    expect(html).toContain("covers only part of your catalogue");
+    expect(html).toContain("Main street only; vendor Acme");
+    expect(render()).not.toContain("covers only part");
   });
 });
