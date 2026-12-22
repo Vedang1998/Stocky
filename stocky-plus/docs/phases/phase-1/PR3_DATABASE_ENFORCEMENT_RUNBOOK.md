@@ -120,6 +120,56 @@ Tooling from before SEC-22 refuses step 2 with `repair_authorization_required` a
 
 **Write-once tables.** The manifest gives the runtime role no `DELETE` on the tables the app only adds rows to: `InventoryOperation`, `InventoryOperationLine`, `PurchasingEvent`, `PurchaseOrderReceipt`, `PurchaseOrderReceiptLine`, `StocktakeRecountEvent` and `DailyStockLevel` (SEC156-N1), `ReplenishmentLevelChange` (the level history of bulk "Set levels" saves), and `AverageCostEvent` (the history of average unit costs). Rows there still go with their parent row, by the foreign key's cascade, and with the shop, by the erasure function; neither uses the runtime role's own privilege. A database whose last apply was before this rule still holds the old grant. Until the next apply, `tenant:roles:verify` and `tenant:enforcement:verify` fail with `withheld_priv_granted:<table>:DELETE`. Preflight does not class that as dangerous drift, so the apply needs no acknowledgement flag, and it takes the grant away at `runtime_grants_applied`. An apply that stops before that step leaves the runtime role's access as it was when this is the only thing verify reports. To make another table write-once, change its `expectedRuntimePrivileges` in the manifest, regenerate the inventory, and check first that no code path of the app deletes from it.
 
+## Migration owner that is not a superuser
+
+Precondition 6 holds for the whole release sequence, the sync role step included: every step and every verifier runs as an owner that is not a superuser, on PostgreSQL 16 or later. `scripts/tenant-enforcement/tests/non-superuser-owner-release.test.ts` runs the sequence twice as such an owner on every CI run.
+
+**Bootstrap, once, as a superuser.** Nothing after this uses the superuser.
+
+```sql
+CREATE ROLE stocky_migration LOGIN PASSWORD '<generated>'
+  NOSUPERUSER NOCREATEDB CREATEROLE NOBYPASSRLS NOINHERIT;
+ALTER DATABASE <database> OWNER TO stocky_migration;
+-- Only if schema public is no longer owned by pg_database_owner:
+ALTER SCHEMA public OWNER TO stocky_migration;
+```
+
+The owner then creates `stocky_runtime`, `stocky_control_plane`, `stocky_receipt_probe_owner` and `stocky_privacy_erasure_owner` itself, during the first release. A role's creator holds membership in it WITH ADMIN OPTION and nothing else, and that is the only membership the verifiers accept for these roles.
+
+If one of the four roles already exists because a superuser made it, the owner cannot administer it and the release stops with `cannot_act_for_role:<role>`. A superuser repairs that once:
+
+```sql
+GRANT <role> TO stocky_migration WITH ADMIN TRUE, INHERIT FALSE, SET FALSE;
+```
+
+If the database is prepared with `REVOKE ALL ON DATABASE <database> FROM PUBLIC`, the two roles the app connects as need `GRANT CONNECT ON DATABASE <database> TO stocky_runtime, stocky_control_plane` from the owner after the first release has created them. Removing PUBLIC from schema `public` needs nothing more: the release grants schema usage to each role by name, and the verifiers report `*_missing_schema_usage` when one lacks it.
+
+**What the tooling does for the two function-owner roles.** Handing a function to an owner role, and changing that function or the role's default privileges afterwards, needs the role's privileges and the right to `SET ROLE` to it. The owner grants itself the role `WITH INHERIT TRUE, SET TRUE` for that piece of work and revokes the grant when it ends, also when it fails. Between runs the owner has ADMIN OPTION only, so the owner roles' row-security policies never apply to it. A grant left open by a run that was killed is reported by `sync:roles:verify` as `privacy_erasure_owner_membership:…:inherit=true:set=true` (or `receipt_probe_owner_membership:…`) and closed by the next `sync:roles:provision`. For the ownership change itself the owner role holds `CREATE` on schema `public` for one statement; a run that died at that statement is reported as `*_owner_has_schema_create` and the next `sync:roles:provision` takes the privilege away.
+
+ADMIN OPTION lets the migration owner grant itself either owner role whenever it chooses. PostgreSQL 16 gives that to every role's creator and it cannot be removed, so the migration owner's credentials are as sensitive as the two owner roles and stay on the `release` service only.
+
+**A later migration that changes a handed-over function.** `stocky_has_application_receipt` and `stocky_privacy_erase_shop_batch` belong to their owner roles after the first release, so a migration that replaces or alters one opens and closes the same grant around its statements. On a database where the role does not exist yet, or under a superuser, both blocks do nothing.
+
+```sql
+DO $$ BEGIN
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'stocky_privacy_erasure_owner')
+     AND NOT pg_has_role(current_user, 'stocky_privacy_erasure_owner', 'USAGE') THEN
+    GRANT "stocky_privacy_erasure_owner" TO CURRENT_USER WITH INHERIT TRUE, SET TRUE;
+  END IF;
+END $$;
+
+CREATE OR REPLACE FUNCTION stocky_privacy_erase_shop_batch(...) ...;
+
+DO $$ BEGIN
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'stocky_privacy_erasure_owner')
+     AND NOT (SELECT rolsuper FROM pg_roles WHERE rolname = current_user) THEN
+    REVOKE "stocky_privacy_erasure_owner" FROM CURRENT_USER;
+  END IF;
+END $$;
+```
+
+A privileged attribute (`SUPERUSER`, `CREATEDB`, `BYPASSRLS`, `REPLICATION`) that appears on one of the four roles cannot be removed by the owner. The release fails on it and a superuser removes it.
+
 ## Rollback boundaries
 
 - **After RLS activation, the pre-PR-3 / pre-Phase-1 application is not a valid rollback target.**
