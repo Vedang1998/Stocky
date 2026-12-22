@@ -929,6 +929,50 @@ describe("order jobs that meet another job's open read of the same order", () =>
       expect(await receiptCount(key, quietGid)).toBe(1);
     });
 
+    it("does not read an order from Shopify again that it wrote on an earlier pass (SEC177-N1)", async () => {
+      const key = "reconcile-wait-no-second-read";
+      const busyGid = "gid://shopify/Order/reconcile-no-reread-busy";
+      const quietGid = "gid://shopify/Order/reconcile-no-reread-quiet";
+      const admin = sweepAdmin([busyGid, quietGid]);
+      /** Requests to Shopify that name the order; the listing names none. */
+      const readsOf = (gid: string) =>
+        admin.calls.filter((call) =>
+          JSON.stringify(call.variables ?? {}).includes(gid),
+        ).length;
+      const webhook = await openWebhookObservation(busyGid);
+
+      const waiting = await runSweep({ key, admin });
+
+      expect(waiting.status, JSON.stringify(waiting)).toBe("CONTINUE");
+      const quietReads = readsOf(quietGid);
+      const busyReads = readsOf(busyGid);
+      expect(quietReads).toBeGreaterThan(0);
+
+      await endWebhookObservation(webhook);
+      const finished = await runSweep({ key, admin });
+
+      expect(finished.status, JSON.stringify(finished)).toBe("SUCCEEDED");
+      // The pass lists the window again and counts both orders as applied,
+      // but only the order it had not written yet is read.
+      expect(finished.coverage).toMatchObject({
+        examinedGids: 2,
+        appliedGids: 2,
+        incompleteGids: 0,
+      });
+      expect(readsOf(quietGid)).toBe(quietReads);
+      expect(readsOf(busyGid)).toBeGreaterThan(busyReads);
+      expect(await factCount(busyGid)).toBe(1);
+      expect(await receiptCount(key, quietGid)).toBe(1);
+
+      // Another job's sweep is a different reading and reads the order.
+      const other = await runSweep({
+        key: "reconcile-wait-no-second-read-other",
+        admin,
+      });
+      expect(other.status, JSON.stringify(other)).toBe("SUCCEEDED");
+      expect(readsOf(quietGid)).toBeGreaterThan(quietReads);
+    });
+
     it("writes an order that changed between two passes of the same sweep", async () => {
       const key = "reconcile-wait-changed-order";
       const busyGid = "gid://shopify/Order/reconcile-changed-busy";

@@ -41,6 +41,7 @@
     "sync:roles:provision": "tsx scripts/sync-control-plane/cli.ts provision",
     "sync:roles:verify": "tsx scripts/sync-control-plane/cli.ts verify",
     "session-tokens:reencrypt": "tsx scripts/session-tokens/reencrypt.ts",
+    "release": "tsx scripts/release/cli.ts",
     "sync:claim-indexes:plan": "tsx scripts/sync-control-plane/claim-indexes-cli.ts plan",
     "sync:claim-indexes:apply": "tsx scripts/sync-control-plane/claim-indexes-cli.ts apply",
     "sync:claim-indexes:verify": "tsx scripts/sync-control-plane/claim-indexes-cli.ts verify",

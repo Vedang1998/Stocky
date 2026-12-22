@@ -7,7 +7,7 @@ import { useLoaderData } from "react-router";
 import { boundary } from "@shopify/shopify-app-react-router/server";
 import {
   getShopEntitlements,
-  requireCapability,
+  requireCapabilityToRead,
 } from "../billing/entitlements.server";
 import {
   getLevelSave,
@@ -60,7 +60,7 @@ function describeSave(save: LevelSave, timeZone: string) {
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   const { admin, tenant, db } = await requireAdminTenant({ request });
-  requireCapability(
+  requireCapabilityToRead(
     await getShopEntitlements({ admin, db }),
     "core.replenishment",
   );

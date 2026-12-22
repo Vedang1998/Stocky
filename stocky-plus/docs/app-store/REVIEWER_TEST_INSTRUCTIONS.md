@@ -1,7 +1,7 @@
 # ProPo — testing instructions for Shopify App Review
 
 **Status:** Draft for owner review. Not submitted.
-**Prepared:** 2026-11-10, against `main` at `2685081`. **Labels rechecked:** 2026-12-16, against `main` at `c59dd5c`, with steps 2 and 3 as they work once PR #219 (plan selection on first open) is merged.
+**Prepared:** 2026-11-10, against `main` at `2685081`. **Labels rechecked:** 2026-12-16, against `main` at `c59dd5c`, with steps 2 and 3 as they work once PR #219 (plan selection on first open) is merged. **Test data, POS step and known limitations updated:** 2026-12-18, against `main` at `34b09cf`.
 **Sources:** App Store requirements 1.2, 2.1, 2.3 and 4.5 ([link](https://shopify.dev/docs/apps/launch/shopify-app-store/app-store-requirements)); [Pass app review](https://shopify.dev/docs/apps/launch/app-store-review/pass-app-review); [Shopify App Pricing — Testing](https://shopify.dev/docs/apps/launch/billing/shopify-app-pricing#testing).
 
 Part A is for the owner and is not pasted anywhere. Part B is the text for the **Testing instructions** field of the submission form. Button and field names in Part B are copied from the UI code on `main`; update them if the UI changes before submission.
@@ -40,8 +40,7 @@ If your test store is empty:
 
 1. Create three products, each with a SKU and a barcode, tracked inventory and a quantity of 20 at your default location. Use the same vendor for all three.
 2. If you will test transfers, add a second location.
-
-Create test orders **after** installing ProPo (step 2), because ProPo picks up new orders as they are placed. In Shopify admin, create two or three draft orders for these products and mark them as paid.
+3. In Shopify admin, create two or three draft orders for these products and mark them as paid. Orders can be placed before or after installing: ProPo imports the last 60 days of orders at install and picks up new ones as they are placed.
 
 ### 2. Install
 
@@ -125,16 +124,25 @@ Expected: stock moves between the two locations in Shopify.
 
 Expected: the CSV downloads with the rows the report shows.
 
-### 12. Uninstall
+### 12. Shopify POS (optional)
+
+1. On Shopify POS for the test store, add the **ProPo** tile to the home screen if it is not there, and tap it.
+2. Tap **Look up stock** and scan or enter a barcode or SKU. The product's stock at this POS location shows.
+3. Tap **Receive a delivery**, choose the purchase order from step 7 (POS lists orders for this POS location, so use the same location as **Deliver to**), enter what arrived and receive it. This needs the same receiving switch as step 8.
+4. Open a product's details: the **ProPo stock** block shows its stock.
+
+Expected: the receipt shows on the purchase order in Shopify admin, as in step 8. **Count stock** and **Receive a transfer** work the same way for steps 9 and 10.
+
+### 13. Uninstall
 
 Uninstalling stops all ProPo processing for the store and deletes its access token at once. Shopify's data deletion request follows 48 hours later.
 
 ### Known limitations
 
 - English only.
-- Sales history starts from the day ProPo is installed. `OWNER TO UPDATE when the order-history import ships: "ProPo imports past orders after install; this can take a few minutes."`
+- Sales history covers the last 60 days before install, imported in the background after install (a few minutes on most stores), and every order from then on.
 - Catalog sync runs in the background and can take a few minutes on large catalogs.
-- Suggested quantities use the average daily sales rate over the chosen period. They do not model seasonality.
+- Suggested quantities come from the method chosen for the worksheet (Last X days, Custom date range, Same period last year, or a shelf or target stock level). Same period last year needs a year of sales history, which a new install does not have.
 - Labels download as a ZPL file for Zebra label printers.
 - `OWNER TO FILL: any feature from steps 8–10 that is not available, with the reason.`
 
