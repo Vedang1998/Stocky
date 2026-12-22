@@ -4,12 +4,14 @@ import {
   type ReportLinkState,
 } from "../../lib/reports/links";
 import type { ReportPage } from "../../lib/reports/registry.server";
-import type { ColumnKind } from "../../lib/reports/types";
+import type { ColumnKind, ReportEmptyState } from "../../lib/reports/types";
 
 type Props = Pick<ReportPage, "columns" | "table"> & {
   basePath: string;
   linkState: ReportLinkState;
   filtered: boolean;
+  usesDateRange: boolean;
+  empty?: ReportEmptyState;
 };
 
 function headerFormat(kind: ColumnKind): "numeric" | "currency" | "base" {
@@ -23,13 +25,41 @@ export function ReportTable({
   basePath,
   linkState,
   filtered,
+  usesDateRange,
+  empty,
 }: Props) {
   const href = (overrides: Parameters<typeof reportQuery>[1]) =>
     `${basePath}?${reportQuery(linkState, overrides)}`;
 
   if (table.totalRows === 0) {
+    const widest = "last_365_days";
+    const canWiden =
+      usesDateRange &&
+      empty?.widenRange !== false &&
+      linkState.range.preset !== widest;
     return (
-      <s-paragraph>There is nothing to report for these settings.</s-paragraph>
+      <s-stack direction="block" gap="base">
+        <s-heading>Nothing to show yet</s-heading>
+        <s-paragraph>
+          {empty?.text ??
+            (usesDateRange
+              ? "No records match these dates. Try a longer date range."
+              : "No records match these settings. Change the options above, or check back after your next sync.")}
+        </s-paragraph>
+        {canWiden && (
+          <s-link
+            href={`${basePath}?${reportQuery(
+              {
+                ...linkState,
+                range: { ...linkState.range, preset: widest },
+              },
+              { page: 1 },
+            )}`}
+          >
+            Show the last 365 days
+          </s-link>
+        )}
+      </s-stack>
     );
   }
   if (table.filteredRows === 0) {
