@@ -456,18 +456,19 @@ export async function requireCapabilityToStart(
  * What a page that stays readable without a plan tells its component, from
  * the entitlements it just read: whether its forms are locked (no active
  * plan, or over the plan's limits, the same rule as
- * `requireCapabilityToStart`), and the over-limit reason for the plan banner.
+ * `requireCapabilityToStart`), and what the plan banner needs to say why.
  * Unlike `readPlanAccess` (inventory writes), it needs no stored snapshot:
  * these pages have no in-progress document to finish after a plan ends.
  */
 export async function pagePlanLock(
   db: TenantDb,
   entitlements: ShopEntitlements,
-): Promise<{ locked: boolean; overLimit: string | null }> {
+): Promise<{ locked: boolean; planEnded: boolean; overLimit: string | null }> {
   const overLimit =
     entitlements.state === "active" ? await entitlementsOverLimit(db, entitlements) : null;
   return {
     locked: entitlements.state !== "active" || overLimit !== null,
+    planEnded: snapshotHasEnded(entitlementSnapshot(entitlements)),
     overLimit,
   };
 }

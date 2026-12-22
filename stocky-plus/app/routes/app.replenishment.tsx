@@ -171,7 +171,7 @@ const METHOD_HELP: Record<ParityMethod, string> = {
 };
 
 export default function Replenishment() {
-  const { form, options, suppliers, storeDetailsMissing, worksheets, locked, overLimit } =
+  const { form, options, suppliers, storeDetailsMissing, worksheets, locked, planEnded, overLimit } =
     useLoaderData<typeof loader>();
   const result = useActionData<typeof action>() as ActionResult | undefined;
   const navigation = useNavigation();
@@ -189,7 +189,7 @@ export default function Replenishment() {
         Settings
       </s-button>
       {locked && (
-        <PlanRequiredBanner records="Your worksheets" overLimit={overLimit} />
+        <PlanRequiredBanner records="Your worksheets" ended={planEnded} overLimit={overLimit} />
       )}
       {storeDetailsMissing && (
         <s-banner tone="warning" heading="Store details are still syncing">

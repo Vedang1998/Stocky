@@ -455,6 +455,7 @@ function WorksheetPage() {
     columns,
     smartForecast,
     locked,
+    planEnded,
     overLimit,
   } = data;
   const navigate = useNavigate();
@@ -502,7 +503,7 @@ function WorksheetPage() {
       </s-button>
 
       {locked && (
-        <PlanRequiredBanner records="This worksheet" overLimit={overLimit} />
+        <PlanRequiredBanner records="This worksheet" ended={planEnded} overLimit={overLimit} />
       )}
 
       {!worksheet.readable && (

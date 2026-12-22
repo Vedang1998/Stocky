@@ -66,7 +66,7 @@ export const action = async ({ request, params }: ActionFunctionArgs) => {
 };
 
 export default function ReplenishmentSettings() {
-  const { form, methods, locked, overLimit } = useLoaderData<typeof loader>();
+  const { form, methods, locked, planEnded, overLimit } = useLoaderData<typeof loader>();
   const result = useActionData<typeof action>() as ActionResult | undefined;
   const navigation = useNavigation();
   const errors = result && !result.ok ? result.errors : {};
@@ -78,7 +78,9 @@ export default function ReplenishmentSettings() {
         Replenishment
       </s-link>
 
-      {locked && <PlanRequiredBanner records="Your settings" overLimit={overLimit} />}
+      {locked && (
+        <PlanRequiredBanner records="Your settings" ended={planEnded} overLimit={overLimit} />
+      )}
 
       {result?.ok && (
         <s-banner tone="success" heading="Settings saved">
