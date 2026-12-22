@@ -14,6 +14,14 @@
  */
 import type { Client } from "pg";
 import { quoteIdent } from "../tenant-enforcement/sql";
+import {
+  ensureFunctionOwnerRole,
+  grantSchemaUsage,
+  lacksSchemaUsage,
+  transferFunctionOwnership,
+  unapprovedMemberships,
+  withPrivilegesOfRole,
+} from "./owner-role";
 
 export const DEFAULT_PRIVACY_ERASURE_OWNER_ROLE = "stocky_privacy_erasure_owner";
 export const PRIVACY_ERASURE_FN = "stocky_privacy_erase_shop_batch";
@@ -118,16 +126,9 @@ export async function provisionPrivacyErasureOwner(
   );
   const cp = assertSafeRoleName(options.controlPlaneRole);
   const runtime = assertSafeRoleName(options.runtimeRole);
-  const attributes =
-    "NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS NOREPLICATION";
-
-  const existing = await client.query(
-    `SELECT 1 FROM pg_roles WHERE rolname = $1`,
-    [owner],
-  );
-  await client.query(
-    `${(existing.rowCount ?? 0) === 0 ? "CREATE" : "ALTER"} ROLE ${quoteIdent(owner)} ${attributes}`,
-  );
+  await ensureFunctionOwnerRole(client, owner);
+  // The erasure function runs as this role and works on tables in schema public.
+  await grantSchemaUsage(client, owner);
 
   for (const [granted, member] of [
     [owner, cp],
@@ -181,35 +182,37 @@ export async function provisionPrivacyErasureOwner(
   );
 
   if (await erasureFunctionExists(client)) {
-    await client.query(`REVOKE ALL ON FUNCTION ${FN_SIGNATURE} FROM PUBLIC`);
-    const granted = await client.query<{ grantee: string }>(
-      `SELECT r.rolname AS grantee
-         FROM pg_proc p
-         JOIN pg_namespace n ON n.oid = p.pronamespace
-         CROSS JOIN LATERAL aclexplode(p.proacl) AS acl
-         JOIN pg_roles r ON r.oid = acl.grantee
-        WHERE n.nspname = 'public'
-          AND p.proname = $1
-          AND oidvectortypes(p.proargtypes) = 'text, integer'`,
-      [PRIVACY_ERASURE_FN],
-    );
-    const strays = granted.rows
-      .map((row) => row.grantee)
-      .filter((role) => role !== owner);
-    for (const role of new Set([runtime, cp, ...strays])) {
-      await client.query(
-        `REVOKE ALL ON FUNCTION ${FN_SIGNATURE} FROM ${quoteIdent(role)}`,
+    // On a second run the function already belongs to the erasure owner, so
+    // every statement on it needs that role's privileges.
+    await withPrivilegesOfRole(client, owner, async () => {
+      await client.query(`REVOKE ALL ON FUNCTION ${FN_SIGNATURE} FROM PUBLIC`);
+      const granted = await client.query<{ grantee: string }>(
+        `SELECT r.rolname AS grantee
+           FROM pg_proc p
+           JOIN pg_namespace n ON n.oid = p.pronamespace
+           CROSS JOIN LATERAL aclexplode(p.proacl) AS acl
+           JOIN pg_roles r ON r.oid = acl.grantee
+          WHERE n.nspname = 'public'
+            AND p.proname = $1
+            AND oidvectortypes(p.proargtypes) = 'text, integer'`,
+        [PRIVACY_ERASURE_FN],
       );
-    }
-    await client.query(
-      `ALTER FUNCTION ${FN_SIGNATURE} OWNER TO ${quoteIdent(owner)}`,
-    );
-    await client.query(
-      `ALTER FUNCTION ${FN_SIGNATURE} SET search_path = pg_catalog, pg_temp`,
-    );
-    await client.query(
-      `GRANT EXECUTE ON FUNCTION ${FN_SIGNATURE} TO ${quoteIdent(cp)}`,
-    );
+      const strays = granted.rows
+        .map((row) => row.grantee)
+        .filter((role) => role !== owner);
+      for (const role of new Set([runtime, cp, ...strays])) {
+        await client.query(
+          `REVOKE ALL ON FUNCTION ${FN_SIGNATURE} FROM ${quoteIdent(role)}`,
+        );
+      }
+      await transferFunctionOwnership(client, FN_SIGNATURE, owner);
+      await client.query(
+        `ALTER FUNCTION ${FN_SIGNATURE} SET search_path = pg_catalog, pg_temp`,
+      );
+      await client.query(
+        `GRANT EXECUTE ON FUNCTION ${FN_SIGNATURE} TO ${quoteIdent(cp)}`,
+      );
+    });
   }
 
   return { tables };
@@ -309,17 +312,12 @@ export async function verifyPrivacyErasure(
   if (a.rolcreaterole) errors.push("privacy_erasure_owner_has_createrole");
   if (a.rolcreatedb) errors.push("privacy_erasure_owner_has_createdb");
   if (a.rolreplication) errors.push("privacy_erasure_owner_has_replication");
+  if (await lacksSchemaUsage(client, owner)) {
+    errors.push("privacy_erasure_owner_missing_schema_usage");
+  }
 
-  const memberships = await client.query<{ granted: string; member: string }>(
-    `SELECT r.rolname AS granted, m.rolname AS member
-       FROM pg_auth_members am
-       JOIN pg_roles r ON r.oid = am.roleid
-       JOIN pg_roles m ON m.oid = am.member
-      WHERE r.rolname = $1 OR m.rolname = $1`,
-    [owner],
-  );
-  for (const row of memberships.rows) {
-    errors.push(`privacy_erasure_owner_membership:${row.granted}:${row.member}`);
+  for (const membership of await unapprovedMemberships(client, owner)) {
+    errors.push(`privacy_erasure_owner_membership:${membership}`);
   }
 
   const shopKeyed = await listShopKeyedTables(client);
