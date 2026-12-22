@@ -25,6 +25,7 @@ import {
   createPurchaseOrderDraft,
   deletePurchaseOrderDraft,
   duplicatePurchaseOrder,
+  MAX_LINES_PER_ORDER,
   removePurchaseOrderLine,
   replacePurchaseOrderCharges,
   setLineCancelledQuantity,
@@ -633,6 +634,36 @@ describe("purchasing ledger", () => {
       expect(totals.chargesAmount.toFixed(2)).toBe("45.00");
       expect(totals.totalAmount.toFixed(2)).toBe("85.00");
     });
+
+    it("creates, charges and copies an order of the most lines allowed (R255-11)", async () => {
+      const ids = Array.from({ length: MAX_LINES_PER_ORDER }, (_, i) => String(10_000 + i));
+      await migrationPrisma.shopifyVariantFact.createMany({
+        data: ids.map((id) => completeVariantData({ id, shopId: shopAId, productId: "101" })),
+      });
+      try {
+        const supplierId = await acme();
+        const many = ids.map((id) => ({
+          variantGid: `gid://shopify/ProductVariant/${id}`,
+          quantity: 1,
+          unitCost: decimal("2.00"),
+        }));
+        const po = await draft(supplierId, many);
+        await replacePurchaseOrderCharges(dbA, STAFF, po.id, 1, charges);
+        const copy = await duplicatePurchaseOrder(dbA, STAFF, po.id);
+
+        for (const id of [po.id, copy.id]) {
+          const shares = await allocations(id);
+          expect(shares).toHaveLength(MAX_LINES_PER_ORDER);
+          // 40.00 of freight and duty over 1,000 equal lines.
+          expect(new Set(shares.map(([, total, perUnit]) => `${total} ${perUnit}`))).toEqual(
+            new Set(["0.04 0.0400"]),
+          );
+        }
+      } finally {
+        await migrationPrisma.purchaseOrder.deleteMany();
+        await migrationPrisma.shopifyVariantFact.deleteMany({ where: { id: { in: ids } } });
+      }
+    }, 180_000);
 
     it("reads legacy freight and customs amounts as charges and converts them on edit", async () => {
       const supplierId = await acme();
