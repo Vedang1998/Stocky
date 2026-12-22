@@ -44,8 +44,7 @@ export default function NewSupplier() {
   const { values, contactMethods, planActive, planEnded, overLimit } =
     useLoaderData<typeof loader>();
   const actionData = useActionData<typeof action>();
-  const fieldErrors =
-    actionData && !actionData.ok ? actionData.fieldErrors : {};
+  const failure = actionData && !actionData.ok ? actionData : null;
 
   return (
     <s-page heading="Add supplier">
@@ -65,7 +64,8 @@ export default function NewSupplier() {
           intent="create"
           values={values}
           contactMethods={contactMethods}
-          fieldErrors={fieldErrors}
+          fieldErrors={failure?.fieldErrors ?? {}}
+          failed={failure !== null}
           submitLabel="Add supplier"
           cancelHref="/app/suppliers"
         />
