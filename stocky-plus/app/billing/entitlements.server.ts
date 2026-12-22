@@ -322,7 +322,9 @@ async function storeIfUnchanged(
  * opens Billing, which POS staff cannot. The read stores what it finds, so
  * the next request sees a renewed plan or no plan and reads Shopify no more
  * (a subscription still listed past its end counts as no plan, R207-4). A
- * failed or slow read is logged and the stored plan decides.
+ * failed or slow read is logged and the stored plan decides. Requests of one
+ * shop share the read in flight, and after a failure they decide on the
+ * stored plan for `ENDED_PLAN_READ_PAUSE_MS` before reading again (R212-3).
  */
 export async function readPlanSnapshot(
   db: TenantDb,
@@ -337,23 +339,78 @@ export async function readPlanSnapshot(
     },
   });
   if (!admin || !stored || !snapshotHasEnded(stored)) return stored;
+
+  const { shopId } = db.authority;
+  const earlier = endedPlanReads.get(shopId);
+  if (earlier?.failedAt !== undefined) {
+    if (Date.now() - earlier.failedAt < ENDED_PLAN_READ_PAUSE_MS) return stored;
+    endedPlanReads.delete(shopId);
+  }
+  const read = earlier?.read ?? startEndedPlanRead(db, admin, stored);
   try {
-    return await withTimeout(
-      Promise.resolve(typeof admin === "function" ? admin() : admin)
-        .then((client) => readShopEntitlements({ admin: client, db }))
-        .then((entitlements) =>
-          storeIfUnchanged(db, stored, entitlementSnapshot(entitlements)),
-        ),
-      ENDED_PLAN_READ_TIMEOUT_MS,
-    );
+    return await withTimeout(read, ENDED_PLAN_READ_TIMEOUT_MS);
   } catch (error) {
+    pauseEndedPlanReads(shopId);
     console.error(
       "[billing] reading an ended plan again failed:",
       describeFailure(error),
-      { shopId: db.authority.shopId },
+      { shopId },
     );
     return stored;
   }
+}
+
+/**
+ * After a gate read of an ended plan fails or runs out of time, how long
+ * this process decides on the stored plan without asking Shopify again
+ * (R212-3). The shop is refused either way; the pause keeps its pages from
+ * each waiting on Shopify while Shopify is down.
+ */
+export const ENDED_PLAN_READ_PAUSE_MS = 30_000;
+
+/**
+ * Per shop, in this process: the gate read of an ended plan in flight, which
+ * every request of that shop shares, or when the last one failed.
+ */
+const endedPlanReads = new Map<
+  string,
+  | { read: Promise<EntitlementSnapshot | null>; failedAt?: undefined }
+  | { read?: undefined; failedAt: number }
+>();
+
+function startEndedPlanRead(
+  db: TenantDb,
+  admin: PlanReadAdmin,
+  stored: EntitlementSnapshot,
+): Promise<EntitlementSnapshot | null> {
+  const { shopId } = db.authority;
+  const read = Promise.resolve(typeof admin === "function" ? admin() : admin)
+    .then((client) => readShopEntitlements({ admin: client, db }))
+    .then((entitlements) =>
+      storeIfUnchanged(db, stored, entitlementSnapshot(entitlements)),
+    );
+  endedPlanReads.set(shopId, { read });
+  // When the read lands, even after its waiters stopped waiting, it ends the
+  // shop's entry: a success clears it, so the next ended request reads again,
+  // and a failure pauses. A newer read already in flight is left alone.
+  const settle = (next: () => void) => () => {
+    const entry = endedPlanReads.get(shopId);
+    if (!entry?.read || entry.read === read) next();
+  };
+  read.then(
+    settle(() => endedPlanReads.delete(shopId)),
+    settle(() => pauseEndedPlanReads(shopId)),
+  );
+  return read;
+}
+
+function pauseEndedPlanReads(shopId: string): void {
+  endedPlanReads.set(shopId, { failedAt: Date.now() });
+}
+
+/** Tests only: forget every shared read and pause. */
+export function forgetEndedPlanReadsForTests(): void {
+  endedPlanReads.clear();
 }
 
 /**
