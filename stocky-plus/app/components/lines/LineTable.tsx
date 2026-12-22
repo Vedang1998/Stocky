@@ -1,0 +1,359 @@
+import {
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+
+/** Where a column shows on a phone: in the compact row, or behind the tap. */
+export type PhonePlacement = "key" | "more";
+
+export type LineColumn<Row> = {
+  key: string;
+  label: string;
+  format?: "base" | "numeric" | "currency";
+  render: (row: Row) => ReactNode;
+  /** Defaults to "more". Keep "key" to four or five columns. */
+  phone?: PhonePlacement;
+};
+
+export type LineProduct = {
+  name: string;
+  /** Variant title, SKU or other codes under the name. */
+  subtitle?: string | null;
+  imageUrl?: string | null;
+  /** Badges or warnings shown beside the name. */
+  badges?: ReactNode;
+};
+
+/** Ticked rows are the caller's state: the boxes always show `isSelected`. */
+export type LineSelection<Row> = {
+  /** Form field name; each ticked row submits its key under it. */
+  name: string;
+  isSelected: (row: Row) => boolean;
+  /** Accessible label, such as "Select Trail Shoe - 9". */
+  label: (row: Row) => string;
+  onChange: (key: string, selected: boolean) => void;
+};
+
+export type LineTableProps<Row> = {
+  rows: readonly Row[];
+  rowKey: (row: Row) => string;
+  product: (row: Row) => LineProduct;
+  columns: readonly LineColumn<Row>[];
+  /** Adds a tick-box column on a computer and a tick box on each phone row. */
+  selection?: LineSelection<Row>;
+  /**
+   * What a phone tap does. Without it the tap shows the row's "more" columns
+   * in place; with it the caller opens its own detail view.
+   */
+  onOpen?: (row: Row) => void;
+  /** Below this width (in pixels) of the surrounding container, rows become phone rows. */
+  phoneBelow?: number;
+  /** Shown instead of the table when there are no rows. */
+  empty?: ReactNode;
+};
+
+const PRODUCT_MIN_WIDTH = "240px";
+
+/**
+ * Full-width line table on a computer; on a phone, one compact row per line
+ * with photo, name, badges and the "key" columns, and a tap for the rest.
+ * The server renders both layouts and the container width shows one, so the
+ * first paint already fits the screen; once the width is measured only the
+ * fitting layout stays, so a field inside a column is in the form once, on a
+ * phone also while its row is closed.
+ *
+ * Crossing `phoneBelow` (turning a phone sideways) swaps the layouts, which
+ * drops text typed into a column's field and not kept in the caller's state.
+ */
+export function LineTable<Row>({
+  rows,
+  rowKey,
+  product,
+  columns,
+  selection,
+  onOpen,
+  phoneBelow = 600,
+  empty,
+}: LineTableProps<Row>) {
+  const [container, setContainer] = useState<HTMLElement | null>(null);
+  const layout = useMeasuredLayout(container, phoneBelow);
+  if (rows.length === 0 && empty) return <>{empty}</>;
+  return (
+    <s-query-container ref={setContainer}>
+      {layout !== "phone" && (
+        <s-box
+          display={`@container (inline-size >= ${phoneBelow}px) auto, none`}
+        >
+          <DesktopTable
+            rows={rows}
+            rowKey={rowKey}
+            product={product}
+            columns={columns}
+            selection={selection}
+          />
+        </s-box>
+      )}
+      {layout !== "table" && (
+        <s-box
+          display={`@container (inline-size >= ${phoneBelow}px) none, auto`}
+        >
+          <s-stack direction="block" gap="small-200">
+            {rows.map((row) => (
+              <PhoneLineRow
+                key={rowKey(row)}
+                row={row}
+                rowKey={rowKey(row)}
+                product={product(row)}
+                columns={columns}
+                selection={selection}
+                onOpen={onOpen}
+              />
+            ))}
+          </s-stack>
+        </s-box>
+      )}
+    </s-query-container>
+  );
+}
+
+type Layout = "table" | "phone";
+
+/**
+ * Reports which layout fits the container, now and whenever its width changes.
+ * Stopping reports null: a later container has to be measured afresh.
+ */
+export function watchLayout(
+  container: Element,
+  phoneBelow: number,
+  report: (layout: Layout | null) => void,
+): () => void {
+  const measure = (width: number) => {
+    // No width means not on the screen, such as inside a closed tab.
+    if (width > 0) report(width >= phoneBelow ? "table" : "phone");
+  };
+  measure(container.getBoundingClientRect().width);
+  const observer = new ResizeObserver(([entry]) =>
+    measure(entry.contentRect.width),
+  );
+  observer.observe(container);
+  return () => {
+    observer.disconnect();
+    report(null);
+  };
+}
+
+/** Null until measured, and while the table is empty and has no container. */
+function useMeasuredLayout(
+  container: HTMLElement | null,
+  phoneBelow: number,
+): Layout | null {
+  const [layout, setLayout] = useState<Layout | null>(null);
+  useEffect(
+    () =>
+      container ? watchLayout(container, phoneBelow, setLayout) : undefined,
+    [container, phoneBelow],
+  );
+  return layout;
+}
+
+function DesktopTable<Row>({
+  rows,
+  rowKey,
+  product,
+  columns,
+  selection,
+}: Pick<
+  LineTableProps<Row>,
+  "rows" | "rowKey" | "product" | "columns" | "selection"
+>) {
+  return (
+    <s-table>
+      <s-table-header-row>
+        {selection && (
+          <s-table-header>
+            <s-text accessibilityVisibility="exclusive">Select</s-text>
+          </s-table-header>
+        )}
+        <s-table-header listSlot="primary">Product</s-table-header>
+        {columns.map((column) => (
+          <s-table-header key={column.key} format={column.format ?? "base"}>
+            {column.label}
+          </s-table-header>
+        ))}
+      </s-table-header-row>
+      <s-table-body>
+        {rows.map((row) => {
+          const key = rowKey(row);
+          return (
+            <s-table-row key={key}>
+              {selection && (
+                <s-table-cell>
+                  <SelectBox rowKey={key} row={row} selection={selection} />
+                </s-table-cell>
+              )}
+              <s-table-cell>
+                <s-box minInlineSize={PRODUCT_MIN_WIDTH}>
+                  <ProductCell product={product(row)} />
+                </s-box>
+              </s-table-cell>
+              {columns.map((column) => (
+                <s-table-cell key={column.key}>
+                  {column.render(row)}
+                </s-table-cell>
+              ))}
+            </s-table-row>
+          );
+        })}
+      </s-table-body>
+    </s-table>
+  );
+}
+
+export function ProductThumb({ imageUrl }: { imageUrl?: string | null }) {
+  return <s-thumbnail size="small" src={imageUrl ?? undefined} alt="" />;
+}
+
+function ProductCell({ product }: { product: LineProduct }) {
+  return (
+    <s-grid gridTemplateColumns="auto 1fr" gap="small-200" alignItems="center">
+      <ProductThumb imageUrl={product.imageUrl} />
+      <s-stack direction="block" gap="small-400">
+        <s-text type="strong">{product.name}</s-text>
+        {product.subtitle && (
+          <s-text color="subdued">{product.subtitle}</s-text>
+        )}
+        {product.badges}
+      </s-stack>
+    </s-grid>
+  );
+}
+
+function SelectBox<Row>({
+  row,
+  rowKey,
+  selection,
+}: {
+  row: Row;
+  rowKey: string;
+  selection: LineSelection<Row>;
+}) {
+  const ref = useRef<HTMLElementTagNameMap["s-checkbox"]>(null);
+  const { onChange } = selection;
+  const selected = selection.isSelected(row);
+  useEffect(() => {
+    // Once clicked, the element keeps its own state and ignores the attribute.
+    if (ref.current) ref.current.checked = selected;
+  });
+  useEffect(() => {
+    // React 18 does not pass a Polaris element's change event to onChange.
+    const box = ref.current;
+    if (!box) return;
+    const changed = () => onChange(rowKey, Boolean(box.checked));
+    box.addEventListener("change", changed);
+    return () => box.removeEventListener("change", changed);
+  }, [onChange, rowKey]);
+  return (
+    <s-checkbox
+      ref={ref}
+      name={selection.name}
+      value={rowKey}
+      accessibilityLabel={selection.label(row)}
+      {...(selected ? { checked: true } : {})}
+    />
+  );
+}
+
+function NumberTile({
+  label,
+  children,
+}: {
+  label: string;
+  children: ReactNode;
+}) {
+  return (
+    <s-stack direction="block" gap="none">
+      <s-text color="subdued">{label}</s-text>
+      <s-text type="strong">{children}</s-text>
+    </s-stack>
+  );
+}
+
+function PhoneLineRow<Row>({
+  row,
+  rowKey,
+  product,
+  columns,
+  selection,
+  onOpen,
+}: {
+  row: Row;
+  rowKey: string;
+  product: LineProduct;
+  columns: readonly LineColumn<Row>[];
+  selection?: LineSelection<Row>;
+  onOpen?: (row: Row) => void;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const keyColumns = columns.filter((column) => column.phone === "key");
+  const moreColumns = columns.filter(
+    (column) => (column.phone ?? "more") === "more",
+  );
+  const canExpand = !onOpen && moreColumns.length > 0;
+  const tapLabel = onOpen
+    ? "Details"
+    : expanded
+      ? "Fewer details"
+      : "More details";
+  return (
+    <s-box border="base" borderRadius="base" padding="small-200">
+      <s-stack direction="block" gap="small-200">
+        <s-grid
+          gridTemplateColumns={selection ? "auto 1fr" : "1fr"}
+          gap="small-200"
+          alignItems="center"
+        >
+          {selection && (
+            <SelectBox rowKey={rowKey} row={row} selection={selection} />
+          )}
+          <ProductCell product={product} />
+        </s-grid>
+        {keyColumns.length > 0 && (
+          <s-grid gridTemplateColumns="1fr 1fr 1fr" gap="small-200">
+            {keyColumns.map((column) => (
+              <NumberTile key={column.key} label={column.label}>
+                {column.render(row)}
+              </NumberTile>
+            ))}
+          </s-grid>
+        )}
+        {moreColumns.length > 0 && (
+          // Hidden, not removed, so a field in one of these columns is
+          // submitted and keeps its text while the row is closed.
+          <s-box display={expanded ? "auto" : "none"}>
+            <s-stack direction="block" gap="small-200">
+              <s-divider />
+              <s-grid gridTemplateColumns="1fr 1fr 1fr" gap="small-200">
+                {moreColumns.map((column) => (
+                  <NumberTile key={column.key} label={column.label}>
+                    {column.render(row)}
+                  </NumberTile>
+                ))}
+              </s-grid>
+            </s-stack>
+          </s-box>
+        )}
+        {(onOpen || canExpand) && (
+          <s-button
+            variant="tertiary"
+            accessibilityLabel={`${tapLabel} for ${product.name}`}
+            onClick={() => (onOpen ? onOpen(row) : setExpanded(!expanded))}
+          >
+            {tapLabel}
+          </s-button>
+        )}
+      </s-stack>
+    </s-box>
+  );
+}

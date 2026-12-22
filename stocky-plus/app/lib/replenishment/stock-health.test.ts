@@ -34,6 +34,16 @@ describe("days of stock and depletion", () => {
     expect(result.depletionDate).toBe("2026-11-10");
   });
 
+  it("gives no run-out date for stock that outlasts any plan (R322-3)", () => {
+    const result = health({ available: 9_999_999, velocity: rational(1, 30) });
+    expect(result.daysOfStock).toBe("299999970.0");
+    expect(result.depletionDate).toBeNull();
+    // A century is still dated.
+    expect(
+      health({ available: 36_500, velocity: rational(1) }).depletionDate,
+    ).toBe("2126-10-17");
+  });
+
   it("does not deplete without sales", () => {
     const result = health({ velocity: rational(0) });
     expect(result.daysOfStock).toBeNull();
