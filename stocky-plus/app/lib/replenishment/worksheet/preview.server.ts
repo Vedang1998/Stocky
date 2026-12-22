@@ -12,8 +12,7 @@ import { loadSalesHistory } from "../../analytics/sales-history.server";
 import type { TenantDb } from "../../../tenant/tenant-db.server";
 import { computeSuggestion } from "../suggestion";
 import type { HistoryCoverage, MethodParameters, SuggestionResult } from "../types";
-import { sampleWindowFor } from "../windows";
-import { coverageForWindow } from "./generate.server";
+import { coverageForWindow, sampleWindowFor } from "../windows";
 import type { WorksheetSettings } from "./settings";
 import type { WorksheetLine } from "./store.server";
 

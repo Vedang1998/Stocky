@@ -396,13 +396,16 @@ source type `InventoryAdjustment`, and the ledger is its history.
   are). Up to 250 items. Every line must match exactly one variant of the
   shop with a linked inventory item; otherwise nothing is recorded and each
   bad line is named.
+- **Stocked at the location.** Both modes read Shopify's `available` for
+  each item at the location just before recording. An item that is not
+  stocked there is refused and nothing is recorded: Shopify would take a
+  change for it but keep the units off the available count. If the quantities
+  cannot be read, nothing is changed.
 - **Add or remove** sends the signed amount as a relative change.
-- **Set** reads Shopify's `available` for each item at the location just
-  before recording, records the difference, and sends it with
-  `changeFromQuantity`, so a sale made in between makes Shopify refuse that
-  line instead of being overwritten. An item that is not stocked at the
-  location is refused, never treated as 0. Items already at the target are
-  left out.
+- **Set** records the difference from the quantity just read and sends it
+  with `changeFromQuantity`, so a sale made in between makes Shopify refuse
+  that line instead of being overwritten. An item that is not stocked is
+  never treated as 0. Items already at the target are left out.
 - **Reasons.** The built-in reasons are the codes Shopify accepts for
   `available` (correction, recount, damaged, theft or loss, received, returned
   to stock, promotion or donation, other), so the reason also shows in

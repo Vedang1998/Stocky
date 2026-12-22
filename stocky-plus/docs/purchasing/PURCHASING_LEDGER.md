@@ -178,6 +178,14 @@ Rules:
   caller is told so. A receipt that was already pending stays pending.
 - **Destination.** Stock is put away at the order's location, which must
   still be active in Shopify.
+- **Stocked at the destination.** Before a new delivery is recorded,
+  Shopify's live `available` is read for the accepted lines' items at the
+  order's location. An item Shopify does not stock there stops the whole
+  delivery with a message on that line: Shopify would take the units but keep
+  them off the available count, so they could be neither sold nor moved. If
+  the quantities cannot be read, nothing is received. A line with only
+  rejected units is not checked, and neither is a delivery that is already
+  recorded (a repeat of the same submission, a resume, a reversal).
 - **Reversal.** `reversePurchaseOrderReceipt` records the ledger's reversal of
   the receipt's operation, once. The order reopens to Partial, Ordered or Sent
   as its quantities imply. Receipts on closed or cancelled orders are not
@@ -206,6 +214,18 @@ document changes (lines, charges, dates, terms, addresses, notes to supplier).
 Internal notes, references and receipts do not change it; a receipt takes the
 order's row lock instead of naming a version. `sentVersion` records what the
 supplier last received.
+
+Changes to a supplier (profile, archive, restore, delete, its products and
+price tiers) and every new or duplicated purchase order take the supplier's
+row lock (`lockSupplier`) first. Nothing that holds it goes on to lock an
+existing purchase order; keep it that way, because a receipt takes the locks
+in the other order (the order's, then the supplier's when it records the lead
+time). Two supplier changes at once run one after the other, so the second gets a plain answer: a
+supplier deleted while an order was being created is "not found" for the
+order, an order created first stops the delete, and a price tier added while
+its product is removed is refused instead of being left behind. A change that
+waits longer than its transaction may run, for instance behind a large price
+list import, saves nothing and asks the merchant to try again.
 
 ## Documents and exports
 

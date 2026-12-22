@@ -126,6 +126,30 @@ describe("planTermRows", () => {
     expect(valueOf(rows, "monthlyPurchaseOrders").overLimit).toBe(false);
   });
 
+  it("marks a used-up purchase order allowance as reached, not near (R294-1)", () => {
+    const usage = { locations: 1, activeVariants: 2_500 };
+    const atLimit = planTermRows(essentials, {
+      ...usage,
+      monthlyPurchaseOrders: 50,
+    });
+    expect(valueOf(atLimit, "monthlyPurchaseOrders")).toMatchObject({
+      limitReached: true,
+      nearLimit: false,
+      overLimit: false,
+    });
+    // Locations and variants are refused only above the limit.
+    expect(valueOf(atLimit, "activeVariants")).toMatchObject({
+      limitReached: false,
+      nearLimit: true,
+    });
+    expect(
+      valueOf(
+        planTermRows(essentials, { ...usage, monthlyPurchaseOrders: 51 }),
+        "monthlyPurchaseOrders",
+      ),
+    ).toMatchObject({ limitReached: false, overLimit: true });
+  });
+
   it("marks an enforced limit at 80% or more as near, not one of one", () => {
     const rows = planTermRows(essentials, {
       locations: 1,

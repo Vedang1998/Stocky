@@ -466,11 +466,18 @@ export async function enqueueOrderFactsSync(
  * key: the nightly schedule passes one per shop-local day, so a shop gets one
  * nightly reconcile a day however often the schedule looks.
  */
+export type PendingReconcile = { jobId: string; state: string; createdAt: Date };
+
 export async function enqueueOrderFactsReconcile(
   tenant: TenantAuthority,
   payload: Record<string, unknown> = {},
   options: { idempotencyKey?: string; maxAttempts?: number } = {},
-): Promise<{ enqueued: boolean; reason?: string }> {
+): Promise<{
+  enqueued: boolean;
+  reason?: string;
+  /** With `already_pending`: the reconcile in the way. */
+  pending?: PendingReconcile;
+}> {
   const auth = requireAuthority(tenant, "enqueueOrderFactsReconcile");
   const prisma = getControlPlanePrisma();
   if (options.idempotencyKey) {
@@ -490,10 +497,14 @@ export async function enqueueOrderFactsReconcile(
         in: ["PENDING", "RETRY_WAIT", "DISPATCH_LEASED", "ENQUEUED", "RUNNING"],
       },
     },
-    select: { id: true },
+    select: { id: true, state: true, createdAt: true },
   });
   if (existing) {
-    return { enqueued: false, reason: "already_pending" };
+    return {
+      enqueued: false,
+      reason: "already_pending",
+      pending: { jobId: existing.id, state: existing.state, createdAt: existing.createdAt },
+    };
   }
   const bucket = Math.floor(
     Date.now() / INVENTORY_RECONCILE_MIN_ENQUEUE_INTERVAL_MS,
