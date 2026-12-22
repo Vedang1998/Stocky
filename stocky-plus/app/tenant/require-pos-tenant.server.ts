@@ -70,9 +70,10 @@ function domainFromToken(token: Pick<JwtPayload, "dest" | "iss">): string {
       "POS session token has no admin destination shop",
     );
   }
-  const host = dest.slice("https://".length).replace(/\/$/, "");
-  const domain = normalizeVerifiedShopifyDomain(host);
-  if (iss !== `https://${host}/admin` && iss !== `${host}/admin`) {
+  const domain = normalizeVerifiedShopifyDomain(
+    dest.slice("https://".length).replace(/\/$/, ""),
+  );
+  if (iss !== `https://${domain}/admin` && iss !== `${domain}/admin`) {
     throw new TenantAuthorityError(
       "token_issuer_mismatch",
       "POS session token was not issued by the destination shop's admin",
