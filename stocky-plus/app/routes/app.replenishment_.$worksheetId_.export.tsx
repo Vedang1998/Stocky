@@ -1,5 +1,5 @@
 import type { LoaderFunctionArgs } from "react-router";
-import { getShopEntitlements, requireCapability } from "../billing/entitlements.server";
+import { getShopEntitlements, requireCapabilityToRead } from "../billing/entitlements.server";
 import { csvDownloadResponse, toCsv } from "../lib/csv.server";
 import {
   WORKSHEET_CSV_HEADERS,
@@ -15,7 +15,7 @@ import { requireAdminTenant } from "../tenant/require-admin-tenant.server";
 /** The worksheet as CSV, with the same search, filter and order as the screen. */
 export const loader = async ({ request, params }: LoaderFunctionArgs) => {
   const { admin, db } = await requireAdminTenant({ request, params });
-  requireCapability(await getShopEntitlements({ admin, db }), "core.replenishment");
+  requireCapabilityToRead(await getShopEntitlements({ admin, db }), "core.replenishment");
 
   const worksheet = params.worksheetId ? await getWorksheet(db, params.worksheetId) : null;
   if (!worksheet) {

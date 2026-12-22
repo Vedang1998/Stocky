@@ -49,6 +49,7 @@ describe("stored plan snapshot under concurrent requests", () => {
         subscriptionActive: true,
         subscriptionPlan: true,
         subscriptionEndsAt: true,
+        trialEndsAt: true,
       },
     });
   }
@@ -78,6 +79,7 @@ describe("stored plan snapshot under concurrent requests", () => {
       subscriptionActive: true,
       subscriptionPlan: "pro",
       subscriptionEndsAt: null,
+      trialEndsAt: null,
     };
 
     const results = await Promise.allSettled(
@@ -95,6 +97,7 @@ describe("stored plan snapshot under concurrent requests", () => {
       subscriptionActive: false,
       subscriptionPlan: null,
       subscriptionEndsAt: null,
+      trialEndsAt: null,
     };
 
     const results = await Promise.allSettled(
@@ -112,6 +115,7 @@ describe("stored plan snapshot under concurrent requests", () => {
       subscriptionActive: true,
       subscriptionPlan: "growth",
       subscriptionEndsAt: null,
+      trialEndsAt: null,
     });
   });
 });

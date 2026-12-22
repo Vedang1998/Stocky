@@ -17,7 +17,9 @@ import { SupplierProfileForm } from "../components/purchasing/SupplierProfileFor
 import { formatMoment } from "../lib/purchasing/display";
 import { describePurchasingEvent } from "../lib/purchasing/history";
 import { readPlanAccess } from "../services/inventory-writes/plan-access.server";
-import { requirePurchasingContext } from "../services/purchasing/actor.server";
+import { actionFailure } from "../services/purchasing/action-result.server";
+import { MAX_CSV_IMPORT_BYTES } from "../services/purchasing/csv-import.server";
+import { requireUploadContext } from "../services/purchasing/upload-context.server";
 import { PurchasingError } from "../services/purchasing/errors";
 import { listPurchasingEvents } from "../services/purchasing/events.server";
 import { readShopProfile } from "../services/purchasing/shop-profile.server";
@@ -112,8 +114,18 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
   };
 };
 
+// A catalog file is at most MAX_CSV_IMPORT_BYTES; the rest of the form is small.
+const MAX_FORM_BYTES = 2 * MAX_CSV_IMPORT_BYTES;
+
 export const action = async ({ request, params }: ActionFunctionArgs) => {
-  const context = await requirePurchasingContext({ request, params });
+  const context = await requireUploadContext({
+    request,
+    params,
+    maxFormBytes: MAX_FORM_BYTES,
+  });
+  if (!context) {
+    return actionFailure("importCatalog", "The file is larger than 1 MB.");
+  }
   await requireActivePlanSnapshot(context.db, context.admin);
   return runSupplierIntent(context, params.id ?? "", await request.formData());
 };
@@ -218,7 +230,10 @@ export default function SupplierDetail() {
           supplierId={supplier.id}
           search={productSearch}
           vendors={vendors}
-          fieldErrors={errorsFor("addVendor")}
+          fieldErrors={{
+            ...errorsFor("addVendor"),
+            ...errorsFor("importCatalog"),
+          }}
         />
       )}
 
@@ -229,6 +244,7 @@ export default function SupplierDetail() {
             values={supplier.profile}
             contactMethods={contactMethods}
             fieldErrors={errorsFor("saveProfile")}
+            failed={failure?.intent === "saveProfile"}
             submitLabel="Save supplier"
           />
         ) : (
