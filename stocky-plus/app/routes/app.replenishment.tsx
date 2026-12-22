@@ -392,6 +392,7 @@ export default function Replenishment() {
           tone="critical"
           commandFor={DELETE_MODAL_ID}
           command="--hide"
+          {...(locked ? { disabled: true } : {})}
           onClick={() => {
             if (!pendingDelete) return;
             submit({ intent: "delete", worksheetId: pendingDelete.id }, { method: "post" });

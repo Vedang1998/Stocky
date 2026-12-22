@@ -15,7 +15,6 @@ import {
   actionFailure,
   purchasingAction,
 } from "../services/purchasing/action-result.server";
-import { requirePurchasingContext } from "../services/purchasing/actor.server";
 import {
   MAX_CSV_IMPORT_BYTES,
   readUploadedCsv,
@@ -34,6 +33,7 @@ import {
   PURCHASE_ORDER_VIEWS,
 } from "../services/purchasing/purchase-order-list.server";
 import { readShopProfile } from "../services/purchasing/shop-profile.server";
+import { requireUploadContext } from "../services/purchasing/upload-context.server";
 import { requireAdminTenant } from "../tenant/require-admin-tenant.server";
 
 const MAX_PAGE = 10_000;
@@ -88,11 +88,10 @@ const MAX_FORM_BYTES = 2 * MAX_CSV_IMPORT_BYTES;
 const INTENT = "importOrders";
 
 export const action = async ({ request }: ActionFunctionArgs) => {
-  const { admin, db, actor } = await requirePurchasingContext({ request });
+  const context = await requireUploadContext({ request, maxFormBytes: MAX_FORM_BYTES });
+  if (!context) return actionFailure(INTENT, "The file is larger than 1 MB.");
+  const { admin, db, actor } = context;
   await requireActivePlanSnapshot(db, admin);
-  if (Number(request.headers.get("Content-Length") ?? 0) > MAX_FORM_BYTES) {
-    return actionFailure(INTENT, "The file is larger than 1 MB.");
-  }
   const upload = await readUploadedCsv(await request.formData(), "ordersFile");
   if ("error" in upload) {
     return actionFailure(INTENT, upload.error, { ordersFile: upload.error });
