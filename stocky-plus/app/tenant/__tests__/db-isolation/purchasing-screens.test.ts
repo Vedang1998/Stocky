@@ -60,6 +60,7 @@ import {
   completeVariantData,
 } from "../../../../scripts/tenant-enforcement/tests/pr5-f3-test-helpers";
 import { issueTenantAuthority } from "../../authority.server";
+import { RequestBodyTooLargeError } from "../../errors";
 import { createTenantDb, type TenantDb } from "../../tenant-db.server";
 import {
   PLAN_REQUIRED_HEADING,
@@ -996,12 +997,14 @@ describe("purchase-order pages", () => {
         `https://app.example.test/app/purchase-orders/${po.id}`,
         {
           method: "POST",
-          headers: {
-            "Content-Type": "application/x-www-form-urlencoded",
-            "Content-Length": "3000000",
-          },
+          headers: { "Content-Type": "application/x-www-form-urlencoded" },
           body: "intent=importLines",
         },
+      );
+      // The tenant guard measures the body (app/services/upload-body-limit.test.ts
+      // runs the real one); here it has found the form over the page's limit.
+      requirePurchasingContext.mockRejectedValueOnce(
+        new RequestBodyTooLargeError(),
       );
       const formData = vi.spyOn(request, "formData");
 

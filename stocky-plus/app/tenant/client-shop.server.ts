@@ -22,6 +22,10 @@
  * - other / missing content-types: body is not inspected for hints; the body
  *   byte ceiling still applies
  *
+ * A route that takes a file upload may name a different ceiling for its
+ * multipart form (ClientShopHintLimits). Every other body, on that route too,
+ * keeps MAX_BODY_BYTES.
+ *
  * Key-specific hint semantics (F-PR2R2-08):
  * - Explicit identity keys (shopId, shop_id, myshopifyDomain, …): string and
  *   string-array values may be inspected.
@@ -36,7 +40,7 @@
 
 import { readBoundedBytes } from "../lib/http/bounded-request.server";
 import type { CanonicalShopIdentity } from "./bootstrap.server";
-import { TenantAuthorityError } from "./errors";
+import { RequestBodyTooLargeError, TenantAuthorityError } from "./errors";
 import { normalizeShopDomain } from "./shop-domain";
 
 /** Explicit tenant-identity keys (case-insensitive). */
@@ -237,17 +241,15 @@ function walkJson(
 
 /**
  * The complete encoded body, read from a clone so the route can still read
- * the request. Reading stops at MAX_BODY_BYTES: a larger body is refused
- * without being held in memory, whether or not its length was declared.
+ * the request. Reading stops at `maxBytes`: a larger body is refused without
+ * being held in memory, whether or not its length was declared.
  */
-async function readBodyBytes(request: Request): Promise<Uint8Array> {
-  const bytes = await readBoundedBytes(request.clone(), MAX_BODY_BYTES);
-  if (bytes === null) {
-    throw new TenantAuthorityError(
-      "client_shop_hint_limit",
-      "Client shop-hint inspection exceeded maximum body byte size",
-    );
-  }
+async function readBodyBytes(
+  request: Request,
+  maxBytes: number = MAX_BODY_BYTES,
+): Promise<Uint8Array> {
+  const bytes = await readBoundedBytes(request.clone(), maxBytes);
+  if (bytes === null) throw new RequestBodyTooLargeError();
   return bytes;
 }
 
@@ -256,12 +258,21 @@ function decodeUtf8(buffer: Uint8Array): string {
 }
 
 /**
+ * Limits a route may change. `maxMultipartBytes` replaces the body ceiling
+ * for a multipart form only, for a route that takes a file upload larger than
+ * CLIENT_HINT_MAX_BODY_BYTES. The form's fields are inspected as before.
+ * JSON, URL-encoded and every other body keep the default ceiling.
+ */
+export type ClientShopHintLimits = { maxMultipartBytes?: number };
+
+/**
  * Extract untrusted shop hints from query, headers, params, and body.
  * Does not consume the original request body.
  */
 export async function extractClientShopHints(
   request: Request,
   params?: Record<string, string | undefined>,
+  limits: ClientShopHintLimits = {},
 ): Promise<ClientShopHint[]> {
   const hints: ClientShopHint[] = [];
   const url = new URL(request.url);
@@ -325,7 +336,12 @@ export async function extractClientShopHints(
   ) {
     // Measure the complete encoded request body (includes multipart file parts)
     // before parsing. Do not sum fields independently as a substitute.
-    await readBodyBytes(request);
+    await readBodyBytes(
+      request,
+      contentType.includes("multipart/form-data")
+        ? (limits.maxMultipartBytes ?? MAX_BODY_BYTES)
+        : MAX_BODY_BYTES,
+    );
     try {
       const form = await request.clone().formData();
       for (const [key, value] of form.entries()) {
@@ -384,8 +400,9 @@ export async function denyConflictingClientShop(
   request: Request,
   shop: CanonicalShopIdentity,
   params?: Record<string, string | undefined>,
+  limits: ClientShopHintLimits = {},
 ): Promise<void> {
-  const hints = await extractClientShopHints(request, params);
+  const hints = await extractClientShopHints(request, params, limits);
   for (const hint of hints) {
     if (!hintMatchesShop(hint, shop)) {
       throw new TenantAuthorityError(
