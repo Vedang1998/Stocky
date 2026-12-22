@@ -13,6 +13,7 @@ import {
 import { boundary } from "@shopify/shopify-app-react-router/server";
 import { requireActivePlanSnapshot } from "../billing/entitlements.server";
 import { ActionFeedback } from "../components/ActionFeedback";
+import { EmptyState } from "../components/EmptyState";
 import { PlanRequiredBanner } from "../components/PlanRequiredBanner";
 import { chosen } from "../lib/chosen-option";
 import { isInventoryWriteEnabled } from "../lib/feature-flags.server";
@@ -189,6 +190,9 @@ export default function Transfers() {
 
   return (
     <s-page heading="Transfers">
+      <s-button slot="primary-action" variant="primary" href="#new-transfer">
+        New transfer
+      </s-button>
       {!planActive && (
         <PlanRequiredBanner
           records="Transfers"
@@ -210,83 +214,6 @@ export default function Transfers() {
       )}
       <ActionFeedback data={actionData} errorHeading="Transfer issue" />
 
-      <s-section heading="New transfer">
-        {activeLocations.length < 2 ? (
-          <s-paragraph>
-            A transfer moves stock between two locations, and fewer than two
-            active locations are synced. {SYNC_CATALOG_HINT}, then create a
-            transfer.
-          </s-paragraph>
-        ) : (
-          <Form method="post">
-            <input type="hidden" name="intent" value="create" />
-            <s-stack direction="block" gap="base">
-              <s-grid
-                gridTemplateColumns="repeat(auto-fit, minmax(220px, 1fr))"
-                gap="base"
-              >
-                <s-select label="From" name="sourceLocationId" required>
-                  {activeLocations.map((location, index) => (
-                    <s-option
-                      key={location.id}
-                      value={location.id}
-                      {...chosen(
-                        values.sourceLocationId
-                          ? values.sourceLocationId === location.id
-                          : index === 0,
-                      )}
-                    >
-                      {location.name}
-                    </s-option>
-                  ))}
-                </s-select>
-                <s-select label="To" name="destinationLocationId" required>
-                  {activeLocations.map((location, index) => (
-                    <s-option
-                      key={location.id}
-                      value={location.id}
-                      {...chosen(
-                        values.destinationLocationId
-                          ? values.destinationLocationId === location.id
-                          : index === 1,
-                      )}
-                    >
-                      {location.name}
-                    </s-option>
-                  ))}
-                </s-select>
-                <s-text-field
-                  label="Notes"
-                  name="notes"
-                  maxLength={MAX_TRANSFER_NOTES_LENGTH}
-                  value={values.notes ?? ""}
-                />
-              </s-grid>
-              <s-stack direction="inline" gap="base" alignItems="center">
-                <s-button
-                  type="submit"
-                  variant="primary"
-                  {...(locked ? { disabled: true } : {})}
-                >
-                  Create draft
-                </s-button>
-                <s-text color="subdued">
-                  Items are added on the next page. Nothing changes in Shopify
-                  until the transfer is shipped.
-                </s-text>
-              </s-stack>
-              <s-paragraph>
-                Not sure what to move?{" "}
-                <s-link href={SUGGESTIONS_PATH}>
-                  See which items a location is short of
-                </s-link>{" "}
-                and which location can spare them.
-              </s-paragraph>
-            </s-stack>
-          </Form>
-        )}
-      </s-section>
-
       <s-section
         heading={view === "open" ? "Open transfers" : "Closed transfers"}
       >
@@ -303,22 +230,30 @@ export default function Transfers() {
           </s-stack>
 
           {transfers.length === 0 ? (
-            <s-paragraph>
-              {page > 1
-                ? "No more transfers."
-                : view === "open"
-                  ? "No transfer is being drafted or is in transit."
+            page === 1 && view === "open" ? (
+              <EmptyState
+                heading="No transfers in progress"
+                primary={{ label: "New transfer", href: "#new-transfer" }}
+              >
+                Move stock between your locations. A transfer is a draft until
+                you ship it.
+              </EmptyState>
+            ) : (
+              <s-paragraph>
+                {page > 1
+                  ? "No more transfers."
                   : "No transfer has been received or cancelled yet."}
-            </s-paragraph>
+              </s-paragraph>
+            )
           ) : (
             <s-table>
               <s-table-header-row>
                 <s-table-header listSlot="primary">Transfer</s-table-header>
-                <s-table-header>From</s-table-header>
-                <s-table-header>To</s-table-header>
+                <s-table-header listSlot="labeled">From</s-table-header>
+                <s-table-header listSlot="labeled">To</s-table-header>
                 <s-table-header listSlot="secondary">Status</s-table-header>
-                <s-table-header>Units</s-table-header>
-                <s-table-header>Created</s-table-header>
+                <s-table-header listSlot="labeled">Units</s-table-header>
+                <s-table-header listSlot="labeled">Created</s-table-header>
               </s-table-header-row>
               <s-table-body>
                 {transfers.map((transfer) => {
@@ -365,6 +300,85 @@ export default function Transfers() {
           )}
         </s-stack>
       </s-section>
+
+      <div id="new-transfer">
+        <s-section heading="New transfer">
+          {activeLocations.length < 2 ? (
+            <s-paragraph>
+              A transfer moves stock between two locations, and fewer than two
+              active locations are synced. {SYNC_CATALOG_HINT}, then create a
+              transfer.
+            </s-paragraph>
+          ) : (
+            <Form method="post">
+              <input type="hidden" name="intent" value="create" />
+              <s-stack direction="block" gap="base">
+                <s-grid
+                  gridTemplateColumns="repeat(auto-fit, minmax(220px, 1fr))"
+                  gap="base"
+                >
+                  <s-select label="From" name="sourceLocationId" required>
+                    {activeLocations.map((location, index) => (
+                      <s-option
+                        key={location.id}
+                        value={location.id}
+                        {...chosen(
+                          values.sourceLocationId
+                            ? values.sourceLocationId === location.id
+                            : index === 0,
+                        )}
+                      >
+                        {location.name}
+                      </s-option>
+                    ))}
+                  </s-select>
+                  <s-select label="To" name="destinationLocationId" required>
+                    {activeLocations.map((location, index) => (
+                      <s-option
+                        key={location.id}
+                        value={location.id}
+                        {...chosen(
+                          values.destinationLocationId
+                            ? values.destinationLocationId === location.id
+                            : index === 1,
+                        )}
+                      >
+                        {location.name}
+                      </s-option>
+                    ))}
+                  </s-select>
+                  <s-text-field
+                    label="Notes"
+                    name="notes"
+                    maxLength={MAX_TRANSFER_NOTES_LENGTH}
+                    value={values.notes ?? ""}
+                  />
+                </s-grid>
+                <s-stack direction="inline" gap="base" alignItems="center">
+                  <s-button
+                    type="submit"
+                    variant="primary"
+                    {...(locked ? { disabled: true } : {})}
+                  >
+                    Create draft
+                  </s-button>
+                  <s-text color="subdued">
+                    Items are added on the next page. Nothing changes in Shopify
+                    until the transfer is shipped.
+                  </s-text>
+                </s-stack>
+                <s-paragraph>
+                  Not sure what to move?{" "}
+                  <s-link href={SUGGESTIONS_PATH}>
+                    See which items a location is short of
+                  </s-link>{" "}
+                  and which location can spare them.
+                </s-paragraph>
+              </s-stack>
+            </Form>
+          )}
+        </s-section>
+      </div>
     </s-page>
   );
 }
