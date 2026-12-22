@@ -34,14 +34,21 @@ describe("lineSalesNumbers", () => {
   it("names the days covered when the order history is short", () => {
     const read = sales("2026-12-12", [["2026-12-13", 5]]);
     const numbers = lineSalesNumbers(read, SHOE, 10);
-    expect(numbers.sold[30]).toBe("5 in 10 days");
-    expect(numbers.sold[90]).toBe("5 in 10 days");
-    expect(numbers.unitsPerDay).toBe("0.50");
+    expect(numbers?.sold[30]).toBe("5 in 10 days");
+    expect(numbers?.sold[90]).toBe("5 in 10 days");
+    expect(numbers?.unitsPerDay).toBe("0.50");
+  });
+
+  it("has no numbers for a product added after the sales were read", () => {
+    const read = sales("2026-01-01", []);
+    expect(
+      lineSalesNumbers(read, "gid://shopify/ProductVariant/2", 12),
+    ).toBeNull();
   });
 
   it("shows no days of stock without a stock level, sales or history", () => {
     const sold = sales("2026-01-01", [["2026-12-12", 15]]);
-    expect(lineSalesNumbers(sold, SHOE, null).daysOfStock).toBeNull();
+    expect(lineSalesNumbers(sold, SHOE, null)?.daysOfStock).toBeNull();
     expect(lineSalesNumbers(sales("2026-01-01", []), SHOE, 12)).toMatchObject({
       unitsPerDay: "0.00",
       daysOfStock: null,

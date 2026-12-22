@@ -14,6 +14,7 @@ import {
   OrderDocuments,
   OrderHistory,
   OrderNotices,
+  OrderStatusBadges,
   OrderTotals,
 } from "../components/purchasing/OrderPanels";
 import {
@@ -26,11 +27,7 @@ import {
 } from "../components/purchasing/PurchaseOrderLines";
 import { ReceiptsSection } from "../components/purchasing/ReceiptsSection";
 import { pageActions, pendingConfirmation } from "../lib/purchasing/order-page";
-import {
-  finishingWithoutPlan,
-  STATUS_LABELS,
-  STATUS_TONES,
-} from "../lib/purchasing/status";
+import { finishingWithoutPlan } from "../lib/purchasing/status";
 import {
   loadPurchaseOrderPage,
   purchaseOrderPageAction,
@@ -105,14 +102,7 @@ export default function PurchaseOrderDetail() {
 
       <s-section heading="Products">
         <s-stack direction="block" gap="base">
-          <s-stack direction="inline" gap="small-200">
-            <s-badge tone={STATUS_TONES[order.status]}>
-              {STATUS_LABELS[order.status]}
-            </s-badge>
-            {order.archived && <s-badge>Archived</s-badge>}
-            {order.overdue && <s-badge tone="warning">Overdue</s-badge>}
-            <s-text color="subdued">Version {order.version}</s-text>
-          </s-stack>
+          <OrderStatusBadges order={order} />
           <PurchaseOrderLines
             order={order}
             editLineId={editedLine?.id ?? null}

@@ -1,10 +1,7 @@
-import { useMemo, useState } from "react";
-import {
-  formatDecimal,
-  formatMoney,
-  MISSING_VALUE,
-} from "../../lib/decimal-format";
+import { memo, useEffect, useState } from "react";
 import type { RecentSales } from "../../lib/analytics/recent-sales";
+import { formatMoney, MISSING_VALUE } from "../../lib/decimal-format";
+import { destinationName } from "../../lib/purchasing/display";
 import {
   lineSalesNumbers,
   type LineSalesNumbers,
@@ -15,113 +12,152 @@ import type {
   PurchaseOrderView,
 } from "../../services/purchasing/purchase-order-view.server";
 import { LineTable, type LineColumn } from "../lines/LineTable";
-import { destinationName } from "./PurchaseOrderDetailsForm";
-import { lineCodes, UNIT_COST_DIGITS } from "./PurchaseOrderLines";
+import { quantity } from "../replenishment/format";
+import {
+  lineCodes,
+  LineNotes,
+  Margin,
+  noProductsText,
+  UNIT_COST_DIGITS,
+  unitCostText,
+} from "./line-cells";
 
 const NUMBERS_MODAL_ID = "purchase-order-line-numbers";
 
 /** Sales arrive after the page; "failed" when they could not be read. */
 export type LineSalesState = RecentSales | "loading" | "failed";
 
-function marginText(line: PurchaseOrderLineView): string {
-  if (line.marginPercent !== null)
-    return `${formatDecimal(line.marginPercent)}%`;
-  return line.missingCost ? "No cost" : MISSING_VALUE;
-}
-
-function LineBadges({ line }: { line: PurchaseOrderLineView }) {
-  if (!line.note && !line.missingCost && line.cancelledQty === 0) return null;
-  return (
-    <>
-      {line.note && <s-text color="subdued">{line.note}</s-text>}
-      {(line.missingCost || line.cancelledQty > 0) && (
-        <s-stack direction="inline" gap="small-200">
-          {line.missingCost && (
-            <s-badge tone="warning">No cost on file</s-badge>
-          )}
-          {line.cancelledQty > 0 && (
-            <s-badge>{line.cancelledQty} cancelled</s-badge>
-          )}
-        </s-stack>
-      )}
-    </>
-  );
-}
-
 /**
- * The order's products across the full width, each with its stock and recent
- * sales beside the quantity and cost.
+ * The state of sales that are still being read when the page opens. After a
+ * change to the order the earlier numbers stay until the new ones arrive.
  */
-export function OrderLines({
-  order,
-  stock,
-  sales,
-  editLineId,
-  pageHref,
-}: {
+export function useLineSales(
+  read: Promise<RecentSales | null>,
+): LineSalesState {
+  const [state, setState] = useState<LineSalesState>("loading");
+  useEffect(() => {
+    let current = true;
+    const settle = (sales: RecentSales | null) => {
+      if (current) setState(sales ?? "failed");
+    };
+    read.then(settle, () => settle(null));
+    return () => {
+      current = false;
+    };
+  }, [read]);
+  return state;
+}
+
+type OrderLinesProps = {
   order: PurchaseOrderView;
   /** Null when stock could not be read. */
   stock: ReadonlyMap<string, LineStock> | null;
   sales: LineSalesState;
   editLineId: string | null;
   pageHref: string;
-}) {
+};
+
+/**
+ * The order's products across the full width, each with its stock and recent
+ * sales beside the quantity and cost.
+ */
+export function OrderLines(props: OrderLinesProps) {
+  const { order, stock, sales } = props;
   const [openLineId, setOpenLineId] = useState<string | null>(null);
-  const salesByVariant = useMemo(() => {
-    if (sales === "loading" || sales === "failed") return null;
-    return new Map(
-      order.lines.map((line) => [
-        line.variantGid,
-        lineSalesNumbers(
-          sales,
-          line.variantGid,
-          stock?.get(line.variantGid)?.availableTotal ?? null,
-        ),
-      ]),
+  const openLine = order.lines.find((line) => line.id === openLineId);
+
+  if (order.lines.length === 0) {
+    return (
+      <s-paragraph>{noProductsText(order.permissions.editLines)}</s-paragraph>
     );
-  }, [order.lines, sales, stock]);
+  }
+  return (
+    <s-stack direction="block" gap="base">
+      <LinesTable {...props} onExplain={setOpenLineId} />
+      <InsightNote stockRead={stock !== null} sales={sales} />
+      <s-modal
+        id={NUMBERS_MODAL_ID}
+        heading={openLine?.name ?? "How these numbers are worked out"}
+      >
+        {openLine && (
+          <LineNumbers
+            order={order}
+            line={openLine}
+            stock={stock?.get(openLine.variantGid) ?? null}
+            sales={sales}
+          />
+        )}
+        <s-button
+          slot="secondary-actions"
+          commandFor={NUMBERS_MODAL_ID}
+          command="--hide"
+        >
+          Close
+        </s-button>
+      </s-modal>
+    </s-stack>
+  );
+}
 
-  const waiting = sales === "loading" ? "…" : MISSING_VALUE;
+function salesOf(
+  sales: LineSalesState,
+  line: PurchaseOrderLineView,
+  stock: LineStock | null | undefined,
+): LineSalesNumbers | null {
+  if (sales === "loading" || sales === "failed") return null;
+  return lineSalesNumbers(
+    sales,
+    line.variantGid,
+    stock?.availableTotal ?? null,
+  );
+}
+
+// Memoised: an order can have 1,000 lines, and opening a line's explanation or
+// the details form changes none of them.
+const LinesTable = memo(function LinesTable({
+  order,
+  stock,
+  sales,
+  editLineId,
+  pageHref,
+  onExplain,
+}: OrderLinesProps & { onExplain: (lineId: string) => void }) {
+  const rows = order.lines.map((line) => {
+    const lineStock = stock?.get(line.variantGid);
+    return { line, stock: lineStock, sales: salesOf(sales, line, lineStock) };
+  });
+  type Row = (typeof rows)[number];
+  const noSales = sales === "failed" ? MISSING_VALUE : "…";
   const salesText =
-    (pick: (numbers: LineSalesNumbers) => string | null) =>
-    (line: PurchaseOrderLineView) => {
-      const numbers = salesByVariant?.get(line.variantGid);
-      return numbers ? (pick(numbers) ?? MISSING_VALUE) : waiting;
-    };
-  const stockText =
-    (pick: (numbers: LineStock) => number | null) =>
-    (line: PurchaseOrderLineView) => {
-      const numbers = stock?.get(line.variantGid);
-      return (numbers && pick(numbers)) ?? MISSING_VALUE;
-    };
-  const hasCharges = order.totals.chargesAmount !== "0.00";
+    (pick: (numbers: LineSalesNumbers) => string | null) => (row: Row) =>
+      row.sales ? (pick(row.sales) ?? MISSING_VALUE) : noSales;
 
-  const columns: LineColumn<PurchaseOrderLineView>[] = [
+  const columns: LineColumn<Row>[] = [
     {
       key: "ordered",
       label: "Ordered",
       format: "numeric",
       phone: "key",
-      render: (line) => line.orderedQty,
+      render: ({ line }) => quantity(line.orderedQty),
     },
     {
       key: "received",
       label: "Received",
       format: "numeric",
-      render: (line) => line.receivedQty,
+      render: ({ line }) => quantity(line.receivedQty),
     },
     {
       key: "available",
       label: "Available",
       format: "numeric",
       phone: "key",
-      render: stockText((numbers) => numbers.availableHere),
+      render: (row) => quantity(row.stock?.availableHere ?? null),
     },
     {
       key: "otherOrders",
       label: "On other orders",
       format: "numeric",
-      render: stockText((numbers) => numbers.onOtherOrders),
+      render: (row) => quantity(row.stock?.onOtherOrders ?? null),
     },
     {
       key: "sold30",
@@ -160,45 +196,25 @@ export function OrderLines({
       label: "Unit cost",
       format: "currency",
       phone: "key",
-      render: (line) =>
-        `${formatMoney(line.unitCost, order.currency, UNIT_COST_DIGITS)}${
-          line.discountPercentInput
-            ? ` less ${formatDecimal(line.discountPercentInput)}%`
-            : ""
-        }`,
+      render: ({ line }) => unitCostText(line, order.currency),
     },
     {
       key: "lineTotal",
       label: "Line total",
       format: "currency",
-      render: (line) => formatMoney(line.netAmount, order.currency),
+      render: ({ line }) => formatMoney(line.netAmount, order.currency),
     },
-    ...(hasCharges
-      ? [
-          {
-            key: "landedCost",
-            label: "Landed unit cost",
-            format: "currency" as const,
-            render: (line: PurchaseOrderLineView) =>
-              formatMoney(
-                line.landedUnitCost,
-                order.currency,
-                UNIT_COST_DIGITS,
-              ),
-          },
-        ]
-      : []),
     {
       key: "margin",
       label: "Margin",
       format: "numeric",
-      render: marginText,
+      render: ({ line }) => <Margin line={line} />,
     },
     {
       key: "actions",
       label: "Actions",
       phone: "key",
-      render: (line) => (
+      render: ({ line }) => (
         <s-stack direction="inline" gap="small-200">
           {order.permissions.editLines &&
             (line.id === editLineId ? (
@@ -215,7 +231,7 @@ export function OrderLines({
             commandFor={NUMBERS_MODAL_ID}
             command="--show"
             accessibilityLabel={`How the numbers for ${line.name} are worked out`}
-            onClick={() => setOpenLineId(line.id)}
+            onClick={() => onExplain(line.id)}
           >
             Why
           </s-link>
@@ -223,56 +239,32 @@ export function OrderLines({
       ),
     },
   ];
+  if (order.totals.chargesAmount !== "0.00") {
+    const margin = columns.findIndex((column) => column.key === "margin");
+    columns.splice(margin, 0, {
+      key: "landedCost",
+      label: "Landed unit cost",
+      format: "currency",
+      render: ({ line }) =>
+        formatMoney(line.landedUnitCost, order.currency, UNIT_COST_DIGITS),
+    });
+  }
 
-  const openLine = order.lines.find((line) => line.id === openLineId);
   return (
-    <s-stack direction="block" gap="base">
-      <LineTable
-        rows={order.lines}
-        rowKey={(line) => line.id}
-        product={(line) => ({
-          name: line.name,
-          subtitle: lineCodes(line),
-          imageUrl: stock?.get(line.variantGid)?.imageUrl,
-          badges: <LineBadges line={line} />,
-        })}
-        columns={columns}
-        phoneBelow={700}
-        empty={
-          <s-paragraph>
-            {order.permissions.editLines
-              ? "No products yet. Search below to add the first one."
-              : "This purchase order has no products."}
-          </s-paragraph>
-        }
-      />
-      {order.lines.length > 0 && (
-        <InsightNote stockRead={stock !== null} sales={sales} />
-      )}
-      <s-modal
-        id={NUMBERS_MODAL_ID}
-        heading={openLine?.name ?? "How these numbers are worked out"}
-      >
-        {openLine && (
-          <LineNumbers
-            order={order}
-            line={openLine}
-            stock={stock?.get(openLine.variantGid) ?? null}
-            sales={salesByVariant?.get(openLine.variantGid) ?? null}
-            waiting={sales === "loading"}
-          />
-        )}
-        <s-button
-          slot="secondary-actions"
-          commandFor={NUMBERS_MODAL_ID}
-          command="--hide"
-        >
-          Close
-        </s-button>
-      </s-modal>
-    </s-stack>
+    <LineTable
+      rows={rows}
+      rowKey={({ line }) => line.id}
+      product={(row) => ({
+        name: row.line.name,
+        subtitle: lineCodes(row.line),
+        imageUrl: row.stock?.imageUrl,
+        badges: <LineNotes line={row.line} />,
+      })}
+      columns={columns}
+      phoneBelow={700}
+    />
   );
-}
+});
 
 function InsightNote({
   stockRead,
@@ -300,40 +292,42 @@ function LineNumbers({
   line,
   stock,
   sales,
-  waiting,
 }: {
   order: PurchaseOrderView;
   line: PurchaseOrderLineView;
   stock: LineStock | null;
-  sales: LineSalesNumbers | null;
-  waiting: boolean;
+  sales: LineSalesState;
 }) {
-  const count = (units: number | null | undefined) => units ?? MISSING_VALUE;
+  const numbers = salesOf(sales, line, stock);
   return (
     <s-stack direction="block" gap="base">
       <s-stack direction="block" gap="small-200">
         <s-heading>Stock</s-heading>
         <s-text>
-          Available at {destinationName(order)}: {count(stock?.availableHere)}
+          Available at {destinationName(order)}:{" "}
+          {quantity(stock?.availableHere ?? null)}
         </s-text>
         <s-text>
-          Available at all locations: {count(stock?.availableTotal)}
+          Available at all locations: {quantity(stock?.availableTotal ?? null)}
         </s-text>
-        <s-text>Still to come on this order: {line.remainingQty}</s-text>
         <s-text>
-          Still to come here on other orders: {count(stock?.onOtherOrders)}
+          Still to come on this order: {quantity(line.remainingQty)}
+        </s-text>
+        <s-text>
+          Still to come here on other orders:{" "}
+          {quantity(stock?.onOtherOrders ?? null)}
         </s-text>
       </s-stack>
       <s-stack direction="block" gap="small-200">
         <s-heading>Sales</s-heading>
-        {sales ? (
+        {numbers ? (
           <>
             <s-text>
-              Sold in the last 30 days: {sales.sold[30]}, 60 days:{" "}
-              {sales.sold[60]}, 90 days: {sales.sold[90]}
+              Sold in the last 30 days: {numbers.sold[30]}, 60 days:{" "}
+              {numbers.sold[60]}, 90 days: {numbers.sold[90]}
             </s-text>
             <s-ordered-list>
-              {sales.steps.map((step) => (
+              {numbers.steps.map((step) => (
                 <s-list-item key={step}>{step}</s-list-item>
               ))}
             </s-ordered-list>
@@ -345,9 +339,9 @@ function LineNumbers({
           </>
         ) : (
           <s-text color="subdued">
-            {waiting
-              ? "Loading recent sales."
-              : "Recent sales could not be loaded. Reload the page to try again."}
+            {sales === "failed"
+              ? "Recent sales could not be loaded. Reload the page to try again."
+              : "Loading recent sales."}
           </s-text>
         )}
       </s-stack>

@@ -1,10 +1,8 @@
 import type { ReactNode } from "react";
 import { formatMoney, MISSING_VALUE } from "../../lib/decimal-format";
-import { formatDay } from "../../lib/purchasing/display";
-import { STATUS_LABELS, STATUS_TONES } from "../../lib/purchasing/status";
-import type { SupplierFacts } from "../../services/purchasing/line-insights.server";
+import { destinationName, formatDay } from "../../lib/purchasing/display";
 import type { PurchaseOrderView } from "../../services/purchasing/purchase-order-view.server";
-import { destinationName } from "./PurchaseOrderDetailsForm";
+import { OrderStatusBadges } from "./OrderPanels";
 
 function Fact({
   label,
@@ -24,7 +22,7 @@ function Fact({
   );
 }
 
-function leadTimeText(supplier: SupplierFacts): string | null {
+function leadTimeText(supplier: PurchaseOrderView["supplier"]): string | null {
   if (supplier.leadTimeDays === null) return null;
   const days = `${supplier.leadTimeDays} ${supplier.leadTimeDays === 1 ? "day" : "days"}`;
   return supplier.leadTimeMeasured
@@ -32,50 +30,38 @@ function leadTimeText(supplier: SupplierFacts): string | null {
     : `Lead time ${days}`;
 }
 
-function joined(parts: ReadonlyArray<string | null | undefined>): string {
+function joined(parts: ReadonlyArray<string | null>): string {
   return parts.filter(Boolean).join(" · ");
 }
 
 /** Who the order is from, where it goes, how much has arrived and what it costs. */
 export function OrderHeader({
   order,
-  supplier,
   children,
 }: {
   order: PurchaseOrderView;
-  /** Null when the supplier's facts could not be read. */
-  supplier: SupplierFacts | null;
   /** The lifecycle buttons. */
   children: ReactNode;
 }) {
-  const { totals } = order;
+  const { supplier, totals } = order;
   const linesReceived = order.lines.filter(
     (line) => line.receivedQty > 0 && line.remainingQty === 0,
   ).length;
   const contact = joined([
-    supplier?.contactName,
-    order.supplier.contactEmail,
-    supplier?.contactPhone,
+    supplier.contactName,
+    supplier.contactEmail,
+    supplier.contactPhone,
   ]);
-  const terms = supplier
-    ? joined([
-        leadTimeText(supplier),
-        supplier.minimumOrder &&
-          `Minimum order ${formatMoney(supplier.minimumOrder.amount, supplier.minimumOrder.currency)}`,
-      ])
-    : "";
+  const terms = joined([
+    leadTimeText(supplier),
+    supplier.minimumOrder &&
+      `Minimum order ${formatMoney(supplier.minimumOrder.amount, supplier.minimumOrder.currency)}`,
+  ]);
 
   return (
     <s-section accessibilityLabel="Order summary">
       <s-stack direction="block" gap="base">
-        <s-stack direction="inline" gap="small-200">
-          <s-badge tone={STATUS_TONES[order.status]}>
-            {STATUS_LABELS[order.status]}
-          </s-badge>
-          {order.archived && <s-badge>Archived</s-badge>}
-          {order.overdue && <s-badge tone="warning">Overdue</s-badge>}
-          <s-text color="subdued">Version {order.version}</s-text>
-        </s-stack>
+        <OrderStatusBadges order={order} />
 
         <s-query-container>
           <s-grid
@@ -85,12 +71,12 @@ export function OrderHeader({
             <Fact
               label="Supplier"
               value={
-                <s-link href={`/app/suppliers/${order.supplier.id}`}>
-                  {order.supplier.name}
+                <s-link href={`/app/suppliers/${supplier.id}`}>
+                  {supplier.name}
                 </s-link>
               }
             >
-              {order.supplier.archived && <s-badge>Archived supplier</s-badge>}
+              {supplier.archived && <s-badge>Archived supplier</s-badge>}
               {contact && <s-text color="subdued">{contact}</s-text>}
               {terms && <s-text color="subdued">{terms}</s-text>}
             </Fact>

@@ -22,12 +22,14 @@ export type LineSalesNumbers = SalesPace & {
   sold: Record<RecentSalesWindow, string>;
 };
 
+/** Null for a variant the read did not ask about. */
 export function lineSalesNumbers(
   sales: RecentSales,
   variantGid: string,
   availableTotal: number | null,
-): LineSalesNumbers {
-  const units = sales.byVariant.get(variantGid) ?? { 30: 0, 60: 0, 90: 0 };
+): LineSalesNumbers | null {
+  const units = sales.byVariant.get(variantGid);
+  if (!units) return null;
   const sold = Object.fromEntries(
     RECENT_SALES_WINDOWS.map((days) => [
       days,

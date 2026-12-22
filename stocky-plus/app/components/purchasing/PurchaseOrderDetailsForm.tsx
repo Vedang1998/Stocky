@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { formatDay } from "../../lib/purchasing/display";
+import { destinationName, formatDay } from "../../lib/purchasing/display";
 import type { FieldErrors } from "../../lib/purchasing/form-input";
 import { submitOnEnter } from "../../lib/submit-on-enter";
 import { SaveBarForm } from "../SaveBarForm";
@@ -54,14 +54,7 @@ const LONG_TEXT_FIELDS: Array<{
   },
 ];
 
-export function destinationName(order: PurchaseOrderView): string {
-  if (!order.location) return "A location that is no longer in Shopify";
-  return order.location.isActive
-    ? order.location.name
-    : `${order.location.name} (inactive)`;
-}
-
-export function ReadOnlyDetails({ order }: { order: PurchaseOrderView }) {
+function ReadOnlyDetails({ order }: { order: PurchaseOrderView }) {
   const entries: Array<[string, string]> = [
     ["Deliver to", destinationName(order)],
     [
@@ -225,6 +218,38 @@ export function PurchaseOrderDetailsForm({
           </s-stack>
         </s-stack>
       </SaveBarForm>
+    </s-section>
+  );
+}
+
+/**
+ * The details as a summary that opens into the form. Render it with the edited
+ * version as its key: a saved change is a new version, which closes the form,
+ * and a refused save keeps the version and so the form and what was typed.
+ */
+export function PurchaseOrderDetailsPanel(
+  props: Parameters<typeof PurchaseOrderDetailsForm>[0],
+) {
+  const { editHeader } = props.order.permissions;
+  const [editing, setEditing] = useState(props.failed);
+  if (editing && editHeader) {
+    return (
+      <>
+        <PurchaseOrderDetailsForm {...props} />
+        <s-button variant="tertiary" onClick={() => setEditing(false)}>
+          Close without saving
+        </s-button>
+      </>
+    );
+  }
+  return (
+    <s-section heading="Details">
+      <s-stack direction="block" gap="base">
+        <ReadOnlyDetails order={props.order} />
+        {editHeader && (
+          <s-button onClick={() => setEditing(true)}>Edit details</s-button>
+        )}
+      </s-stack>
     </s-section>
   );
 }

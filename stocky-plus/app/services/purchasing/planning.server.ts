@@ -56,7 +56,12 @@ type IncomingLine = {
  */
 export async function getIncomingQuantities(
   db: TenantDb,
-  options: { variantGids?: readonly string[]; locationGid?: string } = {},
+  options: {
+    variantGids?: readonly string[];
+    locationGid?: string;
+    /** Leaves this order out, to ask what the others bring in. */
+    excludeOrderId?: string;
+  } = {},
 ): Promise<Map<string, number>> {
   const incoming = new Map<string, number>();
   const wanted = options.variantGids ? new Set(options.variantGids) : null;
@@ -74,6 +79,7 @@ export async function getIncomingQuantities(
       status: { in: [...INCOMING_STATUSES] },
       archivedAt: null,
       ...(options.locationGid ? { locationId: options.locationGid } : {}),
+      ...(options.excludeOrderId ? { id: { not: options.excludeOrderId } } : {}),
     },
     select: {
       lineItems: {

@@ -2,7 +2,11 @@
  * Which lifecycle buttons a purchase-order page shows, and which of them are
  * confirmed on the page first. Shared by the current and redesigned pages.
  */
-import type { PurchaseOrderAction, PurchaseOrderStatus } from "./status";
+import {
+  isIncoming,
+  type PurchaseOrderAction,
+  type PurchaseOrderStatus,
+} from "./status";
 
 export const ACTION_BUTTONS: Record<
   PurchaseOrderAction,
@@ -43,7 +47,7 @@ export function changedSinceSent(order: OrderState): boolean {
   return (
     order.sentVersion !== null &&
     order.sentVersion !== order.version &&
-    ["SENT", "ORDERED", "PARTIAL"].includes(order.status)
+    isIncoming(order.status)
   );
 }
 

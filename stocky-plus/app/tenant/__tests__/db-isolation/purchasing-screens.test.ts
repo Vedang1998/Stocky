@@ -14,8 +14,9 @@ import {
 } from "vitest";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import * as reactPdf from "@react-pdf/renderer";
-import { isValidElement } from "react";
+import { createElement, isValidElement } from "react";
 import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
+import { OrderLines } from "../../../components/purchasing/OrderLines";
 import { RECEIVING_OFF_MESSAGE } from "../../../lib/po-display";
 import {
   formatCalendarDate,
@@ -2472,12 +2473,12 @@ describe("purchase-order pages", () => {
       const { sales, ...page } = await route.loader(
         request(id, search) as unknown as LoaderFunctionArgs,
       );
-      return { route, data: { ...page, sales: await sales } };
+      return { route, page, sales: await sales };
     }
 
     async function render(id: string, search = "", actionData?: unknown) {
-      const { route, data } = await load(id, search);
-      return renderRoute(route.default, data, actionData);
+      const { route, page } = await load(id, search);
+      return renderRoute(route.default, page, actionData, search);
     }
 
     it("shows each line's photo, stock, other orders and recent sales beside its cost", async () => {
@@ -2486,21 +2487,31 @@ describe("purchase-order pages", () => {
         supplier: "Other Supply",
       });
       const po = await purchaseOrder();
-      const { data } = await load(po.id);
+      const { page, sales } = await load(po.id);
 
-      expect(data.stock?.get(BLUE)).toEqual({
+      expect(page.stock?.get(BLUE)).toEqual({
         imageUrl: "https://cdn.example.test/widget.png",
         availableHere: 4,
         availableTotal: 12,
         onOtherOrders: 10,
       });
-      expect(data.sales?.byVariant.get(BLUE)).toEqual({
+      expect(sales?.byVariant.get(BLUE)).toEqual({
         30: 15,
         60: 15,
         90: 15,
       });
 
-      const html = await render(po.id);
+      const html = await renderRoute(
+        () =>
+          createElement(OrderLines, {
+            order: page.order,
+            stock: page.stock,
+            sales: sales ?? "failed",
+            editLineId: null,
+            pageHref: "/preview",
+          }),
+        null,
+      );
       const cells = [...html.matchAll(/<s-table-cell>(.*?)<\/s-table-cell>/gs)]
         .map((match) => match[1])
         .slice(1, 13);
@@ -2515,15 +2526,20 @@ describe("purchase-order pages", () => {
         expect.stringMatching(/%$/),
       ]);
       expect(html).toContain('src="https://cdn.example.test/widget.png"');
-      expect(html).toContain("0 of 10 units");
       expect(html).not.toMatch(/NaN|\[object |undefined/);
+
+      // The page itself opens before the sales have been read.
+      const opening = await render(po.id);
+      expect(opening).toContain("0 of 10 units");
+      expect(opening).toContain("<s-table-cell>…</s-table-cell>");
+      expect(opening).toContain("<s-table-cell>4</s-table-cell>");
       expect(other.id).not.toBe(po.id);
     });
 
     it("does not count an order's own units as coming on other orders", async () => {
       const po = await purchaseOrder({ ordered: true });
-      const { data } = await load(po.id);
-      expect(data.stock?.get(BLUE)?.onOtherOrders).toBe(0);
+      const { page } = await load(po.id);
+      expect(page.stock?.get(BLUE)?.onOtherOrders).toBe(0);
     });
 
     it("shows the received count on the line and in the header after a delivery", async () => {
@@ -2646,19 +2662,41 @@ describe("purchase-order pages", () => {
       expect(html).toContain("Purchase order not updated");
     });
 
-    it("opens without the sales and stock numbers when they cannot be read", async () => {
+    it("shows the order without the sales and stock numbers when they cannot be read", async () => {
       const po = await purchaseOrder();
-      const { route, data } = await load(po.id);
-      const html = await renderRoute(route.default, {
-        ...data,
-        stock: null,
-        supplier: null,
-        sales: null,
-      });
+      const { page } = await load(po.id);
+      const html = await renderRoute(
+        () =>
+          createElement(OrderLines, {
+            order: page.order,
+            stock: null,
+            sales: "failed",
+            editLineId: null,
+            pageHref: "/preview",
+          }),
+        null,
+      );
       expect(html).toContain("Stock levels could not be loaded.");
       expect(html).toContain("Recent sales could not be loaded.");
       expect(html).toContain("$25.00");
-      expect(html).toContain("Acme Supply");
+    });
+
+    it("reads the order again after a save or a search, not to open a line", async () => {
+      const { shouldRevalidate } =
+        await import("../../../routes/app.purchase-orders_.$id_.preview");
+      const reloads = (from: string, to: string, formMethod?: "GET" | "POST") =>
+        shouldRevalidate({
+          currentUrl: new URL(`https://app.example.test/preview${from}`),
+          nextUrl: new URL(`https://app.example.test/preview${to}`),
+          formMethod,
+          defaultShouldRevalidate: true,
+        } as Parameters<typeof shouldRevalidate>[0]);
+      expect(reloads("", "?edit=line-1")).toBe(false);
+      expect(reloads("?edit=line-1", "?confirm=delete")).toBe(false);
+      expect(reloads("", "")).toBe(true);
+      expect(reloads("?edit=line-1", "?find=sock", "GET")).toBe(true);
+      expect(reloads("?edit=line-1", "?edit=line-1", "POST")).toBe(true);
+      expect(reloads("", "?edit=line-1", "POST")).toBe(true);
     });
 
     it("shows how to start an order that has no products", async () => {

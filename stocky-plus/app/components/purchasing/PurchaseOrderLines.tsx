@@ -1,25 +1,19 @@
 import { Form } from "react-router";
-import { formatDecimal, formatMoney } from "../../lib/decimal-format";
+import { formatMoney } from "../../lib/decimal-format";
 import type { FieldErrors } from "../../lib/purchasing/form-input";
 import { submitOnEnter } from "../../lib/submit-on-enter";
 import type {
   PurchaseOrderLineView,
   PurchaseOrderView,
 } from "../../services/purchasing/purchase-order-view.server";
-
-export const UNIT_COST_DIGITS = { maximumFractionDigits: 4 };
-
-export function lineCodes(line: PurchaseOrderLineView): string {
-  return [
-    line.sku ? `SKU ${line.sku}` : null,
-    line.vendorSku ? `Supplier SKU ${line.vendorSku}` : null,
-    line.packSize && line.packSize > 1
-      ? `Pack of ${line.packSize}${line.orderUnit ? ` (${line.orderUnit})` : ""}`
-      : null,
-  ]
-    .filter(Boolean)
-    .join(" · ");
-}
+import {
+  lineCodes,
+  LineNotes,
+  Margin,
+  noProductsText,
+  UNIT_COST_DIGITS,
+  unitCostText,
+} from "./line-cells";
 
 export function PurchaseOrderLines({
   order,
@@ -30,11 +24,7 @@ export function PurchaseOrderLines({
 }) {
   if (order.lines.length === 0) {
     return (
-      <s-paragraph>
-        {order.permissions.editLines
-          ? "No products yet. Search below to add the first one."
-          : "This purchase order has no products."}
-      </s-paragraph>
+      <s-paragraph>{noProductsText(order.permissions.editLines)}</s-paragraph>
     );
   }
 
@@ -60,28 +50,13 @@ export function PurchaseOrderLines({
                 <s-stack direction="block" gap="small-400">
                   <s-text>{line.name}</s-text>
                   {codes && <s-text color="subdued">{codes}</s-text>}
-                  {line.note && <s-text color="subdued">{line.note}</s-text>}
-                  {(line.missingCost || line.cancelledQty > 0) && (
-                    <s-stack direction="inline" gap="small-200">
-                      {line.missingCost && (
-                        <s-badge tone="warning">No cost on file</s-badge>
-                      )}
-                      {line.cancelledQty > 0 && (
-                        <s-badge>{line.cancelledQty} cancelled</s-badge>
-                      )}
-                    </s-stack>
-                  )}
+                  <LineNotes line={line} />
                 </s-stack>
               </s-table-cell>
               <s-table-cell>{line.orderedQty}</s-table-cell>
               <s-table-cell>{line.receivedQty}</s-table-cell>
               <s-table-cell>{line.remainingQty}</s-table-cell>
-              <s-table-cell>
-                {formatMoney(line.unitCost, order.currency, UNIT_COST_DIGITS)}
-                {line.discountPercentInput
-                  ? ` less ${formatDecimal(line.discountPercentInput)}%`
-                  : ""}
-              </s-table-cell>
+              <s-table-cell>{unitCostText(line, order.currency)}</s-table-cell>
               <s-table-cell>
                 {formatMoney(line.netAmount, order.currency)}
               </s-table-cell>
@@ -93,13 +68,7 @@ export function PurchaseOrderLines({
                 )}
               </s-table-cell>
               <s-table-cell>
-                {line.marginPercent !== null ? (
-                  `${formatDecimal(line.marginPercent)}%`
-                ) : line.missingCost ? (
-                  <s-text color="subdued">No cost</s-text>
-                ) : (
-                  "—"
-                )}
+                <Margin line={line} />
               </s-table-cell>
               {order.permissions.editLines && (
                 <s-table-cell>
