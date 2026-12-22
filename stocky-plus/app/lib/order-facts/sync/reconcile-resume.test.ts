@@ -14,6 +14,8 @@ let failing = new Set<string>();
 let lagging = new Map<string, number>();
 /** Orders another job is still reading. */
 let busy = new Set<string>();
+/** Receipts of the orders the applicator wrote: what a later pass of the job finds. */
+let written = new Set<string>();
 
 vi.mock("./control-plane", () => ({
   assertShopProcessingEnabled: vi.fn(async () => undefined),
@@ -43,20 +45,36 @@ vi.mock("./window-read", () => ({
   ),
 }));
 
+vi.mock("./apply-composition", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./apply-composition")>()),
+  probeReceiptBeforeShopifyIo: vi.fn(
+    async (_db: unknown, _shopId: string, receipt: { applicationKey: string }) =>
+      written.has(receipt.applicationKey) ? "already_applied" : "proceed",
+  ),
+}));
+
 vi.mock("./apply-nominated", () => ({
-  nominatedReceipt: vi.fn(() => "receipt"),
-  applyNominatedOrderGid: vi.fn(async ({ shopifyGid }: { shopifyGid: string }) => {
-    if (busy.has(shopifyGid)) {
-      const { OrderObservationInFlightError } = await import("./apply-composition");
-      throw new OrderObservationInFlightError("another job is reading this order");
-    }
-    const lagsFor = lagging.get(shopifyGid) ?? 0;
-    if (lagsFor > 0) {
-      lagging.set(shopifyGid, lagsFor - 1);
-      return { status: "incomplete", reason: "order_read_older_than_listed" };
-    }
-    return { status: failing.has(shopifyGid) ? "unreadable" : "applied" };
-  }),
+  nominatedReceipt: vi.fn(
+    (input: { durableJobId: string; shopifyGid: string; listedUpdatedAt?: string }) => ({
+      applicationKey: `${input.durableJobId}:${input.shopifyGid}:${input.listedUpdatedAt}`,
+    }),
+  ),
+  applyNominatedOrderGid: vi.fn(
+    async ({ shopifyGid, receipt }: { shopifyGid: string; receipt: { applicationKey: string } }) => {
+      if (busy.has(shopifyGid)) {
+        const { OrderObservationInFlightError } = await import("./apply-composition");
+        throw new OrderObservationInFlightError("another job is reading this order");
+      }
+      const lagsFor = lagging.get(shopifyGid) ?? 0;
+      if (lagsFor > 0) {
+        lagging.set(shopifyGid, lagsFor - 1);
+        return { status: "incomplete", reason: "order_read_older_than_listed" };
+      }
+      if (failing.has(shopifyGid)) return { status: "unreadable" };
+      written.add(receipt.applicationKey);
+      return { status: "applied" };
+    },
+  ),
 }));
 
 import {
@@ -101,6 +119,7 @@ beforeEach(() => {
   failing = new Set();
   lagging = new Map();
   busy = new Set();
+  written = new Set();
   vi.mocked(applyNominatedOrderGid).mockClear();
 });
 
@@ -222,11 +241,16 @@ describe("an order whose read by id is older than its listing (SEC205-N1)", () =
     expect(waiting.coverage).toMatchObject({ appliedGids: 2, incompleteGids: 1, watermarkPersisted: false });
     expect(cursors.get(ORDER_FACTS_CURSOR_INCREMENTAL)).toBe(WATERMARK);
 
+    vi.mocked(applyNominatedOrderGid).mockClear();
     const finished = await step("job-1");
 
     expect(finished.status).toBe("SUCCEEDED");
     expect(finished.coverage).toMatchObject({ appliedGids: 3, incompleteGids: 0 });
     expect(cursors.get(ORDER_FACTS_CURSOR_INCREMENTAL)).toBe(listing.at(-1)!.updatedAt);
+    // The pass that comes back hands the applicator only the order the job had not written (SEC177-N1).
+    expect(vi.mocked(applyNominatedOrderGid).mock.calls.map(([input]) => input.shopifyGid)).toEqual([
+      listing[1].id,
+    ]);
   });
 
   it("is applied in the same pass when the read has caught up by the end of it", async () => {
