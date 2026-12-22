@@ -12,7 +12,7 @@ import type { FormReader } from "../../lib/purchasing/form-input";
 import { INCOMING_STATUSES } from "../../lib/purchasing/status";
 import type { AdminGraphQLClient } from "../shopify-gql.server";
 import type { PurchasingActor } from "./actor.server";
-import { invalidInput, notFound, PurchasingError } from "./errors";
+import { invalidInput, isUniqueViolation, notFound, PurchasingError } from "./errors";
 import { recordPurchasingEvent } from "./events.server";
 import { lockSupplier, tryLockSupplier } from "./supplier-records.server";
 import {
@@ -40,9 +40,9 @@ export const SUPPLIER_CONTACT_METHOD_LABELS: Record<SupplierContactMethod, strin
 
 export type SupplierStatus = "ACTIVE" | "ARCHIVED";
 
-const MAX_LEAD_TIME_DAYS = 730;
-const MAX_QUANTITY = 1_000_000;
-const MAX_UNIT_COST = 999_999;
+export const MAX_LEAD_TIME_DAYS = 730;
+export const MAX_QUANTITY = 1_000_000;
+export const MAX_UNIT_COST = 999_999;
 const MAX_ORDER_VALUE = 9_999_999_999;
 const SUPPLIER_PAGE_SIZE = 50;
 const PRODUCT_PAGE_SIZE = 100;
@@ -221,12 +221,12 @@ function assertPriceTier(input: PriceTierInput): void {
 }
 
 /** Inside a transaction: the supplier, locked for the rest of it. */
-async function lockActiveSupplier(tx: TenantDb, supplierId: string): Promise<Supplier> {
+export async function lockActiveSupplier(tx: TenantDb, supplierId: string): Promise<Supplier> {
   return assertActive(await lockSupplier(tx, supplierId));
 }
 
 /** Outside a transaction: an early check before slower work, without a lock. */
-async function requireActiveSupplier(db: TenantDb, supplierId: string): Promise<void> {
+export async function requireActiveSupplier(db: TenantDb, supplierId: string): Promise<void> {
   const supplier: Supplier | null = await db.supplier.findFirst({ where: { id: supplierId } });
   if (!supplier) throw notFound("Supplier");
   assertActive(supplier);
@@ -255,10 +255,28 @@ async function assertNameAvailable(
     },
     select: { id: true },
   });
-  if (clash) {
-    throw invalidInput("Fix the highlighted field.", {
-      name: `A supplier named "${name}" already exists.`,
-    });
+  if (clash) throw nameTaken(name);
+}
+
+function nameTaken(name: string): PurchasingError {
+  return invalidInput("Fix the highlighted field.", {
+    name: `A supplier named "${name}" already exists.`,
+  });
+}
+
+/**
+ * Runs a write that may make `name` an active supplier's name. The check
+ * above reads before writing, so two requests at once can both pass it; the
+ * database's unique index on active names then refuses the second, which is
+ * reported like the check's own refusal. Supplier has no other unique key a
+ * merchant write can break.
+ */
+async function claimingName<T>(name: string, write: () => Promise<T>): Promise<T> {
+  try {
+    return await write();
+  } catch (error) {
+    if (isUniqueViolation(error)) throw nameTaken(name);
+    throw error;
   }
 }
 
@@ -456,7 +474,7 @@ export async function createSupplier(
   actor: PurchasingActor,
   input: SupplierProfileInput,
 ): Promise<{ id: string }> {
-  return db.$transaction(async (tx) => {
+  return claimingName(input.name, () => db.$transaction(async (tx) => {
     await assertNameAvailable(tx, input.name);
     const supplier: Supplier = await tx.supplier.create({ data: input });
     await recordPurchasingEvent(tx, {
@@ -467,7 +485,7 @@ export async function createSupplier(
       details: { name: supplier.name },
     });
     return { id: supplier.id };
-  });
+  }));
 }
 
 export async function updateSupplier(
@@ -476,7 +494,7 @@ export async function updateSupplier(
   supplierId: string,
   input: SupplierProfileInput,
 ): Promise<void> {
-  await db.$transaction(async (tx) => {
+  await claimingName(input.name, () => db.$transaction(async (tx) => {
     const supplier = await lockActiveSupplier(tx, supplierId);
     const fields = changedFields(supplier, input);
     if (fields.length === 0) return;
@@ -491,7 +509,7 @@ export async function updateSupplier(
       actor,
       details: { fields },
     });
-  });
+  }));
 }
 
 export async function setSupplierArchived(
@@ -505,10 +523,12 @@ export async function setSupplierArchived(
     const target: SupplierStatus = archived ? "ARCHIVED" : "ACTIVE";
     if (supplier.status === target) return;
     if (!archived) await assertNameAvailable(tx, supplier.name, supplierId);
-    await tx.supplier.update({
-      where: { id: supplierId },
-      data: { status: target, archivedAt: archived ? new Date() : null },
-    });
+    await claimingName(supplier.name, () =>
+      tx.supplier.update({
+        where: { id: supplierId },
+        data: { status: target, archivedAt: archived ? new Date() : null },
+      }),
+    );
     await recordPurchasingEvent(tx, {
       subjectType: "SUPPLIER",
       subjectId: supplierId,
@@ -847,12 +867,20 @@ export async function removePriceTier(
   supplierId: string,
   tierId: string,
 ): Promise<void> {
+  // As with a product: a double submit waits, then finds the tier gone.
+  const seen: { id: string } | null = await db.volumePriceTier.findFirst({
+    where: { id: tierId, supplierId },
+    select: { id: true },
+  });
   await db.$transaction(async (tx) => {
     await lockActiveSupplier(tx, supplierId);
     const tier: VolumePriceTier | null = await tx.volumePriceTier.findFirst({
       where: { id: tierId, supplierId },
     });
-    if (!tier) throw notFound("Price tier");
+    if (!tier) {
+      if (seen) return;
+      throw notFound("Price tier");
+    }
     await tx.volumePriceTier.deleteMany({ where: { id: tierId, supplierId } });
     await recordPurchasingEvent(tx, {
       subjectType: "SUPPLIER",

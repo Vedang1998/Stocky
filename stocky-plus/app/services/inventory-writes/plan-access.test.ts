@@ -82,6 +82,7 @@ describe("readPlanAccess", () => {
           subscriptionActive: true,
           subscriptionPlan: true,
           subscriptionEndsAt: true,
+          trialEndsAt: true,
         },
       });
     },

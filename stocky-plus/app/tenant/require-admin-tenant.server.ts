@@ -52,6 +52,8 @@ export type RequireAdminTenantInput = {
   authenticateAdmin?: AuthenticateAdmin;
   /** How long to wait for a reinstall's afterAuth hook; tests shorten it. */
   reinstallWait?: { timeoutMs: number; pollMs: number };
+  /** A larger multipart body ceiling for a file-upload route (see ClientShopHintLimits). */
+  maxMultipartBytes?: number;
 };
 
 export const REINSTALL_WAIT = { timeoutMs: 5_000, pollMs: 100 } as const;
@@ -116,7 +118,7 @@ function reinstallPending(): Response {
 export async function requireAdminTenant(
   input: RequireAdminTenantInput,
 ): Promise<AdminTenantContext> {
-  const { request, params, authenticateAdmin } = input;
+  const { request, params, authenticateAdmin, maxMultipartBytes } = input;
   const authenticate =
     authenticateAdmin ??
     (await import("../shopify.server")).authenticate.admin;
@@ -143,7 +145,7 @@ export async function requireAdminTenant(
     myshopifyDomain: found.myshopifyDomain,
   };
 
-  await denyConflictingClientShop(request, shop, params);
+  await denyConflictingClientShop(request, shop, params, { maxMultipartBytes });
   await rejectNulInput(request);
 
   if (

@@ -6,7 +6,7 @@
  * and are not shown on Billing.
  */
 import type { TenantDb } from "../tenant/tenant-db.server";
-import type { PlanLimitBreach } from "./entitlements";
+import { isNearingLimit, type PlanLimitBreach } from "./entitlements";
 import type { SelfServePlan } from "./plans";
 import { countActiveLocations, countActiveVariants } from "./usage.server";
 
@@ -23,10 +23,13 @@ const COUNTERS = {
  * change is counted again at once.
  */
 export const PLAN_LIMIT_CACHE_MS = 60_000;
-const answers = new Map<
-  string,
-  { at: number; breaches: readonly PlanLimitBreach[] }
->();
+/** Limits exceeded, and limits within the plan but close to it (80% or more). */
+export type PlanLimitStatus = {
+  breaches: readonly PlanLimitBreach[];
+  nearing: readonly PlanLimitBreach[];
+};
+
+const answers = new Map<string, { at: number; status: PlanLimitStatus }>();
 
 /** Tests only: forget every cached answer. */
 export function forgetPlanLimitCountsForTests(): void {
@@ -44,33 +47,50 @@ export async function findPlanLimitBreaches(
   plan: SelfServePlan,
   now: number = Date.now(),
 ): Promise<readonly PlanLimitBreach[]> {
+  return (await findPlanLimitStatus(db, plan, now)).breaches;
+}
+
+/**
+ * The limits this shop is over, and those it is close to, from one count per
+ * limit, reused for `PLAN_LIMIT_CACHE_MS` like `findPlanLimitBreaches`.
+ */
+export async function findPlanLimitStatus(
+  db: TenantDb,
+  plan: SelfServePlan,
+  now: number = Date.now(),
+): Promise<PlanLimitStatus> {
   const key = `${db.authority.shopId}:${plan.handle}`;
   const cached = answers.get(key);
-  if (cached && now - cached.at < PLAN_LIMIT_CACHE_MS) return cached.breaches;
-  const breaches = await countPlanLimitBreaches(db, plan);
+  if (cached && now - cached.at < PLAN_LIMIT_CACHE_MS) return cached.status;
+  const status = await countPlanLimits(db, plan);
   if (answers.size >= 1_000) {
     for (const [stale, answer] of answers) {
       if (now - answer.at >= PLAN_LIMIT_CACHE_MS) answers.delete(stale);
     }
   }
-  answers.set(key, { at: now, breaches });
-  return breaches;
+  answers.set(key, { at: now, status });
+  return status;
 }
 
-async function countPlanLimitBreaches(
+async function countPlanLimits(
   db: TenantDb,
   plan: SelfServePlan,
-): Promise<PlanLimitBreach[]> {
-  const checks = await Promise.all(
+): Promise<PlanLimitStatus> {
+  const usages = await Promise.all(
     (Object.keys(COUNTERS) as (keyof typeof COUNTERS)[]).map(
       async (limit): Promise<PlanLimitBreach | null> => {
         const allowed = plan.limits[limit];
         if (allowed === null) return null;
         const count = COUNTERS[limit];
-        if ((await count(db, allowed + 1)) <= allowed) return null;
+        const upToLimit = await count(db, allowed + 1);
+        if (upToLimit <= allowed) return { limit, used: upToLimit, allowed };
         return { limit, used: await count(db), allowed };
       },
     ),
   );
-  return checks.filter((check) => check !== null);
+  const counted = usages.filter((usage) => usage !== null);
+  return {
+    breaches: counted.filter((usage) => usage.used > usage.allowed),
+    nearing: counted.filter(isNearingLimit),
+  };
 }

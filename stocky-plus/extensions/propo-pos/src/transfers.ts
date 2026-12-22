@@ -26,8 +26,14 @@ export const TRANSFER_MESSAGES = {
 /** First page of the transfer list, and how many more each "Show more" asks for. */
 export const TRANSFER_LIST_FIRST = 20;
 export const TRANSFER_LIST_STEP = 20;
-/** The most the app returns in one list; past this, staff receive some first. */
+/** The most the app returns in one list: the transfers sent last. */
 export const TRANSFER_LIST_MAX = 100;
+/**
+ * Said under a list of that length when more transfers are in transit. The
+ * oldest shipment is the one most likely to be waiting, and it is not on this
+ * list, so the line says where it can be received (SEC206-N2).
+ */
+export const OLDER_TRANSFERS_NOTE = `Only the ${TRANSFER_LIST_MAX} transfers sent last are shown here. Receive an older one from Transfers in ProPo on the web.`;
 
 /** The size to ask for after "Show more", or null when the list is already as long as it gets. */
 export function nextTransferLimit(limit: number): number | null {
