@@ -6,10 +6,12 @@ import { describe, expect, it, vi } from "vitest";
 vi.mock("react-router", () => ({
   Form: ({ children }: { children: unknown }) =>
     createElement("form", null, children as never),
+  useNavigate: () => () => {},
 }));
 
 import type { ReportPage } from "../../lib/reports/registry.server";
 import { ReportView } from "./ReportView";
+import { phoneKeyColumns } from "./ReportTable";
 
 function page(overrides: Partial<ReportPage> = {}): ReportPage {
   return {
@@ -162,5 +164,73 @@ describe("ReportView empty states", () => {
     );
     expect(out).toContain("Run a forecast first.");
     expect(out).not.toContain("next sync");
+  });
+});
+
+describe("ReportView table on a phone", () => {
+  const wide = () =>
+    page({
+      columns: [
+        { key: "name", label: "Product", kind: "text", definition: null },
+        { key: "units", label: "Units", kind: "integer", definition: null },
+        { key: "rev", label: "Revenue", kind: "money", definition: null },
+        { key: "cost", label: "Cost", kind: "money", definition: null },
+        { key: "margin", label: "Margin", kind: "percent", definition: null },
+      ],
+      table: {
+        rows: [
+          {
+            key: "r1",
+            cells: ["Trail Shoe", "12", "$120.00", "$70.00", "41%"],
+          },
+          { key: "r2", cells: ["Wool Sock", "30", "$90.00", "$30.00", "66%"] },
+        ],
+        totalRows: 2,
+        filteredRows: 2,
+        page: 1,
+        pageCount: 1,
+        pageSize: 50,
+        sort: { key: "margin", direction: "desc" },
+        tiles: [],
+      },
+    });
+
+  it("keeps the sort links on a computer and adds a sort list for a phone", () => {
+    const out = html(wide());
+    expect(out).toContain('accessibilityLabel="Sort by Revenue, descending"');
+    expect(out).toContain('label="Sort rows by"');
+    expect(out).toContain('value="margin|desc"');
+    expect(out).toContain("Revenue, low to high");
+    expect(out).toContain("Product, A to Z");
+  });
+
+  it("shows the sorted column and the first two others on each phone row", () => {
+    const out = html(wide());
+    const phone = out.slice(out.indexOf("none, auto"));
+    const [firstRow] = phone.split("More details</s-button>");
+    const open = firstRow.slice(0, firstRow.indexOf('<s-box display="none">'));
+    expect(open).toContain(">Margin<");
+    expect(open).toContain(">Units<");
+    expect(open).toContain(">Revenue<");
+    expect(open).not.toContain(">Cost<");
+    expect(
+      firstRow.slice(firstRow.indexOf('<s-box display="none">')),
+    ).toContain(">Cost<");
+  });
+
+  it("names each phone row by its first column with no photo", () => {
+    const out = html(wide());
+    expect(out).not.toContain("<s-thumbnail");
+    expect(out).toContain("Trail Shoe");
+  });
+
+  it("picks the sorted column first, and never more than three", () => {
+    const figures = [{ key: "a" }, { key: "b" }, { key: "c" }, { key: "d" }];
+    expect([
+      ...phoneKeyColumns(figures, { key: "c", direction: "asc" }),
+    ]).toEqual(["c", "a", "b"]);
+    expect([
+      ...phoneKeyColumns(figures, { key: "name", direction: "asc" }),
+    ]).toEqual(["a", "b", "c"]);
   });
 });
