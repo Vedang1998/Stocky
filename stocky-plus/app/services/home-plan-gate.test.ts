@@ -131,6 +131,9 @@ describe("Home page plan gate (SEC-18)", () => {
       worksheet: null,
       outOfStockCount: 0,
       lowCount: 0,
+      healthyCount: 0,
+      notSellingCount: 0,
+      overstockedCount: 0,
       lines: [],
     });
     readShopReportingProfile.mockResolvedValue({
@@ -425,9 +428,15 @@ describe("Home page plan gate (SEC-18)", () => {
     loadLowStockPreview.mockResolvedValue({
       worksheet: {
         generatedAt: new Date("2026-12-04T10:00:00Z"),
+        allLocations: false,
+        locationName: "Main street",
+        selection: { vendor: "Acme", productType: null, supplierId: null },
       },
       outOfStockCount: 2,
       lowCount: 7,
+      healthyCount: 30,
+      notSellingCount: 5,
+      overstockedCount: 4,
       lines: [
         {
           variantGid: "gid://shopify/ProductVariant/1",
@@ -452,12 +461,16 @@ describe("Home page plan gate (SEC-18)", () => {
 
     const data = await load();
 
-    expect(loadLowStockPreview).toHaveBeenCalledWith(db, 5);
+    expect(loadLowStockPreview).toHaveBeenCalledWith(db, 5, 120);
     expect(data.lowStock).toEqual({
       hasWorksheet: true,
       generatedAt: "2026-12-04T10:00:00.000Z",
       outOfStockCount: 2,
       lowCount: 7,
+      healthyCount: 30,
+      notSellingCount: 5,
+      overstockedCount: 4,
+      limits: ["Main street only", "vendor Acme"],
       lines: [
         {
           variantGid: "gid://shopify/ProductVariant/1",

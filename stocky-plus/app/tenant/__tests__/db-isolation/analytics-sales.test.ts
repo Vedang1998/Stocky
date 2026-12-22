@@ -2387,7 +2387,8 @@ describe("reports analytics over canonical facts (RLS enforced)", () => {
 
       describe("on Home", () => {
         beforeAll(async () => {
-          // Shop B's newest worksheet: three out of stock, three low, one fine.
+          // Shop B's newest worksheet: three out of stock, three low, one fine
+          // and one well stocked for far longer than the overstock cover.
           await seedWorksheet(shopBId, "2026-11-10T09:00:00Z", [
             { variantGid: "gid://shopify/ProductVariant/11", title: "Slow seller", status: "OUT_OF_STOCK", unitsPerDay: "1" },
             { variantGid: "gid://shopify/ProductVariant/12", title: "Fast seller", status: "OUT_OF_STOCK", unitsPerDay: "9" },
@@ -2396,17 +2397,25 @@ describe("reports analytics over canonical facts (RLS enforced)", () => {
             { variantGid: "gid://shopify/ProductVariant/15", title: "Later", status: "LOW", daysOfStock: "30.0" },
             { variantGid: "gid://shopify/ProductVariant/16", title: "Days unknown", status: "LOW", daysOfStock: null },
             { variantGid: "gid://shopify/ProductVariant/17", title: "Fine", status: "OK" },
+            { variantGid: "gid://shopify/ProductVariant/18", title: "Heavy", status: "OK", daysOfStock: "200.0" },
+            { variantGid: "gid://shopify/ProductVariant/19", title: "Steady", status: "OK", daysOfStock: "30.0" },
           ]);
         });
 
         it("counts every low and out-of-stock variant but lists only the first few, out of stock first", async () => {
-          const preview = await loadLowStockPreview(dbB, 4);
+          const preview = await loadLowStockPreview(dbB, 4, 120);
 
           expect(preview.worksheet?.generatedAt.toISOString()).toBe(
             "2026-11-10T09:00:00.000Z",
           );
           expect(preview.outOfStockCount).toBe(3);
           expect(preview.lowCount).toBe(3);
+          // "Fine" has no days of stock, so it is not selling (neither healthy
+          // nor overstocked); "Steady" lasts 30 days; "Heavy" lasts 200 days,
+          // past the 120-day cover.
+          expect(preview.healthyCount).toBe(1);
+          expect(preview.notSellingCount).toBe(1);
+          expect(preview.overstockedCount).toBe(1);
           // Fastest sellers first; a variant with no selling rate sorts last.
           // Low ones follow, running out soonest first.
           expect(preview.lines.map((line) => line.productTitle)).toEqual([
@@ -2425,7 +2434,7 @@ describe("reports analytics over canonical facts (RLS enforced)", () => {
         });
 
         it("puts low variants with unknown days of stock after the known ones", async () => {
-          const preview = await loadLowStockPreview(dbB, 10);
+          const preview = await loadLowStockPreview(dbB, 10, 120);
 
           expect(preview.lines.map((line) => line.productTitle)).toEqual([
             "Fast seller",
@@ -2438,7 +2447,7 @@ describe("reports analytics over canonical facts (RLS enforced)", () => {
         });
 
         it("reads the shop's own newest worksheet only", async () => {
-          const preview = await loadLowStockPreview(dbA, 5);
+          const preview = await loadLowStockPreview(dbA, 5, 120);
 
           expect(preview.outOfStockCount).toBe(1);
           expect(preview.lowCount).toBe(1);
@@ -2457,12 +2466,15 @@ describe("reports analytics over canonical facts (RLS enforced)", () => {
             where: { shopId: shopBId },
           });
 
-          const preview = await loadLowStockPreview(dbB, 5);
+          const preview = await loadLowStockPreview(dbB, 5, 120);
 
           expect(preview).toEqual({
             worksheet: null,
             outOfStockCount: 0,
             lowCount: 0,
+            healthyCount: 0,
+            notSellingCount: 0,
+            overstockedCount: 0,
             lines: [],
           });
         });
