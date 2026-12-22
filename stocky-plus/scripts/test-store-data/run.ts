@@ -3,12 +3,16 @@
  *
  *   npx tsx scripts/test-store-data/run.ts catalogue [--dry-run]
  *   npx tsx scripts/test-store-data/run.ts sell [--day YYYY-MM-DD | --from D --to D]
- *       [--orders 300] [--max-minutes 330] [--no-restock] [--dry-run]
+ *       [--orders 300] [--max-minutes 720] [--no-restock] [--dry-run]
  *
- * Credentials come from TEST_STORE_CLIENT_ID and TEST_STORE_CLIENT_SECRET (a
- * dev app installed on the test store only). Every write is add-only and tagged:
- * products carry "propo-sample", orders carry "propo-sim" and
- * "propo-sim-<day>". Reruns skip what already exists.
+ * Runs on the owner's Mac through Shopify CLI, signed in once with
+ *   shopify store auth --store stocky-test-store.myshopify.com --scopes <STORE_SCOPES>
+ * With no day given, sell fills the last seven shop-local days up to
+ * yesterday, so days the Mac was off are caught up on the next run. daily.sh
+ * is the entry point for a daily launchd job.
+ *
+ * Every write is add-only and tagged: products carry "propo-sample", orders
+ * carry "propo-sim" and "propo-sim-<day>". Reruns skip what already exists.
  */
 import { parseArgs } from "node:util";
 
@@ -24,8 +28,7 @@ import { planDay, weekdayOf } from "./sales-plan";
 import {
   assertTestStore,
   collectAll,
-  createAdminClient,
-  fetchAccessToken,
+  createCliClient,
   sleep,
   UncertainWriteError,
   type AdminClient,
@@ -39,6 +42,7 @@ const ORDER_INTERVAL_MS = 12_500;
 const ORDER_LIMIT_PAUSE_MS = 65_000;
 const MAX_FAILED_ORDERS = 20;
 const SIM_TAG = "propo-sim";
+const CATCH_UP_DAYS = 7;
 
 type Location = { id: string; name: string };
 type VariantRecord = { variantId: string; inventoryItemId: string; levels: number[] };
@@ -50,7 +54,7 @@ const { positionals, values: args } = parseArgs({
     from: { type: "string" },
     to: { type: "string" },
     orders: { type: "string", default: "300" },
-    "max-minutes": { type: "string", default: "330" },
+    "max-minutes": { type: "string", default: "720" },
     "no-restock": { type: "boolean", default: false },
     "dry-run": { type: "boolean", default: false },
   },
@@ -63,12 +67,7 @@ function positiveInt(name: string, value: string): number {
 }
 
 async function connect(): Promise<{ client: AdminClient; shop: ShopInfo }> {
-  const clientId = process.env.TEST_STORE_CLIENT_ID;
-  const clientSecret = process.env.TEST_STORE_CLIENT_SECRET;
-  if (!clientId || !clientSecret) {
-    throw new Error("TEST_STORE_CLIENT_ID and TEST_STORE_CLIENT_SECRET must be set");
-  }
-  const client = createAdminClient(await fetchAccessToken(clientId, clientSecret));
+  const client = createCliClient();
   return { client, shop: await assertTestStore(client) };
 }
 
@@ -292,12 +291,17 @@ async function placeOrder(
   return "failed";
 }
 
+/** The days before `today` that a run with no day given fills. */
+function catchUpDays(today: string): string[] {
+  return enumerateLocalDates(addLocalDays(today, -CATCH_UP_DAYS), addLocalDays(today, -1));
+}
+
 async function sellDays(requestedDays: string[] | null, baseOrders: number, maxMinutes: number, withRestock: boolean, dryRun: boolean) {
   const catalogue = buildCatalogue();
   const prices = new Map(catalogue.flatMap((p) => p.variants.map((v) => [v.sku, v.price] as const)));
 
   if (dryRun) {
-    for (const day of requestedDays ?? [addLocalDays(new Date().toISOString().slice(0, 10), -1)]) {
+    for (const day of requestedDays ?? catchUpDays(new Date().toISOString().slice(0, 10))) {
       const plan = planDay(catalogue, day, baseOrders);
       const units = plan.reduce((s, o) => s + o.lines.reduce((t, l) => t + l.quantity, 0), 0);
       console.log(`${day}: ${plan.length} orders, ${units} units planned`);
@@ -307,7 +311,7 @@ async function sellDays(requestedDays: string[] | null, baseOrders: number, maxM
 
   const deadline = Date.now() + maxMinutes * 60_000;
   const { client, shop } = await connect();
-  const days = requestedDays ?? [addLocalDays(localDateOf(new Date(), shop.ianaTimezone), -1)];
+  const days = requestedDays ?? catchUpDays(localDateOf(new Date(), shop.ianaTimezone));
   const locations = await stockLocations(client);
   const { variants } = await existingSampleVariants(client, locations);
   if (variants.size === 0) throw new Error("No sample products found; run the catalogue command first");
@@ -386,7 +390,7 @@ async function main() {
   if (command === "catalogue") return loadCatalogue(args["dry-run"]!, baseOrders);
   if (command !== "sell") throw new Error('Usage: run.ts catalogue|sell [options]; see the header of this file');
 
-  // No day given: yesterday in the shop's time zone, so the whole day is in the past.
+  // No day given: catch up the last week in the shop's time zone.
   let days: string[] | null = null;
   if (args.day) days = [assertLocalDate(args.day)];
   else if (args.from || args.to) days = enumerateLocalDates(args.from ?? "", args.to ?? args.from ?? "");

@@ -1,8 +1,14 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 
 import { buildCatalogue, MAX_VARIANTS_PER_PRODUCT, VENDOR_NAMES } from "./catalogue";
 import { orderCountFor, planDay, weekdayOf } from "./sales-plan";
-import { assertTestStore, createAdminClient, fetchAccessToken, TEST_STORE_DOMAIN, UncertainWriteError } from "./shopify";
+import {
+  assertTestStore,
+  createCliClient,
+  TEST_STORE_DOMAIN,
+  UncertainWriteError,
+  type CommandRunner,
+} from "./shopify";
 import { allocateOrder, openingStock, restockDeltas } from "./stock";
 
 const catalogue = buildCatalogue();
@@ -125,41 +131,48 @@ describe("weekday", () => {
 });
 
 describe("test store guard", () => {
-  afterEach(() => vi.unstubAllGlobals());
+  type Call = string[];
+  const shopAnswer = (domain: string) =>
+    JSON.stringify({ data: { shop: { myshopifyDomain: domain, ianaTimezone: "America/New_York", currencyCode: "USD" } } });
 
-  const json = (body: unknown, status = 200) =>
-    new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+  function fakeCli(answers: { code: number; stdout: string }[]) {
+    const calls: Call[] = [];
+    const run: CommandRunner = async (args) => {
+      calls.push(args);
+      const answer = answers[Math.min(calls.length - 1, answers.length - 1)];
+      return { ...answer, stderr: "" };
+    };
+    return { calls, run };
+  }
 
-  it("only ever calls the test store host", async () => {
-    const fetchMock = vi.fn(async (input: string | URL | Request) => {
-      const url = String(input);
-      return url.endsWith("/admin/oauth/access_token")
-        ? json({ access_token: "token" })
-        : json({ data: { shop: { myshopifyDomain: TEST_STORE_DOMAIN, ianaTimezone: "America/New_York", currencyCode: "USD" } } });
-    });
-    vi.stubGlobal("fetch", fetchMock);
-    const client = createAdminClient(await fetchAccessToken("id", "secret"));
+  const flag = (args: string[], name: string) => args[args.indexOf(name) + 1];
+
+  it("only ever targets the test store and allows mutations only for mutations", async () => {
+    const { calls, run } = fakeCli([{ code: 0, stdout: shopAnswer(TEST_STORE_DOMAIN) }]);
+    const client = createCliClient(run);
     await assertTestStore(client);
-    for (const [input] of fetchMock.mock.calls) {
-      expect(new URL(String(input)).host).toBe(TEST_STORE_DOMAIN);
-    }
+    await client.graphql("mutation { x }");
+    expect(calls.map((args) => flag(args, "--store"))).toEqual([TEST_STORE_DOMAIN, TEST_STORE_DOMAIN]);
+    expect(calls[0]).not.toContain("--allow-mutations");
+    expect(calls[1]).toContain("--allow-mutations");
   });
 
-  it("refuses to go on when the token belongs to another shop", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () => json({ data: { shop: { myshopifyDomain: "other-shop.myshopify.com", ianaTimezone: "UTC", currencyCode: "USD" } } })),
+  it("refuses to go on when the CLI is signed in to another shop", async () => {
+    const { run } = fakeCli([{ code: 0, stdout: shopAnswer("other-shop.myshopify.com") }]);
+    await expect(assertTestStore(createCliClient(run))).rejects.toThrow(/Refusing to write/);
+  });
+
+  it("accepts output that holds only the data", async () => {
+    const { run } = fakeCli([{ code: 0, stdout: JSON.stringify({ shop: { myshopifyDomain: TEST_STORE_DOMAIN, ianaTimezone: "UTC", currencyCode: "USD" } }) }]);
+    await expect(assertTestStore(createCliClient(run))).resolves.toEqual({ ianaTimezone: "UTC", currencyCode: "USD" });
+  });
+
+  it("never resends a non-idempotent write after a failed call", async () => {
+    const { calls, run } = fakeCli([{ code: 1, stdout: "" }]);
+    await expect(createCliClient(run).graphql("mutation { x }", {}, { notIdempotent: true })).rejects.toBeInstanceOf(
+      UncertainWriteError,
     );
-    await expect(assertTestStore(createAdminClient("token"))).rejects.toThrow(/Refusing to write/);
-  });
-
-  it("never resends a non-idempotent write after a server error", async () => {
-    const fetchMock = vi.fn(async () => json({}, 502));
-    vi.stubGlobal("fetch", fetchMock);
-    await expect(
-      createAdminClient("token").graphql("mutation { x }", {}, { notIdempotent: true }),
-    ).rejects.toBeInstanceOf(UncertainWriteError);
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(calls).toHaveLength(1);
   });
 
   it("keeps every product within one page of variants", () => {
