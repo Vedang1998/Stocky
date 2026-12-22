@@ -61,7 +61,7 @@ import {
   type VariantSnapshot,
 } from "./variants.server";
 
-export const PURCHASE_ORDER_SOURCES = ["manual", "replenishment", "duplicate"] as const;
+export const PURCHASE_ORDER_SOURCES = ["manual", "replenishment", "duplicate", "file_import"] as const;
 export type PurchaseOrderSource = (typeof PURCHASE_ORDER_SOURCES)[number];
 
 export const MAX_ORDER_QUANTITY = 1_000_000;
@@ -113,6 +113,8 @@ export type CreateDraftInput = {
   /** Null or left out: today plus the supplier's lead time, when it has one. */
   expectedOn?: Date | null;
   notes?: string | null;
+  /** The number the order is known by outside ProPo, such as a file's PO number. */
+  supplierOrderNumber?: string | null;
 };
 
 export type CreateDraftResult = {
@@ -597,6 +599,7 @@ export async function createPurchaseOrderDraft(
               ? `${location.name}\n${location.address}`
               : location.name,
             notes: input.notes ?? null,
+            supplierOrderNumber: input.supplierOrderNumber ?? null,
             createdByUserId: actor.type === "STAFF" ? actor.id : null,
             lineItems: { create: lineData },
           },

@@ -11,13 +11,17 @@ import {
   NO_PLAN_SNAPSHOT,
   PLAN_ENDED_MESSAGE,
   planLimitMessage,
+  planLimitWarningMessage,
   resolveEntitlements,
   snapshotAllowsChanges,
   snapshotHasEnded,
   type EntitlementSnapshot,
   type ShopEntitlements,
 } from "./entitlements";
-import { findPlanLimitBreaches } from "./plan-limits.server";
+import {
+  findPlanLimitBreaches,
+  findPlanLimitStatus,
+} from "./plan-limits.server";
 import { findSelfServePlan, type CapabilityKey } from "./plans";
 import { subscriptionSourceFor } from "./subscription-source.server";
 
@@ -457,6 +461,22 @@ export async function planLimitRefusal(
   const breaches = await findPlanLimitBreaches(db, plan);
   return breaches.length > 0
     ? planLimitMessage(plan.displayName, breaches)
+    : null;
+}
+
+/**
+ * Home's warning for a shop that may still start new work but is close to
+ * its plan's location or active variant limit, or null.
+ */
+export async function planLimitWarning(
+  db: TenantDb,
+  settings: EntitlementSnapshot | null,
+): Promise<string | null> {
+  const plan = findSelfServePlan(settings?.subscriptionPlan);
+  if (!plan) return null;
+  const { nearing } = await findPlanLimitStatus(db, plan);
+  return nearing.length > 0
+    ? planLimitWarningMessage(plan.displayName, nearing)
     : null;
 }
 
