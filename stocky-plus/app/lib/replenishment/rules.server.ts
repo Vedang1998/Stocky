@@ -18,8 +18,13 @@ import { MAX_QUANTITY } from "./types";
 
 export { isScopeKey, isVariantGid, SHOP_SCOPE };
 
-/** Largest IN list sent in one query. */
-const QUERY_CHUNK = 1000;
+/**
+ * Largest IN list sent in one query. Large, because until a table's planner
+ * statistics catch up (a new database, or one emptied since its last
+ * analyse) Postgres may read every rule of the shop's scope for each list,
+ * so the number of lists, not their length, sets the cost of a big save.
+ */
+const QUERY_CHUNK = 5000;
 /**
  * Up to 5,000 variants in one transaction: more time than Prisma's 5-second
  * default, as the worksheet's own bulk writes have.
