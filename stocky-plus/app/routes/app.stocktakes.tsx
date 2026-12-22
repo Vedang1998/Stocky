@@ -326,120 +326,122 @@ export default function Stocktakes() {
         </s-stack>
       </s-section>
 
-      <s-section id="start-count" heading="Start a count">
-        {activeLocations.length === 0 ? (
-          <s-paragraph>
-            No active locations are synced yet. {SYNC_CATALOG_HINT}, then
-            start a count.
-          </s-paragraph>
-        ) : (
-          <Form method="post" onKeyDown={onEnter}>
-            <input type="hidden" name="intent" value="create" />
-            <s-stack direction="block" gap="base">
-              <s-grid
-                gridTemplateColumns="repeat(auto-fit, minmax(220px, 1fr))"
-                gap="base"
-              >
-                <s-text-field
-                  label="Name"
-                  name="name"
-                  placeholder="Monthly count"
-                  maxLength={MAX_STOCKTAKE_NAME_LENGTH}
-                  value={values.name ?? ""}
-                />
-                <s-select label="Location" name="locationId" required>
-                  {activeLocations.map((location) => (
-                    <s-option
-                      key={location.id}
-                      value={location.id}
-                      {...chosen(values.locationId === location.id)}
-                    >
-                      {location.name}
-                    </s-option>
-                  ))}
-                </s-select>
-                <s-select label="What to count" name="scope">
-                  <s-option
-                    value="FULL"
-                    {...chosen(!values.scope || values.scope === "FULL")}
-                  >
-                    Everything stocked at the location
-                  </s-option>
-                  <s-option
-                    value="PARTIAL"
-                    {...chosen(values.scope === "PARTIAL")}
-                  >
-                    Only the items scanned or added
-                  </s-option>
-                  <s-option
-                    value={TAG_SCOPE}
-                    {...chosen(values.scope === TAG_SCOPE)}
-                  >
-                    Items with the tag typed below
-                  </s-option>
-                  {(choices ? selectionGroups(choices) : []).map((group) => (
-                    <s-option-group key={group.label} label={group.label}>
-                      {group.options.map((option) => (
-                        <s-option
-                          key={option.value}
-                          value={option.value}
-                          {...chosen(values.scope === option.value)}
-                        >
-                          {option.name}
-                        </s-option>
-                      ))}
-                    </s-option-group>
-                  ))}
-                </s-select>
-                <s-text-field
-                  label="Tag (only for a count by tag)"
-                  name="tag"
-                  maxLength={MAX_SELECTION_VALUE_LENGTH}
-                  value={values.tag ?? ""}
-                />
-                <s-select label="Expected quantities" name="blind">
-                  <s-option value="show" {...chosen(values.blind !== "hide")}>
-                    Show while counting
-                  </s-option>
-                  <s-option value="hide" {...chosen(values.blind === "hide")}>
-                    Hide while counting (blind count)
-                  </s-option>
-                </s-select>
-              </s-grid>
-              <s-stack direction="inline" gap="base" alignItems="center">
-                <s-button
-                  type="submit"
-                  variant="primary"
-                  {...(locked ? { disabled: true } : {})}
+      <div id="start-count">
+        <s-section heading="Start a count">
+          {activeLocations.length === 0 ? (
+            <s-paragraph>
+              No active locations are synced yet. {SYNC_CATALOG_HINT}, then
+              start a count.
+            </s-paragraph>
+          ) : (
+            <Form method="post" onKeyDown={onEnter}>
+              <input type="hidden" name="intent" value="create" />
+              <s-stack direction="block" gap="base">
+                <s-grid
+                  gridTemplateColumns="repeat(auto-fit, minmax(220px, 1fr))"
+                  gap="base"
                 >
-                  Start count
-                </s-button>
+                  <s-text-field
+                    label="Name"
+                    name="name"
+                    placeholder="Monthly count"
+                    maxLength={MAX_STOCKTAKE_NAME_LENGTH}
+                    value={values.name ?? ""}
+                  />
+                  <s-select label="Location" name="locationId" required>
+                    {activeLocations.map((location) => (
+                      <s-option
+                        key={location.id}
+                        value={location.id}
+                        {...chosen(values.locationId === location.id)}
+                      >
+                        {location.name}
+                      </s-option>
+                    ))}
+                  </s-select>
+                  <s-select label="What to count" name="scope">
+                    <s-option
+                      value="FULL"
+                      {...chosen(!values.scope || values.scope === "FULL")}
+                    >
+                      Everything stocked at the location
+                    </s-option>
+                    <s-option
+                      value="PARTIAL"
+                      {...chosen(values.scope === "PARTIAL")}
+                    >
+                      Only the items scanned or added
+                    </s-option>
+                    <s-option
+                      value={TAG_SCOPE}
+                      {...chosen(values.scope === TAG_SCOPE)}
+                    >
+                      Items with the tag typed below
+                    </s-option>
+                    {(choices ? selectionGroups(choices) : []).map((group) => (
+                      <s-option-group key={group.label} label={group.label}>
+                        {group.options.map((option) => (
+                          <s-option
+                            key={option.value}
+                            value={option.value}
+                            {...chosen(values.scope === option.value)}
+                          >
+                            {option.name}
+                          </s-option>
+                        ))}
+                      </s-option-group>
+                    ))}
+                  </s-select>
+                  <s-text-field
+                    label="Tag (only for a count by tag)"
+                    name="tag"
+                    maxLength={MAX_SELECTION_VALUE_LENGTH}
+                    value={values.tag ?? ""}
+                  />
+                  <s-select label="Expected quantities" name="blind">
+                    <s-option value="show" {...chosen(values.blind !== "hide")}>
+                      Show while counting
+                    </s-option>
+                    <s-option value="hide" {...chosen(values.blind === "hide")}>
+                      Hide while counting (blind count)
+                    </s-option>
+                  </s-select>
+                </s-grid>
+                <s-stack direction="inline" gap="base" alignItems="center">
+                  <s-button
+                    type="submit"
+                    variant="primary"
+                    {...(locked ? { disabled: true } : {})}
+                  >
+                    Start count
+                  </s-button>
+                  <s-text color="subdued">
+                    Expected quantities are frozen from Shopify&apos;s on-hand
+                    stock at the location when the count starts.
+                  </s-text>
+                </s-stack>
                 <s-text color="subdued">
-                  Expected quantities are frozen from Shopify&apos;s on-hand
-                  stock at the location when the count starts.
+                  A count of one vendor, product type, collection or tag starts
+                  with the items of it that are stocked at the location.
+                  {choices?.truncated
+                    ? ` The list shows the first ${MAX_SELECTION_CHOICES} of each kind by name.`
+                    : ""}
+                  {!choices && (
+                    <>
+                      {" "}
+                      Vendors, product types and collections are listed on{" "}
+                      <s-link href="/app/stocktakes">
+                        the first page of open counts
+                      </s-link>
+                      .
+                    </>
+                  )}
                 </s-text>
               </s-stack>
-              <s-text color="subdued">
-                A count of one vendor, product type, collection or tag starts
-                with the items of it that are stocked at the location.
-                {choices?.truncated
-                  ? ` The list shows the first ${MAX_SELECTION_CHOICES} of each kind by name.`
-                  : ""}
-                {!choices && (
-                  <>
-                    {" "}
-                    Vendors, product types and collections are listed on{" "}
-                    <s-link href="/app/stocktakes">
-                      the first page of open counts
-                    </s-link>
-                    .
-                  </>
-                )}
-              </s-text>
-            </s-stack>
-          </Form>
-        )}
-      </s-section>
+            </Form>
+          )}
+        </s-section>
+      </div>
     </s-page>
   );
 }

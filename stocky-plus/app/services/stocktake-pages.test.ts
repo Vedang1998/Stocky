@@ -2883,7 +2883,7 @@ describe("Recount history on the count page", () => {
   it("shows the list first, with a button that jumps to the create form", () => {
     const html = renderList({});
 
-    expect(html.indexOf("Open counts")).toBeLessThan(html.indexOf('id="start-count"'));
+    expect(html.indexOf("Open counts")).toBeLessThan(html.indexOf('<div id="start-count">'));
     expect(html).toContain('slot="primary-action"');
     expect(html).toContain('href="#start-count"');
     expect(html).toContain("No count in progress");

@@ -301,82 +301,84 @@ export default function Transfers() {
         </s-stack>
       </s-section>
 
-      <s-section id="new-transfer" heading="New transfer">
-        {activeLocations.length < 2 ? (
-          <s-paragraph>
-            A transfer moves stock between two locations, and fewer than two
-            active locations are synced. {SYNC_CATALOG_HINT}, then create a
-            transfer.
-          </s-paragraph>
-        ) : (
-          <Form method="post">
-            <input type="hidden" name="intent" value="create" />
-            <s-stack direction="block" gap="base">
-              <s-grid
-                gridTemplateColumns="repeat(auto-fit, minmax(220px, 1fr))"
-                gap="base"
-              >
-                <s-select label="From" name="sourceLocationId" required>
-                  {activeLocations.map((location, index) => (
-                    <s-option
-                      key={location.id}
-                      value={location.id}
-                      {...chosen(
-                        values.sourceLocationId
-                          ? values.sourceLocationId === location.id
-                          : index === 0,
-                      )}
-                    >
-                      {location.name}
-                    </s-option>
-                  ))}
-                </s-select>
-                <s-select label="To" name="destinationLocationId" required>
-                  {activeLocations.map((location, index) => (
-                    <s-option
-                      key={location.id}
-                      value={location.id}
-                      {...chosen(
-                        values.destinationLocationId
-                          ? values.destinationLocationId === location.id
-                          : index === 1,
-                      )}
-                    >
-                      {location.name}
-                    </s-option>
-                  ))}
-                </s-select>
-                <s-text-field
-                  label="Notes"
-                  name="notes"
-                  maxLength={MAX_TRANSFER_NOTES_LENGTH}
-                  value={values.notes ?? ""}
-                />
-              </s-grid>
-              <s-stack direction="inline" gap="base" alignItems="center">
-                <s-button
-                  type="submit"
-                  variant="primary"
-                  {...(locked ? { disabled: true } : {})}
+      <div id="new-transfer">
+        <s-section heading="New transfer">
+          {activeLocations.length < 2 ? (
+            <s-paragraph>
+              A transfer moves stock between two locations, and fewer than two
+              active locations are synced. {SYNC_CATALOG_HINT}, then create a
+              transfer.
+            </s-paragraph>
+          ) : (
+            <Form method="post">
+              <input type="hidden" name="intent" value="create" />
+              <s-stack direction="block" gap="base">
+                <s-grid
+                  gridTemplateColumns="repeat(auto-fit, minmax(220px, 1fr))"
+                  gap="base"
                 >
-                  Create draft
-                </s-button>
-                <s-text color="subdued">
-                  Items are added on the next page. Nothing changes in Shopify
-                  until the transfer is shipped.
-                </s-text>
+                  <s-select label="From" name="sourceLocationId" required>
+                    {activeLocations.map((location, index) => (
+                      <s-option
+                        key={location.id}
+                        value={location.id}
+                        {...chosen(
+                          values.sourceLocationId
+                            ? values.sourceLocationId === location.id
+                            : index === 0,
+                        )}
+                      >
+                        {location.name}
+                      </s-option>
+                    ))}
+                  </s-select>
+                  <s-select label="To" name="destinationLocationId" required>
+                    {activeLocations.map((location, index) => (
+                      <s-option
+                        key={location.id}
+                        value={location.id}
+                        {...chosen(
+                          values.destinationLocationId
+                            ? values.destinationLocationId === location.id
+                            : index === 1,
+                        )}
+                      >
+                        {location.name}
+                      </s-option>
+                    ))}
+                  </s-select>
+                  <s-text-field
+                    label="Notes"
+                    name="notes"
+                    maxLength={MAX_TRANSFER_NOTES_LENGTH}
+                    value={values.notes ?? ""}
+                  />
+                </s-grid>
+                <s-stack direction="inline" gap="base" alignItems="center">
+                  <s-button
+                    type="submit"
+                    variant="primary"
+                    {...(locked ? { disabled: true } : {})}
+                  >
+                    Create draft
+                  </s-button>
+                  <s-text color="subdued">
+                    Items are added on the next page. Nothing changes in Shopify
+                    until the transfer is shipped.
+                  </s-text>
+                </s-stack>
+                <s-paragraph>
+                  Not sure what to move?{" "}
+                  <s-link href={SUGGESTIONS_PATH}>
+                    See which items a location is short of
+                  </s-link>{" "}
+                  and which location can spare them.
+                </s-paragraph>
               </s-stack>
-              <s-paragraph>
-                Not sure what to move?{" "}
-                <s-link href={SUGGESTIONS_PATH}>
-                  See which items a location is short of
-                </s-link>{" "}
-                and which location can spare them.
-              </s-paragraph>
-            </s-stack>
-          </Form>
-        )}
-      </s-section>
+            </Form>
+          )}
+        </s-section>
+      </div>
     </s-page>
   );
 }
