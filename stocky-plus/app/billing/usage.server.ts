@@ -4,6 +4,7 @@
  * estimated.
  */
 import type { TenantDb } from "../tenant/tenant-db.server";
+import { STOCKY_ORDER_KEY_PREFIX } from "../lib/purchasing/stocky-orders";
 import {
   currentMonthlyBillingPeriod,
   type PlanUsage,
@@ -51,7 +52,8 @@ export function countActiveVariants(
 
 /**
  * Purchase orders created in the subscription's current 30-day billing
- * period, or null for annual billing, which has no monthly period.
+ * period, or null for annual billing, which has no monthly period. Orders
+ * imported from Stocky are history and do not count.
  */
 export async function countMonthlyPurchaseOrders(
   db: TenantDb,
@@ -61,7 +63,14 @@ export async function countMonthlyPurchaseOrders(
   const period = currentMonthlyBillingPeriod(subscription, now);
   if (!period) return null;
   return db.purchaseOrder.count({
-    where: { createdAt: { gte: period.start, lt: period.end } },
+    where: {
+      createdAt: { gte: period.start, lt: period.end },
+      // Spelled out for orders with no key: in SQL, NOT LIKE leaves nulls out.
+      OR: [
+        { creationKey: null },
+        { creationKey: { not: { startsWith: STOCKY_ORDER_KEY_PREFIX } } },
+      ],
+    },
   });
 }
 
