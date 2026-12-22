@@ -54,14 +54,14 @@ const LONG_TEXT_FIELDS: Array<{
   },
 ];
 
-function destinationName(order: PurchaseOrderView): string {
+export function destinationName(order: PurchaseOrderView): string {
   if (!order.location) return "A location that is no longer in Shopify";
   return order.location.isActive
     ? order.location.name
     : `${order.location.name} (inactive)`;
 }
 
-function ReadOnlyDetails({ order }: { order: PurchaseOrderView }) {
+export function ReadOnlyDetails({ order }: { order: PurchaseOrderView }) {
   const entries: Array<[string, string]> = [
     ["Deliver to", destinationName(order)],
     [

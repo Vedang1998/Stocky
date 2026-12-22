@@ -129,12 +129,13 @@ export default function PurchaseOrderDetail() {
             ...errorsFor("saveLine"),
             ...errorsFor("cancelUnits"),
           }}
+          pageHref={orderHref}
         />
       )}
 
       {order.permissions.editLines && (
         <AddProducts
-          purchaseOrderId={order.id}
+          pageHref={orderHref}
           version={order.version}
           currency={order.currency}
           search={productSearch}
@@ -159,6 +160,7 @@ export default function PurchaseOrderDetail() {
         }
         timeZone={timeZone}
         receivingEnabled={receivingEnabled}
+        pageHref={orderHref}
       />
 
       <PurchaseOrderDetailsForm

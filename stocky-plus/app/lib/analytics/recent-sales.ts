@@ -33,6 +33,8 @@ export type WindowCoverage = {
 };
 
 export type RecentSales = {
+  /** The shop-local day the read was made on. */
+  asOf: LocalDate;
   /** Last day counted: the day before `asOf`. */
   endLocalDate: LocalDate;
   /** Coverage is shop-wide, so it is the same for every variant. */
@@ -108,7 +110,11 @@ export function summariseRecentSales(input: {
     for (const days of RECENT_SALES_WINDOWS)
       totals[days] = Math.max(0, totals[days]);
   }
-  return { endLocalDate, windows, byVariant: net };
+  return { asOf: input.asOf, endLocalDate, windows, byVariant: net };
+}
+
+function dayCount(days: number): string {
+  return `${days} ${days === 1 ? "day" : "days"}`;
 }
 
 export type SalesPace = {
@@ -116,6 +122,8 @@ export type SalesPace = {
   unitsPerDay: string | null;
   /** Available ÷ units per day, one decimal; null when not selling or stock is unknown. */
   daysOfStock: string | null;
+  /** The arithmetic in words, for a "why this number" view. */
+  steps: string[];
 };
 
 export function salesPace(input: {
@@ -124,9 +132,15 @@ export function salesPace(input: {
   coveredDays: number;
   available: number | null;
 }): SalesPace {
-  if (input.coveredDays <= 0) return { unitsPerDay: null, daysOfStock: null };
+  if (input.coveredDays <= 0) {
+    return {
+      unitsPerDay: null,
+      daysOfStock: null,
+      steps: ["No order history covers these days yet."],
+    };
+  }
   const velocity = rational(input.unitsSold, input.coveredDays);
-  const { daysOfStock } = computeStockHealth({
+  const { daysOfStock, trace } = computeStockHealth({
     asOf: input.asOf,
     available: input.available,
     incoming: null,
@@ -136,7 +150,20 @@ export function salesPace(input: {
     manualReorderPoint: null,
     minimumQuantity: null,
   });
-  return { unitsPerDay: toFixed(velocity, 2), daysOfStock };
+  const unitsPerDay = toFixed(velocity, 2);
+  return {
+    unitsPerDay,
+    daysOfStock,
+    steps: [
+      `${input.unitsSold} sold ÷ ${dayCount(input.coveredDays)} = ${unitsPerDay} per day.`,
+      ...trace
+        .filter(
+          (step) =>
+            step.key === "health.depletion" || step.key === "health.unknown",
+        )
+        .map((step) => step.text),
+    ],
+  };
 }
 
 /**
@@ -146,7 +173,7 @@ export function salesPace(input: {
 export function soldText(units: number, coverage: WindowCoverage): string {
   if (coverage.coveredDays <= 0) return MISSING_VALUE;
   if (coverage.coveredDays < coverage.days) {
-    return `${units} in ${coverage.coveredDays} ${coverage.coveredDays === 1 ? "day" : "days"}`;
+    return `${units} in ${dayCount(coverage.coveredDays)}`;
   }
   return String(units);
 }

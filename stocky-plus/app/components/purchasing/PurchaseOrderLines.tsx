@@ -7,9 +7,9 @@ import type {
   PurchaseOrderView,
 } from "../../services/purchasing/purchase-order-view.server";
 
-const UNIT_COST_DIGITS = { maximumFractionDigits: 4 };
+export const UNIT_COST_DIGITS = { maximumFractionDigits: 4 };
 
-function lineCodes(line: PurchaseOrderLineView): string {
+export function lineCodes(line: PurchaseOrderLineView): string {
   return [
     line.sku ? `SKU ${line.sku}` : null,
     line.vendorSku ? `Supplier SKU ${line.vendorSku}` : null,
@@ -126,10 +126,12 @@ export function PurchaseOrderLineEditor({
   order,
   line,
   fieldErrors,
+  pageHref,
 }: {
   order: PurchaseOrderView;
   line: PurchaseOrderLineView;
   fieldErrors: FieldErrors;
+  pageHref: string;
 }) {
   const priceLocked = line.receivedQty > 0;
   const isDraft = order.status === "DRAFT";
@@ -202,7 +204,7 @@ export function PurchaseOrderLineEditor({
                 Save line
               </s-button>
               <s-button
-                href={`/app/purchase-orders/${order.id}`}
+                href={pageHref}
                 variant="tertiary"
               >
                 Done
