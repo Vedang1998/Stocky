@@ -358,11 +358,14 @@ export function AddSupplierProducts({
   search,
   vendors,
   fieldErrors,
+  importFailed,
 }: {
   supplierId: string;
   search: SupplierProductSearch;
   vendors: string[];
   fieldErrors: Record<string, string>;
+  /** The server refused the last catalog file. */
+  importFailed: boolean;
 }) {
   return (
     <s-section heading="Add products">
@@ -456,7 +459,7 @@ export function AddSupplierProducts({
 
         <s-divider />
 
-        <details open={Boolean(fieldErrors.catalogFile)}>
+        <details open={importFailed}>
           <summary>Import a price list or catalog (CSV)</summary>
           <Form method="post" encType="multipart/form-data">
             <input type="hidden" name="intent" value="importCatalog" />

@@ -254,6 +254,7 @@ export default function SupplierDetail() {
           supplierId={supplier.id}
           search={productSearch}
           vendors={vendors}
+          importFailed={failure?.intent === "importCatalog"}
           fieldErrors={{
             ...errorsFor("addVendor"),
             ...errorsFor("importCatalog"),
@@ -261,8 +262,8 @@ export default function SupplierDetail() {
         />
       )}
 
-      <s-section heading="Details">
-        {active ? (
+      {active && (
+        <s-section heading="Details">
           <details open={failure?.intent === "saveProfile"}>
             <summary>Edit supplier details</summary>
             <SupplierProfileForm
@@ -274,15 +275,8 @@ export default function SupplierDetail() {
               submitLabel="Save supplier"
             />
           </details>
-        ) : (
-          <s-stack direction="block" gap="small-200">
-            <s-text>Currency: {supplier.currency}</s-text>
-            {supplier.contactEmail && (
-              <s-text>Contact: {supplier.contactEmail}</s-text>
-            )}
-          </s-stack>
-        )}
-      </s-section>
+        </s-section>
+      )}
 
       <s-section slot="aside" heading="Purchase orders">
         <s-stack direction="block" gap="small-200">
