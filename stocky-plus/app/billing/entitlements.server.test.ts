@@ -16,6 +16,7 @@ import {
   PLAN_REFUSAL_HEADER,
   requireActivePlanSnapshot,
   requireCapability,
+  requireCapabilityToRead,
   requireCapabilityToStart,
 } from "./entitlements.server";
 import { PLAN_CATALOG_VERSION, findSelfServePlan } from "./plans";
@@ -505,6 +506,30 @@ describe("requireCapability", () => {
         "core.replenishment",
       ),
     );
+    expect(response.status).toBe(403);
+  });
+});
+
+describe("requireCapabilityToRead (records stay readable without a plan)", () => {
+  it("lets a shop with no active plan, or an unrecognized one, read its records", () => {
+    for (const entitlements of [
+      { state: "no_subscription", catalogVersion: PLAN_CATALOG_VERSION },
+      {
+        state: "unrecognized_plan",
+        catalogVersion: PLAN_CATALOG_VERSION,
+        subscription: { ...record, name: "Legacy Gold", planHandle: null },
+      },
+    ] satisfies ShopEntitlements[]) {
+      expect(() => requireCapabilityToRead(entitlements, "core.replenishment")).not.toThrow();
+    }
+  });
+
+  it("allows a capability the active plan includes", () => {
+    expect(() => requireCapabilityToRead(onEssentials, "core.replenishment")).not.toThrow();
+  });
+
+  it("still refuses a capability the active plan leaves out", async () => {
+    const response = await denial(() => requireCapabilityToRead(onEssentials, "forecast.smart"));
     expect(response.status).toBe(403);
   });
 });

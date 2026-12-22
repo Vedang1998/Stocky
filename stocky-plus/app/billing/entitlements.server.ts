@@ -422,10 +422,25 @@ export function requireCapability(
 }
 
 /**
+ * The capability gate for a loader or export that only reads a shop's own
+ * records. Without an active plan the records stay readable and exportable,
+ * as on the other lapsed-plan pages (`PlanRequiredBanner` says so), so only
+ * an active plan that leaves the capability out refuses it.
+ * Every action that creates or changes something keeps
+ * `requireCapabilityToStart`.
+ */
+export function requireCapabilityToRead(
+  entitlements: ShopEntitlements,
+  capability: CapabilityKey,
+): void {
+  if (entitlements.state === "active") requireCapability(entitlements, capability);
+}
+
+/**
  * The capability gate for an action that starts or changes work: as
  * `requireCapability`, and also refused while the shop is over its plan's
- * location or active variant limit (owner decision 4, R228-1). Loaders keep
- * `requireCapability`, so the records stay readable.
+ * location or active variant limit (owner decision 4, R228-1). Loaders use
+ * `requireCapabilityToRead`, so the records stay readable.
  */
 export async function requireCapabilityToStart(
   db: TenantDb,
@@ -435,6 +450,27 @@ export async function requireCapabilityToStart(
   requireCapability(entitlements, capability);
   const overLimit = await entitlementsOverLimit(db, entitlements);
   if (overLimit) throw planRequired(overLimit, "over_limit");
+}
+
+/**
+ * What a page that stays readable without a plan tells its component, from
+ * the entitlements it just read: whether its forms are locked (no active
+ * plan, or over the plan's limits, the same rule as
+ * `requireCapabilityToStart`), and what the plan banner needs to say why.
+ * Unlike `readPlanAccess` (inventory writes), it needs no stored snapshot:
+ * these pages have no in-progress document to finish after a plan ends.
+ */
+export async function pagePlanLock(
+  db: TenantDb,
+  entitlements: ShopEntitlements,
+): Promise<{ locked: boolean; planEnded: boolean; overLimit: string | null }> {
+  const overLimit =
+    entitlements.state === "active" ? await entitlementsOverLimit(db, entitlements) : null;
+  return {
+    locked: entitlements.state !== "active" || overLimit !== null,
+    planEnded: snapshotHasEnded(entitlementSnapshot(entitlements)),
+    overLimit,
+  };
 }
 
 /** `planLimitRefusal` for a page that already read the shop's entitlements. */
