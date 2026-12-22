@@ -68,6 +68,8 @@ export type LineTableProps<Row> = {
   productLabel?: string;
   /** Makes the name column's computer header a sort link. */
   productSort?: ColumnSort;
+  /** Least width of the name column on a computer. Defaults to 240px. */
+  productMinWidth?: `${number}px`;
   /** False leaves out the photo, for lines that are not products. Defaults to true. */
   showPhoto?: boolean;
   /** Shown above the phone rows, such as a sort control. Not on a computer. */
@@ -99,6 +101,7 @@ export function LineTable<Row>({
   productLabel = "Product",
   productSort,
   showPhoto = true,
+  productMinWidth = PRODUCT_MIN_WIDTH,
   phoneToolbar,
 }: LineTableProps<Row>) {
   const [container, setContainer] = useState<HTMLElement | null>(null);
@@ -119,6 +122,7 @@ export function LineTable<Row>({
             productLabel={productLabel}
             productSort={productSort}
             showPhoto={showPhoto}
+            productMinWidth={productMinWidth}
           />
         </s-box>
       )}
@@ -196,6 +200,7 @@ function DesktopTable<Row>({
   productLabel,
   productSort,
   showPhoto,
+  productMinWidth,
 }: Pick<
   LineTableProps<Row>,
   "rows" | "rowKey" | "product" | "columns" | "selection"
@@ -203,6 +208,7 @@ function DesktopTable<Row>({
   productLabel: string;
   productSort?: ColumnSort;
   showPhoto: boolean;
+  productMinWidth: `${number}px`;
 }) {
   return (
     <s-table>
@@ -232,7 +238,7 @@ function DesktopTable<Row>({
                 </s-table-cell>
               )}
               <s-table-cell>
-                <s-box minInlineSize={PRODUCT_MIN_WIDTH}>
+                <s-box minInlineSize={productMinWidth}>
                   <ProductCell product={product(row)} showPhoto={showPhoto} />
                 </s-box>
               </s-table-cell>

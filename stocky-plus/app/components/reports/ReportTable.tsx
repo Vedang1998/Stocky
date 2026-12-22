@@ -139,6 +139,7 @@ export function ReportTable({
         productLabel={nameColumn.label}
         productSort={sortOf(nameColumn)}
         showPhoto={false}
+        productMinWidth="120px"
         columns={lineColumns}
         phoneToolbar={
           <PhoneSort columns={columns} sort={table.sort} href={href} />
@@ -202,7 +203,10 @@ function PhoneSort({
     const changed = () => {
       const [key, direction] = String(select.value).split("|");
       if (direction === "asc" || direction === "desc") {
-        navigate(href({ sort: { key, direction } }));
+        // Stay put, so the rows are in view after the page loads.
+        navigate(href({ sort: { key, direction } }), {
+          preventScrollReset: true,
+        });
       }
     };
     select.addEventListener("change", changed);

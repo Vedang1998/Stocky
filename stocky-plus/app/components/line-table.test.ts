@@ -182,6 +182,13 @@ describe("LineTable", () => {
     );
   });
 
+  it("keeps the name column at least 240px wide unless told otherwise", () => {
+    expect(render()).toContain('minInlineSize="240px"');
+    expect(render({ productMinWidth: "120px" })).toContain(
+      'minInlineSize="120px"',
+    );
+  });
+
   it("shows the empty state instead of an empty table", () => {
     const html = render({
       rows: [],
