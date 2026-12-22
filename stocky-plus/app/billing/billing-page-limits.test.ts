@@ -29,12 +29,23 @@ describe("Billing limit badges", () => {
     const html = await render({
       locations: 1,
       activeVariants: 2_000,
-      monthlyPurchaseOrders: 49,
+      monthlyPurchaseOrders: 10,
     });
 
     expect(html.match(/Near limit/g)).toHaveLength(1);
     expect(html).not.toContain("Over limit");
     expect(html).toContain('<s-badge tone="warning">Near limit</s-badge>');
+  });
+
+  it("marks the purchase order allowance a worksheet enforces (R267-1)", async () => {
+    const html = await render({
+      locations: 1,
+      activeVariants: 100,
+      monthlyPurchaseOrders: 49,
+    });
+
+    expect(html.match(/Near limit/g)).toHaveLength(1);
+    expect(html).toContain("49 of 50 created this billing month");
   });
 
   it("shows only Over limit once a limit is exceeded", async () => {

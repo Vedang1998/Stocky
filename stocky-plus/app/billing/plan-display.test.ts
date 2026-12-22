@@ -135,8 +135,8 @@ describe("planTermRows", () => {
     expect(valueOf(rows, "activeVariants").nearLimit).toBe(true);
     // Essentials' one location in use is the plan's normal state.
     expect(valueOf(rows, "locations").nearLimit).toBe(false);
-    // Nothing enforces the purchase order allowance.
-    expect(valueOf(rows, "monthlyPurchaseOrders").nearLimit).toBe(false);
+    // A worksheet refuses orders past the allowance (R267-1).
+    expect(valueOf(rows, "monthlyPurchaseOrders").nearLimit).toBe(true);
     expect(
       valueOf(
         planTermRows(essentials, {
