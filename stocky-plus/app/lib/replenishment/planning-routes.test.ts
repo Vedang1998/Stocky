@@ -131,6 +131,8 @@ describe("replenishment settings page", () => {
     const page = await renderRoute(SettingsPage, data);
     expect(page).toContain('heading="An active ProPo plan is needed to make changes"');
     expect(page).toMatch(/<s-button[^>]*type="submit"[^>]*\sdisabled[^>]*>\s*Save settings/);
+    // The save bar's Save too, not only the page's button (C310-1).
+    expect(page).toMatch(/<button variant="primary" disabled="">Save<\/button>/);
 
     expect((await thrown(() => settingsAction(post(SETTINGS, VALID)))).status).toBe(403);
     expect(mocks.saveReplenishmentDefaults).not.toHaveBeenCalled();
