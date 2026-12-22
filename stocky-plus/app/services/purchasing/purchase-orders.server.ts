@@ -834,6 +834,7 @@ export async function updatePurchaseOrderLine(
       "Lines on this purchase order can no longer be edited.",
     );
     const line = requireLine(po, lineId);
+    const costLocked = line.receivedQty > 0;
     const committed = line.receivedQty + line.cancelledQty;
     if (input.quantity < committed) {
       throw invalidInput("Fix the highlighted field.", {
@@ -860,7 +861,7 @@ export async function updatePurchaseOrderLine(
       input.unitCost !== null &&
       input.unitCost.isZero() &&
       !input.costShownReadOnly &&
-      line.receivedQty === 0 &&
+      !costLocked &&
       isMissingCost(line);
     const followsSupplierPricing =
       !line.manualCostOverride &&
@@ -870,7 +871,9 @@ export async function updatePurchaseOrderLine(
     if (manualCost !== null) {
       if (!manualCost.equals(line.unitCost)) data.unitCost = manualCost;
       if (!line.manualCostOverride) data.manualCostOverride = true;
-    } else if (line.manualCostOverride || "orderedQty" in data) {
+    } else if (line.manualCostOverride || ("orderedQty" in data && !costLocked)) {
+      // Once stock is received the cost is fixed, so a new quantity keeps it,
+      // as adding more of the product to the order does, even across a tier.
       const [terms, variants] = await Promise.all([
         loadSupplierTerms(tx, po.supplierId, [line.shopifyVariantId]),
         resolveVariants(tx, [line.shopifyVariantId]),
@@ -888,7 +891,7 @@ export async function updatePurchaseOrderLine(
     }
 
     const moneyFields = ["unitCost", "manualCostOverride", "discountPercent", "taxRatePercent"];
-    if (line.receivedQty > 0 && moneyFields.some((field) => field in data)) {
+    if (costLocked && moneyFields.some((field) => field in data)) {
       throw invalidInput(
         "Cost, discount and tax are fixed on a line once stock has been received against it.",
       );
@@ -1074,7 +1077,7 @@ export async function replacePurchaseOrderCharges(
 
 // ─── Lifecycle ──────────────────────────────────────────────────────────────
 
-const TRANSITION_EVENTS: Record<Exclude<PurchaseOrderAction, "delete">, string> = {
+export const TRANSITION_EVENTS: Record<Exclude<PurchaseOrderAction, "delete">, string> = {
   markSent: "purchase_order.sent",
   markOrdered: "purchase_order.ordered",
   cancel: "purchase_order.cancelled",
