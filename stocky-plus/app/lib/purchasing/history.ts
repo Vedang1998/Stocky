@@ -196,6 +196,13 @@ export function describePurchasingEvent(
     }
     case "supplier.product_added":
       return "A product was added.";
+    case "supplier.catalog_imported": {
+      const added = count(details.added);
+      const updated = count(details.updated);
+      return added === null || updated === null
+        ? "Catalog imported from a file."
+        : `Catalog imported from a file: ${plural(added, "product", "products")} added, ${plural(updated, "product", "products")} updated.`;
+    }
     case "supplier.product_updated":
       return "A product's terms changed.";
     case "supplier.product_removed":
