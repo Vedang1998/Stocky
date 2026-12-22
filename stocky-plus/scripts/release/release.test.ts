@@ -1,8 +1,9 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "vitest";
-import { waitForStoppedApp, type AppSessions } from "./drain";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { readAppSessions, waitForStoppedApp, type AppSessions } from "./drain";
+import { releaseExitCode } from "./main";
 import {
   RELEASE_STEPS,
   releaseEnvironment,
@@ -57,6 +58,24 @@ describe("release step", () => {
       event: "release_finished",
       steps: RELEASE_STEPS.length,
     });
+  });
+
+  it("ends with the six verifiers, sync roles last", () => {
+    expect(RELEASE_STEPS.map((step) => step.name)).toEqual([
+      "migrate",
+      "tenant_indexes",
+      "tenant_indexes_verify",
+      "tenant_roles",
+      "enforcement_preflight",
+      "enforcement_apply",
+      "sync_roles",
+      "tenant_roles_verify",
+      "rls_verify",
+      "immutability_verify",
+      "enforcement_verify",
+      "enforcement_drift",
+      "sync_roles_verify",
+    ]);
   });
 
   it("stops at the first failing step and runs nothing after it", async () => {
@@ -248,5 +267,144 @@ describe("waiting for the app to stop", () => {
     expect(connected).toEqual(WEB_CONNECTED);
     expect(t.reads()).toBe(3);
     expect(t.slept).toEqual([10, 10]);
+  });
+});
+
+describe("the stopped-app check", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it("looks for both roles the app connects as: web and worker's runtime role and the control-plane role", async () => {
+    vi.stubEnv("STOCKY_RUNTIME_ROLE", "");
+    vi.stubEnv("STOCKY_CONTROL_PLANE_ROLE", "");
+    const asked: unknown[][] = [];
+
+    await readAppSessions({
+      query: async (_sql: string, values: unknown[]) => {
+        asked.push(values);
+        return { rows: [] };
+      },
+    } as unknown as Parameters<typeof readAppSessions>[0]);
+
+    expect(asked).toEqual([[["stocky_runtime", "stocky_control_plane"]]]);
+  });
+});
+
+describe("a whole release, as the host sees it", () => {
+  const MIGRATION_URL = "postgresql://owner@db.internal:5432/app";
+
+  function releaseProcess(options: {
+    env?: NodeJS.ProcessEnv;
+    /** Exit code per step name; null is a step ended by a signal. */
+    results?: Record<string, number | null>;
+    /** What each look at the app's sessions finds; empty once it runs out. */
+    looks?: AppSessions[][];
+  }) {
+    const spawned: { step: string; env: NodeJS.ProcessEnv }[] = [];
+    const events: ReleaseEvent[] = [];
+    const slept: number[] = [];
+    const looks = [...(options.looks ?? [])];
+    let lookCount = 0;
+    return {
+      spawned,
+      events,
+      slept,
+      lookCount: () => lookCount,
+      process: {
+        env: options.env ?? { DATABASE_MIGRATION_URL: MIGRATION_URL },
+        spawnStep: async (step: ReleaseStep, env: NodeJS.ProcessEnv) => {
+          spawned.push({ step: step.name, env });
+          const result = options.results?.[step.name];
+          return result === undefined ? 0 : result;
+        },
+        readAppSessions: async () => {
+          lookCount += 1;
+          return looks.shift() ?? [];
+        },
+        log: (event: ReleaseEvent) => events.push(event),
+        wait: {
+          sleep: async (ms: number) => {
+            slept.push(ms);
+          },
+        },
+      },
+    };
+  }
+
+  it("exits 0 when every step passed, each run as the migration owner", async () => {
+    const r = releaseProcess({
+      env: {
+        DATABASE_MIGRATION_URL: MIGRATION_URL,
+        DATABASE_URL: "postgresql://runtime@db.internal:5432/app",
+      },
+    });
+
+    expect(await releaseExitCode(r.process)).toBe(0);
+    expect(r.spawned.map((s) => s.step)).toEqual(
+      RELEASE_STEPS.map((step) => step.name),
+    );
+    for (const { step, env } of r.spawned) {
+      expect(env.DATABASE_URL, step).toBe(MIGRATION_URL);
+    }
+  });
+
+  it("exits 1 when a step fails, so the host does not mark the release as passed", async () => {
+    const r = releaseProcess({ results: { enforcement_drift: 3 } });
+
+    expect(await releaseExitCode(r.process)).toBe(1);
+    expect(r.spawned.at(-1)?.step).toBe("enforcement_drift");
+    expect(r.events.at(-1)).toEqual({
+      event: "release_failed",
+      step: "enforcement_drift",
+    });
+  });
+
+  it("treats a step that a signal ended as failed and runs nothing after it", async () => {
+    const r = releaseProcess({ results: { tenant_roles: null } });
+
+    expect(await releaseExitCode(r.process)).toBe(1);
+    expect(r.spawned.at(-1)?.step).toBe("tenant_roles");
+    expect(r.events).toContainEqual({
+      event: "release_step_finished",
+      step: "tenant_roles",
+      exitCode: 1,
+    });
+  });
+
+  it("refuses to start on the app's own database URL and runs no step", async () => {
+    const r = releaseProcess({
+      env: { DATABASE_URL: "postgresql://runtime@db.internal:5432/app" },
+    });
+
+    await expect(releaseExitCode(r.process)).rejects.toThrow(
+      "DATABASE_URL alone is not accepted",
+    );
+    expect(r.spawned).toEqual([]);
+    expect(r.lookCount()).toBe(0);
+  });
+
+  it("gives a just-stopped app 15 looks two seconds apart to disconnect", async () => {
+    const closing = releaseProcess({
+      looks: Array.from({ length: 14 }, () => WEB_CONNECTED),
+    });
+
+    expect(await releaseExitCode(closing.process)).toBe(0);
+    expect(closing.slept).toEqual(Array.from({ length: 14 }, () => 2_000));
+
+    const stillRunning = releaseProcess({
+      looks: Array.from({ length: 15 }, () => WEB_CONNECTED),
+    });
+
+    expect(await releaseExitCode(stillRunning.process)).toBe(1);
+    expect(stillRunning.lookCount()).toBe(15);
+    expect(stillRunning.spawned).toEqual([]);
+    expect(stillRunning.events).toEqual([
+      {
+        event: "release_blocked_app_connected",
+        step: "migrate",
+        connected: WEB_CONNECTED,
+      },
+    ]);
   });
 });
