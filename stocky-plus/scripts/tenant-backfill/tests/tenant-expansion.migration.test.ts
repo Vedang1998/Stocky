@@ -69,6 +69,7 @@ const ALL_MIGRATION_NAMES = [
   "20261205160000_subscription_ends_at",
   "20261216090000_replenishment_level_history",
   "20261216150000_shop_last_authorized_at",
+  "20261218220000_supplier_active_name_unique",
   "20261219020000_shop_settings_trial_ends_at",
 ] as const;
 
