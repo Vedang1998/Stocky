@@ -305,8 +305,8 @@ function InsightNote({
       )}
       {(read || sales === "loading") && (
         <s-text color="subdued">
-          Sales are for the whole store, up to yesterday. Per day and days of
-          stock use the last 30 days.
+          Sales are for the whole store, up to yesterday. Per day uses the last
+          30 days. Days of stock counts the stock at every location.
           {read?.latestOrderChangeAt &&
             ` Last order change: ${formatMoment(read.latestOrderChangeAt, timeZone)}.`}
         </s-text>
