@@ -3,8 +3,9 @@
  *
  * The scale-envelope tests pin the `validate` job's timeout. The migration
  * suite, which they belong to, does not have to run in `validate`, so this
- * file pins the timeout of every job that runs under full CI and of the job
- * that runs the migration suite in particular.
+ * file pins the timeout of every job that runs under full CI and of the jobs
+ * that run the migration suite in particular: one on the PostgreSQL version
+ * the other jobs use and one on the production versions.
  *
  * The workflow is read as text, like the scale-envelope tests do. A timeout
  * written as anything but a literal number is reported as missing.
@@ -110,14 +111,19 @@ describe("CI full-CI job timeouts", () => {
     }
   });
 
-  it("runs the migration suite in exactly one job, under full CI, with that timeout", () => {
+  it("runs the migration suite once per database version, under full CI, with that timeout", () => {
     const jobs = workflowJobs(readFileSync(CI_WORKFLOW_PATH, "utf8")).filter(
       runsMigrationSuite,
     );
 
-    expect(jobs.map((job) => job.id)).toHaveLength(1);
-    expect(runsUnderFullCi(jobs[0])).toBe(true);
-    expect(timeoutMinutes(jobs[0])).toBe(FULL_CI_JOB_TIMEOUT_MINUTES);
+    expect(jobs.map((job) => job.id)).toEqual([
+      "migrations",
+      "production_versions",
+    ]);
+    for (const job of jobs) {
+      expect(runsUnderFullCi(job)).toBe(true);
+      expect(timeoutMinutes(job)).toBe(FULL_CI_JOB_TIMEOUT_MINUTES);
+    }
   });
 
   it("reads each job's own timeout and leaves out jobs outside full CI", () => {

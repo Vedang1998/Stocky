@@ -82,7 +82,16 @@ covered by `.github/scripts/classify-ci-change-set.test.sh`.
    single job; the other three run after it. `migrations` also runs GraphQL
    codegen first because its suite loads the generated Admin schema. The three
    jobs whose steps used to precede the diff check end with it.
-4. `CI Gate` — stable final check (`if: always()`, needs classify and all five
+4. `Database suites on PostgreSQL 18 and Redis 8` (`production_versions`) —
+   runs beside the jobs above under the same condition. Production runs
+   PostgreSQL 18 and Redis 8; the jobs above run PostgreSQL 16 and Redis 7.
+   This job first checks that its two servers report those versions, prepares
+   its database with the same aliased steps, and then runs each database
+   suite whole: tenant database isolation, sync control-plane, tenant access,
+   and migration and tenant-backfill. It adds to the PostgreSQL 16 jobs and
+   replaces none of them. Before a production database or Redis major-version
+   upgrade, add the new version here first.
+5. `CI Gate` — stable final check (`if: always()`, needs classify and all six
    full-CI jobs):
    - classify failure → FAIL
    - `docs_only=true` and classify succeeded → SUCCESS
