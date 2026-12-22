@@ -841,6 +841,8 @@ model ShopSettings {
   /// at the end of the cycle; Shopify sends no webhook when it takes effect,
   /// so the stored-plan gate refuses once it has passed. Null: renews or none.
   subscriptionEndsAt  DateTime?
+  /// When someone on the store closed or finished the first-run tour on Home.
+  appTourClosedAt     DateTime?
   /// End of the free trial as of the last plan read, while it is still
   /// running; null once it has ended, or with no plan or no trial.
   trialEndsAt         DateTime?

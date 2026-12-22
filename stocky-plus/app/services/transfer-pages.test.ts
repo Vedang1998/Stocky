@@ -236,6 +236,17 @@ const CHANGES: Array<Record<string, string>> = [
   { intent: "close", resolution: "WRITTEN_OFF" },
 ];
 
+/** The count tiles under a shipped transfer's header, as label to value. */
+function countTiles(html: string): Record<string, string> {
+  return Object.fromEntries(
+    [
+      ...html.matchAll(
+        /<s-text color="subdued">([^<]+)<\/s-text><s-heading>([^<]+)<\/s-heading>/g,
+      ),
+    ].map((match) => [match[1], match[2]]),
+  );
+}
+
 function expectNothingSaved() {
   for (const [name, write] of Object.entries({ ...drafts, ...receiving })) {
     expect(write, name).not.toHaveBeenCalled();
@@ -1948,6 +1959,19 @@ describe("Transfer page action", () => {
 });
 
 describe("Transfer page", () => {
+  it("opens an empty draft on the add box, with nothing to print yet", async () => {
+    given({}, []);
+
+    const html = await renderDetail();
+
+    expect(html).toContain("No items yet");
+    expect(html).toContain("Add items");
+    expect(html).not.toContain("Print pick list");
+    expect(html).not.toContain("Download transfer report");
+    expect(html).not.toContain("Print labels for these items");
+    expect(countTiles(html)).toEqual({});
+  });
+
   it("shows a draft with its add, edit, ship and cancel forms", async () => {
     given({ notes: "Friday restock" }, [
       line({ pickedQty: 4 }),
@@ -1970,7 +1994,7 @@ describe("Transfer page", () => {
     expect(html).toContain("Print transfer document (PDF)");
     // The Labels page, filled with this transfer's items.
     expect(html).toContain(
-      `<s-button href="/app/labels?transfer=${ID}" variant="secondary">Print labels for these items</s-button>`,
+      `<s-button slot="secondary-actions" href="/app/labels?transfer=${ID}" variant="secondary">Print labels for these items</s-button>`,
     );
     expect(html).toMatch(
       /<s-text-field[^>]*label="Barcode or SKU"[^>]*name="code"/,
@@ -2113,9 +2137,19 @@ describe("Transfer page", () => {
 
     expect(html).toContain("Partly received");
     expect(html).toContain("Shipped 2026-11-12 10:00 UTC by staff ID 42");
+    expect(countTiles(html)).toEqual({
+      Items: "2",
+      Shipped: "20",
+      Received: "3",
+      "Still to account for": "14",
+    });
+    // Four tiles: four columns once there is room, two on a phone. Polaris
+    // ignores a repeat() inside the container query, so the columns are
+    // written out.
     expect(html).toContain(
-      "2 items, 20 units shipped · 3 received · 2 counted in and not posted · 1 rejected · 14 still to account for",
+      'gridTemplateColumns="@container (inline-size &gt; 480px) 1fr 1fr 1fr 1fr, 1fr 1fr"',
     );
+    expect(html).toContain("2 counted in and not posted · 1 rejected");
     expect(html).toContain("Scanning counts units in at Shop floor.");
     expect(html).toContain("Count in all 14 units still to");
     expect(html).toMatch(/<s-number-field[^>]*name="quantity"[^>]*value="2"/);
@@ -2387,9 +2421,13 @@ describe("Transfer page", () => {
       expect(html).toContain(
         "First shipment 2026-11-12 10:00 UTC by staff ID 42",
       );
-      expect(html).toContain(
-        "2 items, 14 units shipped · 6 still to ship · 1 received",
-      );
+      expect(countTiles(html)).toEqual({
+        Items: "2",
+        Shipped: "14",
+        "Still to ship": "6",
+        Received: "1",
+        "Still to account for": "13",
+      });
       expect(html).toContain("Still to ship");
       expect(html).toContain("Ship now");
       // Only the item with units left to ship has a field, limited to them.
@@ -2560,10 +2598,13 @@ describe("Transfer page", () => {
 
     expect(html).toContain("Received with rejects");
     expect(html).toContain("Received 2026-11-13 08:00 UTC by staff ID 77");
-    expect(html).toContain(
-      "1 item, 10 units shipped · 9 received · 1 rejected",
-    );
-    expect(html).not.toContain("still to account for");
+    expect(countTiles(html)).toEqual({
+      Items: "1",
+      Shipped: "10",
+      Received: "9",
+    });
+    expect(html).toContain("1 rejected");
+    expect(html).not.toContain("Still to account for");
     expect(html).toContain("Broken");
     expect(html).toContain("9 units received at the destination");
     expect(page.formKeyHandlers.size).toBe(0);
