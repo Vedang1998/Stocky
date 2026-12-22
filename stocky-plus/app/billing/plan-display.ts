@@ -73,7 +73,12 @@ export interface PlanTermRow {
   value: string;
   /** Measured usage is above the plan limit. */
   overLimit: boolean;
-  /** An enforced limit the measured usage is close to (Home warns too). */
+  /**
+   * Measured usage is close to an enforced limit. Home warns too for
+   * locations and active variants; the purchase order allowance, which a
+   * worksheet enforces when it creates orders, is counted per Shopify billing
+   * month, so only Billing (which reads the subscription) marks it.
+   */
   nearLimit: boolean;
 }
 
@@ -88,7 +93,6 @@ function metered(
   used: number | null | undefined,
   usedSuffix: string,
   fallback: string,
-  enforced = true,
 ): Pick<PlanTermRow, "value" | "overLimit" | "nearLimit"> {
   if (limit === null || used === null || used === undefined) {
     return { value: fallback, overLimit: false, nearLimit: false };
@@ -96,7 +100,7 @@ function metered(
   return {
     value: `${count.format(used)} of ${count.format(limit)} ${usedSuffix}`,
     overLimit: used > limit,
-    nearLimit: enforced && isNearingLimit({ used, allowed: limit }),
+    nearLimit: isNearingLimit({ used, allowed: limit }),
   };
 }
 
@@ -143,7 +147,6 @@ export function planTermRows(
         limits.monthlyPurchaseOrders === null
           ? "Unlimited, subject to fair use"
           : capped(limits.monthlyPurchaseOrders, " per billing month"),
-        false,
       ),
     },
     {
