@@ -82,16 +82,19 @@ covered by `.github/scripts/classify-ci-change-set.test.sh`.
    single job; the other three run after it. `migrations` also runs GraphQL
    codegen first because its suite loads the generated Admin schema. The three
    jobs whose steps used to precede the diff check end with it.
-4. `Database suites on PostgreSQL 18 and Redis 8` (`production_versions`) —
-   runs beside the jobs above under the same condition. Production runs
-   PostgreSQL 18 and Redis 8; the jobs above run PostgreSQL 16 and Redis 7.
-   This job first checks that its two servers report those versions, prepares
-   its database with the same aliased steps, and then runs each database
-   suite whole: tenant database isolation, sync control-plane, tenant access,
-   and migration and tenant-backfill. It adds to the PostgreSQL 16 jobs and
-   replaces none of them. Before a production database or Redis major-version
-   upgrade, add the new version here first.
-5. `CI Gate` — stable final check (`if: always()`, needs classify and all six
+4. Two jobs on the production versions, beside the jobs above under the same
+   condition: `Database suites on PostgreSQL 18 and Redis 8`
+   (`production_versions`) and `Migration suite on PostgreSQL 18 and Redis 8`
+   (`production_versions_migrations`). Production runs PostgreSQL 18 and
+   Redis 8; the jobs above run PostgreSQL 16 and Redis 7. Each of the two
+   first checks that its servers report those versions and prepares its
+   database with the same aliased steps. The first then runs the tenant
+   database isolation, sync control-plane and tenant access suites whole; the
+   second runs the migration and tenant-backfill suite whole, on its own
+   runner because it takes as long as the other three together. They add to
+   the PostgreSQL 16 jobs and replace none of them. Before a production
+   database or Redis major-version upgrade, add the new version here first.
+5. `CI Gate` — stable final check (`if: always()`, needs classify and all seven
    full-CI jobs):
    - classify failure → FAIL
    - `docs_only=true` and classify succeeded → SUCCESS

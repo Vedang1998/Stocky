@@ -855,18 +855,19 @@ jobs:
 
   production_versions:
     # Production runs PostgreSQL 18 and Redis 8; the jobs above run PostgreSQL
-    # 16 and Redis 7. This job prepares its database with the same steps and
-    # runs each database suite whole on the production versions, so a
-    # difference between the versions fails here and not in a release. One
-    # such difference: PostgreSQL 18 reports a refused ON DELETE RESTRICT as
-    # restrict_violation, where 16 reports foreign_key_violation.
+    # 16 and Redis 7. This job and the next prepare their databases with the
+    # same steps and between them run each database suite whole on the
+    # production versions, so a difference between the versions fails here
+    # and not in a release. One such difference: PostgreSQL 18 reports a
+    # refused ON DELETE RESTRICT as restrict_violation, where 16 reports
+    # foreign_key_violation.
     name: Database suites on PostgreSQL 18 and Redis 8
     needs: classify
     if: ${{ needs.classify.outputs.full_ci == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 120
     defaults: *ci_defaults
-    services:
+    services: &production_services
       postgres:
         image: public.ecr.aws/docker/library/postgres:18-alpine
         env: *ci_postgres_env
@@ -887,7 +888,8 @@ jobs:
       - *prisma_generate
 
       # A wrong image tag would leave this job green on the old versions.
-      - name: Verify PostgreSQL 18 and Redis 8 are the servers under test
+      - &verify_production_versions
+        name: Verify PostgreSQL 18 and Redis 8 are the servers under test
         env:
           REDIS_CONTAINER: ${{ job.services.redis.id }}
         run: |
@@ -911,7 +913,6 @@ jobs:
       - *enforcement_preflight
       - *enforcement_apply
       - *sync_roles_provision
-      - *graphql_codegen
 
       - name: Tenant database isolation suite
         run: npm run test:db-isolation
@@ -922,13 +923,41 @@ jobs:
       - name: Tenant access suite
         run: npm run test:tenant-access
 
+  production_versions_migrations:
+    # The migration suite takes as long as the other three suites together,
+    # so it has its own runner, as it does on PostgreSQL 16.
+    name: Migration suite on PostgreSQL 18 and Redis 8
+    needs: classify
+    if: ${{ needs.classify.outputs.full_ci == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    defaults: *ci_defaults
+    services: *production_services
+    env: *ci_env
+
+    steps:
+      - *checkout
+      - *setup_node
+      - *pin_npm
+      - *verify_versions
+      - *install_dependencies
+      - *prisma_generate
+      - *verify_production_versions
+      - *migrate_deploy
+      - *index_apply
+      - *tenant_roles_provision
+      - *enforcement_preflight
+      - *enforcement_apply
+      - *sync_roles_provision
+      - *graphql_codegen
+
       - name: Migration and tenant-backfill suite
         run: npm run test:migrations
 
   gate:
     name: CI Gate
     if: always()
-    needs: [classify, validate, tenant_enforcement, sync_control_plane, tenant_access, migrations, production_versions]
+    needs: [classify, validate, tenant_enforcement, sync_control_plane, tenant_access, migrations, production_versions, production_versions_migrations]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -941,6 +970,7 @@ jobs:
           TENANT_ACCESS_RESULT: ${{ needs.tenant_access.result }}
           MIGRATIONS_RESULT: ${{ needs.migrations.result }}
           PRODUCTION_VERSIONS_RESULT: ${{ needs.production_versions.result }}
+          PRODUCTION_VERSIONS_MIGRATIONS_RESULT: ${{ needs.production_versions_migrations.result }}
           FULL_CI: ${{ needs.classify.outputs.full_ci }}
           DOCS_ONLY: ${{ needs.classify.outputs.docs_only }}
         run: |
@@ -952,6 +982,7 @@ jobs:
           echo "tenant_access_result=${TENANT_ACCESS_RESULT}"
           echo "migrations_result=${MIGRATIONS_RESULT}"
           echo "production_versions_result=${PRODUCTION_VERSIONS_RESULT}"
+          echo "production_versions_migrations_result=${PRODUCTION_VERSIONS_MIGRATIONS_RESULT}"
           echo "full_ci=${FULL_CI}"
           echo "docs_only=${DOCS_ONLY}"
           if [ "${CLASSIFY_RESULT}" != "success" ]; then
@@ -966,7 +997,8 @@ jobs:
               "sync_control_plane=${SYNC_CONTROL_PLANE_RESULT}" \
               "tenant_access=${TENANT_ACCESS_RESULT}" \
               "migrations=${MIGRATIONS_RESULT}" \
-              "production_versions=${PRODUCTION_VERSIONS_RESULT}"; do
+              "production_versions=${PRODUCTION_VERSIONS_RESULT}" \
+              "production_versions_migrations=${PRODUCTION_VERSIONS_MIGRATIONS_RESULT}"; do
               if [ "${job_result#*=}" != "success" ]; then
                 echo "CI Gate FAIL: full CI required but ${job_result%%=*} result is ${job_result#*=}"
                 failed=1

@@ -118,7 +118,7 @@ describe("CI full-CI job timeouts", () => {
 
     expect(jobs.map((job) => job.id)).toEqual([
       "migrations",
-      "production_versions",
+      "production_versions_migrations",
     ]);
     for (const job of jobs) {
       expect(runsUnderFullCi(job)).toBe(true);
