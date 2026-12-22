@@ -189,8 +189,10 @@ Rules:
 `getReceivingWorksheet` gives a receiving screen each line's open, pending and
 rejected quantities; `listPurchaseOrderReceipts` lists an order's receipts.
 
-Not covered yet: average-cost updates on receipt, receipt sessions that are
-saved and resumed across scans, and resolving a barcode that is not on the
+Settling a receipt or its reversal also moves the variants' average unit
+costs in the same transaction; see `AVERAGE_COST.md`.
+
+Not covered yet: receipt sessions that are saved and resumed across scans, and resolving a barcode that is not on the
 order. Stock marked received before the receipt tables existed has no receipt
 and cannot be reversed here. There is no background job that finishes pending
 receipts; they are finished when someone retries them.

@@ -1955,6 +1955,8 @@ export type TenantDb = {
   purchaseOrderCharge: TenantModelDelegate;
   purchaseOrderReceipt: TenantModelDelegate;
   purchaseOrderReceiptLine: TenantModelDelegate;
+  variantAverageCost: TenantModelDelegate;
+  averageCostEvent: TenantModelDelegate;
   $transaction: <T>(
     fn: (db: TenantDb) => Promise<T>,
     options?: {
