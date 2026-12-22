@@ -24,9 +24,11 @@ import {
 } from "../../../lib/analytics/small-wins.server";
 import { isOverdue } from "../../../lib/reports/purchase-order-reports";
 import { loadRecentVariantSales } from "../../../lib/analytics/recent-sales.server";
-import { loadSalesHistory } from "../../../lib/analytics/sales-history.server";
 import {
-  DemandHistoryTooLargeError,
+  loadSalesHistory,
+  SalesHistoryTooLargeError,
+} from "../../../lib/analytics/sales-history.server";
+import {
   loadDemandHistories,
   loadDemandHistory,
 } from "../../../lib/smart-forecast/history.server";
@@ -602,6 +604,18 @@ describe("reports analytics over canonical facts (RLS enforced)", () => {
     expect(salesB.byVariant.get(VARIANT_OLD)).toEqual({ 30: 500, 60: 500, 90: 500 });
     expect(salesB.byVariant.get(VARIANT_MID)).toEqual({ 30: 0, 60: 0, 90: 0 });
     expect(salesB.windows[30].coveredDays).toBe(25);
+    expect(salesA.leftOut).toEqual({ inconsistentOrders: 0, stillSyncing: 0 });
+    expect(salesA.latestOrderChangeAt).toBeInstanceOf(Date);
+
+    // A page is told when there is too much to read (R322-6).
+    const tooMany = loadRecentVariantSales(dbA, {
+      variantGids,
+      timeZone: TZ,
+      installedAt: null,
+      now,
+      maxOrders: 1,
+    });
+    await expect(tooMany).rejects.toBeInstanceOf(SalesHistoryTooLargeError);
   });
 
   it("scopes order child facts to the canonical shop", async () => {
@@ -2506,7 +2520,7 @@ describe("reports analytics over canonical facts (RLS enforced)", () => {
     };
     // Shop A has orders in the window: a cap of 1 is exceeded, a large one is not.
     await expect(loadDemandHistories(dbA, { ...input, maxOrders: 1 })).rejects.toBeInstanceOf(
-      DemandHistoryTooLargeError,
+      SalesHistoryTooLargeError,
     );
     const allowed = await loadDemandHistories(dbA, { ...input, maxOrders: 20_000 });
     expect(allowed.byVariant.get(VARIANT_OLD)?.length).toBeGreaterThan(0);

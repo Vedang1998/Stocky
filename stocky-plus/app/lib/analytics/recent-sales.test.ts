@@ -6,6 +6,8 @@ import {
   summariseRecentSales,
   type DailyNetUnits,
 } from "./recent-sales";
+import { rational } from "../replenishment/rational";
+import { computeStockHealth } from "../replenishment/stock-health";
 
 const A = "gid://shopify/ProductVariant/1";
 const B = "gid://shopify/ProductVariant/2";
@@ -28,6 +30,11 @@ describe("recentSalesRange", () => {
   });
 });
 
+const nothingLeftOut = {
+  leftOut: { inconsistentOrders: 0, stillSyncing: 0 },
+  latestOrderChangeAt: null,
+};
+
 describe("summariseRecentSales", () => {
   const fullHistory = "2026-01-01";
 
@@ -37,6 +44,7 @@ describe("summariseRecentSales", () => {
       variantGids: [A],
       daily: [day(A, "2026-12-12", 5), day(A, "2026-11-02", 3)],
       historyStartLocalDate: fullHistory,
+      ...nothingLeftOut,
     });
     expect(sales.byVariant.get(A)).toEqual({ 30: 5, 60: 8, 90: 8 });
     expect(sales.endLocalDate).toBe("2026-12-21");
@@ -61,6 +69,7 @@ describe("summariseRecentSales", () => {
         day(A, "2026-09-22", 100),
       ],
       historyStartLocalDate: fullHistory,
+      ...nothingLeftOut,
     });
     expect(sales.byVariant.get(A)).toEqual({ 30: 3, 60: 7, 90: 15 });
   });
@@ -75,6 +84,7 @@ describe("summariseRecentSales", () => {
         day(B, "2026-12-10", -2),
       ],
       historyStartLocalDate: fullHistory,
+      ...nothingLeftOut,
     });
     expect(sales.byVariant.get(A)).toEqual({ 30: 3, 60: 3, 90: 3 });
     expect(sales.byVariant.get(B)).toEqual({ 30: 0, 60: 0, 90: 0 });
@@ -86,9 +96,25 @@ describe("summariseRecentSales", () => {
       variantGids: [A],
       daily: [day(B, "2026-12-10", 9)],
       historyStartLocalDate: fullHistory,
+      ...nothingLeftOut,
     });
     expect([...sales.byVariant.keys()]).toEqual([A]);
     expect(sales.byVariant.get(A)).toEqual({ 30: 0, 60: 0, 90: 0 });
+  });
+
+  it("carries the orders left out and how fresh the figures are (R322-5)", () => {
+    const latestOrderChangeAt = new Date("2026-12-22T09:30:00Z");
+    const leftOut = { inconsistentOrders: 2, stillSyncing: 5 };
+    expect(
+      summariseRecentSales({
+        asOf: ASOF,
+        variantGids: [A],
+        daily: [],
+        historyStartLocalDate: fullHistory,
+        leftOut,
+        latestOrderChangeAt,
+      }),
+    ).toMatchObject({ leftOut, latestOrderChangeAt });
   });
 
   it("counts only the days the order history covers", () => {
@@ -97,6 +123,7 @@ describe("summariseRecentSales", () => {
       variantGids: [A],
       daily: [],
       historyStartLocalDate: "2026-11-12",
+      ...nothingLeftOut,
     });
     expect(sales.windows[30].coveredDays).toBe(30);
     expect(sales.windows[60].coveredDays).toBe(40);
@@ -110,6 +137,7 @@ describe("summariseRecentSales", () => {
         variantGids: [A],
         daily: [],
         historyStartLocalDate,
+        ...nothingLeftOut,
       });
       expect(sales.windows[30].coveredDays).toBe(0);
       expect(sales.windows[90].coveredDays).toBe(0);
@@ -140,6 +168,37 @@ describe("salesPace", () => {
       unitsPerDay: "1.00",
       daysOfStock: "5.0",
     });
+  });
+
+  it("differs from the worksheet, which divides by the whole sample, only while history is short (R322-7)", () => {
+    const worksheetDays = (unitsSold: number) =>
+      computeStockHealth({
+        asOf: ASOF,
+        available: 20,
+        incoming: null,
+        velocity: rational(unitsSold, 30),
+        leadTime: null,
+        safetyStock: null,
+        manualReorderPoint: null,
+        minimumQuantity: null,
+      }).daysOfStock;
+    const pace = (coveredDays: number) =>
+      salesPace({ asOf: ASOF, unitsSold: 6, coveredDays, available: 20 });
+
+    expect(pace(30).daysOfStock).toBe(worksheetDays(6));
+    expect(pace(12)).toMatchObject({ unitsPerDay: "0.50", daysOfStock: "40.0" });
+    expect(worksheetDays(6)).toBe("100.0");
+  });
+
+  it("copes with stock typed as unlimited over a slow seller (R322-3)", () => {
+    expect(
+      salesPace({
+        asOf: ASOF,
+        unitsSold: 1,
+        coveredDays: 30,
+        available: 9_999_999,
+      }),
+    ).toMatchObject({ unitsPerDay: "0.03", daysOfStock: "299999970.0" });
   });
 
   it("has no days of stock while the product is not selling", () => {

@@ -4,8 +4,8 @@
  */
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
-import { LineTable, type LineColumn } from "./lines/LineTable";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { LineTable, watchLayout, type LineColumn } from "./lines/LineTable";
 
 type Row = {
   id: string;
@@ -56,7 +56,7 @@ const columns: LineColumn<Row>[] = [
     format: "currency",
     render: (r) => r.cost,
   },
-  { key: "margin", label: "Margin", render: (r) => r.margin, phone: "hidden" },
+  { key: "margin", label: "Margin", render: (r) => r.margin },
 ];
 
 function render(
@@ -97,15 +97,30 @@ describe("LineTable", () => {
     const html = render();
     const phone = html.slice(html.indexOf("none, auto"));
     expect(count(phone, ">Sold 30 days<")).toBe(2);
-    expect(phone).not.toContain(">Unit cost<");
-    expect(phone).not.toContain(">Margin<");
     expect(count(phone, "More details</s-button>")).toBe(2);
+    const [row] = phone.split("More details</s-button>");
+    const closed = row.slice(row.indexOf('<s-box display="none">'));
+    expect(closed).toContain(">Unit cost<");
+    expect(closed).toContain(">Margin<");
+    expect(closed).not.toContain(">Sold 30 days<");
   });
 
-  it("offers no tap when every other column is hidden on a phone", () => {
+  it("keeps a field in a column behind the tap in the form (R322-4)", () => {
     const html = render({
-      columns: columns.filter((c) => c.phone !== undefined),
+      columns: [
+        {
+          key: "cost",
+          label: "Unit cost",
+          render: (r) => createElement("input", { name: `cost-${r.id}` }),
+        },
+      ],
     });
+    const phone = html.slice(html.indexOf("none, auto"));
+    expect(count(phone, 'name="cost-a"')).toBe(1);
+  });
+
+  it("offers no tap when every column is in the compact row", () => {
+    const html = render({ columns: columns.filter((c) => c.phone === "key") });
     expect(html).not.toContain("More details");
   });
 
@@ -121,6 +136,7 @@ describe("LineTable", () => {
         name: "variant",
         isSelected: (row) => row.id === "b",
         label: (row) => `Select ${row.name}`,
+        onChange: () => {},
       },
     });
     expect(html).toContain('accessibilityLabel="Select Trail Shoe - 9"');
@@ -135,5 +151,45 @@ describe("LineTable", () => {
       empty: createElement("s-paragraph", null, "No products yet."),
     });
     expect(html).toBe("<s-paragraph>No products yet.</s-paragraph>");
+  });
+});
+
+describe("watchLayout (R322-1)", () => {
+  let resize: (width: number) => void = () => {};
+  const disconnect = vi.fn();
+
+  function containerOf(width: number): Element {
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(
+          notify: (entries: Array<{ contentRect: { width: number } }>) => void,
+        ) {
+          resize = (next) => notify([{ contentRect: { width: next } }]);
+        }
+        observe() {}
+        disconnect = disconnect;
+      },
+    );
+    return { getBoundingClientRect: () => ({ width }) } as Element;
+  }
+
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("follows the width and ignores the zero width of a removed container", () => {
+    const report = vi.fn();
+    watchLayout(containerOf(1264), 600, report);
+    resize(390);
+    resize(0);
+    resize(600);
+    expect(report.mock.calls).toEqual([["table"], ["phone"], ["table"]]);
+  });
+
+  it("forgets the layout when it stops, so the next container is measured", () => {
+    const report = vi.fn();
+    const stop = watchLayout(containerOf(390), 600, report);
+    stop();
+    expect(disconnect).toHaveBeenCalled();
+    expect(report.mock.calls).toEqual([["phone"], [null]]);
   });
 });

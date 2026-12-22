@@ -15,6 +15,10 @@
  *   units per day = units sold in the window ÷ days the history covers
  *   days of stock = available ÷ units per day, one decimal, as stock health
  *                   computes it (`computeStockHealth`)
+ *
+ * The replenishment worksheet divides by its whole sample instead and warns
+ * that history is partial. The two agree whenever the history covers the
+ * window, and differ only while a shop's history is shorter than that.
  */
 import { MISSING_VALUE } from "../decimal-format";
 import { compareLocalDates, type LocalDate } from "../replenishment/local-date";
@@ -32,6 +36,14 @@ export type WindowCoverage = {
   coveredDays: number;
 };
 
+/** Orders in the range whose units are not in the figures. */
+export type SalesLeftOut = {
+  /** Shopify's records of the order contradict each other. */
+  inconsistentOrders: number;
+  /** Orders and sales not fully imported yet. */
+  stillSyncing: number;
+};
+
 export type RecentSales = {
   /** Last day counted: the day before `asOf`. */
   endLocalDate: LocalDate;
@@ -39,6 +51,9 @@ export type RecentSales = {
   windows: Record<RecentSalesWindow, WindowCoverage>;
   /** Units sold per window, for every variant asked about. */
   byVariant: Map<string, Record<RecentSalesWindow, number>>;
+  leftOut: SalesLeftOut;
+  /** Most recent order change in Shopify the figures reflect. */
+  latestOrderChangeAt: Date | null;
 };
 
 export type DailyNetUnits = {
@@ -82,6 +97,8 @@ export function summariseRecentSales(input: {
   variantGids: readonly string[];
   daily: readonly DailyNetUnits[];
   historyStartLocalDate: LocalDate | null;
+  leftOut: SalesLeftOut;
+  latestOrderChangeAt: Date | null;
 }): RecentSales {
   const { startLocalDate, endLocalDate } = recentSalesRange(input.asOf);
   const windows = Object.fromEntries(
@@ -108,7 +125,13 @@ export function summariseRecentSales(input: {
     for (const days of RECENT_SALES_WINDOWS)
       totals[days] = Math.max(0, totals[days]);
   }
-  return { endLocalDate, windows, byVariant: net };
+  return {
+    endLocalDate,
+    windows,
+    byVariant: net,
+    leftOut: input.leftOut,
+    latestOrderChangeAt: input.latestOrderChangeAt,
+  };
 }
 
 export type SalesPace = {
