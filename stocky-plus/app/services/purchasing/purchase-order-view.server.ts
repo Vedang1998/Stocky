@@ -20,6 +20,7 @@ import {
   canEditLines,
   canPerform,
   isIncoming,
+  OPEN_STATUSES,
   receivingDenial,
   type PurchaseOrderAction,
   type PurchaseOrderStatus,
@@ -92,6 +93,20 @@ export type PurchaseOrderChargeView = {
   allocate: boolean;
 };
 
+/** A product of this order that is also waiting on another open order. */
+export type AlsoOnOrderView = {
+  variantGid: string;
+  name: string;
+  orders: Array<{
+    id: string;
+    poNumber: string;
+    status: PurchaseOrderStatus;
+    supplierName: string;
+    /** Units not yet received or cancelled on that order. */
+    remainingQty: number;
+  }>;
+};
+
 export type PurchaseOrderView = {
   id: string;
   poNumber: string;
@@ -134,6 +149,11 @@ export type PurchaseOrderView = {
     supplierNotes: string | null;
   };
   lines: PurchaseOrderLineView[];
+  /**
+   * While this order is a draft or sent, its products that other open orders
+   * (from any supplier) are already bringing in: a possible double order.
+   */
+  alsoOnOpenOrders: AlsoOnOrderView[];
   charges: PurchaseOrderChargeView[];
   landedCostMethod: AllocationMethod;
   totals: {
@@ -167,6 +187,77 @@ export type PurchaseOrderView = {
     denial: string | null;
   } | null;
 };
+
+/** Other open orders still waiting on any of these products. */
+async function findAlsoOnOpenOrders(
+  db: TenantDb,
+  purchaseOrderId: string,
+  lines: readonly PurchaseOrderLineView[],
+): Promise<AlsoOnOrderView[]> {
+  const names = new Map(lines.map((line) => [line.variantGid, line.name]));
+  const found = new Map<string, AlsoOnOrderView>();
+  // At most MAX_LINES_PER_ORDER (1,000) variants, well within one query.
+  const others: Array<{
+    shopifyVariantId: string;
+    orderedQty: number;
+    receivedQty: number;
+    cancelledQty: number;
+    purchaseOrder: {
+      id: string;
+      poNumber: string | null;
+      status: PurchaseOrderStatus;
+      createdAt: Date;
+      supplier: { name: string };
+    };
+  }> = await db.pOLineItem.findMany({
+    where: {
+      shopifyVariantId: { in: [...names.keys()] },
+      purchaseOrder: {
+        id: { not: purchaseOrderId },
+        archivedAt: null,
+        status: { in: [...OPEN_STATUSES] },
+      },
+    },
+    // The tenant client refuses ordering by a relation; the oldest order is
+    // listed first below.
+    orderBy: { id: "asc" },
+    select: {
+      shopifyVariantId: true,
+      orderedQty: true,
+      receivedQty: true,
+      cancelledQty: true,
+      purchaseOrder: {
+        select: {
+          id: true,
+          poNumber: true,
+          status: true,
+          createdAt: true,
+          supplier: { select: { name: true } },
+        },
+      },
+    },
+  });
+  others.sort((a, b) => a.purchaseOrder.createdAt.getTime() - b.purchaseOrder.createdAt.getTime());
+  for (const other of others) {
+    const remainingQty = remainingQuantity(other);
+    if (remainingQty <= 0) continue;
+    const entry = found.get(other.shopifyVariantId) ?? {
+      variantGid: other.shopifyVariantId,
+      name: names.get(other.shopifyVariantId)!,
+      orders: [],
+    };
+    entry.orders.push({
+      id: other.purchaseOrder.id,
+      poNumber: other.purchaseOrder.poNumber ?? other.purchaseOrder.id,
+      status: other.purchaseOrder.status,
+      supplierName: other.purchaseOrder.supplier.name,
+      remainingQty,
+    });
+    found.set(other.shopifyVariantId, entry);
+  }
+  // In the order the lines appear on this purchase order.
+  return lines.flatMap((line) => found.get(line.variantGid) ?? []);
+}
 
 export async function getPurchaseOrderView(
   db: TenantDb,
@@ -240,6 +331,11 @@ export async function getPurchaseOrderView(
         }
       : null;
   const awaitingApproval = approval !== null && !approval.approved;
+  const alsoOnOpenOrders =
+    // Only until the order is placed: after that a warning cannot help.
+    canPerform(state, "markOrdered")
+      ? await findAlsoOnOpenOrders(db, po.id, lines)
+      : [];
 
   const totalInShopCurrency = sameCurrency
     ? null
@@ -288,6 +384,7 @@ export async function getPurchaseOrderView(
       supplierNotes: po.supplierNotes,
     },
     lines,
+    alsoOnOpenOrders,
     charges: effectiveCharges(po).map((charge) => ({
       kind: charge.kind,
       description: charge.description,

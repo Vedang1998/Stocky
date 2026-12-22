@@ -132,6 +132,7 @@ describe("first install race (issue #73)", () => {
           subscriptionActive: false,
           subscriptionPlan: null,
           subscriptionEndsAt: null,
+          trialEndsAt: null,
         }),
       ]);
       for (const r of results) {

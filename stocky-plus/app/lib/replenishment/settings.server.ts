@@ -219,3 +219,18 @@ export function parseDefaultsForm(
     },
   };
 }
+
+/** Whether the shop asked for average costs to go to Shopify. Never writes. */
+export async function getCostSyncSetting(db: TenantDb): Promise<boolean> {
+  const row = (await db.replenishmentSettings.findFirst({
+    select: { syncAverageCostToShopify: true },
+  })) as { syncAverageCostToShopify: boolean } | null;
+  return row?.syncAverageCostToShopify ?? false;
+}
+
+export async function saveCostSyncSetting(
+  db: TenantDb,
+  syncAverageCostToShopify: boolean,
+): Promise<void> {
+  await writeSettings(db, { syncAverageCostToShopify });
+}

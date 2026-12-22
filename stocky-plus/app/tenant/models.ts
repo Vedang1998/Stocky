@@ -65,6 +65,12 @@ export const ADJUSTMENT_REASON_DIRECT_MERCHANT_MODELS = [
   "AdjustmentReason",
 ] as const;
 
+/** Average unit cost (Q-005): each variant's current average and its history. */
+export const AVERAGE_COST_DIRECT_MERCHANT_MODELS = [
+  "VariantAverageCost",
+  "AverageCostEvent",
+] as const;
+
 export const DIRECT_MERCHANT_MODELS = [
   "Supplier",
   "PurchaseOrder",
@@ -93,6 +99,7 @@ export const DIRECT_MERCHANT_MODELS = [
   ...STOCK_HISTORY_DIRECT_MERCHANT_MODELS,
   ...STOCKTAKE_HISTORY_DIRECT_MERCHANT_MODELS,
   ...ADJUSTMENT_REASON_DIRECT_MERCHANT_MODELS,
+  ...AVERAGE_COST_DIRECT_MERCHANT_MODELS,
 ] as const;
 
 export const CHILD_MERCHANT_MODELS = [
@@ -176,6 +183,8 @@ export const MERCHANT_DELEGATE_NAMES = {
   PurchaseOrderCharge: "purchaseOrderCharge",
   PurchaseOrderReceipt: "purchaseOrderReceipt",
   PurchaseOrderReceiptLine: "purchaseOrderReceiptLine",
+  VariantAverageCost: "variantAverageCost",
+  AverageCostEvent: "averageCostEvent",
 } as const satisfies Record<MerchantOwnedModel, string>;
 
 export const DIRECT_MODEL_SET = new Set<string>(DIRECT_MERCHANT_MODELS);

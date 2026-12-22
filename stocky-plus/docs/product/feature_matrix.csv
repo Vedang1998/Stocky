@@ -81,7 +81,7 @@ F-079,Stocktakes,Concurrent movement handling,P1,5,Missing,S7
 F-080,Stocktakes,Count history and CSV,P0,4,Schema stores history but UX limited,S7
 F-081,Transfers,Inter-location transfer lifecycle,P0,4,Custom transfer foundation,"S1, S29"
 F-082,Transfers,Transfer receiving and scanning,P0,4,Partial custom route,S14
-F-083,Transfers,Transfer replenishment suggestions,P1,5,Missing,S29
+F-083,Transfers,Transfer replenishment suggestions,P1,5,"Partial: suggestions for items below their Minimum built at /app/transfers/suggestions (PR 190); balancing overstock between locations not built, pending owner decision",S29
 F-084,Labels,Barcode label templates,P0,4,ZPL only,"S3, S19, S23"
 F-085,Labels,Print from PO/receipt/product/stocktake,P0,4,Partial receipt labels,"S3, S25"
 F-086,Reports,ABC analysis,P0,4-5,Partial,"S9, S10, S13"

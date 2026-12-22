@@ -101,7 +101,9 @@ export function describePurchasingEvent(
       const origin =
         details.source === "replenishment"
           ? " from replenishment suggestions"
-          : details.source === "duplicate" &&
+          : details.source === "file_import"
+            ? " from an imported file"
+            : details.source === "duplicate" &&
               typeof details.copiedFrom === "string"
             ? ` as a copy of ${details.copiedFrom}`
             : "";
@@ -184,6 +186,12 @@ export function describePurchasingEvent(
       return `${receiptNumber(details)} could not be reversed; no stock changed.`;
     case "supplier.created":
       return "Supplier created.";
+    case "supplier.imported": {
+      const products = count(details.products);
+      return products
+        ? `Imported from Stocky with ${plural(products, "product", "products")}.`
+        : "Imported from Stocky.";
+    }
     case "supplier.updated": {
       const fields = fieldList(details.fields, SUPPLIER_FIELD_LABELS);
       return fields ? `Details changed: ${fields}.` : "Details changed.";
@@ -200,6 +208,13 @@ export function describePurchasingEvent(
     }
     case "supplier.product_added":
       return "A product was added.";
+    case "supplier.catalog_imported": {
+      const added = count(details.added);
+      const updated = count(details.updated);
+      return added === null || updated === null
+        ? "Catalog imported from a file."
+        : `Catalog imported from a file: ${plural(added, "product", "products")} added, ${plural(updated, "product", "products")} updated.`;
+    }
     case "supplier.product_updated":
       return "A product's terms changed.";
     case "supplier.product_removed":

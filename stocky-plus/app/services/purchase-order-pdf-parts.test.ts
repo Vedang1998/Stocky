@@ -146,6 +146,7 @@ const order = (
     supplierNotes: "Deliver to the back door.",
   },
   lines,
+  alsoOnOpenOrders: [],
   charges: [
     { kind: "SHIPPING", description: null, amount: "10.05", allocate: true },
   ],
