@@ -209,11 +209,48 @@ export function planLimitMessage(
         `${amount(breach.used, breach.limit)} (${counted.format(breach.allowed)} included)`,
     )
     .join(", ");
-  const fix =
-    breaches.length === 1
-      ? `${LIMIT_WORDS[breaches[0].limit].fix} in Shopify`
-      : "reduce both in Shopify";
-  return `Over the ${planName} plan: ${over}. To start new work, change the plan in Billing, or ${fix}.`;
+  return `Over the ${planName} plan: ${over}. To start new work, change the plan in Billing, or ${limitFix(breaches)}.`;
+}
+
+function limitFix(limits: readonly PlanLimitBreach[]): string {
+  return limits.length === 1
+    ? `${LIMIT_WORDS[limits[0].limit].fix} in Shopify`
+    : "reduce both in Shopify";
+}
+
+/** Share of a limit at which Home warns before the limit blocks new work. */
+const PLAN_LIMIT_WARNING_SHARE = 0.8;
+
+/**
+ * Within its limit but at or past the warning share of it. A limit of one,
+ * such as Essentials' single location, is not warned about: using it is the
+ * plan's normal state.
+ */
+export function isNearingLimit(
+  usage: Pick<PlanLimitBreach, "used" | "allowed">,
+): boolean {
+  return (
+    usage.allowed > 1 &&
+    usage.used <= usage.allowed &&
+    usage.used >= Math.ceil(usage.allowed * PLAN_LIMIT_WARNING_SHARE)
+  );
+}
+
+/**
+ * The warning for a shop close to its plan's limits, before the block in
+ * `planLimitMessage` applies.
+ */
+export function planLimitWarningMessage(
+  planName: string,
+  nearing: readonly PlanLimitBreach[],
+): string {
+  const close = nearing
+    .map(
+      (usage) =>
+        `${amount(usage.used, usage.limit)} of ${counted.format(usage.allowed)}`,
+    )
+    .join(", ");
+  return `Close to the ${planName} plan's limits: ${close}. Past a limit, starting new work stops until you change the plan in Billing or ${limitFix(nearing)}.`;
 }
 
 /**

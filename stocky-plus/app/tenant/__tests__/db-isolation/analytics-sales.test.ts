@@ -13,6 +13,7 @@ import {
   loadLowStock,
   loadLowStockPreview,
 } from "../../../lib/analytics/low-stock.server";
+import { loadReceivedOrderTimes } from "../../../lib/analytics/lead-times.server";
 import { loadOverdueOrdersPreview } from "../../../lib/analytics/overdue-orders.server";
 import { loadPurchaseOrders } from "../../../lib/analytics/purchase-orders.server";
 import {
@@ -37,6 +38,8 @@ import {
 } from "../../../lib/analytics/stock-documents.server";
 import {
   loadFirstStockSnapshotDate,
+  loadOutOfStockDays,
+  loadTrackedDayCounts,
   loadStockDayTotals,
   loadStockSnapshotDays,
 } from "../../../lib/analytics/stock-history.server";
@@ -622,6 +625,7 @@ describe("reports analytics over canonical facts (RLS enforced)", () => {
       createdLocalDate: "2025-01-10",
       tracked: true,
       unitCostAccess: "PRESENT",
+      shopifyUpdatedAt: null,
     });
     expect(variants[0].unitCost?.toFixed(2)).toBe("48.50");
     const subset = await loadCatalogVariants(dbA, {
@@ -862,6 +866,25 @@ describe("reports analytics over canonical facts (RLS enforced)", () => {
       expect((await page("dead-stock", "days=60")).table.totalRows).toBe(0);
     });
 
+    it("lists overstock by days of cover at the pace of the range", async () => {
+      // Size 9: 5 net units in the 56 days to 9 Nov is 5/56 a day; 12 on hand is 134.4 days.
+      const result = await page("overstock", `${RANGE}&cover=120`);
+      expect(
+        table(result).map((row) => [row.variant, row.onHand, row.daysOfCover, row.excessUnits, row.excessAtCost]),
+      ).toEqual([["Size 9", "12", "134.4", "1", "$48.50"]]);
+      expect((await page("overstock", `${RANGE}&cover=365`)).table.totalRows).toBe(0);
+    });
+
+    it("rolls sales up by vendor", async () => {
+      const result = await page("sales-by-vendor", `${RANGE}&sort=revenue&dir=desc`);
+      // The same $829.00 and 12 units as the Sales by variant report for this range.
+      expect(table(result).map((row) => [row.vendor, row.netUnits, row.revenue])).toEqual([
+        ["Northwind", "11", "$820.00"],
+        ["No vendor", "1", "$9.00"],
+      ]);
+      expect(tiles(result)).toMatchObject({ "Net revenue": "$829.00", "Net units": "12", Vendors: "2" });
+    });
+
     it("exports the same rows as CSV", async () => {
       const report = findReport("sales-by-variant");
       const result = await report?.export(
@@ -1021,6 +1044,32 @@ describe("reports analytics over canonical facts (RLS enforced)", () => {
             },
           },
         });
+        // Stock sold during this count: Shopify showed 8 when the movement was found.
+        await migrationPrisma.stocktake.create({
+          data: {
+            shop: SHOP_A_DOMAIN,
+            shopId: shopAId,
+            locationId: LOCATION_MAIN,
+            status: "COMPLETED",
+            name: "Busy count",
+            completedAt: new Date("2026-06-10T15:00:00Z"),
+            lineItems: {
+              create: [
+                { shopId: shopAId, shopifyVariantId: VARIANT_OLD, expectedQty: 10, movementBaselineQty: 8, movementReviewedAt: new Date("2026-06-10T14:00:00Z"), countedQty: 8 },
+                {
+                  shopId: shopAId,
+                  shopifyVariantId: VARIANT_MID,
+                  expectedQty: 10,
+                  movementBaselineQty: 8,
+                  movementReviewedAt: new Date("2026-06-10T14:00:00Z"),
+                  countedQty: 7,
+                  unitCostAmount: "3.00",
+                  unitCostCurrencyCode: "USD",
+                },
+              ],
+            },
+          },
+        });
       });
 
       it("lists the transfers created in the range", async () => {
@@ -1062,6 +1111,48 @@ describe("reports analytics over canonical facts (RLS enforced)", () => {
           "1 line was never counted",
         ]);
         expect((await page("stocktake-variances", `${RANGE}&view=all`)).table.totalRows).toBe(2);
+      });
+
+      it("summarises each completed stocktake's count accuracy from the same lines", async () => {
+        const result = await page("count-accuracy", RANGE);
+
+        expect(table(result)).toEqual([
+          expect.objectContaining({
+            completed: "2026-10-20",
+            stocktake: "October count",
+            location: "Main warehouse",
+            counted: "2",
+            exact: "1",
+            accuracy: "50.00%",
+            unitsShort: "2",
+            valueShort: "$97.00",
+          }),
+        ]);
+        expect(result.notices.map((notice) => notice.heading)).toEqual([
+          "1 line was never counted",
+        ]);
+      });
+
+      it("measures a count taken after stock moved from the quantity Shopify showed", async () => {
+        const june = "range=custom&start=2026-06-01&end=2026-06-30";
+
+        const variances = await page("stocktake-variances", june);
+        expect(table(variances)).toEqual([
+          expect.objectContaining({ stocktake: "Busy count", expected: "8", counted: "7", variance: "-1" }),
+        ]);
+
+        const accuracy = await page("count-accuracy", june);
+        expect(table(accuracy)).toEqual([
+          expect.objectContaining({
+            stocktake: "Busy count",
+            counted: "2",
+            exact: "1",
+            accuracy: "50.00%",
+            unitsShort: "1",
+            // The cost saved when the count was completed.
+            valueShort: "$3.00",
+          }),
+        ]);
       });
 
       it("lists only the inventory changes Shopify accepted", async () => {
@@ -1162,6 +1253,123 @@ describe("reports analytics over canonical facts (RLS enforced)", () => {
 
         expect(orders.map((order) => order.poNumber)).toEqual(["PO-B-IN"]);
         expect(orders[0]!.orderedUnits).toBe(77);
+      });
+    });
+
+    describe("delivery lead times", () => {
+      // Before every other fixture's receipt dates (the small-wins test counts all receipts after its window start).
+      const leadRange = localRangeToUtc("2026-06-01", "2026-06-30", TZ);
+
+      async function seedReceived(
+        shopId: string,
+        domain: string,
+        input: {
+          poNumber: string;
+          status?: "RECEIVED" | "CLOSED" | "CANCELLED" | "PARTIAL";
+          fullyReceivedAt: string | null;
+          sentAt?: string | null;
+          orderedAt?: string | null;
+          expectedOn?: string | null;
+          archived?: boolean;
+        },
+      ) {
+        const supplier = await migrationPrisma.supplier.create({
+          data: { shop: domain, shopId, name: `Supplier ${input.poNumber}` },
+        });
+        await migrationPrisma.purchaseOrder.create({
+          data: {
+            shop: domain,
+            shopId,
+            supplierId: supplier.id,
+            locationId: LOCATION_MAIN,
+            poNumber: input.poNumber,
+            status: input.status ?? "RECEIVED",
+            createdAt: new Date("2025-06-01T15:00:00Z"),
+            sentAt: input.sentAt ? new Date(input.sentAt) : null,
+            orderedAt: input.orderedAt ? new Date(input.orderedAt) : null,
+            expectedOn: input.expectedOn ? new Date(`${input.expectedOn}T00:00:00Z`) : null,
+            fullyReceivedAt: input.fullyReceivedAt ? new Date(input.fullyReceivedAt) : null,
+            archivedAt: input.archived ? new Date("2026-06-20T00:00:00Z") : null,
+          },
+        });
+      }
+
+      beforeAll(async () => {
+        const a = [shopAId, SHOP_A_DOMAIN] as const;
+        await seedReceived(...a, {
+          poNumber: "LT-SENT-FIRST",
+          fullyReceivedAt: "2026-06-10T15:00:00Z",
+          sentAt: "2026-06-02T15:00:00Z",
+          orderedAt: "2026-06-04T15:00:00Z",
+          expectedOn: "2026-06-09",
+        });
+        await seedReceived(...a, {
+          poNumber: "LT-ORDERED-FIRST",
+          fullyReceivedAt: "2026-06-11T15:00:00Z",
+          sentAt: "2026-06-06T15:00:00Z",
+          orderedAt: "2026-06-03T15:00:00Z",
+        });
+        await seedReceived(...a, {
+          poNumber: "LT-UNPLACED",
+          status: "CLOSED",
+          fullyReceivedAt: "2026-06-12T15:00:00Z",
+        });
+        await seedReceived(...a, {
+          poNumber: "LT-ARCHIVED",
+          fullyReceivedAt: "2026-06-13T15:00:00Z",
+          sentAt: "2026-06-12T15:00:00Z",
+          archived: true,
+        });
+        await seedReceived(...a, {
+          poNumber: "LT-CANCELLED",
+          status: "CANCELLED",
+          fullyReceivedAt: "2026-06-14T15:00:00Z",
+          sentAt: "2026-06-12T15:00:00Z",
+        });
+        await seedReceived(...a, {
+          poNumber: "LT-NOT-RECEIVED",
+          status: "PARTIAL",
+          fullyReceivedAt: null,
+          sentAt: "2026-06-12T15:00:00Z",
+        });
+        await seedReceived(...a, {
+          poNumber: "LT-BEFORE",
+          fullyReceivedAt: "2026-05-31T12:00:00Z",
+          sentAt: "2026-05-20T15:00:00Z",
+        });
+        await seedReceived(...a, {
+          poNumber: "LT-AFTER",
+          fullyReceivedAt: "2026-07-01T12:00:00Z",
+          sentAt: "2026-06-20T15:00:00Z",
+        });
+        await seedReceived(shopBId, SHOP_B_DOMAIN, {
+          poNumber: "LT-B",
+          fullyReceivedAt: "2026-06-10T15:00:00Z",
+          sentAt: "2026-06-01T15:00:00Z",
+        });
+      });
+
+      it("lists orders fully received in the range, using the earlier of sent and ordered", async () => {
+        const orders = await loadReceivedOrderTimes(dbA, leadRange);
+        const byNumber = new Map(orders.map((order) => [order.poNumber, order]));
+
+        expect([...byNumber.keys()].sort()).toEqual([
+          "LT-ARCHIVED",
+          "LT-ORDERED-FIRST",
+          "LT-SENT-FIRST",
+          "LT-UNPLACED",
+        ]);
+        expect(byNumber.get("LT-SENT-FIRST")?.placedAt?.toISOString()).toBe("2026-06-02T15:00:00.000Z");
+        expect(byNumber.get("LT-ORDERED-FIRST")?.placedAt?.toISOString()).toBe("2026-06-03T15:00:00.000Z");
+        expect(byNumber.get("LT-UNPLACED")?.placedAt).toBeNull();
+        expect(byNumber.get("LT-SENT-FIRST")?.expectedOn?.toISOString()).toBe("2026-06-09T00:00:00.000Z");
+        expect(byNumber.get("LT-SENT-FIRST")?.supplierName).toBe("Supplier LT-SENT-FIRST");
+      });
+
+      it("keeps each shop's orders to itself", async () => {
+        const orders = await loadReceivedOrderTimes(dbB, leadRange);
+
+        expect(orders.map((order) => order.poNumber)).toEqual(["LT-B"]);
       });
     });
 
@@ -1832,6 +2040,12 @@ describe("reports analytics over canonical facts (RLS enforced)", () => {
         await seedDay(shopBId, "2026-11-06", [
           { onHand: 999, location: LOCATION_MAIN },
         ]);
+        // Sales for the turns report: the opening day (already out of its closing
+        // stock), a day inside the window, and a day after the last saved day.
+        const a = { prisma: migrationPrisma, shopId: shopAId };
+        await seedOrder(a, simple(7001, "2026-11-04T15:00:00Z", VARIANT_OLD, 3, "100.00"));
+        await seedOrder(a, simple(7002, "2026-11-06T15:00:00Z", VARIANT_OLD, 2, "100.00"));
+        await seedOrder(a, simple(7003, "2026-11-08T15:00:00Z", VARIANT_OLD, 4, "100.00"));
       });
 
       it("marks the days the app did not capture instead of showing zeros", async () => {
@@ -1907,6 +2121,89 @@ describe("reports analytics over canonical facts (RLS enforced)", () => {
           { localDate: "2026-11-06", onHand: 999, unreportedLevels: 0 },
         ]);
         expect(await loadFirstStockSnapshotDate(dbA)).toBe("2026-11-04");
+      });
+
+      it("measures inventory turns between the first and last saved day in the range", async () => {
+        const result = await page("inventory-turns", HIST);
+
+        const row = table(result).find((r) => r.product === "Trail Shoe");
+        // 4 Nov closed with 10 units (one location reported nothing); 7 Nov was saved with no stock.
+        expect(row).toMatchObject({ opening: "10", closing: "0", average: "5.0" });
+        // Only the 6 Nov order: 4 Nov is the opening day and 8 Nov is after the last saved day.
+        expect(row).toMatchObject({ sold: "2" });
+        expect(result.notices.map((n) => n.heading)).toContain(
+          "Measured over the saved days only",
+        );
+      });
+
+      it("finds the days a variant had no stock at any location, per shop", async () => {
+        const v = (n: number) => `gid://shopify/ProductVariant/${9100 + n}`;
+        const loc = (n: number) => `gid://shopify/Location/${n}`;
+        const days: Array<[string, Array<[number, number, number | null]>]> = [
+          // [variant, location, available]
+          ["2026-12-01", [[1, 71, 0], [1, 72, 5], [2, 71, 0], [2, 72, -1], [3, 71, 0], [3, 72, null]]],
+          ["2026-12-02", [[1, 71, 0], [1, 72, 0], [2, 71, 0], [2, 72, 0]]],
+        ];
+        for (const [localDate, levels] of days) {
+          await migrationPrisma.dailyStockSnapshot.create({
+            data: {
+              shopId: shopBId,
+              localDate,
+              timeZone: TZ,
+              dayEndedAt: new Date(`${localDate}T12:00:00Z`),
+              capturedAt: new Date(`${localDate}T14:00:00Z`),
+              levelCount: levels.length,
+            },
+          });
+          for (const [variant, location, available] of levels) {
+            await migrationPrisma.dailyStockLevel.create({
+              data: {
+                shopId: shopBId,
+                localDate,
+                variantGid: v(variant),
+                locationGid: loc(location),
+                availableQuantity: available,
+                onHandQuantity: available,
+                unitCostAmount: "4.00",
+                unitCostCurrencyCode: "USD",
+                priceAmount: "10.00",
+                priceCurrencyCode: "USD",
+              },
+            });
+          }
+        }
+
+        const out = await loadOutOfStockDays(dbB, "2026-12-01", "2026-12-05");
+        // v1: only 2 Dec (5 at one location on 1 Dec). v2: both days (a negative
+        // does not offset). v3: an unreported location is unknown, not out.
+        expect(out).toEqual([
+          { variantGid: v(1), localDate: "2026-12-02" },
+          { variantGid: v(2), localDate: "2026-12-01" },
+          { variantGid: v(2), localDate: "2026-12-02" },
+        ]);
+        expect(await loadOutOfStockDays(dbA, "2026-12-01", "2026-12-05")).toEqual([]);
+        // v3 had a row on 1 Dec only; v1 and v2 on both days. Shop A has none.
+        const tracked = await loadTrackedDayCounts(dbB, "2026-12-01", "2026-12-05", [v(1), v(2), v(3)]);
+        expect([...tracked]).toEqual(
+          expect.arrayContaining([[v(1), 2], [v(2), 2], [v(3), 1]]),
+        );
+        expect((await loadTrackedDayCounts(dbA, "2026-12-01", "2026-12-05", [v(1)])).size).toBe(0);
+      });
+
+      it("runs the stockout days report: unknown and unreported days are not stockouts", async () => {
+        // 4 Nov had an unreported location, 6 Nov had 7 units, 7 Nov tracked nothing.
+        const result = await page("stockout-days", HIST);
+        expect(table(result)).toEqual([]);
+        expect(result.notices.map((n) => n.heading)).toContain(
+          "Some days in the saved span were not captured",
+        );
+      });
+
+      it("needs two saved days in the range for inventory turns", async () => {
+        const result = await page("inventory-turns", "range=custom&start=2026-11-05&end=2026-11-06");
+
+        expect(table(result)).toEqual([]);
+        expect(result.notices.map((n) => n.heading)).toContain("Two saved days are needed");
       });
     });
 

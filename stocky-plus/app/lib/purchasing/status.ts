@@ -22,6 +22,9 @@ export type PurchaseOrderStatus = (typeof PURCHASE_ORDER_STATUSES)[number];
 /** Statuses whose remaining quantities count as incoming stock. */
 export const INCOMING_STATUSES = ["SENT", "ORDERED", "PARTIAL"] as const;
 
+/** Statuses of an order that is still open: a draft or still incoming. */
+export const OPEN_STATUSES = ["DRAFT", ...INCOMING_STATUSES] as const;
+
 /** Statuses a delivery can be received against. */
 export const RECEIVABLE_STATUSES = INCOMING_STATUSES;
 
@@ -45,7 +48,8 @@ export const STATUS_TONES: Record<
   PARTIAL: "warning",
   RECEIVED: "success",
   CLOSED: "neutral",
-  CANCELLED: "critical",
+  // An end state the merchant chose, not a failure (Built for Shopify 4.3.3).
+  CANCELLED: "neutral",
 };
 
 export type PurchaseOrderAction =
