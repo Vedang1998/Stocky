@@ -31,6 +31,8 @@ export type LineProduct = {
   name: string;
   /** Variant title, SKU or other codes under the name. */
   subtitle?: string | null;
+  /** Under the name on a phone row only, such as a variant and SKU the computer table has as columns. */
+  phoneSubtitle?: string | null;
   imageUrl?: string | null;
   /** Badges or warnings shown beside the name. */
   badges?: ReactNode;
@@ -265,10 +267,15 @@ export function ProductThumb({ imageUrl }: { imageUrl?: string | null }) {
 function ProductCell({
   product,
   showPhoto = true,
+  phone = false,
 }: {
   product: LineProduct;
   showPhoto?: boolean;
+  phone?: boolean;
 }) {
+  const subtitle = [product.subtitle, phone ? product.phoneSubtitle : null]
+    .filter(Boolean)
+    .join(" · ");
   return (
     <s-grid
       gridTemplateColumns={showPhoto ? "auto 1fr" : "1fr"}
@@ -278,9 +285,7 @@ function ProductCell({
       {showPhoto && <ProductThumb imageUrl={product.imageUrl} />}
       <s-stack direction="block" gap="small-400">
         <s-text type="strong">{product.name}</s-text>
-        {product.subtitle && (
-          <s-text color="subdued">{product.subtitle}</s-text>
-        )}
+        {subtitle && <s-text color="subdued">{subtitle}</s-text>}
         {product.badges}
       </s-stack>
     </s-grid>
@@ -376,7 +381,7 @@ function PhoneLineRow<Row>({
           {selection && (
             <SelectBox rowKey={rowKey} row={row} selection={selection} />
           )}
-          <ProductCell product={product} showPhoto={showPhoto} />
+          <ProductCell product={product} showPhoto={showPhoto} phone />
         </s-grid>
         {keyColumns.length > 0 && (
           <s-grid gridTemplateColumns="1fr 1fr 1fr" gap="small-200">

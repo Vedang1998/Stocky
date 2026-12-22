@@ -10,6 +10,7 @@ import {
   reportQuery,
   type ReportLinkState,
 } from "../../lib/reports/links";
+import { phoneCard } from "../../lib/reports/phone-card";
 import type { ReportPage } from "../../lib/reports/registry.server";
 import type {
   ColumnKind,
@@ -104,28 +105,37 @@ export function ReportTable({
     };
   };
 
-  // The first column names the row; the rest are its figures.
-  const [nameColumn, ...figureColumns] = columns;
-  const keyKeys = phoneKeyColumns(figureColumns, table.sort);
-  const lineColumns: LineColumn<(typeof table.rows)[number]>[] =
-    figureColumns.map((column) => {
-      const index = columns.indexOf(column);
-      return {
-        key: column.key,
-        label: column.label,
-        format: headerFormat(column.kind),
-        sort: sortOf(column),
-        render: (row) => row.cells[index],
-        phone: keyKeys.has(column.key) ? "key" : "more",
-      };
-    });
+  // On a phone each row is a card named by its product (or first label), with
+  // three figures; see phoneCard. The computer table lists every column.
+  const card = phoneCard(columns, table.sort);
+  const indexOf = (key: string) => columns.findIndex((c) => c.key === key);
+  const nameIndex = indexOf(card.nameKey);
+  const nameColumn = columns[nameIndex];
+  const lineColumns: LineColumn<(typeof table.rows)[number]>[] = columns
+    .filter((column) => column.key !== card.nameKey)
+    .map((column) => ({
+      key: column.key,
+      label: column.label,
+      format: headerFormat(column.kind),
+      sort: sortOf(column),
+      render: (row) => row.cells[indexOf(column.key)],
+      phone: card.figureKeys.includes(column.key) ? "key" : "more",
+    }));
+  const subtitleOf = (row: (typeof table.rows)[number]) =>
+    card.subtitleKeys
+      .map((key) => row.cells[indexOf(key)])
+      .filter((cell) => cell !== "")
+      .join(" · ") || null;
 
   return (
     <s-stack direction="block" gap="base">
       <LineTable
         rows={table.rows}
         rowKey={(row) => row.key}
-        product={(row) => ({ name: row.cells[0] })}
+        product={(row) => ({
+          name: row.cells[nameIndex],
+          phoneSubtitle: subtitleOf(row),
+        })}
         productLabel={nameColumn.label}
         productSort={sortOf(nameColumn)}
         showPhoto={false}
@@ -162,17 +172,6 @@ export function ReportTable({
   );
 }
 
-/** Phone rows show three figures: the one sorted by, then the first columns. */
-export function phoneKeyColumns(
-  figures: ReadonlyArray<{ key: string }>,
-  sort: ReportSort,
-): Set<string> {
-  const keys = figures.map((column) => column.key);
-  const sorted = keys.includes(sort.key) ? [sort.key] : [];
-  const rest = keys.filter((key) => key !== sort.key);
-  return new Set([...sorted, ...rest].slice(0, 3));
-}
-
 /** Phones have no header to tap, so sorting is a pick list. */
 function PhoneSort({
   columns,
@@ -191,6 +190,11 @@ function PhoneSort({
       label: `${column.label}, ${sortWords(column.kind, direction)}`,
     })),
   );
+  const current = `${sort.key}|${sort.direction}`;
+  useEffect(() => {
+    // Once picked, the element ignores a changed attribute (such as after Back).
+    if (ref.current) ref.current.value = current;
+  }, [current]);
   useEffect(() => {
     // React 18 does not pass a Polaris element's change event to onChange.
     const select = ref.current;
@@ -220,7 +224,11 @@ function PhoneSort({
 }
 
 function sortWords(kind: ColumnKind, direction: "asc" | "desc"): string {
-  const numbers = kind === "integer" || kind === "percent" || kind === "money";
-  if (numbers) return direction === "asc" ? "low to high" : "high to low";
-  return direction === "asc" ? "A to Z" : "Z to A";
+  if (kind === "date")
+    return direction === "asc" ? "oldest first" : "newest first";
+  if (kind === "integer" || kind === "percent" || kind === "money") {
+    return direction === "asc" ? "low to high" : "high to low";
+  }
+  // Text columns can hold names or numbers shown as text, so no A to Z.
+  return direction === "asc" ? "ascending" : "descending";
 }

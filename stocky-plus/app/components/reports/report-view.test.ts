@@ -11,7 +11,6 @@ vi.mock("react-router", () => ({
 
 import type { ReportPage } from "../../lib/reports/registry.server";
 import { ReportView } from "./ReportView";
-import { phoneKeyColumns } from "./ReportTable";
 
 function page(overrides: Partial<ReportPage> = {}): ReportPage {
   return {
@@ -201,7 +200,8 @@ describe("ReportView table on a phone", () => {
     expect(out).toContain('label="Sort rows by"');
     expect(out).toContain('value="margin|desc"');
     expect(out).toContain("Revenue, low to high");
-    expect(out).toContain("Product, A to Z");
+    expect(out).toContain("Product, ascending");
+    expect(out).not.toContain("A to Z");
   });
 
   it("shows the sorted column and the first two others on each phone row", () => {
@@ -224,13 +224,48 @@ describe("ReportView table on a phone", () => {
     expect(out).toContain("Trail Shoe");
   });
 
-  it("picks the sorted column first, and never more than three", () => {
-    const figures = [{ key: "a" }, { key: "b" }, { key: "c" }, { key: "d" }];
-    expect([
-      ...phoneKeyColumns(figures, { key: "c", direction: "asc" }),
-    ]).toEqual(["c", "a", "b"]);
-    expect([
-      ...phoneKeyColumns(figures, { key: "name", direction: "asc" }),
-    ]).toEqual(["a", "b", "c"]);
+  it("words date columns oldest first and newest first", () => {
+    const out = html(
+      page({
+        columns: [
+          { key: "name", label: "Thing", kind: "text", definition: null },
+          { key: "day", label: "Date", kind: "date", definition: null },
+        ],
+        table: { ...wide().table, rows: [{ key: "r", cells: ["A", "x"] }] },
+      }),
+    );
+    expect(out).toContain("Date, oldest first");
+    expect(out).toContain("Date, newest first");
+  });
+
+  it("writes variant and SKU under the name on a phone card only", () => {
+    const out = html(
+      page({
+        columns: [
+          { key: "product", label: "Product", kind: "text", definition: null },
+          { key: "variant", label: "Variant", kind: "text", definition: null },
+          { key: "sku", label: "SKU", kind: "text", definition: null },
+          {
+            key: "onHand",
+            label: "On hand",
+            kind: "integer",
+            definition: null,
+          },
+        ],
+        table: {
+          ...wide().table,
+          sort: { key: "product", direction: "asc" },
+          rows: [{ key: "r", cells: ["Trail Shoe", "Blue / 9", "TS-9", "14"] }],
+        },
+      }),
+    );
+    const computer = out.slice(0, out.indexOf("none, auto"));
+    const phone = out.slice(out.indexOf("none, auto"));
+    expect(phone).toContain("Blue / 9 · TS-9");
+    expect(computer).not.toContain("Blue / 9 · TS-9");
+    expect(computer).toContain(">Variant</s-link>");
+    expect(phone.slice(0, phone.indexOf("More details"))).toContain(
+      ">On hand<",
+    );
   });
 });
