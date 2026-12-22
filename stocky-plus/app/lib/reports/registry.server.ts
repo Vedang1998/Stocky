@@ -647,7 +647,7 @@ const REPORTS: readonly RegisteredReport[] = [
     group: "Stock",
     usesDateRange: true,
     empty: {
-      text: "The app saved no stock for that day. Pick a day after the app was installed.",
+      text: "There is no stock to show for that day. Try another day that has already ended.",
       widenRange: false,
     },
     options: [],
@@ -924,7 +924,7 @@ const REPORTS: readonly RegisteredReport[] = [
     group: "Stock",
     usesDateRange: false,
     empty: {
-      text: "There is no replenishment worksheet yet. Run a forecast on the Replenishment page to create one.",
+      text: "Nothing is low or out of stock in your latest replenishment worksheet. If you have not made one yet, generate it from Replenishment.",
     },
     options: [LOW_STOCK_VIEW_OPTION],
     load: async (context, request) =>

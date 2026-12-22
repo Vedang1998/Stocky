@@ -77,6 +77,16 @@ describe("report registry", () => {
     }
   });
 
+  it("words the empty states of Low stock and Stock on a past date for every way they come up", () => {
+    const lowStock = findReport("low-stock")?.empty;
+    // A shop with a worksheet and nothing low is also empty.
+    expect(lowStock?.text).toContain("Nothing is low or out of stock");
+    expect(lowStock?.text).toContain("If you have not made one yet");
+    const onDate = findReport("stock-on-date")?.empty;
+    expect(onDate?.widenRange).toBe(false);
+    expect(onDate?.text).toContain("already ended");
+  });
+
   it("keeps report options clear of the engine's and Shopify's query keys", () => {
     const taken = new Set<string>([
       ...RESERVED_QUERY_KEYS,
