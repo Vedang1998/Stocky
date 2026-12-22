@@ -1,7 +1,7 @@
 /**
  * The release step: everything a deploy runs against the database before the
- * new web and worker start. One ordered list, so the host's release command
- * cannot drift from the order CI proves on every push.
+ * new web and worker start. One ordered list, so the steps that change the
+ * database cannot drift from the order CI proves on every push.
  */
 import type { AppSessions } from "./drain";
 
@@ -49,7 +49,8 @@ export const RELEASE_STEPS: readonly ReleaseStep[] = [
   },
   { name: "sync_roles", command: npmRun("sync:roles:provision", "--apply") },
   // Verifiers run last so they judge the database the app is about to use,
-  // including what the sync role step changed.
+  // including what the sync role step changed. CI runs the tenant verifiers
+  // before that step.
   { name: "tenant_roles_verify", command: npmRun("tenant:roles:verify") },
   { name: "rls_verify", command: npmRun("tenant:rls:verify") },
   {

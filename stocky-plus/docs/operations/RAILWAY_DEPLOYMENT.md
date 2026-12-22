@@ -39,8 +39,8 @@ Shared by the environment (generate each with `openssl rand -hex 32`, which is s
 | Variable | Value |
 |---|---|
 | `NODE_ENV` | `production` |
-| `DATABASE_RUNTIME_URL` | `stocky_runtime` with the shared runtime password, in the URL form below. |
-| `DATABASE_CONTROL_PLANE_URL` | `stocky_control_plane` with the shared control-plane password, same form. |
+| `DATABASE_RUNTIME_URL` | `stocky_runtime` with the shared runtime password, in the URL form below, plus the pool size for the service (see "Connection pools"). |
+| `DATABASE_CONTROL_PLANE_URL` | `stocky_control_plane` with the shared control-plane password, same form, plus its pool size. |
 | `REDIS_URL` | `${{Redis.REDIS_URL}}?family=0`. Railway's private network needs `family=0` for this Redis client; without it the host name does not resolve. |
 | `TENANT_JOB_ENVELOPE_SECRET` | `openssl rand -base64 48`. The same value on both. |
 | `SESSION_TOKEN_ENCRYPTION_KEY` | `openssl rand -base64 32`. The same value on both. |
@@ -51,13 +51,28 @@ Shared by the environment (generate each with `openssl rand -hex 32`, which is s
 
 `worker` also needs `STOCKY_DISPATCHER_PROCESS_COUNT=1`. `web` also needs `SHOPIFY_PARTNER_ORG_ID`, `SHOPIFY_PARTNER_API_ACCESS_TOKEN` and `SHOPIFY_APP_GID` for billing (see `../app-store/APP_STORE_READINESS.md`). Neither service gets `DATABASE_URL`, `DATABASE_MIGRATION_URL` or a role password: the migration credentials exist on `release` only.
 
+Leave `STOCKY_RUNTIME_ROLE` and `STOCKY_CONTROL_PLANE_ROLE` unset everywhere. They rename the two app roles, and the release looks for connected sessions under the names its own service is given: a name set on `web` or `worker` but not on `release` would let the release run while the app is serving.
+
 ### Database URL form
 
 ```
 postgresql://ROLE:PASSWORD@${{Postgres.PGHOST}}:${{Postgres.PGPORT}}/${{Postgres.PGDATABASE}}?sslmode=require&uselibpqcompat=true
 ```
 
-Railway's PostgreSQL serves a self-signed certificate. With `sslmode=require` alone the `pg` driver (the release tooling and the control-plane client) rejects it, while Prisma accepts it; `uselibpqcompat=true` makes `pg` treat `require` as libpq does: encrypted, certificate not verified. Both clients then connect over TLS. The connection never leaves Railway's private network. Redis has no TLS on that network; its URL stays `redis://`.
+Railway's PostgreSQL serves a self-signed certificate. With `sslmode=require` alone the `pg` driver (the release tooling) rejects it, while Prisma (web and worker) accepts it; `uselibpqcompat=true` makes `pg` treat `require` as libpq does: encrypted, certificate not verified. Both then connect over TLS, and one form serves every URL. The connection never leaves Railway's private network. Redis has no TLS on that network; its URL stays `redis://`.
+
+### Connection pools
+
+Each web or worker process opens two pools, one per role. The repository sets no size, and Prisma's default is twice the CPU count plus one per pool, which depends on what the host reports. Set it in the URL with `&connection_limit=N`:
+
+| Service | `DATABASE_RUNTIME_URL` | `DATABASE_CONTROL_PLANE_URL` |
+|---|---|---|
+| `web` | 20 | 5 |
+| `worker` | 10 | 10 |
+
+Reasoning. Railway's PostgreSQL allows 100 connections and keeps 3 for superusers, so 97 are usable. The sizes above take 45, which leaves room for a second web replica (25), the release step, Railway's own monitoring session and an operator, with about 20 spare. The worker runs at most 6 jobs at once (5 webhook, 1 scheduled) beside five maintenance loops, and both use both roles, so 10 each. Web gets the larger runtime pool because a long purchase order transaction holds one connection for its whole run and every request waiting behind it holds another (R301-2); with 20, a few such orders do not starve other shops. A request that cannot get a connection within Prisma's default 10 seconds fails rather than queueing without limit.
+
+Before adding web replicas or raising worker concurrency, redo the sum: every replica brings both pools. Raising `max_connections` costs memory per connection; a pooler in front of the database is not an option for the release step, which refuses pooler URLs.
 
 ## Deploying
 
@@ -74,7 +89,7 @@ The first deploy is the same without step 1. Before it: the variables above are 
 
 ### What the release step does
 
-`npm run release` (`scripts/release/`) runs, in the order CI runs them on every push: `prisma migrate deploy`, `tenant:indexes:apply`, `tenant:indexes:verify`, `tenant:roles:provision`, `tenant:enforcement:preflight`, `tenant:enforcement:apply`, `sync:roles:provision`, then the six verifiers (`tenant:roles:verify`, `tenant:rls:verify`, `tenant:immutability:verify`, `tenant:enforcement:verify`, `tenant:enforcement:drift`, `sync:roles:verify`). It stops at the first step that fails and exits 1. Every step is safe to repeat, so after a failure fix the cause and run the whole step again.
+`npm run release` (`scripts/release/`) runs `prisma migrate deploy`, `tenant:indexes:apply`, `tenant:indexes:verify`, `tenant:roles:provision`, `tenant:enforcement:preflight`, `tenant:enforcement:apply`, `sync:roles:provision`, then the six verifiers (`tenant:roles:verify`, `tenant:rls:verify`, `tenant:immutability:verify`, `tenant:enforcement:verify`, `tenant:enforcement:drift`, `sync:roles:verify`). The steps that change the database are in the order CI runs them on every push. The verifiers differ from CI in one way: CI runs the tenant verifiers before `sync:roles:provision`, the release runs all six after it, so they judge the database the app is about to use. It stops at the first step that fails and exits 1. Every step is safe to repeat, so after a failure fix the cause and run the whole step again.
 
 It refuses to start, and refuses to reach enforcement apply, while a session of `stocky_runtime` or `stocky_control_plane` is connected to the database. It waits up to 30 seconds for connections that are still closing, then exits 1 with `release_blocked_app_connected` and has changed nothing. If that happens, a web or worker deployment is still running.
 
@@ -99,9 +114,10 @@ A migration that replaces a function owned by `stocky_privacy_erasure_owner` or 
 CI runs PostgreSQL 16; Railway runs 18. Checked by hand against a local PostgreSQL 18.7 (2026-12-22):
 
 - The release step passes on an empty database and again on the result, over TLS, from the `Dockerfile.release` image.
+- `connection_limit` in the URL caps Prisma's pool alongside the TLS parameters (12 concurrent statements: 9 sessions on a 4-CPU machine without it, 3 with `connection_limit=3`).
 - Web and worker start in production mode on the released database with the restricted roles, from the `Dockerfile` image, connected over TLS.
 - The release refuses while that web and worker run and passes once they are stopped.
-- `test:db-isolation` 379 of 379, `test:tenant-access` 835 of 835.
+- `test:db-isolation` 379 of 379, `test:tenant-access` 835 of 835, `test:migrations` 1,279 passed and 2 skipped.
 - `test:sync-integration` found one defect: shop data erasure failed on 18 because it reports a refused `ON DELETE RESTRICT` delete as `restrict_violation` (23001), not `foreign_key_violation` (23503). Fixed by migration `20261222060000_privacy_erasure_restrict_violation`; do not deploy a commit without it.
 
 Until CI has a PostgreSQL 18 job, repeat the suites on 18 before a deploy that changes migrations or database functions.
