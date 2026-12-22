@@ -156,16 +156,28 @@ function levelsLabel(line: WorksheetLine): string | null {
   return parts.length > 0 ? parts.join(" · ") : null;
 }
 
+/** Numbers of the open purchase orders each variant is on, by variant id. */
+export type OpenOrders = Readonly<Record<string, readonly string[]>>;
+
 /**
  * The row's state at a glance: stock status, whether it is waiting to be
- * ordered, its planning levels and any warnings.
+ * ordered, other open orders it is already on, its planning levels and any
+ * warnings.
  */
-export function StatusBadges({ line }: { line: WorksheetLine }) {
+function StatusBadges({ line, openOrders }: { line: WorksheetLine; openOrders?: OpenOrders }) {
   const levels = levelsLabel(line);
+  // Once this row is ordered, its own order shows in the order column.
+  const alreadyOn = line.purchaseOrderId ? [] : (openOrders?.[line.variantGid] ?? []);
   return (
     <s-stack direction="inline" gap="small-200">
       <s-badge tone={STATUS_TONES[line.stockStatus]}>{STOCK_STATUS_LABELS[line.stockStatus]}</s-badge>
       {!line.purchaseOrderId && line.orderQuantity > 0 && <s-badge tone="info">Order now</s-badge>}
+      {alreadyOn.length > 0 && (
+        <s-badge tone="caution">
+          Already on {alreadyOn[0]}
+          {alreadyOn.length > 1 ? ` +${alreadyOn.length - 1}` : ""}
+        </s-badge>
+      )}
       {levels && <s-badge tone="neutral">{levels}</s-badge>}
       <Warnings codes={line.warningCodes} />
     </s-stack>
@@ -191,7 +203,15 @@ export function DaysOfStock({ line }: { line: WorksheetLine }) {
 }
 
 /** Photo, name and variant, with the row's badges under them when asked. */
-export function ProductCell({ line, badges }: { line: WorksheetLine; badges: boolean }) {
+export function ProductCell({
+  line,
+  badges,
+  openOrders,
+}: {
+  line: WorksheetLine;
+  badges: boolean;
+  openOrders?: OpenOrders;
+}) {
   return (
     <s-grid gridTemplateColumns="auto 1fr" gap="small-200" alignItems="center">
       <s-thumbnail size="small" src={line.imageUrl ?? undefined} alt="" />
@@ -200,7 +220,7 @@ export function ProductCell({ line, badges }: { line: WorksheetLine; badges: boo
         {variantLabel(line) !== line.productTitle && (
           <s-text color="subdued">{line.variantTitle}</s-text>
         )}
-        {badges && <StatusBadges line={line} />}
+        {badges && <StatusBadges line={line} openOrders={openOrders} />}
       </s-stack>
     </s-grid>
   );
@@ -460,6 +480,7 @@ export function WorksheetTable({
   detailModalId,
   onOpenDetail,
   tickName,
+  openOrders,
 }: {
   lines: WorksheetLine[];
   /** The optional columns to show, in table order. */
@@ -480,6 +501,8 @@ export function WorksheetTable({
    * badges sit under the product name.
    */
   tickName?: string;
+  /** Marks rows whose variant is already on an open purchase order. */
+  openOrders?: OpenOrders;
 }) {
   const header = { view, path };
   const cellContext: CellContext = { currencyCode, salesDays, smartForecast };
@@ -568,7 +591,7 @@ export function WorksheetTable({
                   table scrolls sideways instead of squeezing the name into
                   the next column. */}
               <s-box minInlineSize={PRODUCT_MIN_WIDTH}>
-                <ProductCell line={line} badges={tickName != null} />
+                <ProductCell line={line} badges={tickName != null} openOrders={openOrders} />
               </s-box>
             </s-table-cell>
             {tickName ? [orderCells(line), dataCells(line)] : [dataCells(line), orderCells(line)]}

@@ -25,6 +25,7 @@ const mocks = vi.hoisted(() => ({
   getWorksheetColumns: vi.fn(),
   profile: vi.fn(),
   requirePurchasingContext: vi.fn(),
+  getOpenOrderNumbers: vi.fn(),
 }));
 
 const context = {
@@ -80,6 +81,7 @@ vi.mock("../settings.server", async (original) => ({
 }));
 vi.mock("./purchasing.server", () => ({
   draftOrderPort: mocks.draftOrderPort,
+  getOpenOrderNumbers: mocks.getOpenOrderNumbers,
   purchasingSources: { listSuppliers: vi.fn(async () => [{ id: "sup_1", name: "Acme Wines" }]) },
 }));
 
@@ -195,6 +197,7 @@ beforeEach(() => {
   mocks.getWorksheetColumns.mockResolvedValue([]);
   mocks.loadWorksheetPage.mockResolvedValue({ lines: [], page: 1, pageCount: 1, matching: 0 });
   mocks.getWorksheetTotals.mockResolvedValue(null);
+  mocks.getOpenOrderNumbers.mockResolvedValue({});
   mocks.getOrderGroups.mockResolvedValue({ groups: [], linesWithoutSupplier: 0 });
   mocks.draftOrderPort.mockReturnValue({ maxLinesPerOrder: 1000, create: vi.fn() });
   mocks.checkPurchaseOrderAllowance.mockResolvedValue({ allowed: true });
@@ -220,7 +223,20 @@ describe("opening the replenishment table", () => {
     const response = await thrown(() =>
       startLoader(startGet(`?scope=${encodeURIComponent(MAIN)}&supplier=sup_1`)),
     );
-    expect(response.headers.get("Location")).toBe("/app/replenishment/live/ws_supplier");
+    expect(response.headers.get("Location")).toBe(
+      `/app/replenishment/live/ws_supplier?scope=${encodeURIComponent(MAIN)}&supplier=sup_1`,
+    );
+  });
+
+  it("keeps the parameters Shopify opens the app with, so a direct link is not a blank page", async () => {
+    const shopify = "?embedded=1&host=YWRtaW4&id_token=token&shop=shop-a.myshopify.com";
+    mocks.listWorksheets.mockResolvedValue([forecast("ws_new")]);
+    const opened = await thrown(() => startLoader(startGet(shopify)));
+    expect(opened.headers.get("Location")).toBe(`/app/replenishment/live/ws_new${shopify}`);
+
+    mocks.getWorksheet.mockResolvedValue(null);
+    const gone = await thrown(() => tableLoader(tableGet("ws_gone", shopify)));
+    expect(gone.headers.get("Location")).toBe(`/app/replenishment/live${shopify}`);
   });
 
   it("offers one Run forecast button with the default settings when there is no forecast", async () => {
@@ -318,6 +334,23 @@ describe("the forecast table", () => {
     expect(data.age).toEqual({ label: "3 days ago", badge: "3 days ago", stale: true });
     expect(data.newerForecastId).toBeNull();
     expect(data.tab).toBe("product");
+  });
+
+  it("marks variants that are already on an open purchase order", async () => {
+    mocks.getWorksheet.mockResolvedValue(forecast("ws_1"));
+    mocks.listWorksheets.mockResolvedValue([forecast("ws_1")]);
+    mocks.loadWorksheetPage.mockResolvedValue({
+      lines: [{ id: "line_a", variantGid: "gid://shopify/ProductVariant/1" }],
+      page: 1,
+      pageCount: 1,
+      matching: 1,
+    });
+    const openOrders = { "gid://shopify/ProductVariant/1": ["PO-1016"] };
+    mocks.getOpenOrderNumbers.mockResolvedValue(openOrders);
+    await expect(tableLoader(tableGet())).resolves.toMatchObject({ openOrders });
+    expect(mocks.getOpenOrderNumbers).toHaveBeenCalledWith(context.db, [
+      "gid://shopify/ProductVariant/1",
+    ]);
   });
 
   it("points to a newer forecast for the same choice", async () => {

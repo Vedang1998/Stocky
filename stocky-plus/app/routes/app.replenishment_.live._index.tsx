@@ -35,10 +35,13 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   const entitlements = await getShopEntitlements({ admin, db });
   requireCapabilityToRead(entitlements, "core.replenishment");
 
-  const requested = parseLiveChoice(new URL(request.url).searchParams);
+  const url = new URL(request.url);
+  const requested = parseLiveChoice(url.searchParams);
   const worksheets = await listWorksheets(db);
   const newest = newestForecast(worksheets, requested);
-  if (newest) throw redirect(`${LIVE_PATH}/${newest.id}`);
+  // Shopify opens the page with parameters the next request needs to sign in;
+  // a redirect that drops them leaves the admin's frame blank.
+  if (newest) throw redirect(`${LIVE_PATH}/${newest.id}${url.search}`);
 
   const choice = requested ?? { scopeKey: SHOP_SCOPE, supplierId: null, vendor: null };
   const [defaults, options, suppliers, profile, access] = await Promise.all([

@@ -12,6 +12,7 @@ import { PurchasingError } from "../../../services/purchasing/errors";
 import { listPurchasingEvents } from "../../../services/purchasing/events.server";
 import {
   getIncomingQuantities,
+  getOpenOrderNumbers,
   getSupplierTerms,
   listSupplierVariantGids,
 } from "../../../services/purchasing/planning.server";
@@ -1116,6 +1117,26 @@ describe("purchasing ledger", () => {
         [GADGET, 3],
       ]);
       expect((await getIncomingQuantities(dbB)).size).toBe(0);
+    });
+
+    it("lists the open orders a variant is on, drafts included, for this shop only", async () => {
+      const supplierId = await acme();
+      const lines = [{ variantGid: WIDGET, quantity: 10 }];
+      const first = await draft(supplierId, lines);
+      const sent = await draft(supplierId, lines);
+      await transitionPurchaseOrder(dbA, STAFF, sent.id, 1, "markSent");
+      const received = await draft(supplierId, [...lines, { variantGid: GADGET, quantity: 3 }]);
+      await transitionPurchaseOrder(dbA, STAFF, received.id, 1, "markOrdered");
+      await receiveUnits(received.id, WIDGET, 10, "PARTIAL");
+      const cancelled = await draft(supplierId, lines);
+      await transitionPurchaseOrder(dbA, STAFF, cancelled.id, 1, "cancel");
+
+      expect(await getOpenOrderNumbers(dbA, [WIDGET, GADGET])).toEqual({
+        [WIDGET]: [first.poNumber, sent.poNumber],
+        [GADGET]: [received.poNumber],
+      });
+      expect(await getOpenOrderNumbers(dbB, [WIDGET, GADGET])).toEqual({});
+      expect(await getOpenOrderNumbers(dbA, [])).toEqual({});
     });
 
     it("reports supplier terms with the preferred supplier and the lead time in use", async () => {

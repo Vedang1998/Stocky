@@ -1,4 +1,4 @@
-import { useEffect, useState, type RefObject } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import { useFetcher, useNavigate } from "react-router";
 import { liveChoiceSearch, type LiveChoice } from "../../lib/replenishment/worksheet/live";
 import { SHOP_SCOPE } from "../../lib/replenishment/scope";
@@ -144,6 +144,7 @@ export function TickedOrderBar({
   const [locationGid, setLocationGid] = useState(destination?.gid ?? locations[0]?.gid ?? "");
   const result = fetcher.data?.intent === "createOrders" ? fetcher.data : null;
   const busy = fetcher.state !== "idle";
+  const message = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const form = ticks.current;
@@ -172,6 +173,11 @@ export function TickedOrderBar({
     form.dispatchEvent(new Event("change"));
   }, [fetcher.state, result, ticks]);
 
+  // The answer can land below the fold on a phone.
+  useEffect(() => {
+    if (result) message.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }, [result]);
+
   const create = () => {
     const form = new FormData();
     form.set("intent", "createOrders");
@@ -182,7 +188,6 @@ export function TickedOrderBar({
 
   return (
     <s-stack direction="block" gap="base">
-      <OrderResult result={result} />
       <s-grid
         gridTemplateColumns="repeat(auto-fit, minmax(200px, 1fr))"
         gap="base"
@@ -205,6 +210,9 @@ export function TickedOrderBar({
             : `Create purchase orders for ${ticked.toLocaleString("en-US")} ticked ${ticked === 1 ? "row" : "rows"}`}
         </s-button>
       </s-grid>
+      <div ref={message}>
+        <OrderResult result={result} />
+      </div>
     </s-stack>
   );
 }

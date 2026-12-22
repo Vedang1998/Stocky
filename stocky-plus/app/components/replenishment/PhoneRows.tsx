@@ -3,7 +3,7 @@ import { variantLabel } from "../../lib/replenishment/worksheet/labels";
 import type { WorksheetLine } from "../../lib/replenishment/worksheet/store.server";
 import { quantity } from "./format";
 import { Metric } from "./Metric";
-import { ProductCell, QuantityCell, TickCell } from "./WorksheetTable";
+import { ProductCell, QuantityCell, TickCell, type OpenOrders } from "./WorksheetTable";
 
 /**
  * The worksheet on a phone: one compact card per variant with the numbers a
@@ -13,11 +13,13 @@ import { ProductCell, QuantityCell, TickCell } from "./WorksheetTable";
 export function PhoneRows({
   lines,
   tickName,
+  openOrders,
   detailModalId,
   onOpenDetail,
 }: {
   lines: WorksheetLine[];
   tickName: string;
+  openOrders: OpenOrders;
   detailModalId: string;
   onOpenDetail: (line: WorksheetLine) => void;
 }) {
@@ -30,7 +32,7 @@ export function PhoneRows({
             <s-stack direction="block" gap="small-200">
               <s-grid gridTemplateColumns="auto 1fr" gap="small-200" alignItems="center">
                 <TickCell line={line} name={tickName} />
-                <ProductCell line={line} badges />
+                <ProductCell line={line} badges openOrders={openOrders} />
               </s-grid>
               <s-grid gridTemplateColumns="repeat(4, 1fr)" gap="small-200">
                 <Metric label="Available" value={quantity(line.availableQuantity)} />

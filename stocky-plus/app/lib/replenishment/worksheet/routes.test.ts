@@ -533,7 +533,8 @@ describe("worksheet page action", () => {
       ).resolves.toEqual({
         intent: "createOrders",
         ok: false,
-        message: "2 ticked rows have no supplier. Choose one in the row's details, or untick them.",
+        message:
+          "2 ticked rows have no supplier. If a row's details list several suppliers, choose one there. Otherwise add the variant to a supplier and run the forecast again, or untick them to order the rest.",
       });
       expect(mocks.checkPurchaseOrderAllowance).not.toHaveBeenCalled();
       expect(mocks.createDraftOrders).not.toHaveBeenCalled();

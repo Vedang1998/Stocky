@@ -48,7 +48,10 @@ import {
   requireWorksheet,
   worksheetAction,
 } from "../services/replenishment/worksheet-page.server";
-import { purchasingSources } from "../lib/replenishment/worksheet/purchasing.server";
+import {
+  getOpenOrderNumbers,
+  purchasingSources,
+} from "../lib/replenishment/worksheet/purchasing.server";
 import {
   getWorksheet,
   listWorksheets,
@@ -70,11 +73,12 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
   const entitlements = await getShopEntitlements({ admin, db });
   requireCapabilityToRead(entitlements, "core.replenishment");
 
-  // Forecasts are replaced as newer ones are run; an old link opens the newest.
-  const worksheet = params.forecastId ? await getWorksheet(db, params.forecastId) : null;
-  if (!worksheet) throw redirect(LIVE_PATH);
-
   const url = new URL(request.url);
+  // Forecasts are replaced as newer ones are run; an old link opens the newest.
+  // The search keeps the parameters Shopify opened the page with.
+  const worksheet = params.forecastId ? await getWorksheet(db, params.forecastId) : null;
+  if (!worksheet) throw redirect(`${LIVE_PATH}${url.search}`);
+
   const loadingOptions = loadSetupOptions(db);
   const [screen, worksheets, options, suppliers] = await Promise.all([
     loadWorksheetScreen({
@@ -91,11 +95,16 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
   ]);
   const choice = choiceOf(worksheet);
   const newest = choice ? newestForecast(worksheets, choice) : null;
+  const openOrders = await getOpenOrderNumbers(
+    db,
+    screen.lines.map((line) => line.variantGid),
+  );
   const tab: Tab = url.searchParams.get("tab") === "supplier" ? "supplier" : "product";
 
   return {
     ...screen,
     tab,
+    openOrders,
     age: forecastAge(worksheet.asOfLocalDate, localDateOf(new Date(), worksheet.timeZone)),
     newerForecastId: newest && newest.id !== worksheet.id ? newest.id : null,
     picker: {
@@ -278,6 +287,7 @@ function LiveReplenishmentPage() {
 
       {data.tab === "supplier" ? (
         <OrderPanel
+          key={worksheet.id}
           groups={data.orders.groups}
           linesWithoutSupplier={data.orders.linesWithoutSupplier}
           destination={data.destination}
@@ -302,6 +312,7 @@ function LiveReplenishmentPage() {
                   onOpenDetail={setSelected}
                 />
                 <TickedOrderBar
+                  key={worksheet.id}
                   ticks={ticks}
                   destination={data.destination}
                   locations={data.locations}
@@ -323,12 +334,14 @@ function LiveReplenishmentPage() {
                         detailModalId={DETAIL_MODAL_ID}
                         onOpenDetail={setSelected}
                         tickName={TICK_FIELD}
+                        openOrders={data.openOrders}
                       />
                     </s-box>
                     <s-box display={`${WIDE} none, auto`}>
                       <PhoneRows
                         lines={lines}
                         tickName={TICK_FIELD}
+                        openOrders={data.openOrders}
                         detailModalId={DETAIL_MODAL_ID}
                         onOpenDetail={setSelected}
                       />
