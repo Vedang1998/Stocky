@@ -7,7 +7,10 @@
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { Prisma, type PrismaClient } from "@prisma/client";
+import type { SubscriptionRecord } from "../../../billing/entitlements";
+import { countMonthlyPurchaseOrders } from "../../../billing/usage.server";
 import type { PurchasingActor } from "../../../services/purchasing/actor.server";
+import { persistAllocation } from "../../../services/purchasing/purchase-order-records.server";
 import { createSupplier, setSupplierArchived } from "../../../services/purchasing/suppliers.server";
 import { readStockyExport, type StockyExport } from "../../../services/stocky-import/stocky-export.server";
 import {
@@ -448,8 +451,15 @@ describe("Stocky import", () => {
       ["SHIPPING", "12.50"],
       ["DISCOUNT", "2.00"],
     ]);
-    // Charges are spread over the lines like any other order's.
-    expect(received!.lineItems.every((l) => l.allocatedChargesTotal !== null)).toBe(true);
+    // Charges are spread over the lines like any other order's: 10.50 by cost, 45 to 27.
+    const shares = (lines: NonNullable<typeof received>["lineItems"]) =>
+      lines.map((l) => [l.allocatedChargesTotal?.toFixed(2), l.allocatedLandedCost?.toFixed(4)]);
+    expect(shares(received!.lineItems)).toEqual([
+      ["6.56", "0.6560"],
+      ["3.94", "1.3133"],
+    ]);
+    const { po: reallocated } = await persistAllocation(dbA, received!.id);
+    expect(shares(reallocated.lineItems)).toEqual(shares(received!.lineItems));
     expect(rejected!.cancelledAt).not.toBeNull();
     expect(rejected!.charges.map((c) => [c.kind, c.amount.toFixed(2)])).toEqual([["SHIPPING", "3.00"]]);
     expect(ordered!.lineItems.map((l) => [l.orderedQty, l.receivedQty, l.cancelledQty])).toEqual([[4, 0, 0]]);
@@ -519,6 +529,135 @@ describe("Stocky import", () => {
     });
     expect(await prisma.supplier.count()).toBe(1);
   });
+
+  /** One purchase order of one line, open and made out to Euro Goods (EUR) unless the row says otherwise. */
+  function euroOrder(id: string, row: Record<string, string> = {}): Record<string, string> {
+    return {
+      "Purchase order ID": id,
+      "Purchase order number": id,
+      "Supplier ID": "12",
+      "Purchase order created at": "2025-03-01T10:00:00-05:00",
+      "Ordered at": daysAgo(3),
+      "Receive location Shopify ID": "501",
+      "Variant Shopify ID": "1001",
+      "Quantity ordered": "4",
+      Status: "not delivered",
+      "Cost price locked": "4",
+      ...row,
+    };
+  }
+
+  it("dates orders as Stocky did and leaves the plan's monthly allowance alone (R264-1, R264-2)", async () => {
+    const now = new Date();
+    const subscription: SubscriptionRecord = {
+      id: "gid://shopify/AppSubscription/1",
+      name: "Essentials",
+      status: "ACTIVE",
+      planHandle: "essentials",
+      createdAt: daysAgo(60),
+      currentPeriodEnd: new Date(now.getTime() + 10 * DAY).toISOString(),
+      trialEndsAt: null,
+      endsAtPeriodEnd: false,
+      billingInterval: "EVERY_30_DAYS",
+      price: { amount: "29.0", currencyCode: "USD" },
+    };
+    const supplier = await createSupplier(dbA, BUYER, profile("Own Orders Co"));
+    for (const creationKey of [null, "file-po:abc:1"]) {
+      await dbA.purchaseOrder.create({
+        data: { supplierId: supplier.id, locationId: WAREHOUSE, currency: "USD", creationKey },
+      });
+    }
+    // The second order was made in Stocky inside the current billing period.
+    const rows = [euroOrder("701"), euroOrder("702", { "Purchase order created at": daysAgo(1) })];
+    await applyStockyImport(dbA, BUYER, stockyExport(rows), "CAD");
+
+    const imported = await prisma.purchaseOrder.findFirstOrThrow({ where: { creationKey: "stocky-po:701" } });
+    expect(imported.createdAt).toEqual(new Date("2025-03-01T15:00:00Z"));
+    expect(await countMonthlyPurchaseOrders(dbA, subscription, now)).toBe(2);
+  });
+
+  it("brings archived orders in archived and not incoming (R264-3)", async () => {
+    const archived = { "Purchase order archived": "true" };
+    const counts = await applyStockyImport(
+      dbA,
+      BUYER,
+      stockyExport([
+        euroOrder("711", archived),
+        euroOrder("712", { ...archived, Status: "delivered", "Received at": daysAgo(1) }),
+        euroOrder("712", archived),
+      ]),
+      "CAD",
+    );
+    expect(counts.purchaseOrders).toMatchObject({ added: 2, open: 0 });
+    const orders = await prisma.purchaseOrder.findMany({ orderBy: { poNumber: "asc" } });
+    expect(orders.map((o) => [o.status, o.archivedAt !== null, o.closedAt !== null, o.cancelledAt !== null])).toEqual([
+      ["CANCELLED", true, false, true],
+      ["CLOSED", true, true, false],
+    ]);
+  });
+
+  it("says on an open order in another currency that it has no exchange rate, and flags a missing cost (R264-4, R264-5)", async () => {
+    const counts = await applyStockyImport(
+      dbA,
+      BUYER,
+      stockyExport([
+        euroOrder("721", { "Purchase order comment": "Call first", "Cost price locked": "" }),
+        euroOrder("722", { Status: "delivered", "Received at": daysAgo(1) }),
+        euroOrder("722"),
+        euroOrder("723", { Status: "delivered", "Received at": daysAgo(1) }),
+        euroOrder("724", { "Supplier ID": "11" }),
+      ]),
+      "CAD",
+    );
+    expect(counts.problems.map((p) => p.message)).toContain(
+      "2 open purchase orders are in another currency and came in without an exchange rate. The notes on each order say what to do.",
+    );
+    const orders = await prisma.purchaseOrder.findMany({
+      orderBy: { poNumber: "asc" },
+      include: { lineItems: true },
+    });
+    expect(orders.map((o) => o.notes)).toEqual([
+      "Imported from Stocky without an exchange rate. Set one before receiving, so that average costs are updated.\n\nCall first",
+      "Imported from Stocky without an exchange rate, so receiving the rest does not update average costs.",
+      null,
+      null,
+    ]);
+    expect(orders[0]!.lineItems.map((l) => [l.unitCost.toFixed(), l.manualCostOverride])).toEqual([["0", false]]);
+    expect(orders[3]!.lineItems.map((l) => [l.unitCost.toFixed(), l.manualCostOverride])).toEqual([["4", true]]);
+  });
+
+  it("adds up to 1,000 orders in one import and the rest in the next (R264-8)", async () => {
+    // Eight lines an order, as in a real export; the last order is a new vendor's.
+    const rows = Array.from({ length: 1_001 }, (_, i) =>
+      Array.from({ length: 8 }, () =>
+        euroOrder(String(10_000 + i), {
+          Shipping: "5",
+          "Shipping local": "5",
+          Status: "delivered",
+          "Received at": daysAgo(1),
+          ...(i === 1_000 ? { "Supplier ID": "", "Vendor name": "Last Vendor" } : {}),
+        }),
+      ),
+    ).flat();
+    const data = stockyExport(rows);
+    const rest = "One import adds up to 1,000 purchase orders. Import the file again to add the other 1.";
+
+    const preview = await previewStockyImport(dbA, data, "CAD");
+    expect(preview.purchaseOrders.added).toBe(1_000);
+    expect(preview.suppliers.fromVendors).toBe(0);
+    expect(preview.problems.map((p) => p.message)).toContain(rest);
+
+    const started = Date.now();
+    const first = await applyStockyImport(dbA, BUYER, data, "CAD");
+    const seconds = (Date.now() - started) / 1000;
+    console.info(`1,000 Stocky orders of 8 lines imported in ${seconds.toFixed(1)} s`);
+    expect(first.purchaseOrders).toMatchObject({ added: 1_000, alreadyImported: 0 });
+    expect(first.problems.map((p) => p.message)).toContain(rest);
+
+    const second = await applyStockyImport(dbA, BUYER, stockyExport(rows), "CAD");
+    expect(second.purchaseOrders).toMatchObject({ added: 1, alreadyImported: 1_000 });
+    expect(second.suppliers.fromVendors).toBe(1);
+  }, 600_000);
 
   function exportWith(files: Record<string, string>): StockyExport {
     return readStockyExport(

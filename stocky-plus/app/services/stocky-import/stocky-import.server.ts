@@ -39,6 +39,7 @@ import {
 import type {
   StockyExport,
   StockyProblem,
+  StockyPurchaseOrder,
   StockySupplier,
   StockySupplierProduct,
 } from "./stocky-export.server";
@@ -355,14 +356,15 @@ export async function previewStockyImport(
   }
   countLevels(counts, data, live, locations);
   const planned = new Set(suppliers.map((s) => s.source.stockyId));
-  counts.purchaseOrders = await previewStockyPurchaseOrders(
+  const preview = await previewStockyPurchaseOrders(
     db,
     data.purchaseOrders,
     data.deletedPurchaseOrders,
     (stockyId) => planned.has(stockyId),
     problems,
   );
-  const { vendors, existing } = await vendorSuppliers(db, data, suppliers);
+  counts.purchaseOrders = preview.counts;
+  const { vendors, existing } = await vendorSuppliers(db, preview.orders, suppliers);
   counts.suppliers.fromVendors = new Set(
     vendors.map(lowerName).filter((name) => !existing.has(name)),
   ).size;
@@ -400,11 +402,15 @@ function countLevels(
  * Vendors purchase orders are made out to that no supplier in the export is
  * named after, with the ProPo suppliers already named after them.
  */
-async function vendorSuppliers(db: TenantDb, data: StockyExport, suppliers: readonly SupplierPlan[]) {
+async function vendorSuppliers(
+  db: TenantDb,
+  orders: readonly StockyPurchaseOrder[],
+  suppliers: readonly SupplierPlan[],
+) {
   const names = new Set(suppliers.map((s) => lowerName(s.source.name)));
   const vendors = [
     ...new Set(
-      data.purchaseOrders.flatMap((order) =>
+      orders.flatMap((order) =>
         order.vendorName !== null && !names.has(lowerName(order.vendorName)) ? [order.vendorName] : [],
       ),
     ),
@@ -513,7 +519,7 @@ export async function applyStockyImport(
   }
 
   const stockyCurrency = new Map(data.suppliers.map((s) => [s.stockyId, s.currency]));
-  const { existing: existingVendors } = await vendorSuppliers(db, data, suppliers);
+  const { existing: existingVendors } = await vendorSuppliers(db, data.purchaseOrders, suppliers);
   const idByName = new Map([
     ...[...existingVendors].map(([key, supplier]) => [key, supplier.id] as const),
     ...suppliers.map((s) => [lowerName(s.source.name), idByStockyId.get(s.source.stockyId)!] as const),

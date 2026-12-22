@@ -220,13 +220,13 @@ describe("readStockyExport", () => {
     });
     expect([first!.shipping?.toFixed(), first!.adjustments?.toFixed()]).toEqual(["12.5", "-2"]);
     expect(
-      first!.lines.map((l) => [l.variantGid, l.orderedQty, l.receivedQty, l.cancelledQty, l.unitCost.toFixed(), l.sku, l.supplierCode]),
+      first!.lines.map((l) => [l.variantGid, l.orderedQty, l.receivedQty, l.cancelledQty, l.unitCost?.toFixed(), l.sku, l.supplierCode]),
     ).toEqual([
       ["gid://shopify/ProductVariant/1001", 10, 10, 0, "4.5", "TOTE-1", "AC-1"],
       // Delivered short: the units not expected any more are cancelled.
       ["gid://shopify/ProductVariant/1002", 5, 3, 2, "9", null, null],
     ]);
-    expect(second!.lines.map((l) => [l.receivedQty, l.cancelledQty, l.unitCost.toFixed()])).toEqual([[0, 0, "0"]]);
+    expect(second!.lines.map((l) => [l.receivedQty, l.cancelledQty, l.unitCost])).toEqual([[0, 0, null]]);
     // A supplier in its own currency carries its local amounts.
     expect(third!.shipping?.toFixed()).toBe("3");
     expect(third!.lines.map((l) => [l.status, l.receivedQty, l.cancelledQty])).toEqual([["rejected", 0, 6]]);
@@ -299,11 +299,124 @@ describe("readStockyExport limits (R251-3, R251-5)", () => {
     expect(Date.now() - started).toBeLessThan(2_000);
   });
 
-  it("refuses a purchase orders file past its row limit while reading it", () => {
-    const lines = `${PURCHASE_ORDER_ITEM_COLUMNS.join(",")}\n${"\n".repeat(200_001)}`;
-    expect(() => readStockyExport(exportZip({ "purchase_order_items.csv": lines }))).toThrow(
-      "purchase_order_items.csv: The file has more than 200,000 rows.",
+  it.each([
+    ["has too many rows", "\n".repeat(60_001), "purchase_order_items.csv: The file has more than 60,000 rows."],
+    ["is too large", " ".repeat(60_000_001), "purchase_order_items.csv is larger than this app accepts."],
+  ])("still reads the rest of an export whose purchase orders file %s (R264-6)", (_, filler, reason) => {
+    const data = readStockyExport(
+      exportZip({ "purchase_order_items.csv": `${PURCHASE_ORDER_ITEM_COLUMNS.join(",")}\n${filler}` }),
     );
+    expect(data.suppliers).toHaveLength(2);
+    expect(data.purchaseOrders).toEqual([]);
+    expect(data.problems).toContainEqual({
+      file: "purchase_order_items.csv",
+      line: 0,
+      message: `No purchase orders were read. ${reason}`,
+    });
+  });
+
+  it("reads a purchase orders file larger than the other files may be (R264-6)", () => {
+    const comment = "x".repeat(700);
+    const rows = Array.from({ length: 45_000 }, (_, i) => ({
+      "Purchase order ID": String(i % 1_000),
+      "Purchase order number": String(i % 1_000),
+      "Vendor name": "Shoreline Goods",
+      "Purchase order comment": comment,
+      "Variant Shopify ID": String(i),
+      "Quantity ordered": "1",
+      Status: "delivered",
+    }));
+    const csv = stockyCsv(PURCHASE_ORDER_ITEM_COLUMNS, rows);
+    expect(csv.length).toBeGreaterThan(30_000_000);
+    expect(readStockyExport(exportZip({ "purchase_order_items.csv": csv })).purchaseOrders).toHaveLength(1_000);
+  });
+
+  function readOrders(rows: Array<Record<string, string>>) {
+    return readStockyExport(
+      exportZip({
+        "purchase_order_items.csv": stockyCsv(
+          PURCHASE_ORDER_ITEM_COLUMNS,
+          rows.map((row) => ({
+            "Purchase order ID": "601",
+            "Purchase order number": "6001",
+            "Vendor name": "Shoreline Goods",
+            "Variant Shopify ID": "1001",
+            "Quantity ordered": "1",
+            Status: "not delivered",
+            ...row,
+          })),
+        ),
+      }),
+    );
+  }
+
+  it("lists what is wrong with a file whose every line has several problems", () => {
+    const bad = { "Quantity ordered": "1", "Item tax rate": "x", "Cost price locked": "x", "Received at": "x" };
+    const { problems } = readOrders(
+      Array.from({ length: 59_000 }, (_, i) => ({ ...bad, "Purchase order ID": String(i >> 3) })),
+    );
+    expect(problems.length).toBeGreaterThan(150_000);
+  });
+
+  it("leaves out an order with more than 1,000 lines and says so (R264-7)", () => {
+    const lines = (id: string, count: number) =>
+      Array.from({ length: count }, () => ({ "Purchase order ID": id, "Purchase order number": id }));
+    const { purchaseOrders, problems } = readOrders([...lines("7001", 1_001), ...lines("7002", 1_000)]);
+    expect(purchaseOrders.map((o) => [o.stockyId, o.lines.length])).toEqual([["7002", 1_000]]);
+    expect(problems).toContainEqual({
+      file: "purchase_order_items.csv",
+      line: 2,
+      message: "Purchase order 7001 was left out because it has more than 1,000 lines.",
+    });
+  });
+
+  it("dates an order by when it was made, else ordered, else issued (R264-2)", () => {
+    const created = (row: Record<string, string>) => readOrders([row]).purchaseOrders[0]!.createdAt;
+    const all = {
+      "Purchase order created at": "2025-02-01T10:00:00-05:00",
+      "Ordered at": "2025-02-03T10:00:00-05:00",
+      "Purchase order date": "2025-02-02",
+    };
+    expect(created(all)).toEqual(new Date("2025-02-01T15:00:00Z"));
+    expect(created({ ...all, "Purchase order created at": "" })).toEqual(new Date("2025-02-03T15:00:00Z"));
+    expect(created({ "Purchase order date": "2025-02-02" })).toEqual(new Date("2025-02-02T00:00:00Z"));
+    expect(created({})).toBeNull();
+  });
+
+  it("reads which orders are archived (R264-3)", () => {
+    expect(readOrders([{ "Purchase order archived": "true" }]).purchaseOrders[0]!.archived).toBe(true);
+    expect(readOrders([{ "Purchase order archived": "false" }]).purchaseOrders[0]!.archived).toBe(false);
+  });
+
+  it("tells a missing or zero cost from a real one, and refuses one too large to store (R264-5, R264-9)", () => {
+    const { purchaseOrders, problems } = readOrders([
+      { "Cost price locked": "" },
+      { "Cost price locked": "0.0" },
+      { "Cost price locked": "999999.9999" },
+      { "Cost price locked": "1000000" },
+    ]);
+    expect(purchaseOrders[0]!.lines.map((l) => l.unitCost?.toFixed() ?? null)).toEqual([
+      null,
+      null,
+      "999999.9999",
+      null,
+    ]);
+    expect(problems).toContainEqual({
+      file: "purchase_order_items.csv",
+      line: 5,
+      message: 'Cost price locked "1000000" is not a cost this app can store.',
+    });
+  });
+
+  it("says which order is short of a line that has no Shopify product (R264-11)", () => {
+    const { purchaseOrders, problems } = readOrders([{}, { "Variant Shopify ID": "" }]);
+    expect(purchaseOrders[0]!.lines).toHaveLength(1);
+    expect(problems).toContainEqual({
+      file: "purchase_order_items.csv",
+      line: 3,
+      message:
+        "Purchase order 6001: a line with no Shopify product was left out, so the order's total is lower than in Stocky.",
+    });
   });
 
   it("leaves out purchase orders in a currency that is not a 3-letter code", () => {

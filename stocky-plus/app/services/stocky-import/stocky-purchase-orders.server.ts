@@ -7,13 +7,15 @@
  * units on hand. An order with units still to come stays open, counts as
  * incoming and can be received or closed in ProPo like any other.
  */
-import { Prisma } from "@prisma/client";
 import type { TenantDb } from "../../tenant/tenant-db.server";
+import { roundMoney, ZERO } from "../../lib/purchasing/decimal";
 import type { PurchaseOrderStatus } from "../../lib/purchasing/status";
+import { STOCKY_ORDER_KEY_PREFIX } from "../../lib/purchasing/stocky-orders";
+import { computePurchaseOrderTotals, type ChargeInput } from "../../lib/purchasing/totals";
 import type { PurchasingActor } from "../purchasing/actor.server";
 import { recordPurchasingEvent } from "../purchasing/events.server";
 import { listLocations } from "../purchasing/locations.server";
-import { persistAllocation } from "../purchasing/purchase-order-records.server";
+import { PURCHASE_ORDER_TRANSACTION } from "../purchasing/purchase-order-records.server";
 import { leadTimeDaysBetween, refreshSupplierLeadTime } from "../purchasing/receiving.server";
 import {
   PURCHASE_ORDER_ITEMS as PURCHASE_ORDERS_FILE,
@@ -22,8 +24,12 @@ import {
 } from "./stocky-export.server";
 
 const KEY_CHUNK = 500;
-// An order can have thousands of lines, each given its share of the charges.
-const ORDER_TRANSACTION = { timeout: 30_000, maxWait: 10_000 };
+const MAX_NOTES = 4000;
+/**
+ * Most orders one import adds, so that it finishes while the merchant waits
+ * for the page. Importing the file again adds the next ones.
+ */
+export const MAX_ORDERS_PER_IMPORT = 1_000;
 
 export type StockyPurchaseOrderCounts = {
   added: number;
@@ -45,7 +51,7 @@ export type PurchaseOrderSuppliers = {
 };
 
 function creationKeyOf(order: StockyPurchaseOrder): string {
-  return `stocky-po:${order.stockyId}`;
+  return `${STOCKY_ORDER_KEY_PREFIX}${order.stockyId}`;
 }
 
 function poNumberOf(order: StockyPurchaseOrder): string {
@@ -73,6 +79,11 @@ export function stockyOrderOutcome(order: StockyPurchaseOrder): Outcome {
     if (line.receivedAt && (!lastReceivedAt || line.receivedAt > lastReceivedAt)) {
       lastReceivedAt = line.receivedAt;
     }
+  }
+  if (outstanding > 0 && order.archived) {
+    // Put away in Stocky with units never delivered: nothing is coming, and
+    // ProPo archives only finished orders.
+    return { status: received > 0 ? "CLOSED" : "CANCELLED", open: false, fullyReceivedAt: null };
   }
   if (outstanding > 0) {
     if (received > 0) return { status: "PARTIAL", open: true, fullyReceivedAt: null };
@@ -102,7 +113,8 @@ async function importedKeys(db: TenantDb, orders: readonly StockyPurchaseOrder[]
 
 /**
  * Orders not imported yet whose supplier is known. An order to a Stocky
- * supplier that was skipped is reported and left out.
+ * supplier that was skipped is reported and left out, and so are orders past
+ * what one import adds.
  */
 async function pending(
   db: TenantDb,
@@ -124,58 +136,101 @@ async function pending(
     }
     result.push(order);
   }
-  return { orders: result, alreadyImported: imported.size };
+  const later = result.length - MAX_ORDERS_PER_IMPORT;
+  if (later > 0) {
+    problems.push({
+      file: PURCHASE_ORDERS_FILE,
+      line: 0,
+      message: `One import adds up to ${MAX_ORDERS_PER_IMPORT.toLocaleString("en-US")} purchase orders. Import the file again to add the other ${later.toLocaleString("en-US")}.`,
+    });
+  }
+  return { orders: result.slice(0, MAX_ORDERS_PER_IMPORT), alreadyImported: imported.size };
 }
 
-/** What importing the orders would add, without changing anything. */
+/** The orders importing would add, with their counts. Changes nothing. */
 export async function previewStockyPurchaseOrders(
   db: TenantDb,
   orders: readonly StockyPurchaseOrder[],
   deleted: number,
   hasSupplier: (stockyId: string) => boolean,
   problems: StockyProblem[],
-): Promise<StockyPurchaseOrderCounts> {
+): Promise<{ counts: StockyPurchaseOrderCounts; orders: StockyPurchaseOrder[] }> {
   const plan = await pending(db, orders, hasSupplier, problems);
   return {
-    added: plan.orders.length,
-    alreadyImported: plan.alreadyImported,
-    open: plan.orders.filter((order) => stockyOrderOutcome(order).open).length,
-    deleted,
+    counts: {
+      added: plan.orders.length,
+      alreadyImported: plan.alreadyImported,
+      open: plan.orders.filter((order) => stockyOrderOutcome(order).open).length,
+      deleted,
+    },
+    orders: plan.orders,
   };
 }
 
-function lineData(order: StockyPurchaseOrder) {
+/**
+ * The order's lines with their shares of the charges, the same figures
+ * `persistAllocation` stores, worked out first so the lines go in at once.
+ */
+function lineData(order: StockyPurchaseOrder, charges: readonly ChargeInput[]) {
+  const { lines: shares } = computePurchaseOrderTotals(
+    order.lines.map((line, position) => ({
+      id: String(position),
+      position,
+      orderedQty: line.orderedQty,
+      cancelledQty: line.cancelledQty,
+      unitCost: line.unitCost ?? 0,
+      discountPercent: null,
+      taxRatePercent: line.taxRatePercent,
+      weightGrams: null,
+      volume: null,
+    })),
+    [...charges],
+    "COST",
+  );
   return order.lines.map((line, position) => ({
     shopifyVariantId: line.variantGid,
     vendorSku: line.supplierCode,
     orderedQty: line.orderedQty,
     receivedQty: line.receivedQty,
     cancelledQty: line.cancelledQty,
-    unitCost: line.unitCost,
-    manualCostOverride: true,
+    unitCost: line.unitCost ?? 0,
+    // A line Stocky has no cost for is flagged like any line without one.
+    manualCostOverride: line.unitCost !== null,
     taxRatePercent: line.taxRatePercent,
     productTitle: line.productTitle,
     variantTitle: line.variantTitle,
     sku: line.sku,
     barcode: line.barcode,
     note: line.note,
+    allocatedChargesTotal: shares[position]!.allocatedCharges,
+    allocatedLandedCost: shares[position]!.allocatedPerUnit,
     position,
   }));
 }
 
 function chargeData(order: StockyPurchaseOrder) {
-  const charges: Array<{ kind: "SHIPPING" | "OTHER" | "DISCOUNT"; amount: Prisma.Decimal; position: number }> = [];
-  if (order.shipping && order.shipping.gt(0)) {
-    charges.push({ kind: "SHIPPING", amount: order.shipping, position: charges.length });
-  }
-  if (order.adjustments && !order.adjustments.isZero()) {
-    charges.push({
-      kind: order.adjustments.isNegative() ? "DISCOUNT" : "OTHER",
-      amount: order.adjustments.abs(),
-      position: charges.length,
-    });
-  }
-  return charges;
+  const shipping = roundMoney(order.shipping ?? ZERO);
+  const adjustments = roundMoney(order.adjustments ?? ZERO);
+  return [
+    { kind: "SHIPPING" as const, amount: shipping },
+    { kind: adjustments.isNegative() ? ("DISCOUNT" as const) : ("OTHER" as const), amount: adjustments.abs() },
+  ]
+    .filter((charge) => !charge.amount.isZero())
+    .map((charge, position) => ({ ...charge, allocate: true, position }));
+}
+
+/**
+ * The order's internal notes. Stocky's help does not say which way round its
+ * exchange rate is, so none is kept, and an order still to be received in
+ * another currency says what that means.
+ */
+function notesOf(order: StockyPurchaseOrder, status: PurchaseOrderStatus, needsRate: boolean): string | null {
+  if (!needsRate) return order.notes;
+  const reminder =
+    status === "PARTIAL"
+      ? "Imported from Stocky without an exchange rate, so receiving the rest does not update average costs."
+      : "Imported from Stocky without an exchange rate. Set one before receiving, so that average costs are updated.";
+  return [reminder, order.notes].filter(Boolean).join("\n\n").slice(0, MAX_NOTES);
 }
 
 /** Adds the orders not imported yet. Each order is its own transaction. */
@@ -209,6 +264,7 @@ export async function applyStockyPurchaseOrders(
   }
   const known = new Set(locations.map((location) => location.gid));
   let relocated = 0;
+  let withoutRate = 0;
   const measured = new Set<string>();
 
   for (const order of plan.orders) {
@@ -225,7 +281,10 @@ export async function applyStockyPurchaseOrders(
         : fallback.gid;
     if (locationId !== order.receiveLocationGid) relocated++;
     const outcome = stockyOrderOutcome(order);
+    const needsRate = currency !== shopCurrency && (outcome.open || outcome.status === "DRAFT");
+    const charges = chargeData(order);
     const now = new Date();
+    const createdAt = order.createdAt && order.createdAt < now ? order.createdAt : now;
 
     const added = await db.$transaction(async (tx) => {
       const taken: Array<{ creationKey: string | null; poNumber: string | null }> =
@@ -245,10 +304,13 @@ export async function applyStockyPurchaseOrders(
           creationKey: creationKeyOf(order),
           status: outcome.status,
           currency,
-          draftedAt: now,
+          createdAt,
+          draftedAt: createdAt,
           orderedAt: order.orderedAt,
           fullyReceivedAt: outcome.fullyReceivedAt,
           cancelledAt: outcome.status === "CANCELLED" ? now : null,
+          closedAt: outcome.status === "CLOSED" ? now : null,
+          archivedAt: order.archived ? now : null,
           issuedOn: onDay(order.issuedOn),
           expectedOn: onDay(order.expectedOn),
           shipOn: onDay(order.shipOn),
@@ -257,13 +319,18 @@ export async function applyStockyPurchaseOrders(
           paymentDueOn: onDay(order.paymentDueOn),
           supplierOrderNumber: order.supplierOrderNumber,
           invoiceNumber: order.invoiceNumber,
-          notes: order.notes,
+          notes: notesOf(order, outcome.status, needsRate),
           createdByUserId: actor.type === "STAFF" ? actor.id : null,
-          lineItems: { create: lineData(order) },
-          charges: { create: chargeData(order) },
         },
       });
-      await persistAllocation(tx, po.id);
+      await tx.pOLineItem.createMany({
+        data: lineData(order, charges).map((line) => ({ ...line, purchaseOrderId: po.id })),
+      });
+      if (charges.length > 0) {
+        await tx.purchaseOrderCharge.createMany({
+          data: charges.map((charge) => ({ ...charge, purchaseOrderId: po.id })),
+        });
+      }
       if (outcome.status === "RECEIVED" && order.orderedAt && outcome.fullyReceivedAt) {
         await tx.leadTimeSnapshot.create({
           data: {
@@ -283,17 +350,25 @@ export async function applyStockyPurchaseOrders(
         details: { poNumber, source: "stocky", lineCount: order.lines.length },
       });
       return true;
-    }, ORDER_TRANSACTION);
+    }, PURCHASE_ORDER_TRANSACTION);
     if (!added) {
       counts.alreadyImported++;
       continue;
     }
     counts.added++;
     if (outcome.open) counts.open++;
+    if (needsRate) withoutRate++;
   }
 
   for (const supplierId of measured) {
     await db.$transaction((tx) => refreshSupplierLeadTime(tx, supplierId));
+  }
+  if (withoutRate > 0) {
+    problems.push({
+      file: PURCHASE_ORDERS_FILE,
+      line: 0,
+      message: `${withoutRate === 1 ? "1 open purchase order is" : `${withoutRate} open purchase orders are`} in another currency and came in without an exchange rate. The notes on each order say what to do.`,
+    });
   }
   if (relocated > 0) {
     problems.push({

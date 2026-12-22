@@ -8,8 +8,10 @@ const ORDERED_AT = new Date("2026-11-01T15:00:00Z");
 function order(
   lines: Array<{ ordered: number; received: number; cancelled?: number; receivedAt?: Date | null }>,
   orderedAt: Date | null = ORDERED_AT,
+  archived = false,
 ): StockyPurchaseOrder {
   return {
+    archived,
     orderedAt,
     lines: lines.map((line) => ({
       orderedQty: line.ordered,
@@ -49,5 +51,13 @@ describe("stockyOrderOutcome", () => {
     expect(stockyOrderOutcome(order([{ ordered: 3, received: 0 }])).status).toBe("ORDERED");
     expect(stockyOrderOutcome(order([{ ordered: 3, received: 0 }], null)).status).toBe("DRAFT");
     expect(stockyOrderOutcome(order([{ ordered: 3, received: 0, cancelled: 3 }])).status).toBe("CANCELLED");
+  });
+
+  it("finishes an archived order that still has units to come, so it is not incoming (R264-3)", () => {
+    const closed = stockyOrderOutcome(order([{ ordered: 3, received: 1 }], ORDERED_AT, true));
+    expect(closed).toEqual({ status: "CLOSED", open: false, fullyReceivedAt: null });
+    const cancelled = stockyOrderOutcome(order([{ ordered: 3, received: 0 }], ORDERED_AT, true));
+    expect(cancelled).toEqual({ status: "CANCELLED", open: false, fullyReceivedAt: null });
+    expect(stockyOrderOutcome(order([{ ordered: 3, received: 3 }], ORDERED_AT, true)).status).toBe("RECEIVED");
   });
 });
