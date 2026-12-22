@@ -190,6 +190,22 @@ export function DaysOfStock({ line }: { line: WorksheetLine }) {
   );
 }
 
+/** Photo, name and variant, with the row's badges under them when asked. */
+export function ProductCell({ line, badges }: { line: WorksheetLine; badges: boolean }) {
+  return (
+    <s-grid gridTemplateColumns="auto 1fr" gap="small-200" alignItems="center">
+      <s-thumbnail size="small" src={line.imageUrl ?? undefined} alt="" />
+      <s-stack direction="block" gap="small-400">
+        <s-text type="strong">{line.productTitle}</s-text>
+        {variantLabel(line) !== line.productTitle && (
+          <s-text color="subdued">{line.variantTitle}</s-text>
+        )}
+        {badges && <StatusBadges line={line} />}
+      </s-stack>
+    </s-grid>
+  );
+}
+
 /** A tick box that puts the row on the next purchase order. */
 export function TickCell({ line, name }: { line: WorksheetLine; name: string }) {
   const locked = useChangesLocked();
@@ -460,7 +476,8 @@ export function WorksheetTable({
   /**
    * When set, a first column of tick boxes submitted under this name. The
    * order columns then come before the data columns, so a table wider than the
-   * window scrolls the data, never the order box, out of sight.
+   * window scrolls the data, never the order box, out of sight, and the row's
+   * badges sit under the product name.
    */
   tickName?: string;
 }) {
@@ -490,7 +507,7 @@ export function WorksheetTable({
     <Fragment key="order">
       <SortableHeader label="Suggested" sortKey="suggested" numeric {...header} />
       <SortableHeader label="Order" sortKey="order" numeric {...header} />
-      <s-table-header>Status</s-table-header>
+      {!tickName && <s-table-header>Status</s-table-header>}
       <s-table-header>Details</s-table-header>
     </Fragment>
   );
@@ -509,9 +526,11 @@ export function WorksheetTable({
       <s-table-cell>
         <QuantityCell line={line} />
       </s-table-cell>
-      <s-table-cell>
-        <StatusBadges line={line} />
-      </s-table-cell>
+      {!tickName && (
+        <s-table-cell>
+          <StatusBadges line={line} />
+        </s-table-cell>
+      )}
       <s-table-cell>
         <s-button
           variant="tertiary"
@@ -528,7 +547,11 @@ export function WorksheetTable({
   return (
     <s-table>
       <s-table-header-row>
-        {tickName && <s-table-header>Select</s-table-header>}
+        {tickName && (
+          <s-table-header>
+            <s-text accessibilityVisibility="exclusive">Select</s-text>
+          </s-table-header>
+        )}
         <SortableHeader label="Product" sortKey="product" listSlot="primary" {...header} />
         {tickName ? [orderHeaders, dataHeaders] : [dataHeaders, orderHeaders]}
       </s-table-header-row>
@@ -545,15 +568,7 @@ export function WorksheetTable({
                   table scrolls sideways instead of squeezing the name into
                   the next column. */}
               <s-box minInlineSize={PRODUCT_MIN_WIDTH}>
-                <s-grid gridTemplateColumns="auto 1fr" gap="small-200" alignItems="center">
-                  <s-thumbnail size="small" src={line.imageUrl ?? undefined} alt="" />
-                  <s-stack direction="block" gap="none">
-                    <s-text type="strong">{line.productTitle}</s-text>
-                    {variantLabel(line) !== line.productTitle && (
-                      <s-text color="subdued">{line.variantTitle}</s-text>
-                    )}
-                  </s-stack>
-                </s-grid>
+                <ProductCell line={line} badges={tickName != null} />
               </s-box>
             </s-table-cell>
             {tickName ? [orderCells(line), dataCells(line)] : [dataCells(line), orderCells(line)]}

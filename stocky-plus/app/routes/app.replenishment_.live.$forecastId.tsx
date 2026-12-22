@@ -133,7 +133,7 @@ const COLUMNS_MODAL_ID = "live-columns";
 const LEVELS_MODAL_ID = "live-levels";
 
 /** Desktop table from this width up; a card per variant below it. */
-const WIDE = "@container (inline-size > 640px)";
+const WIDE = "@container (inline-size >= 600px)";
 
 function TabButtons({ tab, path, suppliers }: { tab: Tab; path: string; suppliers: number }) {
   const labels: Record<Tab, string> = {

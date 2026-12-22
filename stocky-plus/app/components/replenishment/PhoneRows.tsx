@@ -3,7 +3,7 @@ import { variantLabel } from "../../lib/replenishment/worksheet/labels";
 import type { WorksheetLine } from "../../lib/replenishment/worksheet/store.server";
 import { quantity } from "./format";
 import { Metric } from "./Metric";
-import { QuantityCell, StatusBadges, TickCell } from "./WorksheetTable";
+import { ProductCell, QuantityCell, TickCell } from "./WorksheetTable";
 
 /**
  * The worksheet on a phone: one compact card per variant with the numbers a
@@ -22,23 +22,16 @@ export function PhoneRows({
   onOpenDetail: (line: WorksheetLine) => void;
 }) {
   return (
-    <s-stack direction="block" gap="base">
+    <s-stack direction="block" gap="small-200">
       {lines.map((line) => {
         const label = variantLabel(line);
         return (
-          <s-box key={line.id} padding="base" border="base" borderRadius="base">
+          <s-box key={line.id} padding="small-200" border="base" borderRadius="base">
             <s-stack direction="block" gap="small-200">
-              <s-grid gridTemplateColumns="auto auto 1fr" gap="small-200" alignItems="center">
+              <s-grid gridTemplateColumns="auto 1fr" gap="small-200" alignItems="center">
                 <TickCell line={line} name={tickName} />
-                <s-thumbnail size="small" src={line.imageUrl ?? undefined} alt="" />
-                <s-stack direction="block" gap="none">
-                  <s-text type="strong">{line.productTitle}</s-text>
-                  {label !== line.productTitle && (
-                    <s-text color="subdued">{line.variantTitle}</s-text>
-                  )}
-                </s-stack>
+                <ProductCell line={line} badges />
               </s-grid>
-              <StatusBadges line={line} />
               <s-grid gridTemplateColumns="repeat(4, 1fr)" gap="small-200">
                 <Metric label="Available" value={quantity(line.availableQuantity)} />
                 <Metric label="Per day" value={formatDecimal(line.unitsPerDay)} />
@@ -49,12 +42,13 @@ export function PhoneRows({
                 <s-text color="subdued">Order</s-text>
                 <QuantityCell line={line} />
                 <s-button
+                  variant="tertiary"
                   commandFor={detailModalId}
                   command="--show"
                   accessibilityLabel={`How the quantity for ${label} was calculated`}
                   onClick={() => onOpenDetail(line)}
                 >
-                  View
+                  Details
                 </s-button>
               </s-grid>
             </s-stack>
