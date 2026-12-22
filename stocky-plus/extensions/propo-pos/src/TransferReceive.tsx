@@ -12,6 +12,7 @@ import {
   mostCountedIn,
   nextTransferLimit,
   TRANSFER_LIST_FIRST,
+  OLDER_TRANSFERS_NOTE,
   postTransferReceipt,
   transferHeading,
   sendTransferCount,
@@ -125,9 +126,7 @@ function TransferList({
                     <s-button onClick={() => setLimit(moreLimit)}>Show more transfers</s-button>
                   )}
                   {state.hasMore && moreLimit === null && (
-                    <s-text color="subdued">
-                      More transfers are on their way. Receive some, then they appear here.
-                    </s-text>
+                    <s-text color="subdued">{OLDER_TRANSFERS_NOTE}</s-text>
                   )}
                 </s-stack>
               ))}

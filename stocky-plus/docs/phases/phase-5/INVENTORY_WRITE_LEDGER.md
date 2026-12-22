@@ -734,6 +734,9 @@ or after "Show more transfers". The list is put in order from the 100
 transfers sent last (`POS_TRANSFER_SCAN_SIZE`); their line quantities are
 read 20 transfers at a time and folded into totals (`transferListTotals`),
 and no further once the list is full of transfers with units to receive.
+When the device shows all 100 and more are in transit, it says that only the
+100 sent last are shown and that an older one can be received from Transfers
+in ProPo on the web, where the list pages through every transfer.
 
 Not built yet: approval before a transfer ships, and a paper size the
 merchant picks (the size follows the location's country, see Papers).
