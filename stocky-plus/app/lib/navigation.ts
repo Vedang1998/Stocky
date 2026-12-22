@@ -47,7 +47,6 @@ export const SETTINGS_SECTIONS: readonly SettingsLink[] = [
       "The forecast method, cover days and stock rules a new worksheet opens with.",
     links: [
       { label: "Worksheet defaults", href: "/app/replenishment/settings" },
-      { label: "Smart Forecast", href: "/app/replenishment/smart-forecast" },
       { label: "Min and max level history", href: "/app/replenishment/level-history" },
     ],
   },
