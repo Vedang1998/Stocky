@@ -17,6 +17,7 @@ import { RECEIVING_OFF_MESSAGE } from "../lib/po-display";
 import { findScannedLine, readCount } from "../lib/purchasing/receiving-scan";
 import { STATUS_LABELS, STATUS_TONES } from "../lib/purchasing/status";
 import { submitOnEnter } from "../lib/submit-on-enter";
+import { useReviewRequest } from "../lib/use-review-request";
 import {
   readPlanAccess,
   requirePlanFor,
@@ -31,6 +32,7 @@ import {
   getReceivingWorksheet,
   type ReceivableLine,
 } from "../services/purchasing/receiving.server";
+import { asksForReview } from "../services/review-prompt.server";
 import { requireAdminTenant } from "../tenant/require-admin-tenant.server";
 
 export const loader = async ({ request, params }: LoaderFunctionArgs) => {
@@ -80,7 +82,9 @@ export const action = async ({ request, params }: ActionFunctionArgs) => {
   await requirePlanFor(step, context.db, context.admin, {
     document: "purchase order receipt",
   });
-  return receiveDelivery(context, params.id ?? "", form);
+  const result = await receiveDelivery(context, params.id ?? "", form);
+  if (!result.ok) return result;
+  return { ...result, askForReview: await asksForReview(context.db, result) };
 };
 
 function labelsHref(
@@ -110,6 +114,7 @@ export default function ReceiveDelivery() {
   // A refused submission keeps its key and what was typed; anything else
   // starts a fresh form.
   const formKey = failure?.idempotencyKey ?? idempotencyKey;
+  useReviewRequest(success?.askForReview === true);
 
   return (
     <s-page heading={`Receive ${order.poNumber}`}>

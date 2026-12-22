@@ -9,13 +9,16 @@ import type {
   SubscriptionRecord,
 } from "./entitlements";
 import {
+  ENDED_PLAN_READ_PAUSE_MS,
   ENDED_PLAN_READ_TIMEOUT_MS,
+  forgetEndedPlanReadsForTests,
   getShopEntitlements,
   persistEntitlementSnapshot,
   refreshPlanSnapshotAfterAuth,
   PLAN_REFUSAL_HEADER,
   requireActivePlanSnapshot,
   requireCapability,
+  requireCapabilityToRead,
   requireCapabilityToStart,
 } from "./entitlements.server";
 import { PLAN_CATALOG_VERSION, findSelfServePlan } from "./plans";
@@ -132,9 +135,11 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-// Each test counts afresh: the answer is reused per shop for a minute.
+// Each test counts and reads afresh: plan-limit answers are reused per shop
+// for a minute, and a failed ended-plan read pauses the next ones.
 beforeEach(() => {
   forgetPlanLimitCountsForTests();
+  forgetEndedPlanReadsForTests();
 });
 
 describe("requireActivePlanSnapshot", () => {
@@ -430,6 +435,91 @@ describe("requireActivePlanSnapshot", () => {
       expect(makeAdmin).toHaveBeenCalledTimes(1);
     });
 
+    it("shares one read of Shopify among a shop's requests in flight (R212-3)", async () => {
+      vi.useFakeTimers();
+      try {
+        vi.spyOn(console, "error").mockImplementation(() => {});
+        const admin = { graphql: vi.fn(() => new Promise(() => {})) };
+
+        const decided = Promise.all(
+          Array.from({ length: 20 }, () => gate(endedDb().db, admin)),
+        );
+        await vi.advanceTimersByTimeAsync(ENDED_PLAN_READ_TIMEOUT_MS);
+
+        for (const response of await decided) {
+          expect((response as Response).status).toBe(403);
+        }
+        expect(admin.graphql).toHaveBeenCalledTimes(1);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("decides on the stored plan without reading Shopify for a while after a failed read (R212-3)", async () => {
+      vi.useFakeTimers();
+      try {
+        const error = vi.spyOn(console, "error").mockImplementation(() => {});
+        const admin = {
+          graphql: vi.fn(async () => {
+            throw new Error("Shopify unavailable");
+          }),
+        };
+
+        for (let request = 0; request < 20; request += 1) {
+          const response = await gate(endedDb().db, admin);
+          expect((response as Response).status).toBe(403);
+        }
+        expect(admin.graphql).toHaveBeenCalledTimes(1);
+        expect(error).toHaveBeenCalledTimes(1);
+
+        await vi.advanceTimersByTimeAsync(ENDED_PLAN_READ_PAUSE_MS - 1);
+        await gate(endedDb().db, admin);
+        expect(admin.graphql).toHaveBeenCalledTimes(1);
+
+        await vi.advanceTimersByTimeAsync(1);
+        const renewed = fakeAdmin([adminSubscription()]);
+        expect(await gate(endedDb().db, renewed)).toBe("allowed");
+        expect(renewed.graphql).toHaveBeenCalled();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("pauses after a read that ran out of time, and reads again once it lands (R212-3)", async () => {
+      vi.useFakeTimers();
+      try {
+        vi.spyOn(console, "error").mockImplementation(() => {});
+        let answer: (value: unknown) => void = () => {};
+        const slow = {
+          graphql: vi.fn(
+            () =>
+              new Promise((resolve) => {
+                answer = resolve;
+              }),
+          ),
+        };
+
+        const first = gate(endedDb().db, slow);
+        await vi.advanceTimersByTimeAsync(ENDED_PLAN_READ_TIMEOUT_MS);
+        expect(((await first) as Response).status).toBe(403);
+        expect(((await gate(endedDb().db, slow)) as Response).status).toBe(403);
+        expect(slow.graphql).toHaveBeenCalledTimes(1);
+
+        // The late answer is stored (R212-1) and ends the pause.
+        answer({
+          json: async () => ({
+            data: { currentAppInstallation: { activeSubscriptions: [] } },
+          }),
+        });
+        await vi.advanceTimersByTimeAsync(0);
+        const again = fakeAdmin([adminSubscription()]);
+        expect(await gate(endedDb().db, again)).toBe("allowed");
+        expect(again.graphql).toHaveBeenCalled();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
     it("does not read Shopify for a shop that has no plan", async () => {
       const admin = fakeAdmin([adminSubscription()]);
       for (const row of [{ subscriptionActive: false }, null]) {
@@ -505,6 +595,30 @@ describe("requireCapability", () => {
         "core.replenishment",
       ),
     );
+    expect(response.status).toBe(403);
+  });
+});
+
+describe("requireCapabilityToRead (records stay readable without a plan)", () => {
+  it("lets a shop with no active plan, or an unrecognized one, read its records", () => {
+    for (const entitlements of [
+      { state: "no_subscription", catalogVersion: PLAN_CATALOG_VERSION },
+      {
+        state: "unrecognized_plan",
+        catalogVersion: PLAN_CATALOG_VERSION,
+        subscription: { ...record, name: "Legacy Gold", planHandle: null },
+      },
+    ] satisfies ShopEntitlements[]) {
+      expect(() => requireCapabilityToRead(entitlements, "core.replenishment")).not.toThrow();
+    }
+  });
+
+  it("allows a capability the active plan includes", () => {
+    expect(() => requireCapabilityToRead(onEssentials, "core.replenishment")).not.toThrow();
+  });
+
+  it("still refuses a capability the active plan leaves out", async () => {
+    const response = await denial(() => requireCapabilityToRead(onEssentials, "forecast.smart"));
     expect(response.status).toBe(403);
   });
 });
