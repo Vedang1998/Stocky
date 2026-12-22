@@ -3073,6 +3073,7 @@ describe("Transfers without an active plan", () => {
         subscriptionActive: true,
         subscriptionPlan: true,
         subscriptionEndsAt: true,
+        trialEndsAt: true,
       },
     });
   });
