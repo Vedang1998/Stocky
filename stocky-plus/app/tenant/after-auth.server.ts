@@ -3,7 +3,8 @@
  * 1. Receive Shopify-verified session
  * 2. Normalize session.shop
  * 3. Upsert/resolve canonical Shop through bootstrap
- * 4. Reactivate processing when previously UNINSTALLED (PR 4)
+ * 4. Note the verified authorization on the shop row, and reactivate
+ *    processing when previously UNINSTALLED (PR 4)
  * 5. Create branded tenant authority
  * 6. Create ShopSettings through tenant-bound access, tolerating a
  *    concurrent creator (issue #73)
@@ -45,6 +46,10 @@ export async function runAfterAuthTenantBootstrap(
 }
 
 async function bootstrapTenant(session: Session): Promise<AfterAuthResult> {
+  // Shopify has just verified this authorization. Read the clock before any
+  // other work: an uninstall triggered after this moment must not look older
+  // than the authorization.
+  const authorizedAt = new Date();
   const { shop, tenant } = await resolveAuthorityAfterVerifiedAuth({
     verifiedDomain: session.shop,
     source: "verified_scheduler",
@@ -55,6 +60,7 @@ async function bootstrapTenant(session: Session): Promise<AfterAuthResult> {
   try {
     const result = await reactivateShopAfterVerifiedReinstall({
       verifiedDomain: session.shop,
+      authorizedAt,
     });
     reactivated = result.reactivated;
   } catch (error) {

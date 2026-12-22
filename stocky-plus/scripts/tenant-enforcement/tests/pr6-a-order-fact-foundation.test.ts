@@ -28,6 +28,7 @@ import {
   STOCK_HISTORY_DIRECT_MERCHANT_MODELS,
   STOCKTAKE_HISTORY_DIRECT_MERCHANT_MODELS,
   ADJUSTMENT_REASON_DIRECT_MERCHANT_MODELS,
+  AVERAGE_COST_DIRECT_MERCHANT_MODELS,
 } from "../../../app/tenant/models";
 import { getMigrationClient, getRuntimeClient } from "../connection";
 import {
@@ -46,6 +47,7 @@ import {
   STOCK_HISTORY_ADDED_MERCHANT_TABLE_COUNT,
   STOCKTAKE_HISTORY_ADDED_MERCHANT_TABLE_COUNT,
   ADJUSTMENT_REASON_ADDED_MERCHANT_TABLE_COUNT,
+  AVERAGE_COST_ADDED_MERCHANT_TABLE_COUNT,
 } from "../manifest";
 import { verifyRoles } from "../roles";
 import {
@@ -448,7 +450,8 @@ describe.sequential("PR6-A order / refund fact foundation", () => {
       REPLENISHMENT_DIRECT_MERCHANT_MODELS.length +
       STOCK_HISTORY_DIRECT_MERCHANT_MODELS.length +
       STOCKTAKE_HISTORY_DIRECT_MERCHANT_MODELS.length +
-      ADJUSTMENT_REASON_DIRECT_MERCHANT_MODELS.length;
+      ADJUSTMENT_REASON_DIRECT_MERCHANT_MODELS.length +
+      AVERAGE_COST_DIRECT_MERCHANT_MODELS.length;
     const laterChildAdds = 0;
     expect(DIRECT_MERCHANT_MODELS).toHaveLength(
       PRE_PR6_A_DIRECT_MERCHANT_MODEL_COUNT +
@@ -471,7 +474,8 @@ describe.sequential("PR6-A order / refund fact foundation", () => {
         REPLENISHMENT_ADDED_MERCHANT_TABLE_COUNT +
         STOCK_HISTORY_ADDED_MERCHANT_TABLE_COUNT +
         STOCKTAKE_HISTORY_ADDED_MERCHANT_TABLE_COUNT +
-        ADJUSTMENT_REASON_ADDED_MERCHANT_TABLE_COUNT,
+        ADJUSTMENT_REASON_ADDED_MERCHANT_TABLE_COUNT +
+        AVERAGE_COST_ADDED_MERCHANT_TABLE_COUNT,
     );
     expect(
       INVENTORY_OPERATION_ADDED_MERCHANT_TABLE_COUNT +
@@ -479,7 +483,8 @@ describe.sequential("PR6-A order / refund fact foundation", () => {
         REPLENISHMENT_ADDED_MERCHANT_TABLE_COUNT +
         STOCK_HISTORY_ADDED_MERCHANT_TABLE_COUNT +
         STOCKTAKE_HISTORY_ADDED_MERCHANT_TABLE_COUNT +
-        ADJUSTMENT_REASON_ADDED_MERCHANT_TABLE_COUNT,
+        ADJUSTMENT_REASON_ADDED_MERCHANT_TABLE_COUNT +
+        AVERAGE_COST_ADDED_MERCHANT_TABLE_COUNT,
     ).toBe(laterDirectAdds + laterChildAdds);
     expect(MERCHANT_TABLES).toHaveLength(EXPECTED_MERCHANT_TABLE_COUNT);
     expect(MERCHANT_SQL_TABLES).toHaveLength(EXPECTED_MERCHANT_TABLE_COUNT);
@@ -623,7 +628,8 @@ describe.sequential("PR6-A order / refund fact foundation", () => {
       expect(restored.ok).toBe(true);
       const role =
         process.env.STOCKY_CONTROL_PLANE_ROLE?.trim() || "stocky_control_plane";
-      expect(CONTROL_PLANE_SHOP_COLUMNS).toHaveLength(9);
+      expect(CONTROL_PLANE_SHOP_COLUMNS).toHaveLength(10);
+      expect(CONTROL_PLANE_SHOP_COLUMNS).toContain("lastAuthorizedAt");
       expect(CONTROL_PLANE_SHOP_SELECT_ONLY_COLUMNS).toEqual([
         "ianaTimezone",
         "currencyCode",

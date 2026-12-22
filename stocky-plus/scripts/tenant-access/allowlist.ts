@@ -132,6 +132,9 @@ const TEST_FILES = [
   "app/tenant/__tests__/db-isolation/replenishment-worksheet.test.ts",
   "app/tenant/__tests__/db-isolation/daily-stock-snapshots.test.ts",
   "app/tenant/__tests__/db-isolation/first-install-race.test.ts",
+  "app/tenant/__tests__/db-isolation/plan-limits.test.ts",
+  "app/tenant/__tests__/db-isolation/stocky-import.test.ts",
+  "app/tenant/__tests__/where-relation-filters.test.ts",
 ] as const;
 
 const ENFORCEMENT_FILES = [
@@ -187,6 +190,7 @@ const ENFORCEMENT_FILES = [
   "scripts/tenant-enforcement/tests/pos-transfer-receive.test.ts",
   "scripts/tenant-enforcement/tests/transfer-workflow.test.ts",
   "scripts/tenant-enforcement/tests/stocktake-transfer-ledger-race.test.ts",
+  "scripts/tenant-enforcement/tests/transfer-suggestions.test.ts",
 ] as const;
 
 function backfillExceptions(): AccessException[] {

@@ -11,7 +11,6 @@ import {
   useNavigation,
 } from "react-router";
 import { boundary } from "@shopify/shopify-app-react-router/server";
-import { requireActivePlanSnapshot } from "../billing/entitlements.server";
 import { ActionFeedback } from "../components/ActionFeedback";
 import { PlanRequiredBanner } from "../components/PlanRequiredBanner";
 import { isInventoryWriteEnabled } from "../lib/feature-flags.server";
@@ -27,7 +26,14 @@ import {
   readFormId,
 } from "../services/inventory-writes/form-values";
 import { listSyncedLocations } from "../services/inventory-writes/locations.server";
-import { readPlanAccess } from "../services/inventory-writes/plan-access.server";
+import {
+  readPlanAccess,
+  requirePlanFor,
+} from "../services/inventory-writes/plan-access.server";
+import {
+  TRANSFER_FINISH_STEPS,
+  transferPlanStep,
+} from "../services/inventory-writes/plan-steps";
 import { readShopTimeZone } from "../services/inventory-writes/shop-clock.server";
 import { formatShopTime } from "../services/inventory-writes/shop-time";
 import { itemCount, staffText } from "../services/stocktakes/stocktake-display";
@@ -42,6 +48,11 @@ import {
   shipNextTransferShipment,
   shipTransfer,
 } from "../services/transfers/transfer.server";
+import {
+  isTransferBusy,
+  TRANSFER_BUSY_MESSAGE,
+  warnTransferBusy,
+} from "../services/transfers/transfer-core.server";
 import {
   closeTransfer,
   countInOutstandingUnits,
@@ -86,7 +97,7 @@ const LINE_NOT_FOUND = "Transfer line not found";
 const QUANTITY_LIMIT = MAX_TRANSFER_LINE_QUANTITY.toLocaleString("en-US");
 
 export const loader = async ({ request, params }: LoaderFunctionArgs) => {
-  const { db, tenant } = await requireAdminTenant({ request, params });
+  const { admin, db, tenant } = await requireAdminTenant({ request, params });
   const transferId = readFormId(params.id);
   const transfer = transferId ? await getTransfer(db, transferId) : null;
   if (!transfer) throw new Response(NOT_FOUND, { status: 404 });
@@ -97,7 +108,7 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
     lines,
     history,
     locations,
-    { planActive, planEnded },
+    { planActive, planEnded, overLimit },
     timeZone,
     inTransitValue,
   ] = await Promise.all([
@@ -108,7 +119,7 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
     }),
     getTransferHistory(db, transfer.id),
     listSyncedLocations(db),
-    readPlanAccess(db),
+    readPlanAccess(db, admin),
     readShopTimeZone(tenant),
     getTransferInTransitValue(db, transfer),
   ]);
@@ -134,6 +145,7 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
         ),
     planActive,
     planEnded,
+    overLimit,
     timeZone,
     inTransitValue,
     writesEnabled: isInventoryWriteEnabled("transferWrites"),
@@ -155,27 +167,80 @@ const keptItems = (items: FormDataEntryValue | null) =>
     ? items
     : undefined;
 
-export const action = async ({ request, params }: ActionFunctionArgs) => {
+/**
+ * A step refused before it ran, answered like any other failed step of the
+ * page: the scan field takes the next code and a pasted list is not lost.
+ */
+const refusedStep = (error: string, form: FormData) => {
+  const intent = form.get("intent");
+  return {
+    error,
+    ...(intent === "addItem" || intent === "scan"
+      ? { scannedAt: Date.now() }
+      : {}),
+    ...(intent === "addItems" ? { items: keptItems(form.get("items")) } : {}),
+  };
+};
+
+/** The steps of this page, by the name its forms send. */
+const STEPS = new Set([
+  "addItem",
+  "addItems",
+  "setQuantity",
+  "pick",
+  "remove",
+  "ship",
+  "shipsInParts",
+  "shipNext",
+  "cancel",
+  "scan",
+  "countIn",
+  "reject",
+  "countInAll",
+  "postReceipt",
+  "receiveAll",
+  "close",
+]);
+
+/** A step as the server log names it: one of this page's own, never text as typed. */
+const loggedStep = (intent: FormDataEntryValue | null): string =>
+  typeof intent === "string" && STEPS.has(intent) ? intent : "unknown";
+
+/**
+ * A step that ran out of time, as one does that waits behind another request
+ * on the same transfer, is answered with a message and not an error page.
+ */
+export const action = async (args: ActionFunctionArgs) => {
+  // The form is read again for the answer; the step itself consumes it.
+  const copy = args.request.clone();
+  try {
+    return await changeTransfer(args);
+  } catch (err) {
+    if (!isTransferBusy(err)) throw err;
+    const form = await copy.formData();
+    warnTransferBusy(
+      readFormId(args.params.id) ?? "unknown",
+      loggedStep(form.get("intent")),
+      err,
+    );
+    return refusedStep(TRANSFER_BUSY_MESSAGE, form);
+  }
+};
+
+const changeTransfer = async ({ request, params }: ActionFunctionArgs) => {
   const { admin, db, actor } = await requireAdminTenantWithActor({
     request,
     params,
   });
-  await requireActivePlanSnapshot(db);
-  const transferId = readFormId(params.id);
-  if (!transferId) return { error: NOT_FOUND };
   const form = await request.formData();
   const intent = form.get("intent");
-  if (!actor) {
-    // Refused like any other failed step of the page: the scan field takes
-    // the next code and a pasted list is not lost.
-    return {
-      error: STAFF_REQUIRED_MESSAGE,
-      ...(intent === "addItem" || intent === "scan"
-        ? { scannedAt: Date.now() }
-        : {}),
-      ...(intent === "addItems" ? { items: keptItems(form.get("items")) } : {}),
-    };
-  }
+  // Without an active plan a transfer already under way can still be counted
+  // in, closed or cancelled; every other step needs one.
+  const step = transferPlanStep(intent);
+  await requirePlanFor(step, db, admin);
+  const transferId = readFormId(params.id);
+  if (!transferId) return { error: NOT_FOUND };
+  if (!actor) return refusedStep(STAFF_REQUIRED_MESSAGE, form);
 
   if (intent === "addItem") {
     const scannedAt = Date.now();
@@ -592,14 +657,24 @@ export default function TransferDetail() {
     attention,
     planActive,
     planEnded,
+    overLimit,
     timeZone,
     inTransitValue,
     writesEnabled,
   } = useLoaderData<typeof loader>();
   const actionData = useActionData<typeof action>();
-  // Nothing is submitted twice, and nothing at all without an active plan.
-  const locked = useNavigation().state !== "idle" || !planActive;
+  const busy = useNavigation().state !== "idle";
+  // Nothing is submitted twice, and without an active plan nothing new is
+  // started. A transfer already under way can still be counted in, closed
+  // or cancelled without one (owner decision 2026-12-11): the steps the
+  // action lets through stay open here.
+  const stepOpen = (step: string) =>
+    planActive || TRANSFER_FINISH_STEPS.has(step);
+  const lockedFor = (step: string) => busy || !stepOpen(step);
+  const locked = busy || !planActive;
   // Enter in a field submits too, so it is taken away with the buttons.
+  const enterFor = (step: string) =>
+    stepOpen(step) ? submitOnEnter : undefined;
   const onEnter = planActive ? submitOnEnter : undefined;
   const [confirming, setConfirming] = useState<
     "cancel" | "RETURNED" | "WRITTEN_OFF" | null
@@ -662,7 +737,18 @@ export default function TransferDetail() {
       </s-link>
 
       {!planActive && (
-        <PlanRequiredBanner records="This transfer" ended={planEnded} />
+        <PlanRequiredBanner
+          records="This transfer"
+          ended={planEnded}
+          finishing={
+            inTransit
+              ? "This transfer has shipped, so it can still be received and closed."
+              : draft
+                ? "This draft can still be cancelled."
+                : undefined
+          }
+          overLimit={overLimit}
+        />
       )}
       {managedByShopify ? (
         <s-banner
@@ -886,7 +972,11 @@ export default function TransferDetail() {
       {receivable && (
         <s-section heading="Receive items">
           <s-stack direction="block" gap="base">
-            <Form method="post" onKeyDown={onEnter} key={scannedAt ?? 0}>
+            <Form
+              method="post"
+              onKeyDown={enterFor("scan")}
+              key={scannedAt ?? 0}
+            >
               <input type="hidden" name="intent" value="scan" />
               <s-stack direction="inline" gap="base" alignItems="end">
                 <s-text-field
@@ -905,7 +995,7 @@ export default function TransferDetail() {
                 <s-button
                   type="submit"
                   variant="primary"
-                  {...disabledWhen(locked)}
+                  {...disabledWhen(lockedFor("scan"))}
                 >
                   Count in
                 </s-button>
@@ -921,7 +1011,7 @@ export default function TransferDetail() {
                 <s-button
                   type="submit"
                   variant="secondary"
-                  {...disabledWhen(locked)}
+                  {...disabledWhen(lockedFor("countInAll"))}
                 >
                   Count in all {unitCount(totals.outstandingUnits)} still to
                   come
@@ -1081,8 +1171,8 @@ export default function TransferDetail() {
                           label={`Units of ${line.title} counted in`}
                           value={line.pendingReceiveQty}
                           max={line.shipQty}
-                          locked={locked}
-                          onEnter={onEnter}
+                          locked={lockedFor("countIn")}
+                          onEnter={enterFor("countIn")}
                         />
                       ) : (
                         line.pendingReceiveQty
@@ -1092,7 +1182,7 @@ export default function TransferDetail() {
                       {receivable ? (
                         <Form
                           method="post"
-                          onKeyDown={onEnter}
+                          onKeyDown={enterFor("reject")}
                           key={`reject:${line.rejectedQty}:${line.rejectNote ?? ""}`}
                         >
                           <input type="hidden" name="intent" value="reject" />
@@ -1117,7 +1207,7 @@ export default function TransferDetail() {
                             <s-button
                               type="submit"
                               variant="secondary"
-                              {...disabledWhen(locked)}
+                              {...disabledWhen(lockedFor("reject"))}
                             >
                               Save
                             </s-button>
@@ -1313,7 +1403,7 @@ export default function TransferDetail() {
                     type="submit"
                     variant="primary"
                     tone="critical"
-                    {...disabledWhen(locked)}
+                    {...disabledWhen(lockedFor("cancel"))}
                   >
                     Cancel transfer
                   </s-button>
@@ -1405,7 +1495,7 @@ export default function TransferDetail() {
               <s-button
                 type="submit"
                 variant="primary"
-                {...disabledWhen(locked || !writesEnabled)}
+                {...disabledWhen(lockedFor("cancel") || !writesEnabled)}
               >
                 Finish putting stock back
               </s-button>
@@ -1428,7 +1518,9 @@ export default function TransferDetail() {
                   <s-button
                     type="submit"
                     variant="primary"
-                    {...disabledWhen(locked || !writesEnabled)}
+                    {...disabledWhen(
+                      lockedFor("postReceipt") || !writesEnabled,
+                    )}
                   >
                     Post receipt
                   </s-button>
@@ -1446,7 +1538,7 @@ export default function TransferDetail() {
                   <s-button
                     type="submit"
                     variant="primary"
-                    {...disabledWhen(locked || !writesEnabled)}
+                    {...disabledWhen(lockedFor("receiveAll") || !writesEnabled)}
                   >
                     Receive all {unitCount(totals.outstandingUnits)}
                   </s-button>
@@ -1484,7 +1576,7 @@ export default function TransferDetail() {
                 <s-button
                   type="submit"
                   variant="primary"
-                  {...disabledWhen(locked)}
+                  {...disabledWhen(lockedFor("close"))}
                 >
                   Finish transfer
                 </s-button>
@@ -1512,7 +1604,8 @@ export default function TransferDetail() {
                   variant="primary"
                   tone="critical"
                   {...disabledWhen(
-                    locked || (confirming === "RETURNED" && !writesEnabled),
+                    lockedFor("close") ||
+                      (confirming === "RETURNED" && !writesEnabled),
                   )}
                 >
                   Close transfer

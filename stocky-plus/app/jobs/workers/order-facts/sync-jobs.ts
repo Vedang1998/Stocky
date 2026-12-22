@@ -108,6 +108,7 @@ export async function runOrderFactsReconcileJob(input: {
     durableJobId: input.durableJobId,
     correlationId: input.correlationId,
     mode,
+    endAfterOnePass: reason === "nightly",
     resolvingIssueId:
       typeof input.payload?.resolvingIssueId === "string"
         ? input.payload.resolvingIssueId

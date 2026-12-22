@@ -15,6 +15,28 @@ export const ORDER_FACTS_RECONCILE_SCHEMA_VERSION =
 
 export const ORDER_FACTS_CURSOR_INCREMENTAL = "order_facts_incremental" as const;
 export const ORDER_FACTS_CURSOR_SWEEP = "order_facts_window_sweep" as const;
+/**
+ * Where a reconcile job that ran out of pages in one attempt left off, so its
+ * next attempt continues instead of starting again from the first page.
+ */
+export const ORDER_FACTS_CURSOR_RECONCILE_RESUME =
+  "order_facts_reconcile_resume" as const;
+export type OrderFactsCursorDomain =
+  | typeof ORDER_FACTS_CURSOR_INCREMENTAL
+  | typeof ORDER_FACTS_CURSOR_SWEEP
+  | typeof ORDER_FACTS_CURSOR_RECONCILE_RESUME;
+/**
+ * An incremental reconcile reads orders changed since its last watermark less
+ * this much, so an order whose change Shopify stamped a little earlier than
+ * the newest one it listed is not missed.
+ */
+export const ORDER_FACTS_INCREMENTAL_OVERLAP_MS = 60 * 60 * 1000;
+/**
+ * Attempts for the nightly reconcile. Each attempt reads up to
+ * ORDER_FACTS_MAX_WINDOW_PAGES pages and the next continues from there, so
+ * this bounds one night's reads; the first night reads the whole window.
+ */
+export const ORDER_FACTS_NIGHTLY_MAX_ATTEMPTS = 40;
 export const ORDER_FACTS_HEALTH_DOMAIN = "order_facts" as const;
 
 export const ORDER_FACTS_WEBHOOK_TOPICS = [
@@ -110,6 +132,14 @@ export const ORDER_FACTS_OBSERVATION_WAIT_WEBHOOK_RETRY_MS =
   ORDER_FACTS_DIRECT_LEASE_MS + ORDER_FACTS_OBSERVATION_WAIT_RETRY_MS;
 export const ORDER_FACTS_OBSERVATION_WAIT_REASON =
   "order_observation_in_flight" as const;
+/**
+ * Why an order a listing named was not written: the read by id returned an
+ * older state of the order than the listing announced (a lagging read,
+ * SEC205-N1). The reconcile sweep holds such an order back and comes for it
+ * again, as it does for an order another job is still reading.
+ */
+export const ORDER_FACTS_READ_OLDER_THAN_LISTED_REASON =
+  "order_read_older_than_listed" as const;
 /**
  * A reconcile sweep that is left with only held-back orders comes back the
  * way a webhook job does: once no read that held it back can still be open.

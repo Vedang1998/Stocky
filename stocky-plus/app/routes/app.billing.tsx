@@ -146,6 +146,9 @@ function CurrentPlanDetails({
                   {row.overLimit && (
                     <s-badge tone="critical">Over limit</s-badge>
                   )}
+                  {row.nearLimit && (
+                    <s-badge tone="warning">Near limit</s-badge>
+                  )}
                 </s-stack>
               </s-table-cell>
             </s-table-row>
@@ -227,8 +230,9 @@ export default function Billing() {
           {current.state === "no_subscription" && (
             <s-paragraph>
               This store does not have an active ProPo plan. Choose a plan to
-              get started. New subscriptions include a {TRIAL_DAYS}-day free
-              trial.
+              get started. A store&apos;s first ProPo subscription includes a{" "}
+              {TRIAL_DAYS}-day free trial. If this store used part of that trial
+              in the last 180 days, Shopify gives only the days that are left.
             </s-paragraph>
           )}
           <Form method="post">

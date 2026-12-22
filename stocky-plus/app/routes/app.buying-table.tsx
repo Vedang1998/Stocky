@@ -67,10 +67,10 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   const metric: AbcMetric =
     url.searchParams.get("metric") === "VOLUME" ? "VOLUME" : "REVENUE";
 
-  const [{ planActive: subscriptionActive, planEnded }, suppliers, locations] =
+  const [{ planActive: subscriptionActive, planEnded, overLimit }, suppliers, locations] =
     await Promise.all([
       // Read only: the afterAuth hook creates the row (TEN-02).
-      readPlanAccess(db),
+      readPlanAccess(db, admin),
       db.supplier.findMany({ where: {}, orderBy: { name: "asc" } }),
       fetchLocations(admin),
     ]);
@@ -169,6 +169,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     rows,
     gated: !subscriptionActive,
     planEnded,
+    overLimit,
     // The page's part of the key that lets a second press of Create open the same draft.
     creationKey: crypto.randomUUID(),
   };
@@ -268,7 +269,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
   const form = await request.formData();
   const intent = form.get("intent") as string;
 
-  await requireActivePlanSnapshot(db);
+  await requireActivePlanSnapshot(db, admin);
 
   if (intent === "setLookback") {
     const target = lookbackTarget(form);
@@ -418,6 +419,7 @@ export default function BuyingTable() {
     rows,
     gated,
     planEnded,
+    overLimit,
     creationKey,
   } = useLoaderData<typeof loader>();
   const actionData = useActionData<typeof action>();
@@ -427,8 +429,13 @@ export default function BuyingTable() {
   if (gated) {
     return (
       <s-page heading="Buying Table">
-        <s-section heading={planEnded ? "Check your plan" : "Choose a plan"}>
-          {planEnded ? (
+        <s-section heading={planEnded || overLimit ? "Check your plan" : "Choose a plan"}>
+          {overLimit ? (
+            // Over the plan's location or active variant limit (decision 4).
+            <s-banner tone="warning" heading="This store is over its ProPo plan's limits">
+              <s-paragraph>{overLimit}</s-paragraph>
+            </s-banner>
+          ) : planEnded ? (
             // The stored plan's end has passed (R172-1, R211-1).
             <s-banner tone="warning" heading="Your ProPo plan's end date has passed">
               <s-paragraph>{PLAN_ENDED_MESSAGE}</s-paragraph>
@@ -443,7 +450,7 @@ export default function BuyingTable() {
           )}
           <s-stack direction="inline" gap="base">
             <s-button href="/app/billing" variant="primary">
-              {planEnded ? "Open Billing" : "View plans"}
+              {planEnded || overLimit ? "Open Billing" : "View plans"}
             </s-button>
           </s-stack>
         </s-section>

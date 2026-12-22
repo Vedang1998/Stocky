@@ -100,23 +100,22 @@ Requirement 3.2.1: "If your app is accessing the `read_all_orders` scope, it mus
 ### Proposed text
 
 ```
-ProPo suggests how much stock to reorder from each supplier, based on how fast each product variant sells at each location. Merchants choose the sales period behind those suggestions, for every product or one at a time, and slow-selling or seasonal products need periods longer than 60 days to give a usable sales rate. ProPo's dead-stock report lists products with no sales in the last 120 days, and its ABC analysis ranks variants by the last 90 days of sales. With read_orders alone ProPo sees only the last 60 days of orders, so these figures would be wrong for any period longer than that. ProPo reads only sales facts from those orders: products, quantities, prices, discounts, refunds, dates and location. It does not read the customer or any customer name, email, phone number or address.
+ProPo suggests how much stock to reorder from each supplier, based on how fast each product variant sells at each location. Merchants choose the sales period behind those suggestions on each replenishment worksheet, up to two years, and slow-selling or seasonal products need periods longer than 60 days to give a usable sales rate. ProPo's dead-stock report lists products with stock and no sales for a period the merchant picks, up to 365 days. With read_orders alone ProPo sees only the last 60 days of orders, so these figures would be wrong for any period longer than that. ProPo reads only sales facts from those orders: products, quantities, prices, discounts, refunds, dates and location. It does not read the customer or any customer name, email, phone number or address.
 ```
 
 Each claim maps to code on `main`:
 
 | Claim | Where |
 |---|---|
-| Merchant chooses the sales period, per product | Buying table lookback Start/End and "Reset to global default" (`app/routes/app.buying-table.tsx`, `ForecastOverride` model) |
-| Dead stock: no sales in 120 days | `getDeadStock(db, 120)` in `app/routes/app.analytics.tsx` |
-| ABC on 90 days | `runAbcAnalysis` in `app/services/forecasting.server.ts` |
+| Merchant chooses the sales period, up to two years | Replenishment worksheet methods **Last X days** (up to `MAX_SAMPLE_DAYS` = 730, `app/lib/replenishment/types.ts`) and **Custom range** (`validateMethodParameters`, `sampleWindowFor` in `app/lib/replenishment/windows.ts`) |
+| Dead stock: no sales for a chosen period, up to 365 days | **Reports → Dead stock**, periods `DEAD_STOCK_WINDOWS` = 30, 60, 90, 180, 365 days (`app/lib/reports/stock-reports.ts`) |
 | Sales facts only | Forbidden field list and webhook allowlist (section 1) |
 
 Add this sentence only once the method exists: `It also offers a "same period last year" reorder method, which needs order history from a year earlier.`
 
 ### Problems to fix before relying on this text
 
-1. **Nothing reads orders older than 60 days yet.** The screens above read daily sales totals that are filled only from `orders/create` webhooks received after install (`app/jobs/workers/webhook-processor.ts`). The order-history sync exists (`enqueueOrderFactsSync` in `app/jobs/queue.server.ts`) but nothing calls it, and `app/lib/order-facts/sync/constants.ts` still says "Do not add read_all_orders". If a reviewer asks for proof, the honest answer today is that the scope is requested but unused. Ship and test the history import before submitting.
-2. **Don't lean on ABC long term.** The planned ABC/U method uses the last eight weeks (PRD §3.5), which fits inside 60 days. Once it replaces the current 90-day calculation, take ABC out of the justification.
+1. **Nothing reads orders older than 60 days yet.** The screens above read daily sales totals that are filled only from `orders/create` webhooks received after install (`app/jobs/workers/webhook-processor.ts`). The order-history import (`enqueueOrderFactsSync` in `app/jobs/queue.server.ts`) now runs once per install (`app/shopify.server.ts`) and from Home, but it reads only the last 60 days (`ORDER_HISTORY_WINDOW_DAYS`), and `app/lib/order-facts/sync/constants.ts` still says "Do not add read_all_orders". If a reviewer asks for proof, the honest answer today is that the scope is requested but unused. Ship and test the history import before submitting.
+2. **ABC is not part of the justification.** **Reports → ABC analysis** grades on the last 56 days (`ABC_WINDOW_DAYS`, `app/lib/analytics/abc-parity.ts`), which fits inside 60 days, so it is left out of the text above.
 3. **`write_products` has no code path.** No mutation in the app uses it (`docs/CODE_TO_REQUIREMENT_GAP_MAP.md` notes "write_products present … P0 scope without workflow"). Requirement 3.2 allows Shopify to ask about every scope. Remove it or be ready to explain it.
-4. **`write_inventory_transfers` is missing.** `inventoryTransferCreate` (used by the transfer "Ship" step) requires it. Either add it with a reason or drop the transfer feature from the listing.
+4. **Transfers need no extra scope.** The app manages transfers itself: "Ship transfer" and receiving move stock with `inventoryAdjustQuantities` under `write_inventory`, not with `inventoryTransferCreate`, so `write_inventory_transfers` is not requested and not needed.

@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useFetcher } from "react-router";
+import { useChangesLocked } from "./changes-locked";
 import {
   DEFAULT_WORKSHEET_COLUMNS,
   WORKSHEET_COLUMNS,
@@ -21,6 +22,7 @@ export function ColumnsModal({
   columns: readonly WorksheetColumn[];
 }) {
   const fetcher = useFetcher<WorksheetActionResult>();
+  const locked = useChangesLocked();
   const [chosen, setChosen] = useState<ReadonlySet<WorksheetColumn>>(() => new Set(columns));
   // A checkbox keeps its own checked state once clicked, so the boxes are
   // drawn again whenever the choice is reset rather than toggled.
@@ -83,6 +85,7 @@ export function ColumnsModal({
         variant="primary"
         commandFor={id}
         command="--hide"
+        {...(locked ? { disabled: true } : {})}
         onClick={save}
       >
         Save columns

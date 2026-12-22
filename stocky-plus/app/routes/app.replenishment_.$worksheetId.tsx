@@ -2,16 +2,24 @@ import { useState } from "react";
 import type { ActionFunctionArgs, HeadersFunction, LoaderFunctionArgs } from "react-router";
 import { Form, useLoaderData, useNavigate } from "react-router";
 import { boundary } from "@shopify/shopify-app-react-router/server";
-import { getShopEntitlements, requireCapability } from "../billing/entitlements.server";
+import {
+  getShopEntitlements,
+  pagePlanLock,
+  requireCapabilityToRead,
+  requireCapabilityToStart,
+} from "../billing/entitlements.server";
 import {
   LineDetailModal,
   type LineDetailContext,
 } from "../components/replenishment/LineDetailModal";
+import { WhyThisNumber } from "../components/replenishment/WhyThisNumber";
+import { PlanRequiredBanner } from "../components/PlanRequiredBanner";
 import { OrderPanel } from "../components/replenishment/OrderPanel";
 import type {
   PreviewFormValues,
   WorksheetActionResult,
 } from "../components/replenishment/types";
+import { ChangesLockedContext } from "../components/replenishment/changes-locked";
 import { ColumnsModal } from "../components/replenishment/ColumnsModal";
 import { LevelsBulkModal } from "../components/replenishment/LevelsBulkModal";
 import { WorksheetTable } from "../components/replenishment/WorksheetTable";
@@ -108,8 +116,11 @@ function describeRounding(worksheet: WorksheetHeader): string {
 export const loader = async ({ request, params }: LoaderFunctionArgs) => {
   const { admin, tenant, db } = await requireAdminTenant({ request, params });
   const entitlements = await getShopEntitlements({ admin, db });
-  requireCapability(entitlements, "core.replenishment");
-  const worksheet = await requireWorksheet(db, params.worksheetId);
+  requireCapabilityToRead(entitlements, "core.replenishment");
+  const [worksheet, access] = await Promise.all([
+    requireWorksheet(db, params.worksheetId),
+    pagePlanLock(db, entitlements),
+  ]);
   const view = parseWorksheetView(new URL(request.url).searchParams);
   const selection = worksheet.settings?.selection ?? null;
 
@@ -147,6 +158,7 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
     : null;
 
   return {
+    ...access,
     columns,
     worksheet: {
       id: worksheet.id,
@@ -216,7 +228,7 @@ export const action = async ({
 }: ActionFunctionArgs): Promise<WorksheetActionResult> => {
   const { admin, tenant, db, actor } = await requirePurchasingContext({ request, params });
   const entitlements = await getShopEntitlements({ admin, db });
-  requireCapability(entitlements, "core.replenishment");
+  await requireCapabilityToStart(db, entitlements, "core.replenishment");
   const worksheet = await requireWorksheet(db, params.worksheetId);
   const form = await request.formData();
   const intent = field(form, "intent");
@@ -248,6 +260,7 @@ export const action = async ({
         variantGids,
         scopeKey: worksheet.scopeKey,
         changes: parsed.changes,
+        byUserId: actor.type === "STAFF" ? actor.id : null,
       });
       return { intent, ok: true, variants: variantGids.length, outcome };
     } catch (error) {
@@ -418,9 +431,33 @@ function plural(count: number, one: string, many: string): string {
 }
 
 export default function Worksheet() {
+  // Without an active plan, or over its limits, every action here is
+  // refused, so its forms are disabled (R228-15); the worksheet stays
+  // readable and exportable.
+  const { locked } = useLoaderData<typeof loader>();
+  return (
+    <ChangesLockedContext.Provider value={locked}>
+      <WorksheetPage />
+    </ChangesLockedContext.Provider>
+  );
+}
+
+function WorksheetPage() {
   const data = useLoaderData<typeof loader>();
-  const { worksheet, summary, view, lines, matching, pageCount, totals, columns, smartForecast } =
-    data;
+  const {
+    worksheet,
+    summary,
+    view,
+    lines,
+    matching,
+    pageCount,
+    totals,
+    columns,
+    smartForecast,
+    locked,
+    planEnded,
+    overLimit,
+  } = data;
   const navigate = useNavigate();
   const [selected, setSelected] = useState<WorksheetLine | null>(null);
 
@@ -464,6 +501,10 @@ export default function Worksheet() {
       <s-button slot="secondary-actions" href={`/app/replenishment?from=${worksheet.id}`}>
         Generate again
       </s-button>
+
+      {locked && (
+        <PlanRequiredBanner records="This worksheet" ended={planEnded} overLimit={overLimit} />
+      )}
 
       {!worksheet.readable && (
         <s-banner tone="warning" heading="This worksheet can't be recalculated">
@@ -630,6 +671,7 @@ export default function Worksheet() {
             </s-stack>
           ) : (
             <>
+              <WhyThisNumber lines={lines} detailModalId={DETAIL_MODAL_ID} onOpenDetail={setSelected} />
               <WorksheetTable
                 lines={lines}
                 columns={columns}

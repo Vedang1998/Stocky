@@ -22,6 +22,9 @@ export type PurchaseOrderStatus = (typeof PURCHASE_ORDER_STATUSES)[number];
 /** Statuses whose remaining quantities count as incoming stock. */
 export const INCOMING_STATUSES = ["SENT", "ORDERED", "PARTIAL"] as const;
 
+/** Statuses of an order that is still open: a draft or still incoming. */
+export const OPEN_STATUSES = ["DRAFT", ...INCOMING_STATUSES] as const;
+
 /** Statuses a delivery can be received against. */
 export const RECEIVABLE_STATUSES = INCOMING_STATUSES;
 
@@ -45,7 +48,8 @@ export const STATUS_TONES: Record<
   PARTIAL: "warning",
   RECEIVED: "success",
   CLOSED: "neutral",
-  CANCELLED: "critical",
+  // An end state the merchant chose, not a failure (Built for Shopify 4.3.3).
+  CANCELLED: "neutral",
 };
 
 export type PurchaseOrderAction =
@@ -178,6 +182,34 @@ export function receivingDenial(state: LifecycleState): string | null {
   return (RECEIVABLE_STATUSES as readonly string[]).includes(state.status)
     ? null
     : `A ${STATUS_LABELS[state.status].toLowerCase()} purchase order cannot be received.`;
+}
+
+/**
+ * What can still be done to an order without an active plan (owner decision
+ * 5), as one sentence for the plan banner: receive what is still to come,
+ * and close or cancel it, the steps the purchase order page lets through.
+ * Undefined when none of them is open.
+ */
+export function finishingWithoutPlan(
+  permissions: {
+    receivingDenial: string | null;
+    actions: readonly PurchaseOrderAction[];
+  },
+  totals: { remainingUnits: number },
+): string | undefined {
+  const receivable =
+    permissions.receivingDenial === null && totals.remainingUnits > 0;
+  const ending = permissions.actions.includes("close")
+    ? "closed"
+    : permissions.actions.includes("cancel")
+      ? "cancelled"
+      : null;
+  if (receivable) {
+    return ending
+      ? `Deliveries on this order can still be received, and it can be ${ending}.`
+      : "Deliveries on this order can still be received.";
+  }
+  return ending ? `This order can still be ${ending}.` : undefined;
 }
 
 /**

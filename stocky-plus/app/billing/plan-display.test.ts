@@ -56,9 +56,7 @@ describe("planTermRows", () => {
     expect(keys).toEqual([
       "locations",
       "activeVariants",
-      "users",
       "monthlyPurchaseOrders",
-      "reportingHistory",
       "support",
     ]);
     for (const plan of SELF_SERVE_PLANS) {
@@ -73,8 +71,15 @@ describe("planTermRows", () => {
     expect(valueOf(rows, "monthlyPurchaseOrders").value).toBe(
       "Up to 50 per billing month",
     );
-    expect(valueOf(rows, "reportingHistory").value).toBe("24 months");
     expect(rows.every((row) => !row.overLimit)).toBe(true);
+  });
+
+  it("does not show limits nothing enforces: users and reporting history", () => {
+    for (const plan of SELF_SERVE_PLANS) {
+      const keys = planTermRows(plan).map((row) => row.key);
+      expect(keys).not.toContain("users");
+      expect(keys).not.toContain("reportingHistory");
+    }
   });
 
   it("does not advertise AI credits before an AI feature exists", () => {
@@ -87,10 +92,15 @@ describe("planTermRows", () => {
   it("shows measured usage against the limit", () => {
     const rows = planTermRows(essentials, {
       locations: 1,
+      activeVariants: 2_000,
       monthlyPurchaseOrders: 12,
     });
     expect(valueOf(rows, "locations")).toMatchObject({
       value: "1 of 1 in use",
+      overLimit: false,
+    });
+    expect(valueOf(rows, "activeVariants")).toMatchObject({
+      value: "2,000 of 2,500 in use",
       overLimit: false,
     });
     expect(valueOf(rows, "monthlyPurchaseOrders")).toMatchObject({
@@ -102,21 +112,51 @@ describe("planTermRows", () => {
   it("flags usage above the limit", () => {
     const rows = planTermRows(essentials, {
       locations: 3,
+      activeVariants: 2_501,
       monthlyPurchaseOrders: 50,
     });
     expect(valueOf(rows, "locations")).toMatchObject({
       value: "3 of 1 in use",
       overLimit: true,
     });
+    expect(valueOf(rows, "activeVariants")).toMatchObject({
+      value: "2,501 of 2,500 in use",
+      overLimit: true,
+    });
     expect(valueOf(rows, "monthlyPurchaseOrders").overLimit).toBe(false);
+  });
+
+  it("marks an enforced limit at 80% or more as near, not one of one", () => {
+    const rows = planTermRows(essentials, {
+      locations: 1,
+      activeVariants: 2_000,
+      monthlyPurchaseOrders: 49,
+    });
+    expect(valueOf(rows, "activeVariants").nearLimit).toBe(true);
+    // Essentials' one location in use is the plan's normal state.
+    expect(valueOf(rows, "locations").nearLimit).toBe(false);
+    // A worksheet refuses orders past the allowance (R267-1).
+    expect(valueOf(rows, "monthlyPurchaseOrders").nearLimit).toBe(true);
+    expect(
+      valueOf(
+        planTermRows(essentials, {
+          locations: 1,
+          activeVariants: 1_999,
+          monthlyPurchaseOrders: 0,
+        }),
+        "activeVariants",
+      ).nearLimit,
+    ).toBe(false);
   });
 
   it("falls back to the bare limit when usage is unknown", () => {
     const rows = planTermRows(essentials, {
       locations: null,
+      activeVariants: null,
       monthlyPurchaseOrders: null,
     });
     expect(valueOf(rows, "locations").value).toBe("1");
+    expect(valueOf(rows, "activeVariants").value).toBe("Up to 2,500");
     expect(valueOf(rows, "monthlyPurchaseOrders").value).toBe(
       "Up to 50 per billing month",
     );
@@ -125,6 +165,7 @@ describe("planTermRows", () => {
   it("does not report usage against an uncapped dimension", () => {
     const rows = planTermRows(growth, {
       locations: 2,
+      activeVariants: 100,
       monthlyPurchaseOrders: 400,
     });
     expect(valueOf(rows, "monthlyPurchaseOrders")).toMatchObject({

@@ -136,6 +136,12 @@ const NO_CHOICES = {
   truncated: false,
 };
 
+const usage = vi.hoisted(() => ({
+  countActiveLocations: vi.fn(),
+  countActiveVariants: vi.fn(),
+}));
+vi.mock("../billing/usage.server", () => usage);
+
 /** The shop's stored time zone; null, as before its first sync, unless a test sets one. */
 const shopClock = vi.hoisted(() => ({ readShopTimeZone: vi.fn() }));
 vi.mock("./inventory-writes/shop-clock.server", () => shopClock);
@@ -177,6 +183,9 @@ import * as listRoute from "../routes/app.stocktakes";
 import * as countRoute from "../routes/app.stocktakes_.$id";
 import { loader as exportLoader } from "../routes/app.stocktakes_.$id_.export";
 import { STAFF_REQUIRED_MESSAGE } from "./inventory-writes/actor.server";
+import { STOCKTAKE_FINISH_STEPS } from "./inventory-writes/plan-steps";
+import { PLAN_REFUSAL_HEADER } from "../billing/entitlements.server";
+import { forgetPlanLimitCountsForTests } from "../billing/plan-limits.server";
 
 function post(
   path: string,
@@ -272,6 +281,7 @@ const line = (extra: Partial<StocktakeLineView> = {}): StocktakeLineView => ({
 const PROGRESS: StocktakeProgress = {
   lineCount: 3,
   countedCount: 2,
+  countedAboveZeroCount: 2,
   uncountedCount: 1,
   zeroFilledCount: 0,
   differenceCount: 1,
@@ -335,6 +345,15 @@ function renderList(loaderData: Record<string, unknown>, actionData?: unknown) {
   page.formKeyHandlers.clear();
   return renderToStaticMarkup(createElement(listRoute.default));
 }
+
+/** Runs a step and hands back what it answered or threw. */
+const attempt = async (run: () => Promise<unknown>): Promise<unknown> => {
+  try {
+    return await run();
+  } catch (thrown) {
+    return thrown;
+  }
+};
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -1972,14 +1991,6 @@ describe("Stocktakes without an active plan", () => {
   const PLAN_BANNER =
     'heading="An active ProPo plan is needed to make changes"';
 
-  const attempt = async (run: () => Promise<unknown>): Promise<unknown> => {
-    try {
-      return await run();
-    } catch (thrown) {
-      return thrown;
-    }
-  };
-
   /** Every submit button with its label; "Find" only searches the count. */
   function submitButtons(html: string) {
     const buttons = html.match(/<s-button[^>]*type="submit"[^>]*>[^<]*/g) ?? [];
@@ -1989,8 +2000,23 @@ describe("Stocktakes without an active plan", () => {
     };
   }
 
+  /** The page as a shop with a plan sees it, which is this page without the banner. */
+  const withoutPlanBanner = (html: string) =>
+    html.replace(
+      /<s-banner tone="warning" heading="An active ProPo plan is needed to make changes">.*?<\/s-banner>/,
+      "",
+    );
+  const FINISHING_SENTENCE =
+    "This count has been started, so it can still be counted, completed or cancelled.";
+
+  it("knows every change of the count page as one that finishes a count already started", () => {
+    expect([...new Set(CHANGES.map(({ intent }) => intent))].sort()).toEqual(
+      [...STOCKTAKE_FINISH_STEPS].sort(),
+    );
+  });
+
   for (const snapshot of [{ subscriptionActive: false }, null]) {
-    it(`refuses every change with 403 when the plan snapshot is ${JSON.stringify(snapshot)}`, async () => {
+    it(`refuses starting a count, and a step the count page does not have, with 403 when the plan snapshot is ${JSON.stringify(snapshot)}`, async () => {
       context.db.shopSettings.findUnique.mockResolvedValue(snapshot);
 
       const refusals = [
@@ -1999,10 +2025,11 @@ describe("Stocktakes without an active plan", () => {
             post("/app/stocktakes", { intent: "create", locationId: CELLAR }),
           ),
         ),
+        // A step the page does not have is not let through as a finishing one.
+        await attempt(() => act({ intent: "create", locationId: CELLAR })),
+        await attempt(() => act({ intent: "Complete" })),
+        await attempt(() => act({})),
       ];
-      for (const fields of CHANGES) {
-        refusals.push(await attempt(() => act(fields)));
-      }
 
       for (const [index, refusal] of refusals.entries()) {
         expect(refusal, String(index)).toBeInstanceOf(Response);
@@ -2010,6 +2037,29 @@ describe("Stocktakes without an active plan", () => {
       }
       expectNothingSaved();
       expect(reads.getStocktake).not.toHaveBeenCalled();
+    });
+
+    it(`still counts, recounts, reviews moved stock, completes and cancels a count already started when the plan snapshot is ${JSON.stringify(snapshot)}`, async () => {
+      const info = vi.spyOn(console, "info").mockImplementation(() => {});
+
+      for (const fields of CHANGES) {
+        vi.clearAllMocks();
+        context.db.shopSettings.findUnique.mockResolvedValue(snapshot);
+        // The service answers for the step, so the plan gate let it through.
+        for (const write of Object.values(service)) {
+          write.mockResolvedValue({ ok: false, error: "Answered by the step" });
+        }
+
+        expect(await attempt(() => act(fields)), fields.intent).toMatchObject({
+          error: "Answered by the step",
+        });
+        // The one step asked for ran, and nothing else did.
+        expect(
+          Object.values(service).filter((write) => write.mock.calls.length > 0),
+          fields.intent,
+        ).toHaveLength(1);
+      }
+      info.mockRestore();
     });
   }
 
@@ -2055,7 +2105,9 @@ describe("Stocktakes without an active plan", () => {
     expect(submitButtons(html).changes[0]).not.toContain("disabled");
   });
 
-  it("still shows an open count and lets it be searched, with every change locked", async () => {
+  it("still shows an open count with counting, completing and cancelling open, and says so", async () => {
+    const withPlan = await renderCount();
+    const handlersWithPlan = new Map(page.formKeyHandlers);
     context.db.shopSettings.findUnique.mockResolvedValue({
       subscriptionActive: false,
     });
@@ -2063,22 +2115,21 @@ describe("Stocktakes without an active plan", () => {
     const html = await renderCount();
 
     expect(html).toContain(PLAN_BANNER);
+    expect(html).toContain(FINISHING_SENTENCE);
     expect(html).toContain("Red wine");
+    // Apart from the banner the page is the one a shop with a plan sees:
+    // nothing more is locked, and Enter still submits.
+    expect(withoutPlanBanner(html)).toBe(withPlan);
+    expect(new Map(page.formKeyHandlers)).toEqual(handlersWithPlan);
     const { changes, find } = submitButtons(html);
     expect(changes.length).toBeGreaterThan(3);
-    for (const button of changes) {
-      expect(button).toContain('disabled="true"');
-    }
+    expect(changes.some((button) => !button.includes("disabled"))).toBe(true);
     expect(find).toHaveLength(1);
-    expect(find[0]).not.toContain("disabled");
     expect(page.formKeyHandlers.get("get")).toBe(submitOnEnter);
-    for (const [intent, handler] of page.formKeyHandlers) {
-      if (intent !== "get") expect(handler, intent).toBeUndefined();
-    }
+    expect(page.formKeyHandlers.get("scan")).toBe(submitOnEnter);
   });
 
-  it("locks the review of stock that moved during the count", async () => {
-    context.db.shopSettings.findUnique.mockResolvedValue(null);
+  it("keeps the review of stock that moved during the count open", async () => {
     reads.getStocktakeProgress.mockResolvedValue({
       ...PROGRESS,
       movementReviewCount: 1,
@@ -2086,14 +2137,27 @@ describe("Stocktakes without an active plan", () => {
     reads.getStocktakeLines.mockResolvedValue(
       linesPage([line({ movementDetectedQty: 6, movementBaselineQty: 6 })]),
     );
+    const path = `/app/stocktakes/${ID}?filter=movement`;
+    const withPlan = await renderCount(path);
+    context.db.shopSettings.findUnique.mockResolvedValue(null);
 
-    const html = await renderCount(`/app/stocktakes/${ID}?filter=movement`);
+    const html = await renderCount(path);
 
+    expect(html).toContain(PLAN_BANNER);
+    expect(withoutPlanBanner(html)).toBe(withPlan);
     const { changes } = submitButtons(html);
     expect(changes.length).toBeGreaterThan(1);
-    for (const button of changes) {
-      expect(button).toContain('disabled="true"');
-    }
+    expect(changes.some((button) => !button.includes("disabled"))).toBe(true);
+  });
+
+  it("does not say a finished count can still be counted", async () => {
+    context.db.shopSettings.findUnique.mockResolvedValue(null);
+    reads.getStocktake.mockResolvedValue(header({ status: "COMPLETED" }));
+
+    const html = await renderCount();
+
+    expect(html).toContain(PLAN_BANNER);
+    expect(html).not.toContain(FINISHING_SENTENCE);
   });
 
   it("shows no plan banner on a count while the plan is active", async () => {
@@ -2128,6 +2192,82 @@ describe("Stocktakes without an active plan", () => {
     expect(response.status).toBe(200);
     expect(await response.text()).toContain("Red wine");
     expect(context.db.shopSettings.findUnique).not.toHaveBeenCalled();
+  });
+});
+
+describe("Stocktakes for a shop over its plan's limits (owner decisions 4 and 5)", () => {
+  // Essentials includes one location; this shop has two.
+  const overLimit = () => {
+    forgetPlanLimitCountsForTests();
+    context.db.shopSettings.findUnique.mockResolvedValue({
+      subscriptionActive: true,
+      subscriptionPlan: "essentials",
+      subscriptionEndsAt: null,
+    });
+    usage.countActiveLocations.mockResolvedValue(2);
+    usage.countActiveVariants.mockResolvedValue(10);
+  };
+
+  it("refuses starting a count, and a step the count page does not have, and says the shop is over its limits (R232-5)", async () => {
+    overLimit();
+
+    const refusals = [
+      await attempt(() =>
+        listRoute.action(
+          post("/app/stocktakes", { intent: "create", locationId: CELLAR }),
+        ),
+      ),
+      await attempt(() => act({ intent: "create", locationId: CELLAR })),
+    ];
+
+    for (const [index, refusal] of refusals.entries()) {
+      expect(refusal, String(index)).toBeInstanceOf(Response);
+      expect((refusal as Response).status, String(index)).toBe(403);
+      expect(
+        (refusal as Response).headers.get(PLAN_REFUSAL_HEADER),
+        String(index),
+      ).toBe("over_limit");
+    }
+    expectNothingSaved();
+  });
+
+  it("still takes every step of a count already started, without counting the limits (R232-5)", async () => {
+    for (const fields of CHANGES) {
+      vi.clearAllMocks();
+      overLimit();
+      for (const write of Object.values(service)) {
+        write.mockResolvedValue({ ok: false, error: "Answered by the step" });
+      }
+
+      expect(await attempt(() => act(fields)), fields.intent).toMatchObject({
+        error: "Answered by the step",
+      });
+      expect(usage.countActiveLocations, fields.intent).not.toHaveBeenCalled();
+    }
+  });
+
+  it("shows an open count under the over-limit banner, says what can still be done, and locks nothing more (R232-6)", async () => {
+    const withPlan = await renderCount();
+    overLimit();
+
+    const html = await renderCount();
+
+    expect(html).toContain(
+      'heading="This store is over its ProPo plan&#x27;s limits"',
+    );
+    expect(html).not.toContain(
+      'heading="An active ProPo plan is needed to make changes"',
+    );
+    expect(html).toContain(
+      "This count can still be viewed and exported. This count has been started, so it can still be counted, completed or cancelled.",
+    );
+    // Apart from the banner the page is the one a shop under its limits sees.
+    expect(
+      html.replace(
+        /<s-banner tone="warning" heading="This store is over[^>]*>.*?<\/s-banner>/,
+        "",
+      ),
+    ).toBe(withPlan);
   });
 });
 
@@ -2498,7 +2638,7 @@ describe("Recounts on the count page", () => {
     });
   });
 
-  it("locks both recount buttons without an active plan", async () => {
+  it("keeps both recount buttons open without an active plan", async () => {
     context.db.shopSettings.findUnique.mockResolvedValue(null);
     reads.getStocktakeLines.mockResolvedValue(
       linesPage([line(ASKED), line({ id: "line-2" })]),
@@ -2510,8 +2650,42 @@ describe("Recounts on the count page", () => {
       const button = html.match(
         new RegExp(`<s-button[^>]*type="submit"[^>]*>\\s*${label}`),
       )?.[0];
-      expect(button, label).toContain('disabled="true"');
+      expect(button, label).toBeDefined();
+      expect(button, label).not.toContain("disabled");
     }
+  });
+});
+
+describe("Printing labels from the count page", () => {
+  const LABELS_BUTTON =
+    '<s-button href="/app/labels?stocktake=st-1" variant="secondary">Print labels for the units counted</s-button>';
+
+  it("links to the Labels page filled with the units counted", async () => {
+    expect(await renderCount()).toContain(LABELS_BUTTON);
+  });
+
+  it.each(["COMPLETED", "CANCELLED"] as const)(
+    "keeps the link once the count is %s",
+    async (status) => {
+      reads.getStocktake.mockResolvedValue(header({ status }));
+
+      expect(await renderCount()).toContain(LABELS_BUTTON);
+    },
+  );
+
+  it("offers no labels while no item is counted above zero", async () => {
+    reads.getStocktakeProgress.mockResolvedValue({
+      ...PROGRESS,
+      countedAboveZeroCount: 0,
+    });
+
+    expect(await renderCount()).not.toContain("/app/labels");
+  });
+
+  it("keeps the link without an active plan: printing labels changes nothing", async () => {
+    context.db.shopSettings.findUnique.mockResolvedValue(null);
+
+    expect(await renderCount()).toContain(LABELS_BUTTON);
   });
 });
 

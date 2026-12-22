@@ -60,6 +60,12 @@ export interface EntitlementSnapshot {
    * cancellation at the end of the cycle takes effect. Null otherwise.
    */
   subscriptionEndsAt: Date | null;
+  /**
+   * When the active subscription's free trial ends, while it is still
+   * running at the time of the read. Null once it has ended, or with no plan
+   * or no trial. A stored value can pass between reads: compare it to now.
+   */
+  trialEndsAt: Date | null;
 }
 
 function timestamp(iso: string | null): number {
@@ -135,12 +141,14 @@ export function hasCapability(
 
 export function entitlementSnapshot(
   entitlements: ShopEntitlements,
+  now: Date = new Date(),
 ): EntitlementSnapshot {
   return entitlements.state === "active"
     ? {
         subscriptionActive: true,
         subscriptionPlan: entitlements.plan.handle,
         subscriptionEndsAt: scheduledEnd(entitlements.subscription),
+        trialEndsAt: trialEndsAt(entitlements.subscription, now),
       }
     : { ...NO_PLAN_SNAPSHOT };
 }
@@ -149,11 +157,101 @@ export const NO_PLAN_SNAPSHOT: Readonly<EntitlementSnapshot> = {
   subscriptionActive: false,
   subscriptionPlan: null,
   subscriptionEndsAt: null,
+  trialEndsAt: null,
 };
 
 /** Shown when the stored plan was set to end and that end has passed. */
 export const PLAN_ENDED_MESSAGE =
   "Your ProPo plan was set to end with its billing period, which has passed. Open Billing to check your plan.";
+
+/** An enforced plan limit the shop is over (owner decision 4). */
+export interface PlanLimitBreach {
+  limit: "locations" | "activeVariants";
+  used: number;
+  allowed: number;
+}
+
+const LIMIT_WORDS: Record<
+  PlanLimitBreach["limit"],
+  { one: string; many: string; fix: string }
+> = {
+  locations: {
+    one: "active location",
+    many: "active locations",
+    fix: "deactivate a location",
+  },
+  activeVariants: {
+    one: "active variant",
+    many: "active variants",
+    fix: "archive products",
+  },
+};
+
+const counted = new Intl.NumberFormat("en-US");
+
+function amount(n: number, limit: PlanLimitBreach["limit"]): string {
+  const words = LIMIT_WORDS[limit];
+  return `${counted.format(n)} ${n === 1 ? words.one : words.many}`;
+}
+
+/**
+ * Why new work is refused for a shop over its plan's limits, in the words
+ * the gate's 403 and the page banner both use. It stays within the 200
+ * characters the error page shows (lib/route-error.ts, R228-5).
+ */
+export function planLimitMessage(
+  planName: string,
+  breaches: readonly PlanLimitBreach[],
+): string {
+  const over = breaches
+    .map(
+      (breach) =>
+        `${amount(breach.used, breach.limit)} (${counted.format(breach.allowed)} included)`,
+    )
+    .join(", ");
+  return `Over the ${planName} plan: ${over}. To start new work, change the plan in Billing, or ${limitFix(breaches)}.`;
+}
+
+function limitFix(limits: readonly PlanLimitBreach[]): string {
+  return limits.length === 1
+    ? `${LIMIT_WORDS[limits[0].limit].fix} in Shopify`
+    : "reduce both in Shopify";
+}
+
+/** Share of a limit at which Home warns before the limit blocks new work. */
+const PLAN_LIMIT_WARNING_SHARE = 0.8;
+
+/**
+ * Within its limit but at or past the warning share of it. A limit of one,
+ * such as Essentials' single location, is not warned about: using it is the
+ * plan's normal state.
+ */
+export function isNearingLimit(
+  usage: Pick<PlanLimitBreach, "used" | "allowed">,
+): boolean {
+  return (
+    usage.allowed > 1 &&
+    usage.used <= usage.allowed &&
+    usage.used >= Math.ceil(usage.allowed * PLAN_LIMIT_WARNING_SHARE)
+  );
+}
+
+/**
+ * The warning for a shop close to its plan's limits, before the block in
+ * `planLimitMessage` applies.
+ */
+export function planLimitWarningMessage(
+  planName: string,
+  nearing: readonly PlanLimitBreach[],
+): string {
+  const close = nearing
+    .map(
+      (usage) =>
+        `${amount(usage.used, usage.limit)} of ${counted.format(usage.allowed)}`,
+    )
+    .join(", ");
+  return `Close to the ${planName} plan's limits: ${close}. Past a limit, starting new work stops until you change the plan in Billing or ${limitFix(nearing)}.`;
+}
 
 /**
  * When a subscription set to stop at the end of its cycle stops: the end of
@@ -211,6 +309,8 @@ export function snapshotHasEnded(
 export interface PlanUsage {
   /** Active Shopify locations from synced catalog facts. */
   locations: number | null;
+  /** Variants of Active products, from synced catalog facts. */
+  activeVariants: number | null;
   /** Purchase orders created in the current 30-day billing period. */
   monthlyPurchaseOrders: number | null;
 }

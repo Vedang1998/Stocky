@@ -19,7 +19,12 @@ const mocks = vi.hoisted(() => ({
 const context = {
   admin: { graphql: vi.fn() },
   tenant: { shopId: "shop-a", myshopifyDomain: "shop-a.myshopify.com" },
-  db: { authority: { shopId: "shop-a" } },
+  db: {
+    authority: { shopId: "shop-a" },
+    // Within every plan's location and active variant limits.
+    shopifyLocationFact: { count: vi.fn(async () => 1) },
+    shopifyVariantFact: { count: vi.fn(async () => 1) },
+  },
 };
 
 vi.mock("../../tenant/require-admin-tenant.server", () => ({
@@ -44,10 +49,13 @@ import {
   action as levelsAction,
   loader as levelsLoader,
 } from "../../routes/app.replenishment_.levels";
-import {
+import SettingsPage, {
   action as settingsAction,
   loader as settingsLoader,
 } from "../../routes/app.replenishment_.settings";
+import { renderRoute } from "../../test-utils/render-route";
+import { PLAN_REFUSAL_HEADER } from "../../billing/entitlements.server";
+import { forgetPlanLimitCountsForTests } from "../../billing/plan-limits.server";
 
 const ACTIVE = resolveEntitlements([
   {
@@ -96,6 +104,7 @@ async function thrown(run: () => Promise<unknown>): Promise<Response> {
 }
 
 beforeEach(() => {
+  forgetPlanLimitCountsForTests();
   for (const mock of Object.values(mocks)) mock.mockReset();
   mocks.entitlements.mockResolvedValue(ACTIVE);
   mocks.getReplenishmentDefaults.mockResolvedValue({ ...INITIAL_DEFAULTS, updatedAt: null });
@@ -114,12 +123,40 @@ describe("replenishment settings page", () => {
     roundUpToPackSize: "on",
   };
 
-  it("is refused without a plan that includes replenishment", async () => {
+  it("stays readable without an active plan, locks its form, and saves nothing", async () => {
     mocks.entitlements.mockResolvedValue(resolveEntitlements([]));
-    expect((await thrown(() => settingsLoader(get(SETTINGS)))).status).toBe(403);
+    const data = await settingsLoader(get(SETTINGS));
+    expect(data).toMatchObject({ locked: true, overLimit: null });
+    expect(data.form.sampleDays).toBe(String(INITIAL_DEFAULTS.sampleDays));
+    const page = await renderRoute(SettingsPage, data);
+    expect(page).toContain('heading="An active ProPo plan is needed to make changes"');
+    expect(page).toMatch(/<s-button[^>]*type="submit"[^>]*\sdisabled[^>]*>\s*Save settings/);
+    // The save bar's Save too, not only the page's button (C310-1).
+    expect(page).toMatch(/<button variant="primary" disabled="">Save<\/button>/);
+
     expect((await thrown(() => settingsAction(post(SETTINGS, VALID)))).status).toBe(403);
-    expect(mocks.getReplenishmentDefaults).not.toHaveBeenCalled();
     expect(mocks.saveReplenishmentDefaults).not.toHaveBeenCalled();
+  });
+
+  it("stays readable over the plan's location limit, says why, and saves nothing (R228-1)", async () => {
+    context.db.shopifyLocationFact.count.mockResolvedValue(999);
+    try {
+      const data = await settingsLoader(get(SETTINGS));
+      expect(data.overLimit).toContain("999 active locations");
+      // The form says so before it is sent (R228-15).
+      const page = await renderRoute(SettingsPage, data);
+      expect(page).toMatch(/<s-button[^>]*type="submit"[^>]*\sdisabled[^>]*>\s*Save settings/);
+      expect(data.locked).toBe(true);
+      expect(await renderRoute(SettingsPage, { ...data, overLimit: null, locked: false })).not.toMatch(
+        /<s-button[^>]*\sdisabled[^>]*>\s*Save settings/,
+      );
+      const refused = await thrown(() => settingsAction(post(SETTINGS, VALID)));
+      expect(refused.status).toBe(403);
+      expect(refused.headers.get(PLAN_REFUSAL_HEADER)).toBe("over_limit");
+      expect(mocks.saveReplenishmentDefaults).not.toHaveBeenCalled();
+    } finally {
+      context.db.shopifyLocationFact.count.mockResolvedValue(1);
+    }
   });
 
   it("opens with the stored defaults, and no custom date range to choose", async () => {
@@ -200,9 +237,10 @@ describe("planning levels route", () => {
   const query = (variantGid: string, scopeKey: string) =>
     `${LEVELS}?${new URLSearchParams({ variantGid, scopeKey })}`;
 
-  it("is refused without a plan that includes replenishment", async () => {
+  it("reads levels without an active plan, but refuses to save them", async () => {
     mocks.entitlements.mockResolvedValue(resolveEntitlements([]));
-    expect((await thrown(() => levelsLoader(get(query(VARIANT, "SHOP"))))).status).toBe(403);
+    expect(await levelsLoader(get(query(VARIANT, "SHOP")))).toMatchObject({ ok: true });
+    expect(mocks.getVariantRule).toHaveBeenCalledWith(context.db, VARIANT, "SHOP");
     expect(
       (
         await thrown(() =>
@@ -210,7 +248,6 @@ describe("planning levels route", () => {
         )
       ).status,
     ).toBe(403);
-    expect(mocks.getVariantRule).not.toHaveBeenCalled();
     expect(mocks.saveVariantRule).not.toHaveBeenCalled();
   });
 

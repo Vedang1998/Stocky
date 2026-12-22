@@ -3,7 +3,11 @@
  * in a worksheet row's detail, and saved from it. No page of its own.
  */
 import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
-import { getShopEntitlements, requireCapability } from "../billing/entitlements.server";
+import {
+  getShopEntitlements,
+  requireCapabilityToRead,
+  requireCapabilityToStart,
+} from "../billing/entitlements.server";
 import type { LevelsActionResult, LevelsLoaderResult } from "../components/replenishment/types";
 import {
   getVariantRule,
@@ -18,7 +22,7 @@ export const loader = async ({
   params,
 }: LoaderFunctionArgs): Promise<LevelsLoaderResult> => {
   const { admin, db } = await requireAdminTenant({ request, params });
-  requireCapability(await getShopEntitlements({ admin, db }), "core.replenishment");
+  requireCapabilityToRead(await getShopEntitlements({ admin, db }), "core.replenishment");
   const search = new URL(request.url).searchParams;
   try {
     const values = await getVariantRule(
@@ -40,7 +44,11 @@ export const action = async ({
   params,
 }: ActionFunctionArgs): Promise<LevelsActionResult> => {
   const { admin, db } = await requireAdminTenant({ request, params });
-  requireCapability(await getShopEntitlements({ admin, db }), "core.replenishment");
+  await requireCapabilityToStart(
+    db,
+    await getShopEntitlements({ admin, db }),
+    "core.replenishment",
+  );
   const parsed = parseVariantRuleForm(await request.formData());
   if (!parsed.ok) return { ok: false, errors: parsed.errors };
   try {

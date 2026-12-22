@@ -3,11 +3,20 @@
  */
 import { createElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
+import { forgetPlanLimitCountsForTests } from "../billing/plan-limits.server";
 
-const { db, enqueueCatalogSync, enqueueOrderFactsSync, loadLowStockPreview } =
-  vi.hoisted(() => ({
+const {
+  db,
+  enqueueCatalogSync,
+  enqueueOrderFactsSync,
+  loadActivitySummary,
+  loadLowStockPreview,
+  loadOverdueOrdersPreview,
+  loadSmallWins,
+  readShopReportingProfile,
+} = vi.hoisted(() => ({
     db: {
       authority: {
         shopId: "shop-home",
@@ -17,10 +26,17 @@ const { db, enqueueCatalogSync, enqueueOrderFactsSync, loadLowStockPreview } =
       purchaseOrder: { count: vi.fn(async () => 0) },
       supplier: { count: vi.fn(async () => 0) },
       shopifyVariantCache: { count: vi.fn(async () => 0) },
+      // Within every plan's location and active variant limits.
+      shopifyLocationFact: { count: vi.fn(async () => 1) },
+      shopifyVariantFact: { count: vi.fn(async () => 1) },
     },
     enqueueCatalogSync: vi.fn(),
     enqueueOrderFactsSync: vi.fn(),
+    loadActivitySummary: vi.fn(),
     loadLowStockPreview: vi.fn(),
+    loadOverdueOrdersPreview: vi.fn(),
+    loadSmallWins: vi.fn(),
+    readShopReportingProfile: vi.fn(),
   }));
 
 const page = vi.hoisted(() => ({ loaderData: undefined as unknown }));
@@ -49,6 +65,17 @@ vi.mock("../jobs/queue.server", () => ({
   enqueueOrderFactsSync,
 }));
 vi.mock("../lib/analytics/low-stock.server", () => ({ loadLowStockPreview }));
+vi.mock("../lib/analytics/overdue-orders.server", () => ({
+  loadOverdueOrdersPreview,
+}));
+vi.mock("../lib/analytics/small-wins.server", () => ({ loadSmallWins }));
+vi.mock("../lib/analytics/activity-summary.server", async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import("../lib/analytics/activity-summary.server")
+  >()),
+  loadActivitySummary,
+}));
+vi.mock("../tenant/bootstrap.server", () => ({ readShopReportingProfile }));
 vi.mock("../services/setup-guide.server", () => ({
   loadSetupGuide: vi.fn(async () => ({
     steps: [],
@@ -87,6 +114,11 @@ async function post(fields: Record<string, string>): Promise<unknown> {
 
 const WRITES: Record<string, string>[] = [{ intent: "syncCatalog" }];
 
+// Each test counts afresh: the answer is reused per shop for a minute.
+beforeEach(() => {
+  forgetPlanLimitCountsForTests();
+});
+
 describe("Home page plan gate (SEC-18)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -96,6 +128,25 @@ describe("Home page plan gate (SEC-18)", () => {
       lowCount: 0,
       lines: [],
     });
+    readShopReportingProfile.mockResolvedValue({
+      ianaTimezone: "America/New_York",
+      currencyCode: "USD",
+      installedAt: new Date("2026-01-01T00:00:00Z"),
+    });
+    loadOverdueOrdersPreview.mockResolvedValue({ count: 0, lines: [] });
+    loadActivitySummary.mockResolvedValue({
+      ordersPlaced: 0,
+      receiptsPosted: 0,
+      countsCompleted: 0,
+    });
+    loadSmallWins.mockResolvedValue({
+      receivedOrders: { count: 0, lines: [] },
+      backInStock: null,
+    });
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
   });
 
   it.each([
@@ -204,6 +255,132 @@ describe("Home page plan gate (SEC-18)", () => {
     },
   );
 
+  describe("a shop over its plan's limits (owner decision 4)", () => {
+    beforeEach(() => {
+      db.shopSettings.findUnique.mockResolvedValue({
+        subscriptionActive: true,
+        subscriptionPlan: "essentials",
+        subscriptionEndsAt: null,
+      });
+      db.shopifyLocationFact.count.mockResolvedValue(3);
+    });
+    afterEach(() => {
+      db.shopifyLocationFact.count.mockResolvedValue(1);
+    });
+
+    it("shows why new work is paused and keeps the sync open", async () => {
+      page.loaderData = await load();
+      const { default: Dashboard } = await import("../routes/app._index");
+
+      const html = renderToStaticMarkup(createElement(Dashboard));
+
+      expect(page.loaderData).toMatchObject({ planActive: true });
+      expect(html).toContain(
+        'heading="This store is over its ProPo plan&#x27;s limits"',
+      );
+      expect(html).toContain(
+        "Over the Essentials plan: 3 active locations (1 included).",
+      );
+    });
+
+    it("may still sync the catalog, which brings the counts back down", async () => {
+      expect(await post(WRITES[0])).toEqual({ synced: true });
+      expect(enqueueCatalogSync).toHaveBeenCalledTimes(1);
+      expect(db.shopifyLocationFact.count).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("a shop close to its plan's limits", () => {
+    beforeEach(() => {
+      db.shopSettings.findUnique.mockResolvedValue({
+        subscriptionActive: true,
+        subscriptionPlan: "essentials",
+        subscriptionEndsAt: null,
+      });
+      db.shopifyVariantFact.count.mockResolvedValue(2_000);
+    });
+    afterEach(() => {
+      db.shopifyVariantFact.count.mockResolvedValue(1);
+    });
+
+    it("warns before the block, without pausing anything", async () => {
+      page.loaderData = await load();
+      const { default: Dashboard } = await import("../routes/app._index");
+
+      const html = renderToStaticMarkup(createElement(Dashboard));
+
+      expect(page.loaderData).toMatchObject({
+        planActive: true,
+        overLimit: null,
+      });
+      expect(html).toContain(
+        'heading="Close to your ProPo plan&#x27;s limits"',
+      );
+      expect(html).toContain(
+        "Close to the Essentials plan&#x27;s limits: 2,000 active variants of 2,500.",
+      );
+      expect(html).not.toContain("over its ProPo plan");
+      expect(html).toContain(
+        '<s-link href="/app/billing">Open Billing</s-link>',
+      );
+      // One count per limit serves both the block check and the warning.
+      expect(db.shopifyVariantFact.count).toHaveBeenCalledTimes(1);
+      expect(await post(WRITES[0])).toEqual({ synced: true });
+    });
+
+    it("warns no one when every limit is below 80% (R267-2)", async () => {
+      db.shopifyVariantFact.count.mockResolvedValue(1_999);
+
+      page.loaderData = await load();
+      const { default: Dashboard } = await import("../routes/app._index");
+      const html = renderToStaticMarkup(createElement(Dashboard));
+
+      expect(page.loaderData).toMatchObject({
+        overLimit: null,
+        nearLimit: null,
+      });
+      expect(html).not.toContain("Close to your ProPo plan");
+    });
+
+    it("shows only the block when one limit is over and another near (R267-2)", async () => {
+      db.shopSettings.findUnique.mockResolvedValue({
+        subscriptionActive: true,
+        subscriptionPlan: "growth",
+        subscriptionEndsAt: null,
+      });
+      // Growth: 6 of 5 locations is over; 12,000 of 15,000 variants is near.
+      db.shopifyLocationFact.count.mockResolvedValue(6);
+      db.shopifyVariantFact.count.mockResolvedValue(12_000);
+
+      const data = await load();
+
+      expect(data.overLimit).toContain("Over the Growth plan");
+      expect(data.nearLimit).toBeNull();
+      db.shopifyLocationFact.count.mockResolvedValue(1);
+    });
+
+    it("shows only the block once a limit is exceeded", async () => {
+      db.shopifyVariantFact.count.mockResolvedValue(2_600);
+
+      const data = await load();
+
+      expect(data.overLimit).toContain("Over the Essentials plan");
+      expect(data.nearLimit).toBeNull();
+    });
+
+    it("warns no one without an active plan", async () => {
+      db.shopSettings.findUnique.mockResolvedValue({
+        subscriptionActive: false,
+        subscriptionPlan: "essentials",
+      });
+
+      const data = await load();
+
+      expect(data.nearLimit).toBeNull();
+      expect(db.shopifyVariantFact.count).not.toHaveBeenCalled();
+    });
+  });
+
   it("hands Home a few low-stock lines with a readable name, not the alert table", async () => {
     db.shopSettings.findUnique.mockResolvedValue({ subscriptionActive: true });
     loadLowStockPreview.mockResolvedValue({
@@ -270,5 +447,270 @@ describe("Home page plan gate (SEC-18)", () => {
 
     expect(data.lowStock).toMatchObject({ hasWorksheet: false, lines: [] });
     expect(data.lowStock.generatedAt).toBeNull();
+  });
+  it("asks for overdue orders on the shop's own calendar day, five at most", async () => {
+    db.shopSettings.findUnique.mockResolvedValue({ subscriptionActive: true });
+    // 02:00 UTC on the 11th is still the evening of the 10th in New York.
+    vi.useFakeTimers({ now: new Date("2026-12-11T02:00:00Z") });
+
+    await load();
+
+    expect(loadOverdueOrdersPreview).toHaveBeenCalledWith(
+      db,
+      "2026-12-10",
+      5,
+    );
+  });
+
+  it("hands Home the overdue count and lines, and shows them with a link to each order", async () => {
+    db.shopSettings.findUnique.mockResolvedValue({ subscriptionActive: true });
+    loadOverdueOrdersPreview.mockResolvedValue({
+      count: 7,
+      lines: [
+        {
+          id: "po-1",
+          poNumber: "PO-1001",
+          supplierName: "Northwind",
+          expectedOn: "2026-12-01",
+          daysLate: 9,
+        },
+      ],
+    });
+    page.loaderData = await load();
+    const { default: Dashboard } = await import("../routes/app._index");
+
+    const html = renderToStaticMarkup(createElement(Dashboard));
+
+    expect(html).toContain('heading="Overdue orders"');
+    expect(html).toContain("7 purchase orders are past the expected date");
+    expect(html).toContain('href="/app/purchase-orders/po-1"');
+    expect(html).toContain("PO-1001");
+    expect(html).toContain("Northwind");
+    expect(html).toContain("2026-12-01");
+    expect(html).toContain(">9<");
+    // The list's Overdue view uses the same rule and has no date range, so
+    // its count agrees with Home's (R262-1).
+    expect(html).toContain('href="/app/purchase-orders?view=overdue"');
+    expect(html).not.toContain("/app/reports/purchase-orders");
+  });
+
+  it("says nothing is overdue instead of showing an empty table", async () => {
+    db.shopSettings.findUnique.mockResolvedValue({ subscriptionActive: true });
+    page.loaderData = await load();
+    const { default: Dashboard } = await import("../routes/app._index");
+
+    const html = renderToStaticMarkup(createElement(Dashboard));
+
+    expect(html).toContain("No purchase order is past its expected date");
+    expect(html).not.toContain("Days late");
+  });
+
+  it("still loads Home, without overdue orders, until the shop's time zone is synced", async () => {
+    db.shopSettings.findUnique.mockResolvedValue({ subscriptionActive: true });
+    readShopReportingProfile.mockResolvedValue({
+      ianaTimezone: null,
+      currencyCode: null,
+      installedAt: new Date("2026-01-01T00:00:00Z"),
+    });
+    page.loaderData = await load();
+    const { default: Dashboard } = await import("../routes/app._index");
+
+    const html = renderToStaticMarkup(createElement(Dashboard));
+
+    expect((page.loaderData as { overdueOrders: unknown }).overdueOrders).toBeNull();
+    expect(loadOverdueOrdersPreview).not.toHaveBeenCalled();
+    expect(html).toContain("once your store&#x27;s time zone has been");
+  });
+
+  it("asks for the week's good news on the shop's own calendar day, three orders at most", async () => {
+    db.shopSettings.findUnique.mockResolvedValue({ subscriptionActive: true });
+    vi.useFakeTimers({ now: new Date("2026-12-11T02:00:00Z") });
+
+    await load();
+
+    expect(loadSmallWins).toHaveBeenCalledWith(
+      db,
+      new Date("2026-12-11T02:00:00Z"),
+      "2026-12-10",
+      3,
+    );
+  });
+
+  it("shows received orders and items back in stock, and counts the orders it does not name", async () => {
+    db.shopSettings.findUnique.mockResolvedValue({ subscriptionActive: true });
+    loadSmallWins.mockResolvedValue({
+      receivedOrders: {
+        count: 4,
+        lines: [
+          {
+            id: "po-9",
+            poNumber: "PO-1042",
+            supplierName: "Northwind",
+            unitsReceived: 120,
+          },
+        ],
+      },
+      backInStock: { count: 3, from: "2026-12-03", to: "2026-12-10" },
+    });
+    page.loaderData = await load();
+    const { default: Dashboard } = await import("../routes/app._index");
+
+    const html = renderToStaticMarkup(createElement(Dashboard));
+
+    expect(html).toContain('heading="Good news this week"');
+    expect(html).toContain('href="/app/purchase-orders/po-9"');
+    expect(html).toContain("PO-1042");
+    expect(html).toContain("arrived in full");
+    expect(html).toContain("120");
+    expect(html).toContain("3 more arrived in full.");
+    expect(html).toContain("3 items are");
+    expect(html).toContain("back in stock since 2026-12-03");
+  });
+
+  it("shows no good-news card when there is none", async () => {
+    db.shopSettings.findUnique.mockResolvedValue({ subscriptionActive: true });
+    loadSmallWins.mockResolvedValue({
+      receivedOrders: { count: 0, lines: [] },
+      backInStock: { count: 0, from: "2026-12-03", to: "2026-12-10" },
+    });
+    page.loaderData = await load();
+    const { default: Dashboard } = await import("../routes/app._index");
+
+    expect(renderToStaticMarkup(createElement(Dashboard))).not.toContain(
+      "Good news this week",
+    );
+  });
+
+  it("asks for no good news until the shop's time zone is synced", async () => {
+    db.shopSettings.findUnique.mockResolvedValue({ subscriptionActive: true });
+    readShopReportingProfile.mockResolvedValue({
+      ianaTimezone: null,
+      currencyCode: null,
+      installedAt: new Date("2026-01-01T00:00:00Z"),
+    });
+
+    const data = (await load()) as { smallWins: unknown };
+
+    expect(data.smallWins).toBeNull();
+    expect(loadSmallWins).not.toHaveBeenCalled();
+  });
+
+  it("asks for the last 30 days of activity up to the one clock Home uses", async () => {
+    db.shopSettings.findUnique.mockResolvedValue({ subscriptionActive: true });
+    vi.useFakeTimers({ now: new Date("2026-12-11T02:00:00Z") });
+
+    await load();
+
+    expect(loadActivitySummary).toHaveBeenCalledWith(
+      db,
+      new Date("2026-11-11T02:00:00Z"),
+      new Date("2026-12-11T02:00:00Z"),
+    );
+  });
+
+  it("tells the merchant what they did, with singular and plural wording", async () => {
+    db.shopSettings.findUnique.mockResolvedValue({ subscriptionActive: true });
+    loadActivitySummary.mockResolvedValue({
+      ordersPlaced: 1,
+      receiptsPosted: 3,
+      countsCompleted: 1,
+    });
+    page.loaderData = await load();
+    const { default: Dashboard } = await import("../routes/app._index");
+
+    const html = renderToStaticMarkup(createElement(Dashboard));
+
+    expect(html).toContain('heading="Your last 30 days"');
+    expect(html).toContain("1 order placed");
+    expect(html).toContain("3 deliveries");
+    expect(html).toContain("1 stock count completed");
+  });
+
+  it("shows no activity card when nothing was done", async () => {
+    db.shopSettings.findUnique.mockResolvedValue({ subscriptionActive: true });
+    page.loaderData = await load();
+    const { default: Dashboard } = await import("../routes/app._index");
+
+    expect(renderToStaticMarkup(createElement(Dashboard))).not.toContain(
+      "Your last 30 days",
+    );
+  });
+
+  describe("trial-end reminder", () => {
+    const NOW = new Date("2026-12-20T12:00:00Z");
+    const settingsEndingIn = (hours: number | null) => ({
+      subscriptionActive: true,
+      subscriptionPlan: "growth",
+      subscriptionEndsAt: null,
+      trialEndsAt:
+        hours === null ? null : new Date(NOW.getTime() + hours * 3_600_000),
+    });
+
+    it("hands Home a notice with the days left and what the shop did, in the last three days", async () => {
+      vi.useFakeTimers({ now: NOW });
+      db.shopSettings.findUnique.mockResolvedValue(settingsEndingIn(50));
+      loadActivitySummary.mockResolvedValue({
+        ordersPlaced: 2,
+        receiptsPosted: 0,
+        countsCompleted: 1,
+      });
+
+      page.loaderData = await load();
+      const { default: Dashboard } = await import("../routes/app._index");
+      const html = renderToStaticMarkup(createElement(Dashboard));
+
+      expect(
+        (page.loaderData as { trialNotice: unknown }).trialNotice,
+      ).toEqual({
+        daysLeft: 3,
+        activitySummary: "2 orders placed and 1 stock count completed",
+      });
+      expect(html).toContain('heading="Your free trial ends in 3 days"');
+      expect(html).toContain("2 orders placed and 1 stock count completed");
+    });
+
+    it("shows nothing more than three days out, after the end passed since the last plan read, or without a trial", async () => {
+      vi.useFakeTimers({ now: NOW });
+      for (const hours of [73, -2, null]) {
+        db.shopSettings.findUnique.mockResolvedValue(settingsEndingIn(hours));
+        page.loaderData = await load();
+        const { default: Dashboard } = await import("../routes/app._index");
+
+        expect(
+          (page.loaderData as { trialNotice: unknown }).trialNotice,
+        ).toBeNull();
+        expect(renderToStaticMarkup(createElement(Dashboard))).not.toContain(
+          "Your free trial",
+        );
+      }
+    });
+
+    it("shows nothing beside the plan-ended banner when a stale snapshot still holds a trial end", async () => {
+      vi.useFakeTimers({ now: NOW });
+      db.shopSettings.findUnique.mockResolvedValue({
+        ...settingsEndingIn(50),
+        subscriptionEndsAt: new Date(NOW.getTime() - 3_600_000),
+      });
+
+      page.loaderData = await load();
+      const { default: Dashboard } = await import("../routes/app._index");
+      const html = renderToStaticMarkup(createElement(Dashboard));
+
+      expect(
+        (page.loaderData as { planActive: boolean }).planActive,
+      ).toBe(false);
+      expect(
+        (page.loaderData as { trialNotice: unknown }).trialNotice,
+      ).toBeNull();
+      expect(html).not.toContain("Your free trial");
+    });
+
+    it("shows nothing for a shop with no settings row yet", async () => {
+      db.shopSettings.findUnique.mockResolvedValue(null);
+
+      const data = (await load()) as { trialNotice: unknown };
+
+      expect(data.trialNotice).toBeNull();
+    });
   });
 });

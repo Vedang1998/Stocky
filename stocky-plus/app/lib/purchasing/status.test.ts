@@ -5,6 +5,7 @@ import {
   canEditHeader,
   canEditLines,
   canPerform,
+  finishingWithoutPlan,
   isIncoming,
   isPurchaseOrderStatus,
   nextStatusFor,
@@ -204,5 +205,50 @@ describe("receiving", () => {
     for (const status of ["DRAFT", "CLOSED", "CANCELLED"] as const) {
       expect(statusAfterReceiving(status, [line(10, 10)], true)).toBe(status);
     }
+  });
+});
+
+describe("what an order without an active plan can still do (owner decision 5)", () => {
+  /** The sentence for an order in this state, as the purchase order page builds it. */
+  function sentence(lifecycle: LifecycleState, remainingUnits: number) {
+    const actions = (
+      ["markSent", "markOrdered", "cancel", "close", "archive", "unarchive", "delete"] as const
+    ).filter((action) => canPerform(lifecycle, action));
+    return finishingWithoutPlan(
+      { receivingDenial: receivingDenial(lifecycle), actions },
+      { remainingUnits },
+    );
+  }
+
+  it.each([
+    ["a draft", state("DRAFT"), 5, "This order can still be cancelled."],
+    [
+      "a sent order",
+      state("SENT"),
+      5,
+      "Deliveries on this order can still be received, and it can be cancelled.",
+    ],
+    [
+      "an ordered order",
+      state("ORDERED"),
+      5,
+      "Deliveries on this order can still be received, and it can be cancelled.",
+    ],
+    [
+      "a partly received order",
+      state("PARTIAL"),
+      5,
+      "Deliveries on this order can still be received, and it can be closed.",
+    ],
+    ["a received order", state("RECEIVED"), 0, "This order can still be closed."],
+    ["a closed order", state("CLOSED"), 0, undefined],
+    ["a cancelled order", state("CANCELLED"), 0, undefined],
+    ["an archived order", state("ORDERED", { archived: true }), 5, undefined],
+  ])("on %s: %j", (_label, lifecycle, remainingUnits, expected) => {
+    expect(sentence(lifecycle, remainingUnits)).toBe(expected);
+  });
+
+  it("does not offer receiving when nothing is left to come", () => {
+    expect(sentence(state("ORDERED"), 0)).toBe("This order can still be cancelled.");
   });
 });

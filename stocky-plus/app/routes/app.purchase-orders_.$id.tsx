@@ -5,12 +5,14 @@ import type {
 } from "react-router";
 import { Form, useActionData, useLoaderData } from "react-router";
 import { boundary } from "@shopify/shopify-app-react-router/server";
-import { requireActivePlanSnapshot } from "../billing/entitlements.server";
 import { ActionFeedback } from "../components/ActionFeedback";
 import { PlanRequiredBanner } from "../components/PlanRequiredBanner";
 import { AddProducts } from "../components/purchasing/AddProducts";
 import { ChargesEditor } from "../components/purchasing/ChargesEditor";
-import { PurchaseOrderDetailsForm } from "../components/purchasing/PurchaseOrderDetailsForm";
+import {
+  PurchaseOrderDetailsForm,
+  useEditedVersion,
+} from "../components/purchasing/PurchaseOrderDetailsForm";
 import {
   PurchaseOrderLineEditor,
   PurchaseOrderLines,
@@ -22,6 +24,7 @@ import { partLabel, partQuery } from "../lib/pdf/parts";
 import { formatMoment } from "../lib/purchasing/display";
 import { describePurchasingEvent } from "../lib/purchasing/history";
 import {
+  finishingWithoutPlan,
   STATUS_LABELS,
   STATUS_TONES,
   type PurchaseOrderAction,
@@ -32,9 +35,13 @@ import {
   CHARGE_KIND_LABELS,
   CHARGE_KINDS,
 } from "../lib/purchasing/totals";
-import { readPlanAccess } from "../services/inventory-writes/plan-access.server";
+import {
+  readPlanAccess,
+  requirePlanFor,
+} from "../services/inventory-writes/plan-access.server";
+import { purchaseOrderPlanStep } from "../services/inventory-writes/plan-steps";
 import { actionFailure } from "../services/purchasing/action-result.server";
-import { requirePurchasingContext } from "../services/purchasing/actor.server";
+import { requireUploadContext } from "../services/purchasing/upload-context.server";
 import {
   purchaseOrderPdfParts,
   supplierEmailHref,
@@ -71,9 +78,9 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
   });
 
   const find = (url.searchParams.get("find") ?? "").trim().slice(0, 100);
-  const [{ planActive, planEnded }, receipts, events, matches] =
+  const [{ planActive, planEnded, overLimit }, receipts, events, matches] =
     await Promise.all([
-      readPlanAccess(db),
+      readPlanAccess(db, admin),
       listPurchaseOrderReceipts(db, order.id),
       listPurchasingEvents(
         db,
@@ -90,6 +97,7 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
     order,
     planActive,
     planEnded,
+    overLimit,
     receipts,
     history: events.map((event) => ({
       id: event.id,
@@ -132,16 +140,23 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
 const MAX_FORM_BYTES = 2_000_000;
 
 export const action = async ({ request, params }: ActionFunctionArgs) => {
-  const context = await requirePurchasingContext({ request, params });
-  await requireActivePlanSnapshot(context.db);
-  if (Number(request.headers.get("Content-Length") ?? 0) > MAX_FORM_BYTES) {
+  const context = await requireUploadContext({
+    request,
+    params,
+    maxFormBytes: MAX_FORM_BYTES,
+  });
+  if (!context) {
     return actionFailure("importLines", "The file is larger than 1 MB.");
   }
-  return runPurchaseOrderIntent(
-    context,
-    params.id ?? "",
-    await request.formData(),
-  );
+  const form = await request.formData();
+  // Without an active plan an order already under way can still have a
+  // receipt finished, be closed short or be cancelled; every other step
+  // needs one.
+  const step = purchaseOrderPlanStep(form.get("intent"));
+  await requirePlanFor(step, context.db, context.admin, {
+    document: "purchase order",
+  });
+  return runPurchaseOrderIntent(context, params.id ?? "", form);
 };
 
 const ACTION_BUTTONS: Record<
@@ -176,6 +191,7 @@ export default function PurchaseOrderDetail() {
     order,
     planActive,
     planEnded,
+    overLimit,
     receipts,
     history,
     productSearch,
@@ -193,6 +209,8 @@ export default function PurchaseOrderDetail() {
   const failure = actionData && !actionData.ok ? actionData : null;
   const errorsFor = (intent: string) =>
     failure?.intent === intent ? failure.fieldErrors : {};
+  const detailsFailed = failure?.intent === "saveDetails";
+  const details = useEditedVersion(order.version, detailsFailed);
 
   const editedLine = order.permissions.editLines
     ? order.lines.find((line) => line.id === editLineId)
@@ -224,7 +242,12 @@ export default function PurchaseOrderDetail() {
         Purchase orders
       </s-link>
       {!planActive && (
-        <PlanRequiredBanner records="Purchase orders" ended={planEnded} />
+        <PlanRequiredBanner
+          records="Purchase orders"
+          ended={planEnded}
+          finishing={finishingWithoutPlan(order.permissions, order.totals)}
+          overLimit={overLimit}
+        />
       )}
 
       <ActionFeedback
@@ -271,8 +294,35 @@ export default function PurchaseOrderDetail() {
             {missingCostCount === 1
               ? "One line is priced at zero because no cost is on file."
               : `${missingCostCount} lines are priced at zero because no cost is on file.`}{" "}
-            Edit the line to enter its unit cost.
+            Edit the line to enter its unit cost, or 0 if the item is free.
           </s-paragraph>
+        </s-banner>
+      )}
+      {order.alsoOnOpenOrders.length > 0 && (
+        <s-banner tone="warning" heading="Already on another open order">
+          <s-stack direction="block" gap="small-200">
+            <s-paragraph>
+              Check these products before placing this order, so they are not
+              ordered twice.
+            </s-paragraph>
+            <s-unordered-list>
+              {order.alsoOnOpenOrders.map((product) => (
+                <s-list-item key={product.variantGid}>
+                  {product.name}:{" "}
+                  {product.orders.map((other, index) => (
+                    <span key={other.id}>
+                      {index > 0 && "; "}
+                      <s-link href={`/app/purchase-orders/${other.id}`}>
+                        {other.poNumber}
+                      </s-link>{" "}
+                      ({other.supplierName}, {STATUS_LABELS[other.status].toLowerCase()},{" "}
+                      {other.remainingQty} still to come)
+                    </span>
+                  ))}
+                </s-list-item>
+              ))}
+            </s-unordered-list>
+          </s-stack>
         </s-banner>
       )}
       {(!order.location || !order.location.isActive) &&
@@ -292,7 +342,7 @@ export default function PurchaseOrderDetail() {
               {STATUS_LABELS[order.status]}
             </s-badge>
             {order.archived && <s-badge>Archived</s-badge>}
-            {order.overdue && <s-badge tone="critical">Overdue</s-badge>}
+            {order.overdue && <s-badge tone="warning">Overdue</s-badge>}
             <s-text color="subdued">Version {order.version}</s-text>
           </s-stack>
           <PurchaseOrderLines
@@ -344,10 +394,13 @@ export default function PurchaseOrderDetail() {
       />
 
       <PurchaseOrderDetailsForm
-        key={`details-${order.version}`}
+        key={`details-${details.version}`}
         order={order}
         shopCurrency={shopCurrency}
         fieldErrors={errorsFor("saveDetails")}
+        failed={detailsFailed}
+        editedVersion={details.version}
+        onDiscard={details.release}
       />
 
       <s-section slot="aside" heading="Total">

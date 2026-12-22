@@ -42,12 +42,17 @@ import {
   receivingSheetDocument,
   supplierEmailHref,
 } from "../../../services/purchasing/documents.server";
+import { invalidInput } from "../../../services/purchasing/errors";
+import { importPurchaseOrders } from "../../../services/purchasing/purchase-order-import.server";
 import { exportPurchaseOrders } from "../../../services/purchasing/purchase-order-list.server";
 import { getPurchaseOrderView } from "../../../services/purchasing/purchase-order-view.server";
+import { getPurchasingProgress } from "../../../services/purchasing/progress.server";
 import {
   createPurchaseOrderDraft,
   transitionPurchaseOrder,
 } from "../../../services/purchasing/purchase-orders.server";
+import { saveCostSyncSetting } from "../../../lib/replenishment/settings.server";
+import { readCostSyncState } from "../../../services/purchasing/average-cost-sync.server";
 import { createSupplier } from "../../../services/purchasing/suppliers.server";
 import { searchVariants } from "../../../services/purchasing/variants.server";
 import { renderRoute, unsafeWirePaths } from "../../../test-utils/render-route";
@@ -59,6 +64,7 @@ import {
   completeVariantData,
 } from "../../../../scripts/tenant-enforcement/tests/pr5-f3-test-helpers";
 import { issueTenantAuthority } from "../../authority.server";
+import { RequestBodyTooLargeError } from "../../errors";
 import { createTenantDb, type TenantDb } from "../../tenant-db.server";
 import {
   PLAN_REQUIRED_HEADING,
@@ -180,6 +186,7 @@ describe("purchase-order pages", () => {
   let prisma: PrismaClient;
   let dbA: TenantDb;
   let dbB: TenantDb;
+  let shopAId: string;
   let shopify: FakeShopify;
 
   const shopA = () => ({
@@ -205,6 +212,7 @@ describe("purchase-order pages", () => {
     await ctx.runtimePrisma.$disconnect();
     const shops = await seedTwoShops(prisma);
     await seedActivePlans(prisma, [shops.shopA, shops.shopB]);
+    shopAId = shops.shopA.id;
 
     await prisma.shopifyProductFact.createMany({
       data: [
@@ -324,11 +332,12 @@ describe("purchase-order pages", () => {
   });
 
   /** A draft for 10 Blue at 2.50, optionally marked as ordered. */
-  async function purchaseOrder(options: { ordered?: boolean } = {}) {
+  async function purchaseOrder(options: { ordered?: boolean; supplier?: string } = {}) {
+    // Active supplier names are unique in a shop: a second order needs another.
     const supplier = await createSupplier(
       dbA,
       BUYER,
-      supplierProfile("Acme Supply"),
+      supplierProfile(options.supplier ?? "Acme Supply"),
     );
     const draft = await createPurchaseOrderDraft(
       dbA,
@@ -992,12 +1001,14 @@ describe("purchase-order pages", () => {
         `https://app.example.test/app/purchase-orders/${po.id}`,
         {
           method: "POST",
-          headers: {
-            "Content-Type": "application/x-www-form-urlencoded",
-            "Content-Length": "3000000",
-          },
+          headers: { "Content-Type": "application/x-www-form-urlencoded" },
           body: "intent=importLines",
         },
+      );
+      // The tenant guard measures the body (app/services/upload-body-limit.test.ts
+      // runs the real one); here it has found the form over the page's limit.
+      requirePurchasingContext.mockRejectedValueOnce(
+        new RequestBodyTooLargeError(),
       );
       const formData = vi.spyOn(request, "formData");
 
@@ -1154,6 +1165,27 @@ describe("purchase-order pages", () => {
         });
       }
     });
+
+    it("finds a product's variants when many other product names match too", async () => {
+      // 201 products whose ids sort before the Widget's (an old cap of 200
+      // matching products dropped it).
+      const fillers = Array.from({ length: 201 }, (_, i) =>
+        completeProductData({
+          id: String(100000 + i),
+          shopId: shopAId,
+          title: `Widget filler ${i}`,
+        }),
+      );
+      await prisma.shopifyProductFact.createMany({ data: fillers });
+      try {
+        const found = await searchVariants(dbA, "widget");
+        expect(found.variants.map((v) => v.variantGid)).toEqual([BLUE, RED]);
+      } finally {
+        await prisma.shopifyProductFact.deleteMany({
+          where: { id: { in: fillers.map((filler) => filler.id) } },
+        });
+      }
+    });
   });
 
   describe("pages", () => {
@@ -1199,6 +1231,310 @@ describe("purchase-order pages", () => {
       expect(html).toContain("Open (1)");
       expect(empty).toContain("No open purchase orders match “nothing-here”.");
       expect(html + empty).not.toMatch(/NaN|\[object Object\]|undefined/);
+    });
+
+    describe("purchase orders file", () => {
+      const importFile = async (csv: string) => {
+        const body = new FormData();
+        body.set("ordersFile", new Blob([csv], { type: "text/csv" }), "orders.csv");
+        const route = await import("../../../routes/app.purchase-orders");
+        return route.action({
+          request: new Request("https://app.example.test/app/purchase-orders", {
+            method: "POST",
+            body,
+          }),
+          params: {},
+          context: {},
+        } as unknown as ActionFunctionArgs);
+      };
+      const FILE = [
+        "PO number,Supplier,Destination,SKU,Variant ID,Quantity,Unit cost,Expected date,Notes",
+        "A-1,acme supply,warehouse,W-BLUE,,10,2.75,2026-12-01,First order",
+        "A-1,Acme Supply,,,202,4,,,",
+        "A-2,Acme Supply,Warehouse,W-RED,,3,1.10,,",
+      ].join("\n");
+
+      it("creates one draft per PO number, and none twice from the same file", async () => {
+        await createSupplier(dbA, BUYER, supplierProfile("Acme Supply"));
+
+        const first = await importFile(FILE);
+        const again = await importFile(FILE);
+
+        expect(first).toMatchObject({
+          ok: true,
+          notice:
+            "2 draft purchase orders created: PO-1001 (A-1), PO-1002 (A-2). 1 line has no cost yet.",
+        });
+        expect(again).toMatchObject({
+          ok: true,
+          notice:
+            "0 draft purchase orders created; 2 already imported earlier: PO-1001 (A-1), PO-1002 (A-2).",
+        });
+        const orders = await prisma.purchaseOrder.findMany({
+          orderBy: { poNumber: "asc" },
+          include: { lineItems: { orderBy: { shopifyVariantId: "asc" } } },
+        });
+        expect(orders).toHaveLength(2);
+        expect(orders[0]).toMatchObject({
+          poNumber: "PO-1001",
+          status: "DRAFT",
+          locationId: WAREHOUSE,
+          notes: "First order",
+          supplierOrderNumber: "A-1",
+        });
+        expect(orders[1]).toMatchObject({ supplierOrderNumber: "A-2" });
+        expect(orders[0]!.expectedOn?.toISOString()).toBe("2026-12-01T00:00:00.000Z");
+        expect(
+          orders[0]!.lineItems.map((l) => [l.shopifyVariantId, l.orderedQty, l.unitCost.toString()]),
+        ).toEqual([
+          [BLUE, 10, "2.75"],
+          [RED, 4, "0"],
+        ]);
+        expect(orders[1]!.lineItems.map((l) => [l.shopifyVariantId, l.orderedQty])).toEqual([
+          [RED, 3],
+        ]);
+        const created = await prisma.purchasingEvent.findFirst({
+          where: { subjectId: orders[0]!.id, action: "purchase_order.created" },
+        });
+        expect(created?.details).toMatchObject({ source: "file_import" });
+      });
+
+      it("creates nothing when any row has a problem, and lists the rows", async () => {
+        await createSupplier(dbA, BUYER, supplierProfile("Acme Supply"));
+        await createSupplier(dbB, BUYER, supplierProfile("Shop B Supply"));
+
+        const result = await importFile(
+          [
+            "PO number,Supplier,Destination,SKU,Quantity",
+            "A-1,Acme Supply,Warehouse,W-BLUE,1",
+            "A-1,Other Supply,Warehouse,W-RED,1",
+            "A-2,Shop B Supply,,W-BLUE,1",
+            "A-3,Acme Supply,Back room,W-BLUE,1",
+            "A-4,Acme Supply,,W-BLUE,1",
+            "A-4,Acme Supply,,W-BLUE,2",
+            "A-5,Acme Supply,,W-BLUE,0",
+          ].join("\n"),
+        );
+        const noOrderColumn = await importFile("Supplier,SKU,Quantity\nAcme Supply,W-BLUE,1");
+
+        expect(result).toMatchObject({
+          ok: false,
+          error:
+            "Nothing was imported. Row 8: the quantity must be a whole number from 1 to 1,000,000.",
+        });
+        const fixedQuantity = await importFile(
+          [
+            "PO number,Supplier,Destination,SKU,Quantity",
+            "A-1,Acme Supply,Warehouse,W-BLUE,1",
+            "A-1,Other Supply,Warehouse,W-RED,1",
+            "A-2,Shop B Supply,,W-BLUE,1",
+            "A-3,Acme Supply,Back room,W-BLUE,1",
+            "A-4,Acme Supply,,W-BLUE,1",
+            "A-4,Acme Supply,,W-BLUE,2",
+          ].join("\n"),
+        );
+        expect(fixedQuantity).toMatchObject({
+          ok: false,
+          error:
+            "Nothing was imported. Row 3: PO A-1 has a different supplier from row 2. " +
+            'Row 4: no active supplier is named "Shop B Supply". Add it first, or fix the name. ' +
+            'Row 5: no active location is named "Back room". ' +
+            "Row 7: the same product as row 6 on PO A-4.",
+        });
+        expect(noOrderColumn).toMatchObject({ ok: false, error: "The file needs a PO number column." });
+        expect(await prisma.purchaseOrder.count()).toBe(0);
+      });
+
+      it("adds only the new orders from an edited file, matching PO numbers in any case (R273-1)", async () => {
+        await createSupplier(dbA, BUYER, supplierProfile("Acme Supply"));
+        await importFile(FILE);
+
+        const edited = await importFile(
+          [
+            FILE,
+            "A-3,Acme Supply,Warehouse,W-BLUE,,5,,,",
+            "a-3,Acme Supply,,,202,1,,,",
+          ].join("\n"),
+        );
+
+        expect(edited).toMatchObject({
+          ok: true,
+          notice:
+            "1 draft purchase order created; 2 already imported earlier: " +
+            "PO-1001 (A-1), PO-1002 (A-2), PO-1003 (A-3). 2 lines have no cost yet.",
+        });
+        const orders = await prisma.purchaseOrder.findMany({
+          orderBy: { poNumber: "asc" },
+          include: { lineItems: { orderBy: { shopifyVariantId: "asc" } } },
+        });
+        expect(orders.map((order) => [order.poNumber, order.supplierOrderNumber])).toEqual([
+          ["PO-1001", "A-1"],
+          ["PO-1002", "A-2"],
+          ["PO-1003", "A-3"],
+        ]);
+        expect(orders[2]!.lineItems.map((l) => [l.shopifyVariantId, l.orderedQty])).toEqual([
+          [BLUE, 5],
+          [RED, 1],
+        ]);
+      });
+
+      it("refuses rows of one order that disagree on the expected date or notes (R273-3)", async () => {
+        await createSupplier(dbA, BUYER, supplierProfile("Acme Supply"));
+
+        const result = await importFile(
+          [
+            "PO number,Supplier,Destination,SKU,Quantity,Expected date,Notes",
+            "B-1,Acme Supply,Warehouse,W-BLUE,1,2026-12-01,Fragile",
+            "B-1,Acme Supply,Warehouse,W-RED,1,2027-01-15,Deliver to dock B",
+            "B-2,Acme Supply,Warehouse,W-BLUE,1,2026-12-01,Fragile",
+            "B-2,Acme Supply,Warehouse,W-RED,1,,",
+          ].join("\n"),
+        );
+
+        expect(result).toMatchObject({
+          ok: false,
+          error:
+            "Nothing was imported. Row 3: PO B-1 has a different expected date from row 2. " +
+            "Row 3: PO B-1 has a different notes from row 2.",
+        });
+        expect(await prisma.purchaseOrder.count()).toBe(0);
+      });
+
+      it("says which orders exist when one fails part way, and finishes on the next import (R273-2)", async () => {
+        await createSupplier(dbA, BUYER, supplierProfile("Acme Supply"));
+        const failSecond = new Proxy(dbA, {
+          get(target, property, receiver) {
+            const value = Reflect.get(target, property, receiver);
+            if (property !== "$transaction") return value;
+            return async (...args: unknown[]) => {
+              if ((await prisma.purchaseOrder.count()) > 0) {
+                throw invalidInput("Several purchase orders were being created at once. Try again.");
+              }
+              return (value as (...a: unknown[]) => unknown).apply(target, args);
+            };
+          },
+        });
+
+        const failed = importPurchaseOrders(failSecond, BUYER, FILE, { today: TODAY });
+
+        await expect(failed).rejects.toThrow(
+          "1 of 2 purchase orders are in ProPo (PO-1001 (A-1)), then this stopped: " +
+            "Several purchase orders were being created at once. Try again. " +
+            "Fix that and import the file again to add the rest; the orders already in ProPo are not made again.",
+        );
+        expect(await importFile(FILE)).toMatchObject({
+          ok: true,
+          notice:
+            "1 draft purchase order created; 1 already imported earlier: PO-1001 (A-1), PO-1002 (A-2).",
+        });
+        expect(await prisma.purchaseOrder.count()).toBe(2);
+      });
+    });
+
+    it("shows a shop with no purchase orders how to make its first one", async () => {
+      const route = await import("../../../routes/app.purchase-orders");
+
+      const noSupplier = await renderRoute(
+        route.default,
+        await route.loader(loaderArgs("/app/purchase-orders")),
+      );
+      await createSupplier(dbA, BUYER, supplierProfile("Acme Supply"));
+      const withSupplier = await renderRoute(
+        route.default,
+        await route.loader(loaderArgs("/app/purchase-orders")),
+      );
+      const searched = await renderRoute(
+        route.default,
+        await route.loader(loaderArgs("/app/purchase-orders?q=acme")),
+      );
+
+      expect(noSupplier).toContain("Make your first purchase order");
+      expect(noSupplier).toContain('href="/app/suppliers/new"');
+      expect(noSupplier).not.toContain('href="/app/replenishment"');
+      expect(withSupplier).toContain('href="/app/replenishment"');
+      expect(withSupplier).not.toContain('href="/app/suppliers/new"');
+      expect(searched).not.toContain("Make your first purchase order");
+      expect(searched).toContain("No open purchase orders match “acme”.");
+    });
+
+    it("keeps the first-order steps away once the shop has any purchase order", async () => {
+      await purchaseOrder();
+      const route = await import("../../../routes/app.purchase-orders");
+
+      const cancelledView = await renderRoute(
+        route.default,
+        await route.loader(loaderArgs("/app/purchase-orders?view=cancelled")),
+      );
+
+      expect(cancelledView).not.toContain("Make your first purchase order");
+      expect(cancelledView).toContain("No cancelled purchase orders.");
+    });
+
+    it("warns on a draft when its products are already on another open order", async () => {
+      const ordered = await purchaseOrder({ ordered: true });
+      const draft = await purchaseOrder({ supplier: "Draft Supply" });
+      const route = await import("../../../routes/app.purchase-orders_.$id");
+
+      const view = await getPurchaseOrderView(dbA, draft.id);
+      const html = await renderRoute(
+        route.default,
+        await route.loader(loaderArgs(`/app/purchase-orders/${draft.id}`, { id: draft.id })),
+      );
+      const orderedView = await getPurchaseOrderView(dbA, ordered.id);
+
+      expect(view.alsoOnOpenOrders).toEqual([
+        {
+          variantGid: BLUE,
+          name: expect.any(String),
+          orders: [
+            {
+              id: ordered.id,
+              poNumber: "PO-1001",
+              status: "ORDERED",
+              supplierName: "Acme Supply",
+              remainingQty: 10,
+            },
+          ],
+        },
+      ]);
+      expect(html).toContain("Already on another open order");
+      expect(html).toContain(`href="/app/purchase-orders/${ordered.id}"`);
+      expect(html).toContain("10 still to come");
+      // Once placed, an order no longer warns about the others.
+      expect(orderedView.alsoOnOpenOrders).toEqual([]);
+    });
+
+    it("does not warn about orders that are received, cancelled and archived, or another shop's", async () => {
+      const received = await purchaseOrder({ ordered: true });
+      expect(
+        await receive(received.id, {
+          idempotencyKey: "duplicate-warning-received",
+          [`accepted-${received.blueLineId}`]: "10",
+        }),
+      ).toMatchObject({ ok: true });
+      const cancelled = await purchaseOrder({ ordered: true, supplier: "Cancelled Supply" });
+      await transitionPurchaseOrder(dbA, BUYER, cancelled.id, Number(cancelled.version), "cancel", {
+        today: TODAY,
+      });
+      // Only a finished order can be archived; the cancelled one is.
+      const afterCancel = await current(cancelled.id);
+      await transitionPurchaseOrder(dbA, BUYER, cancelled.id, Number(afterCancel.version), "archive", {
+        today: TODAY,
+      });
+      const supplierB = await createSupplier(dbB, BUYER, supplierProfile("Shop B Supply"));
+      await createPurchaseOrderDraft(
+        dbB,
+        BUYER,
+        {
+          supplierId: supplierB.id,
+          locationGid: "gid://shopify/Location/411",
+          lines: [{ variantGid: SHOP_B_VARIANT, quantity: 3, unitCost: new Prisma.Decimal("1") }],
+        },
+        { today: TODAY },
+      );
+      const draft = await purchaseOrder({ supplier: "Draft Supply" });
+
+      expect((await getPurchaseOrderView(dbA, draft.id)).alsoOnOpenOrders).toEqual([]);
     });
 
     it("shows an order with exact money, its history and the actions its status allows", async () => {
@@ -1534,7 +1870,7 @@ describe("purchase-order pages", () => {
       expect(await prisma.purchaseOrder.count()).toBe(1);
     });
 
-    it("tells a shop with no plan that changes are unavailable, and refuses them", async () => {
+    it("tells a shop with no plan that changes are unavailable, refuses them, and still lets it receive an order already placed", async () => {
       const po = await purchaseOrder({ ordered: true });
       const { supplierId, poNumber } =
         await prisma.purchaseOrder.findUniqueOrThrow({ where: { id: po.id } });
@@ -1584,25 +1920,151 @@ describe("purchase-order pages", () => {
                 notes: "changed without a plan",
               }),
             ),
+          // Extra units are new work (R237-1).
           () =>
             receiveRoute.action(
               actionArgs(receivePath, params, {
-                idempotencyKey: "screens-no-plan-receipt",
-                [`accepted-${po.blueLineId}`]: "1",
+                idempotencyKey: "screens-no-plan-extra",
+                [`accepted-${po.blueLineId}`]: "5000",
+                allowOverReceipt: "on",
               }),
             ),
         ];
 
         for (const page of pages) expect(page).toContain(PLAN_REQUIRED_HEADING);
         expect(pages[1]).toContain(`Purchase order ${poNumber}`);
+        // The order is placed, so the banner says it can still be received
+        // (owner decision 5).
+        expect(pages[1]).toContain(
+          "Deliveries on this order can still be received, and it can be cancelled.",
+        );
+        expect(pages[2]).toContain(
+          "This order has been placed, so its deliveries can still be received.",
+        );
+        expect(pages[2]).not.toContain('name="allowOverReceipt"');
+        expect(pages[2]).toContain(
+          "Receiving more units than the order still expects needs an active plan.",
+        );
         for (const write of writes) {
           await expect(write()).rejects.toMatchObject({ status: 403 });
         }
+        const info = vi.spyOn(console, "info").mockImplementation(() => {});
+        const received = await receiveRoute.action(
+          actionArgs(receivePath, params, {
+            idempotencyKey: "screens-no-plan-receipt",
+            [`accepted-${po.blueLineId}`]: "1",
+          }),
+        );
+        // Past the plan gate: the receiving write switch, off in this
+        // test, is what answers.
+        expect(received).toMatchObject({
+          ok: false,
+          error: RECEIVING_OFF_MESSAGE,
+        });
+        info.mockRestore();
       });
 
       expect(await prisma.purchaseOrder.count()).toBe(1);
       expect(await current(po.id)).toMatchObject({ version: po.version });
       expect(await prisma.purchaseOrderReceipt.count()).toBe(0);
+    });
+
+    it("lets a shop with no plan stop sending average costs to Shopify, but not start (R255-4)", async () => {
+      const route = await import("../../../routes/app.average-costs");
+      const path = "/app/average-costs";
+      process.env.FEATURE_COST_SYNC = "true";
+      try {
+        await saveCostSyncSetting(dbA, true);
+        await withoutPlan(prisma, SHOP_A_DOMAIN, async () => {
+          const stopped = await route.action(actionArgs(path, {}, { intent: "sync-off" }));
+          expect(stopped).toMatchObject({ ok: true });
+          expect(await readCostSyncState(dbA)).toEqual({ available: true, enabled: false });
+
+          for (const intent of ["sync-on", "send-now"]) {
+            await expect(route.action(actionArgs(path, {}, { intent }))).rejects.toMatchObject({
+              status: 403,
+            });
+          }
+          expect(await readCostSyncState(dbA)).toEqual({ available: true, enabled: false });
+        });
+      } finally {
+        delete process.env.FEATURE_COST_SYNC;
+        await saveCostSyncSetting(dbA, false);
+      }
+    });
+  });
+
+  describe("purchasing progress", () => {
+    it("starts empty for a new shop", async () => {
+      expect(await getPurchasingProgress(dbA)).toEqual({
+        activeSuppliers: 0,
+        latestDraftId: null,
+        firstOrderPlaced: null,
+        firstReceiptPosted: null,
+      });
+    });
+
+    it("tracks the first order placed and the first delivery received", async () => {
+      const draft = await purchaseOrder();
+      const drafted = await getPurchasingProgress(dbA);
+      expect(drafted).toMatchObject({
+        activeSuppliers: 1,
+        latestDraftId: draft.id,
+        firstOrderPlaced: null,
+        firstReceiptPosted: null,
+      });
+
+      await transitionPurchaseOrder(dbA, BUYER, draft.id, 1, "markSent", { today: TODAY });
+      const sent = await getPurchasingProgress(dbA);
+      expect(sent.latestDraftId).toBeNull();
+      expect(sent.firstOrderPlaced?.purchaseOrderId).toBe(draft.id);
+      expect(sent.firstOrderPlaced?.at).toBeInstanceOf(Date);
+
+      const receipt = await receive(draft.id, {
+        idempotencyKey: "progress-received-1",
+        [`accepted-${draft.blueLineId}`]: "4",
+      });
+      expect(receipt).toMatchObject({ ok: true });
+      const received = await getPurchasingProgress(dbA);
+      expect(received.firstReceiptPosted?.purchaseOrderId).toBe(draft.id);
+      expect(received.firstOrderPlaced).toEqual(sent.firstOrderPlaced);
+    });
+
+    it("does not count an order that only arrived with history, or another shop's orders", async () => {
+      const supplier = await createSupplier(dbA, BUYER, supplierProfile("Acme Supply"));
+      // An order brought over from elsewhere: already ordered, no "sent" or
+      // "ordered" event recorded in ProPo.
+      const imported = await dbA.purchaseOrder.create({
+        data: {
+          supplierId: supplier.id,
+          locationId: WAREHOUSE,
+          poNumber: "STOCKY-1",
+          status: "ORDERED",
+          orderedAt: new Date("2026-01-05T00:00:00Z"),
+          lineItems: { create: [{ shopifyVariantId: BLUE, orderedQty: 2, unitCost: new Prisma.Decimal("3") }] },
+        },
+      });
+      // Sending it again records "sent", but it was not placed in ProPo.
+      await transitionPurchaseOrder(dbA, BUYER, imported.id, imported.version, "markSent", { today: TODAY });
+      const supplierB = await createSupplier(dbB, BUYER, supplierProfile("Shop B Supply"));
+      const draftB = await createPurchaseOrderDraft(
+        dbB,
+        BUYER,
+        {
+          supplierId: supplierB.id,
+          locationGid: "gid://shopify/Location/411",
+          lines: [{ variantGid: SHOP_B_VARIANT, quantity: 1, unitCost: new Prisma.Decimal("1") }],
+        },
+        { today: TODAY },
+      );
+      await transitionPurchaseOrder(dbB, BUYER, draftB.id, 1, "markOrdered", { today: TODAY });
+
+      expect(await getPurchasingProgress(dbA)).toMatchObject({
+        activeSuppliers: 1,
+        latestDraftId: null,
+        firstOrderPlaced: null,
+      });
+      expect((await getPurchasingProgress(dbB)).firstOrderPlaced?.purchaseOrderId).toBe(draftB.id);
     });
   });
 

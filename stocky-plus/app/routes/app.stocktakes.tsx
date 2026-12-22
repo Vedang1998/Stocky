@@ -53,7 +53,7 @@ import {
 import { SYNC_CATALOG_HINT } from "../lib/sync-copy";
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
-  const { db, tenant } = await requireAdminTenant({ request });
+  const { admin, db, tenant } = await requireAdminTenant({ request });
   const params = new URL(request.url).searchParams;
   const view = readListView(params.get("view"));
   const page = readPageNumber(params.get("page"));
@@ -61,13 +61,13 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   const [
     { stocktakes, hasMore },
     locations,
-    { planActive, planEnded },
+    { planActive, planEnded, overLimit },
     timeZone,
     choices,
   ] = await Promise.all([
     listStocktakes(db, { view, page }),
     listSyncedLocations(db),
-    readPlanAccess(db),
+    readPlanAccess(db, admin),
     readShopTimeZone(tenant),
     // Read where counts are started from, the first page of open counts:
     // the lists cost a large catalog most of a second (SEC185-N3).
@@ -81,6 +81,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     locations,
     planActive,
     planEnded,
+    overLimit,
     timeZone,
     choices,
     writesEnabled: isInventoryWriteEnabled("stocktakeInventoryWrites"),
@@ -105,7 +106,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
   const { admin, tenant, db, actor } = await requireAdminTenantWithActor({
     request,
   });
-  await requireActivePlanSnapshot(db);
+  await requireActivePlanSnapshot(db, admin);
   const form = await request.formData();
   if (form.get("intent") !== "create") {
     return { error: "That action is not available." };
@@ -190,6 +191,7 @@ export default function Stocktakes() {
     locations,
     planActive,
     planEnded,
+    overLimit,
     timeZone,
     choices,
     writesEnabled,
@@ -210,7 +212,11 @@ export default function Stocktakes() {
   return (
     <s-page heading="Stocktakes">
       {!planActive && (
-        <PlanRequiredBanner records="Stocktakes" ended={planEnded} />
+        <PlanRequiredBanner
+          records="Stocktakes"
+          ended={planEnded}
+          overLimit={overLimit}
+        />
       )}
       {!writesEnabled && (
         <s-banner

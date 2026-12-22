@@ -13,7 +13,7 @@ kill switch `FEATURE_RECEIPT_WRITES`, which is off by default.
 
 | Record | Purpose |
 | --- | --- |
-| `Supplier` | Profile, default terms (currency, payment and shipping terms, tax rate, lead time), `ACTIVE` or `ARCHIVED`. |
+| `Supplier` | Profile, default terms (currency, payment and shipping terms, tax rate, lead time), `ACTIVE` or `ARCHIVED`. One active supplier per name in a shop, whatever the case: the app checks first, and the partial unique index `Supplier_shopId_active_name_key` (migration `20261218220000_supplier_active_name_unique`) refuses a duplicate that two requests at once would otherwise both create. |
 | `SupplierSkuMapping` | One supplier's terms for one variant: supplier SKU, cost, minimum order quantity, pack size, order unit, lead-time override, preferred flag. Unique per shop, supplier and variant. |
 | `VolumePriceTier` | Quantity-break cost for a supplier and variant. Ranges for the same supplier and variant never overlap. |
 | `PurchaseOrder` | Header, lifecycle status, `version`, per-shop number. |
@@ -56,7 +56,16 @@ When no cost is entered for a line, the first of these that applies is used:
 Steps 1 and 2 apply only while the order is in the supplier's currency. If
 nothing applies the line is added at zero and reported to the caller as
 missing a cost; it is never guessed. A cost typed by the merchant is marked as
-a manual override and is not re-priced when the quantity changes. Minimum
+a manual override and is not re-priced when the quantity changes. A typed cost
+equal to the automatic one is not an override, except a 0 typed on a line with
+no cost: that records a free item as a manual cost of zero. On the order page
+a line with no cost shows "No cost" in the margin column; a manual cost of
+zero is a real cost: the margin uses the landed unit cost, so it is 100% with
+no freight or duties spread onto the line, lower with them, and a dash when the
+product has no retail price. A supplier cost or price tier of
+0 reads as no cost until the merchant types 0 on the line. Once stock has been
+received on a line its cost is fixed: changing the quantity keeps the cost,
+even across a supplier price tier, as adding more of the product does. Minimum
 order quantity and pack size are shown to the buyer but never applied
 automatically.
 
@@ -180,8 +189,10 @@ Rules:
 `getReceivingWorksheet` gives a receiving screen each line's open, pending and
 rejected quantities; `listPurchaseOrderReceipts` lists an order's receipts.
 
-Not covered yet: average-cost updates on receipt, receipt sessions that are
-saved and resumed across scans, and resolving a barcode that is not on the
+Settling a receipt or its reversal also moves the variants' average unit
+costs in the same transaction; see `AVERAGE_COST.md`.
+
+Not covered yet: receipt sessions that are saved and resumed across scans, and resolving a barcode that is not on the
 order. Stock marked received before the receipt tables existed has no receipt
 and cannot be reversed here. There is no background job that finishes pending
 receipts; they are finished when someone retries them.
@@ -226,6 +237,14 @@ characters of body) and asks them to attach the PDF. The app sends nothing;
 
 The PDFs use the built-in Helvetica font, which prints Latin-1 text only.
 Product names in other scripts need an embedded Unicode font, not added yet.
+
+Both PDFs are laid out for the standard paper of the country of the location
+the order is for, by the rule of the transfer papers
+(`app/lib/pdf/paper-size.ts`): US Letter in the United States, Canada, Mexico,
+the Philippines and ten more countries of the Americas, A4 everywhere else,
+and US Letter as before when the location has no country or is no longer a
+location of the shop. The supplier's copy follows the same location, so the
+shop prints both on the paper it has.
 
 An order of more than 250 printed lines (lines with units still ordered)
 prints both PDFs in parts of 250 lines, one request per part

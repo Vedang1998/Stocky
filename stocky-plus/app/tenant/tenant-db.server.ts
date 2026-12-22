@@ -57,6 +57,11 @@ import {
   resolveOwnedUniqueRow,
 } from "./selectors";
 import { normalizeShopDomain } from "./shop-domain";
+import {
+  assertNoRelationOrderBy,
+  merchantRelationTarget,
+  scopeWhereRelationFilters,
+} from "./where-relations";
 
 type PrismaLike = PrismaClient | Prisma.TransactionClient;
 
@@ -353,7 +358,10 @@ async function assertParentIdOwned(
   state: ClientState,
   parentModel: MerchantOwnedModel,
   parentId: string,
+  owned?: Set<string>,
 ): Promise<void> {
+  const key = `${parentModel}:${parentId}`;
+  if (owned?.has(key)) return;
   const { client, authority, scopeMemo } = state;
   const delegate = getDelegate(client, parentModel);
   const scope = await tenantScopeWhere(
@@ -373,23 +381,25 @@ async function assertParentIdOwned(
       `Parent ${parentModel} ${parentId} is not owned by the current tenant`,
     );
   }
+  owned?.add(key);
 }
 
 async function assertParentOwnership(
   state: ClientState,
   model: string,
   data: Record<string, unknown>,
+  owned?: Set<string>,
 ): Promise<void> {
   const rule = PARENT_OWNERSHIP_RULES[model];
   if (!rule) return;
 
   const parentId = data[rule.foreignKey];
   if (typeof parentId === "string" && parentId) {
-    await assertParentIdOwned(state, rule.parentModel, parentId);
+    await assertParentIdOwned(state, rule.parentModel, parentId, owned);
   } else {
     const connect = data[fkToRelationName(rule.foreignKey)];
     if (isPlainObject(connect) && typeof connect.id === "string") {
-      await assertParentIdOwned(state, rule.parentModel, connect.id);
+      await assertParentIdOwned(state, rule.parentModel, connect.id, owned);
     } else if (
       isPlainObject(connect) &&
       isPlainObject(connect.connect) &&
@@ -399,12 +409,13 @@ async function assertParentOwnership(
         state,
         rule.parentModel,
         connect.connect.id,
+        owned,
       );
     }
   }
 
   if (model === "LeadTimeSnapshot" && typeof data.purchaseOrderId === "string") {
-    await assertParentIdOwned(state, "PurchaseOrder", data.purchaseOrderId);
+    await assertParentIdOwned(state, "PurchaseOrder", data.purchaseOrderId, owned);
   }
 }
 
@@ -879,6 +890,20 @@ function scrubRelationPayload(value: unknown): null {
   return null;
 }
 
+/**
+ * A caller's `where` with every relation filter in it limited to the tenant
+ * (see where-relations.ts). The model's own scope is merged in by the caller.
+ */
+function scopeCallerWhere(
+  state: ClientState,
+  model: string,
+  where: unknown,
+): Promise<unknown> {
+  return scopeWhereRelationFilters(model, where, (target) =>
+    tenantScopeWhere(state.client, target, state.authority, state.scopeMemo),
+  );
+}
+
 async function scopeNestedWhereArgs(
   state: ClientState,
   targetModel: MerchantOwnedModel,
@@ -888,13 +913,17 @@ async function scopeNestedWhereArgs(
 ): Promise<Record<string, unknown>> {
   const { client, authority, scopeMemo } = state;
   const next = { ...relArgs };
+  assertNoRelationOrderBy(targetModel, next.orderBy);
   const scope = await tenantScopeWhere(
     client,
     targetModel,
     authority,
     scopeMemo,
   );
-  next.where = mergeWhere(next.where, scope);
+  next.where = mergeWhere(
+    await scopeCallerWhere(state, targetModel, next.where),
+    scope,
+  );
   if (next.include) {
     next.include = await scopeRelationObject(
       state,
@@ -970,6 +999,14 @@ async function scopeRelationObject(
 
     const rel = relationMetaFor(sourceModel, key);
     if (!rel) {
+      // A relation to merchant rows that the relation list does not know
+      // would be loaded with no scope and no check after loading.
+      if (merchantRelationTarget(sourceModel, key)) {
+        throw new TenantAccessError(
+          "unknown_relation_shape",
+          `Unknown merchant relation '${key}' on ${sourceModel}`,
+        );
+      }
       if (mode === "select" && (raw === true || isPlainObject(raw))) {
         if (
           isPlainObject(raw) &&
@@ -1112,7 +1149,10 @@ async function scopeCountArg(
     } else if (isPlainObject(value)) {
       select[key] = {
         ...value,
-        where: mergeWhere(value.where, scope),
+        where: mergeWhere(
+          await scopeCallerWhere(state, rel.targetModel, value.where),
+          scope,
+        ),
       };
     } else {
       throw new TenantAccessError(
@@ -1671,11 +1711,15 @@ async function runScopedOperation(
         authority,
         scopeMemo,
       );
+      assertNoRelationOrderBy(model, args.orderBy);
       const plans: ProofPlan[] = [];
       const scopedArgs = await applyRelationScopes(state, model, args, plans);
       const result = await query({
         ...scopedArgs,
-        where: mergeWhere(scopedArgs.where, scope),
+        where: mergeWhere(
+          await scopeCallerWhere(state, model, scopedArgs.where),
+          scope,
+        ),
       });
       if (
         operation === "findFirst" ||
@@ -1726,13 +1770,15 @@ async function runScopedOperation(
         const records = args.data;
         if (Array.isArray(records)) {
           const data = [];
+          // Rows in one batch usually share a parent; check each parent once.
+          const owned = new Set<string>();
           for (const row of records) {
             let injected = injectOwnership(
               model,
               row as Record<string, unknown>,
               txState.authority,
             );
-            await assertParentOwnership(txState, model, injected);
+            await assertParentOwnership(txState, model, injected, owned);
             injected = await validateNestedRelationWrites(
               txState,
               model,
@@ -1777,7 +1823,10 @@ async function runScopedOperation(
         );
         return getDelegate(txState.client, model).updateMany({
           ...args,
-          where: mergeWhere(args.where, txScope),
+          where: mergeWhere(
+            await scopeCallerWhere(txState, model, args.where),
+            txScope,
+          ),
           data,
         });
       });
@@ -1798,7 +1847,10 @@ async function runScopedOperation(
         );
         return getDelegate(txState.client, model).deleteMany({
           ...args,
-          where: mergeWhere(args.where, txScope),
+          where: mergeWhere(
+            await scopeCallerWhere(txState, model, args.where),
+            txScope,
+          ),
         });
       });
 
@@ -1889,6 +1941,7 @@ export type TenantDb = {
   inventoryOperationLine: TenantModelDelegate;
   replenishmentSettings: TenantModelDelegate;
   replenishmentVariantRule: TenantModelDelegate;
+  replenishmentLevelChange: TenantModelDelegate;
   replenishmentWorksheet: TenantModelDelegate;
   replenishmentWorksheetLine: TenantModelDelegate;
   dailyStockSnapshot: TenantModelDelegate;
@@ -1910,6 +1963,8 @@ export type TenantDb = {
   purchaseOrderCharge: TenantModelDelegate;
   purchaseOrderReceipt: TenantModelDelegate;
   purchaseOrderReceiptLine: TenantModelDelegate;
+  variantAverageCost: TenantModelDelegate;
+  averageCostEvent: TenantModelDelegate;
   $transaction: <T>(
     fn: (db: TenantDb) => Promise<T>,
     options?: {

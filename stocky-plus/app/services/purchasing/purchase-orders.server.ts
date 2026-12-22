@@ -50,6 +50,7 @@ import {
   lifecycleStateOf,
   loadPurchaseOrder,
   persistAllocation,
+  PURCHASE_ORDER_TRANSACTION,
   remainingQuantity,
   type PurchaseOrderLineRecord,
   type PurchaseOrderRecord,
@@ -60,7 +61,7 @@ import {
   type VariantSnapshot,
 } from "./variants.server";
 
-export const PURCHASE_ORDER_SOURCES = ["manual", "replenishment", "duplicate"] as const;
+export const PURCHASE_ORDER_SOURCES = ["manual", "replenishment", "duplicate", "file_import"] as const;
 export type PurchaseOrderSource = (typeof PURCHASE_ORDER_SOURCES)[number];
 
 export const MAX_ORDER_QUANTITY = 1_000_000;
@@ -112,6 +113,8 @@ export type CreateDraftInput = {
   /** Null or left out: today plus the supplier's lead time, when it has one. */
   expectedOn?: Date | null;
   notes?: string | null;
+  /** The number the order is known by outside ProPo, such as a file's PO number. */
+  supplierOrderNumber?: string | null;
 };
 
 export type CreateDraftResult = {
@@ -152,6 +155,11 @@ export type LineUpdateInput = {
   discountPercent: Prisma.Decimal | null;
   taxRatePercent: Prisma.Decimal | null;
   note: string | null;
+  /**
+   * The editor showed the cost read-only (stock had been received), so the
+   * posted cost is the figure it displayed, not one the merchant typed.
+   */
+  costShownReadOnly?: boolean;
 };
 
 export type ChargeInput = {
@@ -218,6 +226,7 @@ export function parseLineUpdateForm(form: FormReader): LineUpdateInput | null {
     discountPercent: form.percent("discountPercent", { label: "Discount" }),
     taxRatePercent: form.percent("taxRatePercent", { label: "Tax rate" }),
     note: form.text("note", { maxLength: 1000, label: "Line note" }),
+    costShownReadOnly: form.checkbox("costShownReadOnly"),
   };
   if (!form.ok || quantity === null) return null;
   return { quantity, ...input };
@@ -590,6 +599,7 @@ export async function createPurchaseOrderDraft(
               ? `${location.name}\n${location.address}`
               : location.name,
             notes: input.notes ?? null,
+            supplierOrderNumber: input.supplierOrderNumber ?? null,
             createdByUserId: actor.type === "STAFF" ? actor.id : null,
             lineItems: { create: lineData },
           },
@@ -615,7 +625,7 @@ export async function createPurchaseOrderDraft(
             .filter((line) => !line.manualCostOverride && line.unitCost.isZero())
             .map((line) => line.shopifyVariantId),
         };
-      });
+      }, PURCHASE_ORDER_TRANSACTION);
     } catch (error) {
       // Postgres does not tell Prisma which unique index was hit, so a
       // violation is either a repeated creation key or a number taken by a
@@ -799,7 +809,7 @@ export async function addPurchaseOrderLines(
       details: { added, merged },
     });
     return { added, merged, missingCostVariantGids: missingCost };
-  });
+  }, PURCHASE_ORDER_TRANSACTION);
 }
 
 function requireLine(po: PurchaseOrderRecord, lineId: string): PurchaseOrderLineRecord {
@@ -828,6 +838,7 @@ export async function updatePurchaseOrderLine(
       "Lines on this purchase order can no longer be edited.",
     );
     const line = requireLine(po, lineId);
+    const costLocked = line.receivedQty > 0;
     const committed = line.receivedQty + line.cancelledQty;
     if (input.quantity < committed) {
       throw invalidInput("Fix the highlighted field.", {
@@ -843,15 +854,30 @@ export async function updatePurchaseOrderLine(
     if ((line.note ?? null) !== input.note) data.note = input.note;
 
     // A posted cost equal to the current automatic cost is not an override, so
-    // a line the merchant never priced keeps following supplier pricing.
+    // a line the merchant never priced keeps following supplier pricing. The
+    // one exception is a 0 typed on a line that has no cost: the automatic
+    // figure there means "unknown", so the typed 0 records a free item. The
+    // cost box is blank on such a line until stock is received; then it is
+    // read-only and posts the figure back, with a marker saying so. Both the
+    // marker and the received stock rule that out, so that an editor opened
+    // before a receipt was reversed cannot record a free item either.
+    const confirmsZeroCost =
+      input.unitCost !== null &&
+      input.unitCost.isZero() &&
+      !input.costShownReadOnly &&
+      !costLocked &&
+      isMissingCost(line);
     const followsSupplierPricing =
       !line.manualCostOverride &&
+      !confirmsZeroCost &&
       (input.unitCost === null || input.unitCost.equals(line.unitCost));
     const manualCost = followsSupplierPricing ? null : input.unitCost;
     if (manualCost !== null) {
       if (!manualCost.equals(line.unitCost)) data.unitCost = manualCost;
       if (!line.manualCostOverride) data.manualCostOverride = true;
-    } else if (line.manualCostOverride || "orderedQty" in data) {
+    } else if (line.manualCostOverride || ("orderedQty" in data && !costLocked)) {
+      // Once stock is received the cost is fixed, so a new quantity keeps it,
+      // as adding more of the product to the order does, even across a tier.
       const [terms, variants] = await Promise.all([
         loadSupplierTerms(tx, po.supplierId, [line.shopifyVariantId]),
         resolveVariants(tx, [line.shopifyVariantId]),
@@ -869,7 +895,7 @@ export async function updatePurchaseOrderLine(
     }
 
     const moneyFields = ["unitCost", "manualCostOverride", "discountPercent", "taxRatePercent"];
-    if (line.receivedQty > 0 && moneyFields.some((field) => field in data)) {
+    if (costLocked && moneyFields.some((field) => field in data)) {
       throw invalidInput(
         "Cost, discount and tax are fixed on a line once stock has been received against it.",
       );
@@ -887,7 +913,7 @@ export async function updatePurchaseOrderLine(
       actor,
       details: { lineId: line.id, variantGid: line.shopifyVariantId, fields },
     });
-  });
+  }, PURCHASE_ORDER_TRANSACTION);
 }
 
 /** Remove a line outright. Only for drafts; later, cancel the line's remainder instead. */
@@ -915,7 +941,7 @@ export async function removePurchaseOrderLine(
       actor,
       details: { variantGid: line.shopifyVariantId, quantity: line.orderedQty },
     });
-  });
+  }, PURCHASE_ORDER_TRANSACTION);
 }
 
 /**
@@ -963,7 +989,7 @@ export async function setLineCancelledQuantity(
         previousCancelledQty: line.cancelledQty,
       },
     });
-  });
+  }, PURCHASE_ORDER_TRANSACTION);
 }
 
 // ─── Charges ────────────────────────────────────────────────────────────────
@@ -1050,12 +1076,12 @@ export async function replacePurchaseOrderCharges(
         },
       });
     }
-  });
+  }, PURCHASE_ORDER_TRANSACTION);
 }
 
 // ─── Lifecycle ──────────────────────────────────────────────────────────────
 
-const TRANSITION_EVENTS: Record<Exclude<PurchaseOrderAction, "delete">, string> = {
+export const TRANSITION_EVENTS: Record<Exclude<PurchaseOrderAction, "delete">, string> = {
   markSent: "purchase_order.sent",
   markOrdered: "purchase_order.ordered",
   cancel: "purchase_order.cancelled",
@@ -1251,7 +1277,7 @@ export async function duplicatePurchaseOrder(
           },
         });
         return { id: po.id, poNumber };
-      });
+      }, PURCHASE_ORDER_TRANSACTION);
     } catch (error) {
       if (!isUniqueViolation(error)) throw error;
     }

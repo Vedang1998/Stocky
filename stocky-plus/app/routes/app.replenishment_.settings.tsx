@@ -1,7 +1,14 @@
 import type { ActionFunctionArgs, HeadersFunction, LoaderFunctionArgs } from "react-router";
-import { Form, useActionData, useLoaderData, useNavigation } from "react-router";
+import { useActionData, useLoaderData, useNavigation } from "react-router";
 import { boundary } from "@shopify/shopify-app-react-router/server";
-import { getShopEntitlements, requireCapability } from "../billing/entitlements.server";
+import {
+  getShopEntitlements,
+  pagePlanLock,
+  requireCapabilityToRead,
+  requireCapabilityToStart,
+} from "../billing/entitlements.server";
+import { PlanRequiredBanner } from "../components/PlanRequiredBanner";
+import { SaveBarForm } from "../components/SaveBarForm";
 import { MAX_LEAD_TIME_DAYS, type FieldErrors } from "../lib/replenishment/form";
 import {
   DEFAULTABLE_METHODS,
@@ -21,9 +28,14 @@ import { requireAdminTenant } from "../tenant/require-admin-tenant.server";
 
 export const loader = async ({ request, params }: LoaderFunctionArgs) => {
   const { admin, db } = await requireAdminTenant({ request, params });
-  requireCapability(await getShopEntitlements({ admin, db }), "core.replenishment");
-  const defaults = await getReplenishmentDefaults(db);
+  const entitlements = await getShopEntitlements({ admin, db });
+  requireCapabilityToRead(entitlements, "core.replenishment");
+  const [defaults, access] = await Promise.all([
+    getReplenishmentDefaults(db),
+    pagePlanLock(db, entitlements),
+  ]);
   return {
+    ...access,
     methods: DEFAULTABLE_METHODS.map((value) => ({ value, label: PARITY_METHOD_LABELS[value] })),
     form: {
       defaultMethod: defaults.defaultMethod,
@@ -43,7 +55,11 @@ type ActionResult = { ok: true } | { ok: false; errors: FieldErrors };
 
 export const action = async ({ request, params }: ActionFunctionArgs) => {
   const { admin, db } = await requireAdminTenant({ request, params });
-  requireCapability(await getShopEntitlements({ admin, db }), "core.replenishment");
+  await requireCapabilityToStart(
+    db,
+    await getShopEntitlements({ admin, db }),
+    "core.replenishment",
+  );
   const parsed = parseDefaultsForm(await request.formData());
   if (!parsed.ok) return { ok: false, errors: parsed.errors } satisfies ActionResult;
   await saveReplenishmentDefaults(db, parsed.values);
@@ -51,7 +67,7 @@ export const action = async ({ request, params }: ActionFunctionArgs) => {
 };
 
 export default function ReplenishmentSettings() {
-  const { form, methods } = useLoaderData<typeof loader>();
+  const { form, methods, locked, planEnded, overLimit } = useLoaderData<typeof loader>();
   const result = useActionData<typeof action>() as ActionResult | undefined;
   const navigation = useNavigation();
   const errors = result && !result.ok ? result.errors : {};
@@ -62,6 +78,10 @@ export default function ReplenishmentSettings() {
       <s-link slot="breadcrumb-actions" href="/app/replenishment">
         Replenishment
       </s-link>
+
+      {locked && (
+        <PlanRequiredBanner records="Your settings" ended={planEnded} overLimit={overLimit} />
+      )}
 
       {result?.ok && (
         <s-banner tone="success" heading="Settings saved">
@@ -77,7 +97,11 @@ export default function ReplenishmentSettings() {
         </s-banner>
       )}
 
-      <Form method="post">
+      <SaveBarForm
+        id="replenishment-settings-save-bar"
+        failed={result?.ok === false}
+        saveDisabled={locked}
+      >
         <s-stack direction="block" gap="base">
           <s-section heading="What a new worksheet opens with">
             <s-stack direction="block" gap="base">
@@ -186,12 +210,17 @@ export default function ReplenishmentSettings() {
           </s-section>
 
           <s-stack direction="inline" gap="base">
-            <s-button type="submit" variant="primary" {...(saving ? { loading: true } : {})}>
+            <s-button
+              type="submit"
+              variant="primary"
+              {...(locked ? { disabled: true } : {})}
+              {...(saving ? { loading: true } : {})}
+            >
               Save settings
             </s-button>
           </s-stack>
         </s-stack>
-      </Form>
+      </SaveBarForm>
     </s-page>
   );
 }

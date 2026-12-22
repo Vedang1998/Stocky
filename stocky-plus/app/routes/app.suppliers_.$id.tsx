@@ -17,7 +17,9 @@ import { SupplierProfileForm } from "../components/purchasing/SupplierProfileFor
 import { formatMoment } from "../lib/purchasing/display";
 import { describePurchasingEvent } from "../lib/purchasing/history";
 import { readPlanAccess } from "../services/inventory-writes/plan-access.server";
-import { requirePurchasingContext } from "../services/purchasing/actor.server";
+import { actionFailure } from "../services/purchasing/action-result.server";
+import { MAX_CSV_IMPORT_BYTES } from "../services/purchasing/csv-import.server";
+import { requireUploadContext } from "../services/purchasing/upload-context.server";
 import { PurchasingError } from "../services/purchasing/errors";
 import { listPurchasingEvents } from "../services/purchasing/events.server";
 import { readShopProfile } from "../services/purchasing/shop-profile.server";
@@ -58,20 +60,25 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
   const active = supplier.status === "ACTIVE";
 
   const find = (url.searchParams.get("find") ?? "").trim().slice(0, 100);
-  const [profile, { planActive, planEnded }, events, matches, vendors] =
-    await Promise.all([
-      readShopProfile(admin),
-      readPlanAccess(db),
-      listPurchasingEvents(
-        db,
-        { subjectType: "SUPPLIER", subjectId: supplier.id },
-        HISTORY_LENGTH,
-      ),
-      active && find
-        ? searchVariants(db, find)
-        : { variants: [], hasMore: false },
-      active ? listCatalogVendors(db) : [],
-    ]);
+  const [
+    profile,
+    { planActive, planEnded, overLimit },
+    events,
+    matches,
+    vendors,
+  ] = await Promise.all([
+    readShopProfile(admin),
+    readPlanAccess(db, admin),
+    listPurchasingEvents(
+      db,
+      { subjectType: "SUPPLIER", subjectId: supplier.id },
+      HISTORY_LENGTH,
+    ),
+    active && find
+      ? searchVariants(db, find)
+      : { variants: [], hasMore: false },
+    active ? listCatalogVendors(db) : [],
+  ]);
   const linked = await linkedVariantGids(
     db,
     supplier.id,
@@ -82,6 +89,7 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
     supplier,
     planActive,
     planEnded,
+    overLimit,
     history: events.map((event) => ({
       id: event.id,
       text: describePurchasingEvent(event.action, event.details),
@@ -106,9 +114,19 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
   };
 };
 
+// A catalog file is at most MAX_CSV_IMPORT_BYTES; the rest of the form is small.
+const MAX_FORM_BYTES = 2 * MAX_CSV_IMPORT_BYTES;
+
 export const action = async ({ request, params }: ActionFunctionArgs) => {
-  const context = await requirePurchasingContext({ request, params });
-  await requireActivePlanSnapshot(context.db);
+  const context = await requireUploadContext({
+    request,
+    params,
+    maxFormBytes: MAX_FORM_BYTES,
+  });
+  if (!context) {
+    return actionFailure("importCatalog", "The file is larger than 1 MB.");
+  }
+  await requireActivePlanSnapshot(context.db, context.admin);
   return runSupplierIntent(context, params.id ?? "", await request.formData());
 };
 
@@ -121,6 +139,7 @@ export default function SupplierDetail() {
     supplier,
     planActive,
     planEnded,
+    overLimit,
     history,
     productSearch,
     vendors,
@@ -147,7 +166,11 @@ export default function SupplierDetail() {
         Suppliers
       </s-link>
       {!planActive && (
-        <PlanRequiredBanner records="Suppliers" ended={planEnded} />
+        <PlanRequiredBanner
+          records="Suppliers"
+          ended={planEnded}
+          overLimit={overLimit}
+        />
       )}
 
       <ActionFeedback data={actionData} errorHeading="Supplier not updated" />
@@ -207,7 +230,10 @@ export default function SupplierDetail() {
           supplierId={supplier.id}
           search={productSearch}
           vendors={vendors}
-          fieldErrors={errorsFor("addVendor")}
+          fieldErrors={{
+            ...errorsFor("addVendor"),
+            ...errorsFor("importCatalog"),
+          }}
         />
       )}
 
@@ -218,6 +244,7 @@ export default function SupplierDetail() {
             values={supplier.profile}
             contactMethods={contactMethods}
             fieldErrors={errorsFor("saveProfile")}
+            failed={failure?.intent === "saveProfile"}
             submitLabel="Save supplier"
           />
         ) : (

@@ -24,12 +24,22 @@ const mocks = vi.hoisted(() => ({
   saveWorksheetColumns: vi.fn(),
   listViewVariantGids: vi.fn(),
   applyRuleChanges: vi.fn(),
+  loadWorksheetPage: vi.fn(),
+  getWorksheetTotals: vi.fn(),
+  loadSetupOptions: vi.fn(),
+  getReplenishmentDefaults: vi.fn(),
+  getWorksheetColumns: vi.fn(),
 }));
 
 const context = {
   admin: { graphql: vi.fn() },
   tenant: { shopId: "shop-a", myshopifyDomain: "shop-a.myshopify.com" },
-  db: { authority: { shopId: "shop-a" } },
+  db: {
+    authority: { shopId: "shop-a" },
+    // Within every plan's location and active variant limits.
+    shopifyLocationFact: { count: vi.fn(async () => 1) },
+    shopifyVariantFact: { count: vi.fn(async () => 1) },
+  },
 };
 
 vi.mock("../../../tenant/require-admin-tenant.server", () => ({
@@ -59,7 +69,10 @@ vi.mock("./store.server", async (original) => ({
   setFinalQuantity: mocks.setFinalQuantity,
   streamWorksheetLines: mocks.streamWorksheetLines,
   listViewVariantGids: mocks.listViewVariantGids,
+  loadWorksheetPage: mocks.loadWorksheetPage,
+  getWorksheetTotals: mocks.getWorksheetTotals,
 }));
+vi.mock("./options.server", () => ({ loadSetupOptions: mocks.loadSetupOptions }));
 vi.mock("../rules.server", async (original) => ({
   ...(await original<typeof import("../rules.server")>()),
   applyRuleChanges: mocks.applyRuleChanges,
@@ -75,16 +88,19 @@ vi.mock("./preview.server", () => ({ previewLineSuggestion: mocks.previewLineSug
 vi.mock("../settings.server", async (original) => ({
   ...(await original<typeof import("../settings.server")>()),
   saveWorksheetColumns: mocks.saveWorksheetColumns,
+  getReplenishmentDefaults: mocks.getReplenishmentDefaults,
+  getWorksheetColumns: mocks.getWorksheetColumns,
 }));
 vi.mock("./purchasing.server", () => ({
   draftOrderPort: mocks.draftOrderPort,
   purchasingSources: { listSuppliers: vi.fn(async () => []) },
 }));
 
-import { action } from "../../../routes/app.replenishment_.$worksheetId";
+import { action, loader } from "../../../routes/app.replenishment_.$worksheetId";
 import { loader as exportLoader } from "../../../routes/app.replenishment_.$worksheetId_.export";
 import { WorksheetError } from "./generate.server";
 import { WorksheetEditError } from "./store.server";
+import { INITIAL_DEFAULTS } from "../settings.server";
 
 const ACTIVE = resolveEntitlements([
   {
@@ -132,6 +148,15 @@ function post(fields: Record<string, string | string[]>): ActionFunctionArgs {
   } as unknown as ActionFunctionArgs;
 }
 
+/** A GET of the worksheet page, or of `path` below it such as the export. */
+function get(path = ""): LoaderFunctionArgs {
+  return {
+    request: new Request(`https://app.example/app/replenishment/ws_1${path}`),
+    params: { worksheetId: "ws_1" },
+    context: {},
+  } as unknown as LoaderFunctionArgs;
+}
+
 async function thrown(run: () => Promise<unknown>): Promise<Response> {
   try {
     await run();
@@ -148,6 +173,31 @@ beforeEach(() => {
   mocks.getWorksheet.mockResolvedValue(WORKSHEET);
   mocks.draftOrderPort.mockReturnValue({ maxLinesPerOrder: 1000, create: vi.fn() });
   mocks.checkPurchaseOrderAllowance.mockResolvedValue({ allowed: true });
+});
+
+describe("worksheet page loader", () => {
+  beforeEach(() => {
+    mocks.loadWorksheetPage.mockResolvedValue({ lines: [], page: 1, pageCount: 1, matching: 0 });
+    mocks.getWorksheetTotals.mockResolvedValue(null);
+    mocks.getOrderGroups.mockResolvedValue([]);
+    mocks.loadSetupOptions.mockResolvedValue({ locations: [] });
+    mocks.getReplenishmentDefaults.mockResolvedValue(INITIAL_DEFAULTS);
+    mocks.getWorksheetColumns.mockResolvedValue([]);
+  });
+
+  it("shows the worksheet unlocked to a shop with an active plan", async () => {
+    const data = await loader(get());
+    expect(data).toMatchObject({ locked: false, overLimit: null });
+    expect(data.worksheet.id).toBe("ws_1");
+  });
+
+  it("still shows the worksheet to a shop whose plan has ended, with changes locked", async () => {
+    mocks.entitlements.mockResolvedValue(resolveEntitlements([]));
+    const data = await loader(get());
+    expect(data).toMatchObject({ locked: true, overLimit: null });
+    expect(data.worksheet.id).toBe("ws_1");
+    expect(mocks.loadWorksheetPage).toHaveBeenCalledWith(context.db, "ws_1", expect.anything());
+  });
 });
 
 describe("worksheet page action", () => {
@@ -203,7 +253,7 @@ describe("worksheet page action", () => {
 
     it("applies the chosen levels to the rows the filter and search show, in the worksheet's scope", async () => {
       mocks.listViewVariantGids.mockResolvedValue(GIDS);
-      const outcome = { updated: 1, created: 1, cleared: 0, skipped: 0, missed: 0 };
+      const outcome = { updated: 1, created: 1, cleared: 0, skipped: 0, missed: 0, batchId: "b1" };
       mocks.applyRuleChanges.mockResolvedValue(outcome);
       await expect(
         action(
@@ -229,6 +279,7 @@ describe("worksheet page action", () => {
         variantGids: GIDS,
         scopeKey: "SHOP",
         changes: { minimumQuantity: 4, leadTimeDays: null },
+        byUserId: "staff-1",
       });
     });
 
@@ -494,24 +545,19 @@ describe("worksheet page action", () => {
 });
 
 describe("worksheet CSV export", () => {
-  function get(search = ""): LoaderFunctionArgs {
-    return {
-      request: new Request(`https://app.example/app/replenishment/ws_1/export${search}`),
-      params: { worksheetId: "ws_1" },
-      context: {},
-    } as unknown as LoaderFunctionArgs;
-  }
-
-  it("is refused without a plan that includes replenishment", async () => {
+  it("still downloads for a shop whose plan has ended, since it only reads the shop's records", async () => {
     mocks.entitlements.mockResolvedValue(resolveEntitlements([]));
-    const response = await thrown(() => exportLoader(get()));
-    expect(response.status).toBe(403);
-    expect(mocks.streamWorksheetLines).not.toHaveBeenCalled();
+    mocks.streamWorksheetLines.mockImplementation(async function* () {
+      yield [];
+    });
+    const response = await exportLoader(get("/export"));
+    expect(response.status).toBe(200);
+    expect(mocks.streamWorksheetLines).toHaveBeenCalledWith(context.db, "ws_1", expect.anything());
   });
 
   it("answers 404 for a worksheet the shop does not have", async () => {
     mocks.getWorksheet.mockResolvedValue(null);
-    const response = await exportLoader(get());
+    const response = await exportLoader(get("/export"));
     expect(response.status).toBe(404);
     expect(mocks.streamWorksheetLines).not.toHaveBeenCalled();
   });
@@ -520,7 +566,7 @@ describe("worksheet CSV export", () => {
     mocks.streamWorksheetLines.mockImplementation(async function* () {
       yield [];
     });
-    const response = await exportLoader(get("?show=TO_ORDER&q=merlot&sort=order&dir=desc&page=3"));
+    const response = await exportLoader(get("/export?show=TO_ORDER&q=merlot&sort=order&dir=desc&page=3"));
 
     expect(response.status).toBe(200);
     expect(response.headers.get("Content-Type")).toBe("text/csv; charset=utf-8");

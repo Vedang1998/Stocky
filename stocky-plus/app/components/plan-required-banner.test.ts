@@ -34,6 +34,33 @@ describe("PlanRequiredBanner", () => {
   });
 });
 
+describe("PlanRequiredBanner on a record that can still be finished (owner decision 5)", () => {
+  const FINISHING =
+    "This count has been started, so it can still be completed.";
+  const banner = (props: { ended?: boolean; overLimit?: string | null }) =>
+    renderToStaticMarkup(
+      createElement(PlanRequiredBanner, {
+        records: "This count",
+        finishing: FINISHING,
+        ...props,
+      }),
+    );
+
+  it.each([
+    ["without a plan", {}],
+    ["with a plan that has ended", { ended: true }],
+    ["over the plan's limits", { overLimit: "Over the Essentials plan." }],
+  ])("says what can still be done %s", (_case, props) => {
+    expect(banner(props)).toContain(FINISHING);
+  });
+
+  it("says it after the over-limit reason and before the link to Billing", () => {
+    expect(banner({ overLimit: "Over the Essentials plan." })).toContain(
+      `Over the Essentials plan. This count can still be viewed and exported. ${FINISHING} <s-link href="/app/billing">Open Billing</s-link>`,
+    );
+  });
+});
+
 describe("pages with the plan banner", () => {
   const routesDir = join(__dirname, "..", "routes");
   const pages = readdirSync(routesDir)
@@ -49,11 +76,18 @@ describe("pages with the plan banner", () => {
   });
 
   it.each(pages.map(({ file, source }) => [file, source]))(
-    "%s tells a shop whose plan ended that it ended",
+    "%s tells a shop over its plan's limits why, and a shop whose plan ended that it ended",
     (_file, source) => {
-      const banners = source.match(/<PlanRequiredBanner[^>]*>/g) ?? [];
+      const banners = source.match(/<PlanRequiredBanner[\s\S]*?\/>/g) ?? [];
       for (const banner of banners) {
-        expect(banner).toContain("ended={planEnded}");
+        // Without the reason an over-limit shop with an active plan is told
+        // it has no plan (R228-13, R232-6).
+        expect(banner).toContain("overLimit={overLimit}");
+        // A page behind requireCapability refuses a shop without a plan
+        // outright, so its banner only ever explains the plan's limits.
+        if (!source.includes("requireCapability(")) {
+          expect(banner).toContain("ended={planEnded}");
+        }
       }
     },
   );

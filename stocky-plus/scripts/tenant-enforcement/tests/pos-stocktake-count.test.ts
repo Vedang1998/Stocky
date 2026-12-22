@@ -7,7 +7,6 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { PrismaClient } from "@prisma/client";
 import { PosApiError } from "../../../app/lib/pos/pos-api.server";
-import { POS_NO_PLAN_MESSAGE } from "../../../app/lib/pos/pos-plan.server";
 import {
   countAtPos,
   getCountSheet,
@@ -310,28 +309,36 @@ describe("counting a stocktake from POS", () => {
       });
     });
 
-    it("refuses listing, reading and counting without an active plan, and changes nothing", async () => {
+    it("still lists, opens and counts a count already started without an active plan", async () => {
       const id = await startCount(dbA, SHOP_A, CELLAR);
       await prisma.shopSettings.updateMany({
         where: { shop: SHOP_A },
         data: { subscriptionActive: false },
       });
 
-      const calls = [
-        () => listCountableStocktakes(dbA, CELLAR),
-        () => getCountSheet(dbA, id, CELLAR),
-        () =>
-          countAtPos(contextFor(dbA), id, CELLAR, { intent: "scan", code: "1111", quantity: 2 }, deps),
-      ];
-      for (const call of calls) {
-        const error = await call().then(
-          () => null,
-          (reason: unknown) => reason,
-        );
-        expect(error).toBeInstanceOf(PosApiError);
-        expect(error).toMatchObject({ status: 403, code: "forbidden", message: POS_NO_PLAN_MESSAGE });
-      }
+      const list = await listCountableStocktakes(dbA, CELLAR);
+      const sheet = await getCountSheet(dbA, id, CELLAR);
+      const counted = await scan(dbA, id, "1111", CELLAR, 2);
 
+      expect(list.stocktakes.map((entry) => entry.id)).toEqual([id]);
+      expect(sheet).toMatchObject({ stocktake: { id, lineCount: 2, countedCount: 0 } });
+      expect(counted).toMatchObject({ ok: true, line: { countedQty: 2 }, progress: { countedCount: 1 } });
+      const line = await prisma.stocktakeLineItem.findFirstOrThrow({ where: { stocktakeId: id, shopifyVariantId: RED } });
+      expect(line).toMatchObject({ countedQty: 2, countedByUserId: "77" });
+    });
+
+    it("still refuses a count that is closed, and a user with no staff identity, without an active plan", async () => {
+      const id = await startCount(dbA, SHOP_A, CELLAR);
+      const closed = await startCount(dbA, SHOP_A, CELLAR);
+      await cancelStocktake(dbA, { stocktakeId: closed, actor: STAFF });
+      await prisma.shopSettings.updateMany({
+        where: { shop: SHOP_A },
+        data: { subscriptionActive: false },
+      });
+
+      expect((await apiError(scan(dbA, closed, "1111"))).status).toBe(409);
+      const unsigned = countAtPos(contextFor(dbA, null), id, CELLAR, { intent: "scan", code: "1111", quantity: 1 }, deps);
+      expect((await apiError(unsigned)).status).toBe(403);
       expect(await prisma.stocktakeLineItem.count({ where: { countedQty: { not: null } } })).toBe(0);
     });
   });

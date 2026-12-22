@@ -1,0 +1,19 @@
+# The release step as its own image, for hosts that build only the last stage
+# of a Dockerfile and cannot select a target (Railway). It is the `release`
+# target of ./Dockerfile without the app build, which the release step never
+# runs: full dependencies, the migrations and the scripts. Keep the base
+# lines of the two files the same.
+#
+# Run it once per deploy, with web and worker stopped, with the migration
+# credentials. See docs/operations/RAILWAY_DEPLOYMENT.md.
+
+FROM node:22-alpine
+# package.json pins npm with engine-strict, and the image ships an older one.
+RUN apk add --no-cache openssl && npm install -g npm@11.5.2
+WORKDIR /app
+COPY package.json package-lock.json .npmrc ./
+RUN npm ci
+COPY . .
+RUN npx prisma generate
+USER node
+CMD ["npm", "run", "release"]

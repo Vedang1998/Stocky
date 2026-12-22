@@ -25,6 +25,7 @@ import {
   createPurchaseOrderDraft,
   deletePurchaseOrderDraft,
   duplicatePurchaseOrder,
+  MAX_LINES_PER_ORDER,
   removePurchaseOrderLine,
   replacePurchaseOrderCharges,
   setLineCancelledQuantity,
@@ -634,6 +635,36 @@ describe("purchasing ledger", () => {
       expect(totals.totalAmount.toFixed(2)).toBe("85.00");
     });
 
+    it("creates, charges and copies an order of the most lines allowed (R255-11)", async () => {
+      const ids = Array.from({ length: MAX_LINES_PER_ORDER }, (_, i) => String(10_000 + i));
+      await migrationPrisma.shopifyVariantFact.createMany({
+        data: ids.map((id) => completeVariantData({ id, shopId: shopAId, productId: "101" })),
+      });
+      try {
+        const supplierId = await acme();
+        const many = ids.map((id) => ({
+          variantGid: `gid://shopify/ProductVariant/${id}`,
+          quantity: 1,
+          unitCost: decimal("2.00"),
+        }));
+        const po = await draft(supplierId, many);
+        await replacePurchaseOrderCharges(dbA, STAFF, po.id, 1, charges);
+        const copy = await duplicatePurchaseOrder(dbA, STAFF, po.id);
+
+        for (const id of [po.id, copy.id]) {
+          const shares = await allocations(id);
+          expect(shares).toHaveLength(MAX_LINES_PER_ORDER);
+          // 40.00 of freight and duty over 1,000 equal lines.
+          expect(new Set(shares.map(([, total, perUnit]) => `${total} ${perUnit}`))).toEqual(
+            new Set(["0.04 0.0400"]),
+          );
+        }
+      } finally {
+        await migrationPrisma.purchaseOrder.deleteMany();
+        await migrationPrisma.shopifyVariantFact.deleteMany({ where: { id: { in: ids } } });
+      }
+    }, 180_000);
+
     it("reads legacy freight and customs amounts as charges and converts them on edit", async () => {
       const supplierId = await acme();
       const { id } = await draft(supplierId, lines);
@@ -898,6 +929,39 @@ describe("purchasing ledger", () => {
       expect([line.orderedQty, line.unitCost.toFixed(2)]).toEqual([8, "3.00"]);
     });
 
+    it("keeps the cost of a partly received supplier-priced line when its quantity crosses a tier", async () => {
+      // R214-N1: the quantity change re-priced the line to the tier, then
+      // refused the new price as a cost change on a received line.
+      const supplierId = await acme();
+      await saveSupplierProduct(dbA, STAFF, supplierId, productTerms());
+      await addPriceTier(dbA, STAFF, supplierId, {
+        variantGid: WIDGET,
+        minQty: 10,
+        maxQty: null,
+        unitCost: decimal("3.00"),
+      });
+      const { id } = await draft(supplierId, [{ variantGid: WIDGET, quantity: 5 }]);
+      await transitionPurchaseOrder(dbA, STAFF, id, 1, "markOrdered");
+      await receiveUnits(id, WIDGET, 2, "PARTIAL");
+      const lineId = (await loadPurchaseOrder(dbA, id)).lineItems[0]!.id;
+
+      await updatePurchaseOrderLine(dbA, STAFF, id, await versionOf(id), lineId, {
+        quantity: 12,
+        unitCost: decimal("3.50"),
+        costShownReadOnly: true,
+        discountPercent: null,
+        taxRatePercent: null,
+        note: null,
+      });
+
+      const line = (await loadPurchaseOrder(dbA, id)).lineItems[0]!;
+      expect([line.orderedQty, line.unitCost.toFixed(2), line.manualCostOverride]).toEqual([
+        12,
+        "3.50",
+        false,
+      ]);
+    });
+
     it("keeps supplier pricing when the posted cost is the automatic one", async () => {
       const supplierId = await acme();
       await saveSupplierProduct(dbA, STAFF, supplierId, productTerms());
@@ -925,6 +989,61 @@ describe("purchasing ledger", () => {
       expect(await edit(12, "2.80")).toEqual(["2.80", true]);
       expect(await edit(5, "2.80")).toEqual(["2.80", true]);
       expect(await edit(5, null)).toEqual(["3.50", false]);
+    });
+
+    it("records a 0 typed on a line with no cost as a manual cost of zero", async () => {
+      const { id, missingCostVariantGids } = await draft(await acme(), [
+        { variantGid: UNCOSTED, quantity: 2 },
+      ]);
+      expect(missingCostVariantGids).toEqual([UNCOSTED]);
+      const lineId = (await loadPurchaseOrder(dbA, id)).lineItems[0]!.id;
+      const edit = async (quantity: number, unitCost: string | null) => {
+        await updatePurchaseOrderLine(dbA, STAFF, id, await versionOf(id), lineId, {
+          quantity,
+          unitCost: unitCost === null ? null : decimal(unitCost),
+          discountPercent: null,
+          taxRatePercent: null,
+          note: null,
+        });
+        const line = (await loadPurchaseOrder(dbA, id)).lineItems[0]!;
+        return [line.unitCost.toFixed(2), line.manualCostOverride];
+      };
+
+      // A quantity change with the cost box left blank keeps the line flagged.
+      expect(await edit(3, null)).toEqual(["0.00", false]);
+      // Typing 0 confirms the item is free.
+      expect(await edit(3, "0")).toEqual(["0.00", true]);
+      // Clearing the box goes back to "no cost known".
+      expect(await edit(3, null)).toEqual(["0.00", false]);
+    });
+
+    it("does not take a 0 shown in a read-only cost box for a typed one", async () => {
+      const { id } = await draft(await acme(), [{ variantGid: UNCOSTED, quantity: 5 }]);
+      const lineId = (await loadPurchaseOrder(dbA, id)).lineItems[0]!.id;
+      const edit = async (quantity: number, costShownReadOnly: boolean) => {
+        await updatePurchaseOrderLine(dbA, STAFF, id, await versionOf(id), lineId, {
+          quantity,
+          unitCost: decimal("0"),
+          discountPercent: null,
+          taxRatePercent: null,
+          note: null,
+          costShownReadOnly,
+        });
+        const line = (await loadPurchaseOrder(dbA, id)).lineItems[0]!;
+        return [line.orderedQty, line.unitCost.toFixed(2), line.manualCostOverride];
+      };
+
+      // An editor opened while stock was received posts its read-only 0 with
+      // the marker; after the receipt is reversed the line is back to nothing
+      // received, and the save must still leave it without a cost.
+      expect(await edit(5, true)).toEqual([5, "0.00", false]);
+
+      // With stock received, the read-only 0 posted back on a quantity change
+      // is accepted and changes nothing about the cost, marker or not.
+      await transitionPurchaseOrder(dbA, STAFF, id, await versionOf(id), "markOrdered");
+      await receiveUnits(id, UNCOSTED, 2, "PARTIAL");
+      expect(await edit(6, true)).toEqual([6, "0.00", false]);
+      expect(await edit(7, false)).toEqual([7, "0.00", false]);
     });
 
     it("changes the version for document changes but not for an internal line note", async () => {

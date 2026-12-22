@@ -5,6 +5,7 @@
  * the merchant presses the button that says so.
  */
 import { useFetcher } from "react-router";
+import { useChangesLocked } from "./changes-locked";
 import { MISSING_VALUE } from "../../lib/decimal-format";
 import type { WorksheetLine } from "../../lib/replenishment/worksheet/store.server";
 import type { SmartForecast } from "../../lib/smart-forecast";
@@ -62,7 +63,8 @@ function Result({
 }) {
   const apply = useFetcher<WorksheetActionResult>();
   const applied = apply.data?.intent === "setQuantity" ? apply.data : null;
-  const locked = line.purchaseOrderId != null;
+  const changesLocked = useChangesLocked();
+  const locked = line.purchaseOrderId != null || changesLocked;
   const suggested = forecast.suggestedQuantity;
 
   return (

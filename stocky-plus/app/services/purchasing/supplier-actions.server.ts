@@ -11,6 +11,8 @@ import {
   type PurchasingActionResult,
 } from "./action-result.server";
 import type { PurchasingContext } from "./actor.server";
+import { readCsvFile } from "./csv-import.server";
+import { importSupplierCatalog } from "./supplier-catalog-import.server";
 import {
   addPriceTier,
   addSupplierProducts,
@@ -54,6 +56,15 @@ function addedNotice(result: {
     );
   }
   return `${parts.join("; ")}.`;
+}
+
+function catalogNotice(result: { added: number; updated: number; unchanged: number }): string {
+  const parts = [
+    `${plural(result.added, "product", "products")} added`,
+    `${plural(result.updated, "product", "products")} updated`,
+  ];
+  if (result.unchanged > 0) parts.push(`${result.unchanged} already up to date`);
+  return `Catalog imported: ${parts.join(", ")}.`;
 }
 
 /** The new-supplier form: creates the supplier and opens its page. */
@@ -128,6 +139,24 @@ export async function runSupplierIntent(
           await addSupplierProductsByVendor(db, actor, supplierId, vendor),
         ),
       );
+    }
+    case "importCatalog": {
+      const file = formData.get("catalogFile");
+      if (!(file instanceof Blob) || file.size === 0) {
+        return actionFailure(intent, "Choose a CSV file to import.", {
+          catalogFile: "Choose a CSV file to import.",
+        });
+      }
+      const csv = await readCsvFile(file);
+      if (csv === null) {
+        return actionFailure(intent, "The file is larger than 1 MB.", {
+          catalogFile: "The file is larger than 1 MB.",
+        });
+      }
+      return purchasingAction(intent, async () => {
+        const result = await importSupplierCatalog(db, actor, supplierId, csv, { admin });
+        return catalogNotice(result);
+      });
     }
     case "saveProduct": {
       const input = parseSupplierProductForm(form);

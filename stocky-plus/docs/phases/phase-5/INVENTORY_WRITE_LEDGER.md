@@ -306,7 +306,8 @@ each difference to Shopify through `settleInventoryDocument`.
   `InventoryDocumentBusyError` (`recordLimits` on a document), only for the
   transaction that records an operation: a transaction refused while an
   operation is being sent stays the executor's to report, because Shopify
-  may hold the change. Transfers do not pass limits or catch that error yet.
+  may hold the change. Transfers answer it in words too; see "A transfer
+  that is busy for too long" under Transfers.
 - **Partial failure.** Lines Shopify accepted stay accepted. The count stays
   in progress, shows which lines were refused and why, and a second press
   sends only what is still outstanding.
@@ -350,9 +351,26 @@ each difference to Shopify through `settleInventoryDocument`.
   counted again, and the totals of the count. A count of more than 250 items
   prints in parts of 250, one request per part (`?part=2`), and each request
   reads only the lines of its part; the page offers a button per part, or a
-  list of the parts when there are more than four. Times are on the shop's clock. Printing reads only; it
+  list of the parts when there are more than four. Times are on the shop's clock. The pages are A4 or US Letter by the
+  country of the count's location, by the rule of the transfer papers. Printing reads only; it
   needs no active plan and no write switch. Requests count against the shop's
   allowance for printed documents (see Papers under Transfers).
+- **Labels for the units counted.** The count page links to the Labels page
+  (`/app/labels?stocktake=<id>`), which opens with one label queued for every
+  unit counted (`stocktake-labels.server.ts`): the units counted, never the
+  units expected, so a blind count gives nothing away. An item not counted
+  yet or counted as zero has none, and the link is offered only once an item
+  is counted above zero. An open count queues what is counted so far and the
+  page says so; a completed or a cancelled count keeps its labels. The Labels
+  page holds 200 items and 5,000 labels in one print run; a larger count is
+  cut into runs in the order of the count sheet, each run linking to the next
+  (`&from=200`) and reading only its own lines, by the rule of the labels for
+  a transfer (`app/lib/labels/print-run.ts` holds it for both). On a count
+  that is still being counted a later run can shift by the items counted in
+  between. A count of another shop, an unknown one and a link the page never
+  gave out are answered alike and queue nothing. Reads only: no plan, no
+  write switch, nothing asked of Shopify. The numbers can be changed on the
+  Labels page before printing.
 - Gated by `FEATURE_STOCKTAKE_INVENTORY_WRITES`. While it is off a count can
   be started and counted but not completed.
 - Counts started before this workflow keep the basis they were created with
@@ -394,7 +412,17 @@ source type `InventoryAdjustment`, and the ledger is its history.
   has a name, unique in the shop whatever its capitals and never the name of a
   built-in reason or "Reversal" (the heading the history gives an undone
   adjustment), and the built-in code it counts as, because Shopify takes
-  no reason outside its list. The row keeps who added the reason and who
+  no reason outside its list. Characters that draw nothing (control
+  characters, zero-width spaces, the soft hyphen, direction marks and
+  overrides, fillers) are taken out of a name before it is stored, so a name
+  cannot be made to look like another one with them (SEC-27). The zero-width
+  joiner and non-joiner and the two emoji selectors stay in the stored name,
+  because emoji and some scripts are spelled with them, but only where they
+  follow something visible (not at the start of a name or after a space),
+  and are left out of the comparison (`nameKey`) instead. The comparison
+  also leaves no space behind where one of them stood, and reads a letter
+  and an accent that had something hidden between them as one letter.
+  Letters of another alphabet that look like Latin ones are not caught. The row keeps who added the reason and who
   changed it last (`createdByUserId`, `updatedByUserId`); a removed reason
   leaves no row, and its name stays on the adjustments recorded with it. An adjustment made with one records that code
   in `InventoryOperation.reason` and the name in
@@ -426,8 +454,7 @@ source type `InventoryAdjustment`, and the ledger is its history.
   period of more than 2,000 adjustments rather than returning part of it.
 - Gated by `FEATURE_ADJUSTMENT_WRITES`. While it is off nothing is recorded.
 
-Not built yet: merchant-defined reasons, attachments, and approval before an
-adjustment is applied.
+Not built yet: attachments, and approval before an adjustment is applied.
 
 ## Transfers
 
@@ -461,6 +488,30 @@ documents above are the record of what moved.
   changes those numbers takes the same lock. An operation that is already
   recorded is resumed without the check; it passed it when it was recorded.
   Cancelling settles the empty document, which no line number enters.
+- **A transfer that is busy for too long.** Every step that changes a
+  transfer takes its lock, so a step can wait behind another request and run
+  out of time (the database client's own limits: 2 seconds to start, 5 to
+  run). A statement that is already waiting for the lock is not cut off at
+  those five seconds: it returns when the holder lets go, and the refusal
+  comes at the transaction's next statement or its commit. Its transaction
+  is refused and saves nothing. The step is answered
+  in words instead of an error page: "This step did not finish in time, most
+  often because the transfer was busy with another change. Reload to see
+  where the transfer stands, then try again. Nothing is sent to Shopify
+  twice." `settleTransferDocument` answers it for the transaction that
+  records an operation (`InventoryDocumentBusyError`: nothing was recorded
+  or sent). The transfer page's action and the POS receiving endpoint answer
+  it for every other step (`isTransferBusy`), POS with the sheet as the
+  transfer now stands. A step refused after its stock movement was sent, for
+  instance the one that marks the transfer shipped, leaves the transfer as
+  any interrupted step does: pressing again finishes it and sends nothing
+  twice. Each busy answer writes one line to the server log
+  (`warnTransferBusy`: the transfer, the step, the first line of the cause),
+  because the database client reports "no connection in time" with the same
+  code, and an exhausted pool must not show only as busy transfers. Any
+  other failure is still an error. Transfers keep the default
+  limits: their lock is held for short writes, not for reads of every line
+  as a count's is. `recordLimits` on the service options exists for tests.
 - **Draft.** Items are added by scanning or typing a SKU, barcode or variant
   ID, or by pasting a list with an optional quantity per row (comma, tab or
   semicolon separated, up to 250 items, all or none, each refused row named).
@@ -469,6 +520,44 @@ documents above are the record of what moved.
   can be changed or the line removed. A line ships its quantity unless a
   smaller picked quantity is saved for it. Up to 1,000 lines of up to
   1,000,000 units.
+- **Suggested transfers** (feature F-083, PRD 3.12 "replenishment and
+  balancing suggestions"; page `/app/transfers/suggestions`,
+  `app/services/transfers/transfer-suggestions.ts` and
+  `transfer-suggestions.server.ts`). For one location the page lists the
+  items below the Minimum set for them there on the replenishment levels page
+  (`ReplenishmentVariantRule` with that location as its scope; a shop-wide
+  Minimum says nothing about one location and is not used). An item is short
+  when its synced `available` plus the units already coming is below the
+  Minimum; it is then filled to its shelf limit, or to the Minimum when it
+  has no shelf limit above it. "Already coming" is every unit on a draft to
+  the location, and on a transfer in transit the units shipped and not yet
+  in stock (received, rejected and returned ones excluded) plus the ones
+  still to ship. The units are taken from the one other active location that
+  can spare the most: its `available`, minus its own Minimum for the item,
+  minus what drafts and unshipped parts already take from it. One source per
+  item; a source that cannot cover the need gives what it can spare, and an
+  item no location can spare is listed apart as a candidate for a purchase
+  order. The merchant can also name the one location to take stock from; the
+  list is then everything that location can give, also for items another
+  location has more of. "Start a draft transfer" works the list out again on
+  the server and creates an ordinary draft from that source with up to 250
+  items; nothing the browser sends decides a quantity, and a line never asks
+  for more than the 1,000,000 units a line holds. The draft and its lines are
+  created by variant ID in one transaction (`createTransferWithItems`), so a
+  draft either exists with every line or not at all, and an item whose SKU
+  or barcode happens to equal another item's variant ID is not in the way.
+  The draft counts as coming from then on, so the same units are not
+  suggested twice. The page reads only: no stock changes and nothing is asked
+  of Shopify. Every read is held to a fixed number of rows, whatever the size
+  of the shop: 1,000 items with a Minimum at the location; the newest 2,000
+  open transfers and 20,000 of their lines for those items, read a hundred
+  transfers at a time until that budget is spent; and stock and Minimums at
+  up to 20 other locations, for the short items only. The page says so when
+  items or open transfers were left unread, and a shop with more than 20
+  other active locations names the one location to take from. Items that
+  cannot be judged (gone from the catalog, not tracked, no stock figure
+  synced for the location) are counted and left out. Starting a draft needs
+  an active plan and a named staff member, like creating any transfer.
 - **Shipping** needs a named staff member. Shopify's live `available` is read
   first at both locations. An item Shopify does not stock at the source or at
   the destination stops the shipment. A source with fewer units than the
@@ -583,7 +672,13 @@ documents above are the record of what moved.
   needs about 11 ms of processor time per row and holds the server's event
   loop while it works, so one part costs about 3 seconds and a whole
   1,000-item transfer in one request cost over 20. Printing reads only; it
-  needs no active plan and no write switch.
+  needs no active plan and no write switch. The pages are A4 or US Letter by
+  the country of the location the stock leaves from (the destination's when
+  the source has none): US Letter in the countries Unicode CLDR lists for it
+  (`app/lib/pdf/paper-size.ts`: US, Canada, Mexico, the Philippines and ten
+  more in the Americas), A4 everywhere else, and US Letter as before when
+  no country is synced for either location. Nothing is asked of Shopify for
+  it; the country is the one the location sync stores.
 - **How often papers can be asked for.** A shop may ask for 12 printed
   documents a minute (`app/lib/pdf/paper-rate-limit.server.ts`). The transfer
   document, the pick list, the count sheet and both purchase-order PDFs count
@@ -633,12 +728,20 @@ sheet say how many units have not left the source (`toShipUnits`), and a
 scan of an item whose remaining units have not shipped is refused with "No
 more … can be received yet: N units have not left the source". A transfer
 whose shipped units are all received stays on the POS list while more is to
-ship.
+ship. It is listed after the transfers with units to receive or counted in,
+so it never takes the place of one of them on the list, on the first 20 rows
+or after "Show more transfers". The list is put in order from the 100
+transfers sent last (`POS_TRANSFER_SCAN_SIZE`); their line quantities are
+read 20 transfers at a time and folded into totals (`transferListTotals`),
+and no further once the list is full of transfers with units to receive.
+When the device shows all 100 and more are in transit, it says that only the
+100 sent last are shown and that an older one can be received from Transfers
+in ProPo on the web, where the list pages through every transfer.
 
-Not built yet: approval before a transfer ships, transfers suggested from
-replenishment or balancing, and a paper size other than US Letter.
-In-transit units are not shown as incoming at the destination
-in Shopify, because no Shopify transfer object exists.
+Not built yet: approval before a transfer ships, and a paper size the
+merchant picks (the size follows the location's country, see Papers).
+In-transit units are not shown as incoming at the destination in Shopify,
+because no Shopify transfer object exists.
 
 ## Times on the shop's clock
 
@@ -668,22 +771,57 @@ sync.
 
 ## Plan gate
 
-Every action of the Stocktakes, Adjustments and Transfers pages calls
-`requireActivePlanSnapshot` (`app/billing/entitlements.server.ts`) before it
-reads the form, so a shop without an active plan gets a 403 and nothing is
-recorded or sent. That covers creating, editing, counting, shipping,
-receiving, completing, reversing, cancelling and finishing an unfinished
-step. The pages and their CSV reports stay readable: the loaders ask
-`readPlanAccess` (`plan-access.server.ts`), show a banner that links to
-Billing, disable every button that changes something and stop Enter from
-submitting. The ledger itself does not check the plan; the routes do.
+Every action of the Stocktakes, Adjustments and Transfers pages asks the plan
+rule before it does anything: `requirePlanFor(step, db, admin)`
+(`plan-access.server.ts`) on the transfer page, the count page and the
+Adjustments page, `requireActivePlanSnapshot` on the pages that only start
+something (the two lists, transfer suggestions, adjustment reasons). The pages
+and their CSV reports stay readable: the loaders ask `readPlanAccess`, show a
+banner that links to Billing, and disable every button that needs a plan. The
+ledger itself does not check the plan; the routes do.
 
-A lapsed plan therefore also stops work that is already under way, such as
-receiving a transfer that is in transit or putting cancelled stock back. Stock
-in Shopify stays as it was at the last confirmed step, and the page keeps
-saying what is unfinished until a plan is active again. Whether documents in
-flight should stay finishable after a plan lapses is a plan-policy decision
-that has not been made.
+A shop without an active plan can start nothing new, and can still finish
+what is already under way (owner decision 2026-12-11, decision 5). Which
+steps count as finishing is one list per page in
+`app/services/inventory-writes/plan-steps.ts`, named by the `intent` the form
+sends. The action reads it to choose the rule and the page reads it to leave
+those buttons open, so the two cannot disagree:
+
+- **Transfer page:** counting units in (`scan`, `countIn`, `reject`,
+  `countInAll`), posting the receipt (`postReceipt`, `receiveAll`), closing a
+  transfer short (`close`, returned or written off), and `cancel`, which ends
+  a draft and puts back whatever an interrupted shipment took out. Adding or
+  changing lines, picking, shipping and shipping the next part need a plan.
+- **Count page:** every step, since a count exists only once it is started:
+  counting, adding items, recounts, the review of stock that moved, completing
+  and cancelling. Starting a count is on the list page and needs a plan.
+- **Adjustments page:** "Finish applying" (`resume`), which sends only the
+  changes of a recorded adjustment that Shopify has not confirmed. A new
+  adjustment and a reversal need a plan.
+- **Purchase order page:** finishing a receipt Shopify has not confirmed
+  (`resumeReceipt`), closing a received order short (`close`) and `cancel`
+  (only while nothing was received). Receiving a delivery, on its own page,
+  is always a finishing step. Editing, sending, ordering, duplicating,
+  archiving and reversing a receipt need a plan.
+- **POS:** counting a count already started, receiving a transfer in transit
+  and receiving a purchase order call `requirePosPlanFor("finish", db)`.
+  Their lists and sheets only read, and ask no plan, as the admin pages do.
+
+A step is a finishing step only when its name is exactly on the list; a
+missing or misspelled name needs a plan. The list does not decide whether a
+document is under way: each service still refuses a transfer that is not in
+transit, a count that is not open, or an adjustment with nothing left to
+send, and the staff, location and write-switch checks apply as before. Each
+finishing step taken without a plan is logged (`[billing] finishing a document
+without an active plan`, with the shop). `plan-steps.test.ts` pins the lists
+and every place in `app/` that lets a finishing step through.
+
+Receiving a purchase order accepts only an order that is sent, ordered or
+partly received and not archived (`receivingDenial`), so a draft cannot be
+received without a plan. Accepting more units than the order still expects
+(`allowOverReceipt`) is new stock nobody ordered, so it needs a plan
+(`receiptPlanStep`, R237-1); without one the admin form does not offer it. The log line names the document (`purchase order
+receipt`, `purchase order`) where the caller passes one.
 
 ## Staff identity
 

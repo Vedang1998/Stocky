@@ -64,6 +64,8 @@ export interface StocktakeListEntry extends StocktakeHeader {
 export interface StocktakeProgress {
   lineCount: number;
   countedCount: number;
+  /** Counted lines with at least one unit: the items a count has labels for. */
+  countedAboveZeroCount: number;
   uncountedCount: number;
   /** Lines counted as zero by the "mark uncounted as zero" step. */
   zeroFilledCount: number;
@@ -253,6 +255,7 @@ export async function getStocktakeProgress(
   const progress: StocktakeProgress = {
     lineCount: lines.length,
     countedCount: 0,
+    countedAboveZeroCount: 0,
     uncountedCount: 0,
     zeroFilledCount: 0,
     differenceCount: 0,
@@ -270,6 +273,7 @@ export async function getStocktakeProgress(
       continue;
     }
     progress.countedCount += 1;
+    if ((line.countedQty ?? 0) > 0) progress.countedAboveZeroCount += 1;
     if (line.countSource === "ZERO_FILL") progress.zeroFilledCount += 1;
     if (delta > 0) progress.unitsOver += delta;
     if (delta < 0) progress.unitsShort -= delta;

@@ -651,6 +651,24 @@ export const MERCHANT_TABLES: readonly MerchantTableSpec[] = [
     enforcementStepGroup: "merchant_direct",
   },
   {
+    prismaModel: "ReplenishmentLevelChange",
+    sqlTable: "ReplenishmentLevelChange",
+    classification: "merchant_domain",
+    kind: "direct",
+    shopIdNullableInPrisma: false,
+    legacyShopField: false,
+    parentRelationships: [],
+    childRelationships: [],
+    crossDomainRelationships: [],
+    existingShopIdIdUnique: true,
+    requiredCompositeKey: true,
+    rlsRequired: true,
+    immutabilityTriggerRequired: true,
+    bootstrapExemption: false,
+    expectedRuntimePrivileges: WRITE_ONCE,
+    enforcementStepGroup: "merchant_direct",
+  },
+  {
     prismaModel: "StocktakeRecountEvent",
     sqlTable: "StocktakeRecountEvent",
     classification: "merchant_domain",
@@ -984,6 +1002,42 @@ export const MERCHANT_TABLES: readonly MerchantTableSpec[] = [
     parentRelationships: ["PurchaseOrderReceipt"],
     childRelationships: [],
     crossDomainRelationships: ["POLineItem"],
+    existingShopIdIdUnique: true,
+    requiredCompositeKey: true,
+    rlsRequired: true,
+    immutabilityTriggerRequired: true,
+    bootstrapExemption: false,
+    expectedRuntimePrivileges: WRITE_ONCE,
+    enforcementStepGroup: "merchant_direct",
+  },
+  {
+    prismaModel: "VariantAverageCost",
+    sqlTable: "VariantAverageCost",
+    classification: "merchant_domain",
+    kind: "direct",
+    shopIdNullableInPrisma: false,
+    legacyShopField: false,
+    parentRelationships: [],
+    childRelationships: [],
+    crossDomainRelationships: [],
+    existingShopIdIdUnique: true,
+    requiredCompositeKey: true,
+    rlsRequired: true,
+    immutabilityTriggerRequired: true,
+    bootstrapExemption: false,
+    expectedRuntimePrivileges: DML,
+    enforcementStepGroup: "merchant_direct",
+  },
+  {
+    prismaModel: "AverageCostEvent",
+    sqlTable: "AverageCostEvent",
+    classification: "merchant_domain",
+    kind: "direct",
+    shopIdNullableInPrisma: false,
+    legacyShopField: false,
+    parentRelationships: [],
+    childRelationships: [],
+    crossDomainRelationships: [],
     existingShopIdIdUnique: true,
     requiredCompositeKey: true,
     rlsRequired: true,
@@ -1582,16 +1636,19 @@ export const INVENTORY_OPERATION_ADDED_MERCHANT_TABLE_COUNT = 2;
 /** PurchasingEvent, PurchaseOrderCharge, PurchaseOrderReceipt and its lines. */
 export const PURCHASING_ADDED_MERCHANT_TABLE_COUNT = 4;
 /**
- * ReplenishmentSettings + ReplenishmentVariantRule (planning inputs) and
+ * ReplenishmentSettings + ReplenishmentVariantRule (planning inputs),
+ * ReplenishmentLevelChange (history of bulk level changes) and
  * ReplenishmentWorksheet + ReplenishmentWorksheetLine (saved worksheets).
  */
-export const REPLENISHMENT_ADDED_MERCHANT_TABLE_COUNT = 4;
+export const REPLENISHMENT_ADDED_MERCHANT_TABLE_COUNT = 5;
 /** DailyStockSnapshot + DailyStockLevel (daily stock history). */
 export const STOCK_HISTORY_ADDED_MERCHANT_TABLE_COUNT = 2;
 /** StocktakeRecountEvent (history of recounts on a count). */
 export const STOCKTAKE_HISTORY_ADDED_MERCHANT_TABLE_COUNT = 1;
 /** AdjustmentReason (the reasons a shop adds to the built-in list). */
 export const ADJUSTMENT_REASON_ADDED_MERCHANT_TABLE_COUNT = 1;
+/** VariantAverageCost + AverageCostEvent (average unit cost, Q-005). */
+export const AVERAGE_COST_ADDED_MERCHANT_TABLE_COUNT = 2;
 export const EXPECTED_MERCHANT_TABLE_COUNT =
   PRE_PR6_A_MERCHANT_TABLE_COUNT +
   PR6_A_ADDED_MERCHANT_TABLE_COUNT +
@@ -1600,12 +1657,13 @@ export const EXPECTED_MERCHANT_TABLE_COUNT =
   REPLENISHMENT_ADDED_MERCHANT_TABLE_COUNT +
   STOCK_HISTORY_ADDED_MERCHANT_TABLE_COUNT +
   STOCKTAKE_HISTORY_ADDED_MERCHANT_TABLE_COUNT +
-  ADJUSTMENT_REASON_ADDED_MERCHANT_TABLE_COUNT;
+  ADJUSTMENT_REASON_ADDED_MERCHANT_TABLE_COUNT +
+  AVERAGE_COST_ADDED_MERCHANT_TABLE_COUNT;
 
 export function assertMerchantTableCount(): void {
   if (MERCHANT_TABLES.length !== EXPECTED_MERCHANT_TABLE_COUNT) {
     throw new Error(
-      `Expected ${EXPECTED_MERCHANT_TABLE_COUNT} merchant tables (${PRE_PR6_A_MERCHANT_TABLE_COUNT}+${PR6_A_ADDED_MERCHANT_TABLE_COUNT}+${INVENTORY_OPERATION_ADDED_MERCHANT_TABLE_COUNT}+${PURCHASING_ADDED_MERCHANT_TABLE_COUNT}+${REPLENISHMENT_ADDED_MERCHANT_TABLE_COUNT}+${STOCK_HISTORY_ADDED_MERCHANT_TABLE_COUNT}+${STOCKTAKE_HISTORY_ADDED_MERCHANT_TABLE_COUNT}+${ADJUSTMENT_REASON_ADDED_MERCHANT_TABLE_COUNT}), found ${MERCHANT_TABLES.length}`,
+      `Expected ${EXPECTED_MERCHANT_TABLE_COUNT} merchant tables (${PRE_PR6_A_MERCHANT_TABLE_COUNT}+${PR6_A_ADDED_MERCHANT_TABLE_COUNT}+${INVENTORY_OPERATION_ADDED_MERCHANT_TABLE_COUNT}+${PURCHASING_ADDED_MERCHANT_TABLE_COUNT}+${REPLENISHMENT_ADDED_MERCHANT_TABLE_COUNT}+${STOCK_HISTORY_ADDED_MERCHANT_TABLE_COUNT}+${STOCKTAKE_HISTORY_ADDED_MERCHANT_TABLE_COUNT}+${ADJUSTMENT_REASON_ADDED_MERCHANT_TABLE_COUNT}+${AVERAGE_COST_ADDED_MERCHANT_TABLE_COUNT}), found ${MERCHANT_TABLES.length}`,
     );
   }
 }
@@ -1638,3 +1696,10 @@ export const DAILY_STOCK_HISTORY_GUARD_FN = "stocky_daily_stock_history_guard";
  */
 export const STOCKTAKE_RECOUNT_EVENT_GUARD_FN =
   "stocky_stocktake_recount_event_guard";
+
+/** Level history of bulk "Set levels" saves is written once: every UPDATE is refused. */
+export const REPLENISHMENT_LEVEL_CHANGE_GUARD_FN =
+  "stocky_replenishment_level_change_guard";
+
+/** Average cost events are written once: every UPDATE is refused. */
+export const AVERAGE_COST_EVENT_GUARD_FN = "stocky_average_cost_event_guard";

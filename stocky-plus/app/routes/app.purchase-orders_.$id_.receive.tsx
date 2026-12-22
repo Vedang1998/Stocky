@@ -11,14 +11,18 @@ import {
   useNavigation,
 } from "react-router";
 import { boundary } from "@shopify/shopify-app-react-router/server";
-import { requireActivePlanSnapshot } from "../billing/entitlements.server";
 import { PlanRequiredBanner } from "../components/PlanRequiredBanner";
 import { isInventoryWriteEnabled } from "../lib/feature-flags.server";
 import { RECEIVING_OFF_MESSAGE } from "../lib/po-display";
 import { findScannedLine, readCount } from "../lib/purchasing/receiving-scan";
 import { STATUS_LABELS, STATUS_TONES } from "../lib/purchasing/status";
 import { submitOnEnter } from "../lib/submit-on-enter";
-import { readPlanAccess } from "../services/inventory-writes/plan-access.server";
+import { useReviewRequest } from "../lib/use-review-request";
+import {
+  readPlanAccess,
+  requirePlanFor,
+} from "../services/inventory-writes/plan-access.server";
+import { receiptPlanStep } from "../services/inventory-writes/plan-steps";
 import { requirePurchasingContext } from "../services/purchasing/actor.server";
 import { PurchasingError } from "../services/purchasing/errors";
 import { listLocations } from "../services/purchasing/locations.server";
@@ -28,18 +32,19 @@ import {
   getReceivingWorksheet,
   type ReceivableLine,
 } from "../services/purchasing/receiving.server";
+import { asksForReview } from "../services/review-prompt.server";
 import { requireAdminTenant } from "../tenant/require-admin-tenant.server";
 
 export const loader = async ({ request, params }: LoaderFunctionArgs) => {
   const { admin, db } = await requireAdminTenant({ request, params });
   const purchaseOrderId = params.id ?? "";
 
-  const [po, worksheet, locations, { planActive, planEnded }] =
+  const [po, worksheet, locations, { planActive, planEnded, overLimit }] =
     await Promise.all([
       loadPurchaseOrder(db, purchaseOrderId),
       getReceivingWorksheet(db, purchaseOrderId),
       listLocations(db, admin),
-      readPlanAccess(db),
+      readPlanAccess(db, admin),
     ]).catch((error: unknown) => {
       if (error instanceof PurchasingError && error.code === "not_found") {
         throw new Response("Purchase order not found", { status: 404 });
@@ -59,6 +64,7 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
     worksheet,
     planActive,
     planEnded,
+    overLimit,
     fillAll: new URL(request.url).searchParams.get("fill") === "all",
     receivingEnabled: isInventoryWriteEnabled("receiptWrites"),
     // One key per rendered form: submitting it twice records one receipt.
@@ -68,8 +74,17 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
 
 export const action = async ({ request, params }: ActionFunctionArgs) => {
   const context = await requirePurchasingContext({ request, params });
-  await requireActivePlanSnapshot(context.db);
-  return receiveDelivery(context, params.id ?? "", await request.formData());
+  const form = await request.formData();
+  // Receiving finishes an order already sent or ordered, which a shop may do
+  // without an active plan (owner decision 5); the receipt itself refuses an
+  // order that is not open for receiving. Extra units need a plan (R237-1).
+  const step = receiptPlanStep(form.get("allowOverReceipt") !== null);
+  await requirePlanFor(step, context.db, context.admin, {
+    document: "purchase order receipt",
+  });
+  const result = await receiveDelivery(context, params.id ?? "", form);
+  if (!result.ok) return result;
+  return { ...result, askForReview: await asksForReview(context.db, result) };
 };
 
 function labelsHref(
@@ -87,6 +102,7 @@ export default function ReceiveDelivery() {
     worksheet,
     planActive,
     planEnded,
+    overLimit,
     fillAll,
     receivingEnabled,
     idempotencyKey,
@@ -98,6 +114,7 @@ export default function ReceiveDelivery() {
   // A refused submission keeps its key and what was typed; anything else
   // starts a fresh form.
   const formKey = failure?.idempotencyKey ?? idempotencyKey;
+  useReviewRequest(success?.askForReview === true);
 
   return (
     <s-page heading={`Receive ${order.poNumber}`}>
@@ -105,7 +122,16 @@ export default function ReceiveDelivery() {
         Purchase order {order.poNumber}
       </s-link>
       {!planActive && (
-        <PlanRequiredBanner records="Purchase orders" ended={planEnded} />
+        <PlanRequiredBanner
+          records="Purchase orders"
+          ended={planEnded}
+          finishing={
+            worksheet.denial === null
+              ? "This order has been placed, so its deliveries can still be received."
+              : undefined
+          }
+          overLimit={overLimit}
+        />
       )}
 
       {failure && (
@@ -161,6 +187,7 @@ export default function ReceiveDelivery() {
               idempotencyKey={formKey}
               fieldErrors={failure?.fieldErrors ?? {}}
               orderHref={orderHref}
+              extraUnitsAllowed={planActive}
             />
           )}
         </s-stack>
@@ -187,12 +214,15 @@ function ReceiveForm({
   idempotencyKey,
   fieldErrors,
   orderHref,
+  extraUnitsAllowed,
 }: {
   lines: ReceivableLine[];
   fillAll: boolean;
   idempotencyKey: string;
   fieldErrors: Record<string, string>;
   orderHref: string;
+  /** Accepting more than the order expects needs a plan (R237-1). */
+  extraUnitsAllowed: boolean;
 }) {
   const navigation = useNavigation();
   const [counts, setCounts] = useState(() => initialCounts(lines, fillAll));
@@ -369,11 +399,18 @@ function ReceiveForm({
               error={fieldErrors.note}
             />
           </s-stack>
-          <s-checkbox
-            label="Allow more units than the order still expects"
-            name="allowOverReceipt"
-            details="Without this, a line that exceeds what is still expected is refused."
-          />
+          {extraUnitsAllowed ? (
+            <s-checkbox
+              label="Allow more units than the order still expects"
+              name="allowOverReceipt"
+              details="Without this, a line that exceeds what is still expected is refused."
+            />
+          ) : (
+            <s-text color="subdued">
+              Receiving more units than the order still expects needs an active
+              plan.
+            </s-text>
+          )}
           <s-stack direction="inline" gap="small-200" alignItems="center">
             <s-button
               type="submit"
