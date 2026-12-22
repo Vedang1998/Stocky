@@ -57,7 +57,7 @@ export function ReportFilters({
   if (!hasControls) return null;
 
   return (
-    <s-section heading="Filters">
+    <s-section accessibilityLabel="Filters">
       <Form method="get" onKeyDown={submitOnEnter}>
         <input type="hidden" name="sort" value={table.sort.key} />
         <input type="hidden" name="dir" value={table.sort.direction} />
@@ -128,19 +128,29 @@ export function ReportFilters({
               ))}
             </s-grid>
           </s-query-container>
-          <s-stack direction="inline" gap="base" alignItems="end">
-            {searchable && (
-              <s-search-field
-                label="Search"
-                name="q"
-                defaultValue={view.search}
-                placeholder={searchLabels.join(", ")}
-              />
-            )}
-            <s-button type="submit" variant="primary">
-              Apply
-            </s-button>
-          </s-stack>
+          <s-query-container>
+            <s-grid
+              gap="base"
+              alignItems="end"
+              gridTemplateColumns={
+                searchable
+                  ? "@container (inline-size > 700px) 1fr auto, 1fr"
+                  : "auto"
+              }
+            >
+              {searchable && (
+                <s-search-field
+                  label="Search"
+                  name="q"
+                  defaultValue={view.search}
+                  placeholder={searchLabels.join(", ")}
+                />
+              )}
+              <s-button type="submit" variant="primary">
+                Apply
+              </s-button>
+            </s-grid>
+          </s-query-container>
         </s-stack>
       </Form>
     </s-section>

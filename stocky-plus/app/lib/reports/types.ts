@@ -102,7 +102,12 @@ export type ReportData<Row> = {
   dataAsOf: Date | "live" | null;
 };
 
-export type ReportGroup = "Sales" | "Inventory";
+export type ReportGroup =
+  | "Sales"
+  | "Stock"
+  | "Purchasing and suppliers"
+  | "Counts and movements"
+  | "Data quality";
 
 export type ReportDefinition<Row> = {
   id: string;

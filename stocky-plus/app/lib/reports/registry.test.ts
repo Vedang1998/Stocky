@@ -70,6 +70,13 @@ describe("report registry", () => {
     }
   });
 
+  it("leaves no group empty, so the Reports home never shows a bare heading", () => {
+    for (const group of REPORT_GROUPS) {
+      const inGroup = reports.filter((report) => report.group === group);
+      expect(inGroup.length).toBeGreaterThan(0);
+    }
+  });
+
   it("keeps report options clear of the engine's and Shopify's query keys", () => {
     const taken = new Set<string>([
       ...RESERVED_QUERY_KEYS,
