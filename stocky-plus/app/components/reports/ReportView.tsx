@@ -22,14 +22,17 @@ export function ReportView({ page }: { page: ReportPage }) {
   const viewKey = `${report.id}?${reportQuery(linkState)}`;
   const definitions = page.columns.filter((column) => column.definition);
 
-  // What changes how the numbers can be read goes first; a plain explanation
-  // of the method sits after the figures, so the numbers lead the page.
-  const urgentNotices = page.notices.filter((n) => n.tone !== "info");
-  const infoNotices = page.notices.filter((n) => n.tone === "info");
   const rangeText =
     request.range.startLocalDate === request.range.endLocalDate
       ? request.range.startLocalDate
       : `${request.range.startLocalDate} to ${request.range.endLocalDate}`;
+  const context = [
+    report.usesDateRange ? rangeText : null,
+    `${page.timeZone} time`,
+    page.freshness,
+  ]
+    .filter(Boolean)
+    .join(" · ");
 
   return (
     <s-page heading={report.title} inlineSize="large">
@@ -42,7 +45,7 @@ export function ReportView({ page }: { page: ReportPage }) {
           <s-paragraph>{problem}</s-paragraph>
         </s-banner>
       ))}
-      {urgentNotices.map((notice) => (
+      {page.notices.map((notice) => (
         <s-banner
           key={notice.heading}
           tone={notice.tone}
@@ -54,10 +57,7 @@ export function ReportView({ page }: { page: ReportPage }) {
 
       <s-section heading={filtered ? "Totals for the rows shown" : "Totals"}>
         <s-stack direction="block" gap="base">
-          <s-text color="subdued">
-            {report.usesDateRange ? `${rangeText} · ` : ""}
-            {page.freshness}
-          </s-text>
+          <s-text color="subdued">{context}</s-text>
           <s-query-container>
             <s-grid
               gap="base"
@@ -83,16 +83,6 @@ export function ReportView({ page }: { page: ReportPage }) {
           </s-query-container>
         </s-stack>
       </s-section>
-
-      {infoNotices.map((notice) => (
-        <s-banner
-          key={notice.heading}
-          tone={notice.tone}
-          heading={notice.heading}
-        >
-          <s-paragraph>{notice.body}</s-paragraph>
-        </s-banner>
-      ))}
 
       <ReportFilters
         key={viewKey}
@@ -130,6 +120,7 @@ export function ReportView({ page }: { page: ReportPage }) {
             linkState={linkState}
             filtered={filtered}
             usesDateRange={report.usesDateRange}
+            empty={report.empty}
           />
         </s-stack>
       </s-section>

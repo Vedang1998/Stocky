@@ -109,12 +109,20 @@ export type ReportGroup =
   | "Counts and movements"
   | "Data quality";
 
+/** What an empty report tells the merchant, for the few reports where the usual advice is wrong. */
+export type ReportEmptyState = {
+  text: string;
+  /** False when a longer date range cannot help, such as a report on one day. Defaults to true. */
+  widenRange?: boolean;
+};
+
 export type ReportDefinition<Row> = {
   id: string;
   title: string;
   description: string;
   group: ReportGroup;
   usesDateRange: boolean;
+  empty?: ReportEmptyState;
   /** Reads imported order history, so it warns while that is missing or arriving. */
   usesOrderHistory?: boolean;
   /** Range shown until the merchant picks one; the last 30 complete days when unset. */

@@ -123,6 +123,7 @@ import type {
   ReportContext,
   ReportData,
   ReportDefinition,
+  ReportEmptyState,
   ReportGroup,
   ReportNotice,
   ReportOption,
@@ -275,6 +276,7 @@ export type ReportSummary = {
   description: string;
   group: ReportGroup;
   usesDateRange: boolean;
+  empty?: ReportEmptyState;
   options: readonly ReportOption[];
 };
 
@@ -644,6 +646,10 @@ const REPORTS: readonly RegisteredReport[] = [
       "Quantities, cost and retail value at the end of the last day of the range, as the app saved them that day.",
     group: "Stock",
     usesDateRange: true,
+    empty: {
+      text: "The app saved no stock for that day. Pick a day after the app was installed.",
+      widenRange: false,
+    },
     options: [],
     load: async (context, request) => {
       const date = request.range.endLocalDate;
@@ -917,6 +923,9 @@ const REPORTS: readonly RegisteredReport[] = [
       "Variants that are low or out of stock, with days of stock, reorder point, suggested order and lost revenue, by variant, product or vendor.",
     group: "Stock",
     usesDateRange: false,
+    empty: {
+      text: "There is no replenishment worksheet yet. Run a forecast on the Replenishment page to create one.",
+    },
     options: [LOW_STOCK_VIEW_OPTION],
     load: async (context, request) =>
       buildLowStockReport({
