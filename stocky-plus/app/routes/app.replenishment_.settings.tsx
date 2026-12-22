@@ -1,13 +1,14 @@
 import type { ActionFunctionArgs, HeadersFunction, LoaderFunctionArgs } from "react-router";
-import { Form, useActionData, useLoaderData, useNavigation } from "react-router";
+import { useActionData, useLoaderData, useNavigation } from "react-router";
 import { boundary } from "@shopify/shopify-app-react-router/server";
 import {
-  entitlementsOverLimit,
   getShopEntitlements,
-  requireCapability,
+  pagePlanLock,
+  requireCapabilityToRead,
   requireCapabilityToStart,
 } from "../billing/entitlements.server";
 import { PlanRequiredBanner } from "../components/PlanRequiredBanner";
+import { SaveBarForm } from "../components/SaveBarForm";
 import { MAX_LEAD_TIME_DAYS, type FieldErrors } from "../lib/replenishment/form";
 import {
   DEFAULTABLE_METHODS,
@@ -28,13 +29,13 @@ import { requireAdminTenant } from "../tenant/require-admin-tenant.server";
 export const loader = async ({ request, params }: LoaderFunctionArgs) => {
   const { admin, db } = await requireAdminTenant({ request, params });
   const entitlements = await getShopEntitlements({ admin, db });
-  requireCapability(entitlements, "core.replenishment");
-  const [defaults, overLimit] = await Promise.all([
+  requireCapabilityToRead(entitlements, "core.replenishment");
+  const [defaults, access] = await Promise.all([
     getReplenishmentDefaults(db),
-    entitlementsOverLimit(db, entitlements),
+    pagePlanLock(db, entitlements),
   ]);
   return {
-    overLimit,
+    ...access,
     methods: DEFAULTABLE_METHODS.map((value) => ({ value, label: PARITY_METHOD_LABELS[value] })),
     form: {
       defaultMethod: defaults.defaultMethod,
@@ -66,7 +67,7 @@ export const action = async ({ request, params }: ActionFunctionArgs) => {
 };
 
 export default function ReplenishmentSettings() {
-  const { form, methods, overLimit } = useLoaderData<typeof loader>();
+  const { form, methods, locked, planEnded, overLimit } = useLoaderData<typeof loader>();
   const result = useActionData<typeof action>() as ActionResult | undefined;
   const navigation = useNavigation();
   const errors = result && !result.ok ? result.errors : {};
@@ -78,7 +79,9 @@ export default function ReplenishmentSettings() {
         Replenishment
       </s-link>
 
-      {overLimit && <PlanRequiredBanner records="Your settings" overLimit={overLimit} />}
+      {locked && (
+        <PlanRequiredBanner records="Your settings" ended={planEnded} overLimit={overLimit} />
+      )}
 
       {result?.ok && (
         <s-banner tone="success" heading="Settings saved">
@@ -94,7 +97,11 @@ export default function ReplenishmentSettings() {
         </s-banner>
       )}
 
-      <Form method="post">
+      <SaveBarForm
+        id="replenishment-settings-save-bar"
+        failed={result?.ok === false}
+        saveDisabled={locked}
+      >
         <s-stack direction="block" gap="base">
           <s-section heading="What a new worksheet opens with">
             <s-stack direction="block" gap="base">
@@ -206,14 +213,14 @@ export default function ReplenishmentSettings() {
             <s-button
               type="submit"
               variant="primary"
-              {...(overLimit ? { disabled: true } : {})}
+              {...(locked ? { disabled: true } : {})}
               {...(saving ? { loading: true } : {})}
             >
               Save settings
             </s-button>
           </s-stack>
         </s-stack>
-      </Form>
+      </SaveBarForm>
     </s-page>
   );
 }

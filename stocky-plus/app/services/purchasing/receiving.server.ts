@@ -19,6 +19,7 @@ import {
   type PurchaseOrderStatus,
 } from "../../lib/purchasing/status";
 import type { FieldErrors } from "../../lib/purchasing/form-input";
+import { readShopReportingProfile } from "../../tenant/bootstrap.server";
 import type { TenantDb } from "../../tenant/tenant-db.server";
 import { STAFF_REQUIRED_MESSAGE } from "../inventory-writes/actor.server";
 import { InventoryOperationValidationError } from "../inventory-writes/errors";
@@ -37,8 +38,14 @@ import {
   type InventoryOperationLineResult,
   type InventoryOperationResult,
 } from "../inventory-writes/types";
+import {
+  createAvailableQuantityReader,
+  type ReadAvailableQuantities,
+} from "../inventory-writes/shopify-levels.server";
 import type { AdminGraphQLClient } from "../shopify-gql.server";
 import type { PurchasingActor } from "./actor.server";
+import { applyAverageCosts, type CostMovement } from "./average-cost.server";
+import { pushAverageCosts } from "./average-cost-sync.server";
 import {
   invalidInput,
   isUniqueViolation,
@@ -62,6 +69,12 @@ import {
 } from "./variants.server";
 
 export const MAX_RECEIPT_LINES = 1000;
+
+/**
+ * Settling writes each line and its average cost; a receipt of
+ * MAX_RECEIPT_LINES lines must fit (Prisma's default is 5 seconds).
+ */
+const SETTLE_TRANSACTION = { timeout: 60_000, maxWait: 10_000 };
 export const MAX_RECEIPT_QUANTITY = 1_000_000;
 
 const RECEIPT_KEY = /^[A-Za-z0-9][A-Za-z0-9:._-]{7,127}$/;
@@ -195,6 +208,11 @@ const units = (count: number) => `${count} ${count === 1 ? "unit" : "units"}`;
 
 const sum = (values: readonly number[]) =>
   values.reduce((total, value) => total + value, 0);
+
+export interface ReceivingOptions extends ExecuteInventoryOperationOptions {
+  /** Replaces the live read of the receiving location's stock (tests). */
+  readAvailable?: ReadAvailableQuantities;
+}
 
 function isSwitchedOn(options: ExecuteInventoryOperationOptions): boolean {
   return (options.isCapabilityEnabled ?? isInventoryWriteEnabled)(
@@ -608,6 +626,11 @@ type StockOutcome = {
   operationId: string | null;
   /** Ledger line results by inventory item; empty when nothing was sent. */
   lines: Map<string, InventoryOperationLineResult>;
+  /**
+   * Shopify's available units at the receiving location, read after the
+   * change, for applied lines Shopify answered without a quantity after.
+   */
+  availableAfter: Map<string, number | null>;
   failureCode: string | null;
   failureMessage: string | null;
 };
@@ -616,6 +639,7 @@ type StockOutcome = {
 const NO_STOCK_CHANGE: StockOutcome = {
   operationId: null,
   lines: new Map(),
+  availableAfter: new Map(),
   failureCode: null,
   failureMessage: null,
 };
@@ -627,9 +651,41 @@ function finishedOutcome(result: InventoryOperationResult): StockOutcome {
   return {
     operationId: result.operationId,
     lines: new Map(result.lines.map((line) => [line.inventoryItemId, line])),
+    availableAfter: new Map(),
     failureCode: refused?.errorCode ?? result.lastErrorCode ?? "NOT_APPLIED",
     failureMessage: refused?.errorMessage ?? result.lastErrorMessage,
   };
+}
+
+/**
+ * Shopify often answers a relative stock change without the quantity after
+ * it, and the stored inventory facts do not see the app's own write until the
+ * next sync. Read the receiving location's available units live for those
+ * lines, so the average is weighed against the stock the change landed on.
+ * Settling never waits on this: without a client, or when the read fails,
+ * the average falls back to the stored facts.
+ */
+async function readAvailableAfter(
+  admin: AdminGraphQLClient | null,
+  locationGid: string,
+  lines: Map<string, InventoryOperationLineResult>,
+  options: ReceivingOptions,
+): Promise<Map<string, number | null>> {
+  const unanswered = [...lines.values()]
+    .filter((line) => line.status === "APPLIED" && line.quantityAfterChange === null)
+    .map((line) => line.inventoryItemId);
+  const read =
+    options.readAvailable ?? (admin ? createAvailableQuantityReader(admin) : null);
+  if (unanswered.length === 0 || !read) return new Map();
+  try {
+    return await read(locationGid, unanswered);
+  } catch (error) {
+    console.warn("[average-cost] could not read stock after the receipt", {
+      locationGid,
+      error: error instanceof Error ? error.message : String(error),
+    });
+    return new Map();
+  }
 }
 
 /** The ledger refused the change before anything was sent to Shopify. */
@@ -637,6 +693,7 @@ function refusedOutcome(error: InventoryOperationValidationError): StockOutcome 
   return {
     operationId: null,
     lines: new Map(),
+    availableAfter: new Map(),
     failureCode: error.code,
     failureMessage: error.message,
   };
@@ -772,6 +829,57 @@ async function refreshPurchaseOrderStatus(
   return { from: po.status, to };
 }
 
+/** Receipt lines whose units Shopify confirmed moving, for the average cost. */
+function costMovements(
+  entries: Array<{ line: ReceiptRecord["lines"][number]; quantity: number }>,
+): CostMovement[] {
+  return entries.flatMap(({ line, quantity }) =>
+    quantity !== 0 && line.inventoryItemGid && isVariantGid(line.shopifyVariantId)
+      ? [
+          {
+            receiptLineId: line.id,
+            lineItemId: line.lineItemId,
+            variantGid: line.shopifyVariantId,
+            inventoryItemGid: line.inventoryItemGid,
+            quantity,
+          },
+        ]
+      : [],
+  );
+}
+
+/**
+ * Send the averages this receipt moved to Shopify's cost per item, where the
+ * shop asked for it. A failure is kept on the average for the page to retry
+ * and never fails the receipt.
+ */
+async function sendCostsToShopify(
+  db: TenantDb,
+  admin: AdminGraphQLClient,
+  receipt: ReceiptRecord,
+): Promise<void> {
+  try {
+    await pushAverageCosts(db, admin, {
+      variantGids: [...new Set(receipt.lines.map((line) => line.shopifyVariantId))],
+      limit: MAX_RECEIPT_LINES,
+    });
+  } catch (error) {
+    console.warn("[average-cost] could not send costs to Shopify", {
+      receiptId: receipt.id,
+      error: error instanceof Error ? error.message : String(error),
+    });
+  }
+}
+
+/** The shop's currency, read only when some units moved. */
+async function shopCurrencyFor(
+  db: TenantDb,
+  movements: CostMovement[],
+): Promise<string | null> {
+  if (movements.length === 0) return null;
+  return (await readShopReportingProfile(db.authority)).currencyCode;
+}
+
 /**
  * Count what Shopify confirmed. The receipt is claimed out of PENDING first,
  * so a second settle of the same receipt does nothing.
@@ -802,9 +910,13 @@ async function settleReceipt(
         ? "PARTIALLY_POSTED"
         : "FAILED";
   const complete = status === "POSTED";
+  const movements = costMovements(
+    settled.map((entry) => ({ line: entry.line, quantity: entry.postedQty })),
+  );
+  const currencyCode = await shopCurrencyFor(db, movements);
 
   await db.$transaction(async (tx) => {
-    await lockPurchaseOrder(tx, receipt.purchaseOrderId);
+    const po = await lockPurchaseOrder(tx, receipt.purchaseOrderId);
     const now = new Date();
     const claimed: { count: number } = await tx.purchaseOrderReceipt.updateMany(
       {
@@ -837,6 +949,18 @@ async function settleReceipt(
       }
     }
 
+    const actor = eventActor(recordedActor(receipt));
+    const costs = await applyAverageCosts(tx, {
+      kind: "RECEIPT",
+      po,
+      receiptId: receipt.id,
+      locationGid: receipt.locationGid,
+      currencyCode,
+      movements,
+      ledger: outcome.lines,
+      availableAfter: outcome.availableAfter,
+      actor,
+    });
     const moved = await refreshPurchaseOrderStatus(
       tx,
       receipt.purchaseOrderId,
@@ -849,7 +973,7 @@ async function settleReceipt(
         status === "FAILED"
           ? "purchase_order.receipt_failed"
           : "purchase_order.received",
-      actor: eventActor(recordedActor(receipt)),
+      actor,
       details: {
         receiptId: receipt.id,
         receiptNumber: receipt.receiptNumber,
@@ -861,9 +985,11 @@ async function settleReceipt(
         inventoryOperationId: outcome.operationId,
         fromStatus: moved.from,
         toStatus: moved.to,
+        averageCostLines: costs.recorded,
+        averageCostSkippedLines: costs.skipped,
       },
     });
-  });
+  }, SETTLE_TRANSACTION);
 }
 
 /** Take back out of the order what Shopify confirmed leaving stock. */
@@ -893,6 +1019,10 @@ async function settleReversal(
         ? "PARTIALLY_REVERSED"
         : "REVERSAL_FAILED";
   const complete = status === "REVERSED";
+  const movements = costMovements(
+    settled.map((entry) => ({ line: entry.line, quantity: -entry.reversedQty })),
+  );
+  const currencyCode = await shopCurrencyFor(db, movements);
 
   await db.$transaction(async (tx) => {
     const po = await lockPurchaseOrder(tx, receipt.purchaseOrderId);
@@ -931,6 +1061,20 @@ async function settleReversal(
       }
     }
 
+    const actor: PurchasingActor = receipt.reversedByUserId
+      ? { type: "STAFF", id: receipt.reversedByUserId }
+      : { type: "SYSTEM", id: "receiving" };
+    const costs = await applyAverageCosts(tx, {
+      kind: "RECEIPT_REVERSAL",
+      po,
+      receiptId: receipt.id,
+      locationGid: receipt.locationGid,
+      currencyCode,
+      movements,
+      ledger: outcome.lines,
+      availableAfter: outcome.availableAfter,
+      actor,
+    });
     const moved = await refreshPurchaseOrderStatus(
       tx,
       receipt.purchaseOrderId,
@@ -943,9 +1087,7 @@ async function settleReversal(
         status === "REVERSAL_FAILED"
           ? "purchase_order.receipt_reversal_failed"
           : "purchase_order.receipt_reversed",
-      actor: receipt.reversedByUserId
-        ? { type: "STAFF", id: receipt.reversedByUserId }
-        : { type: "SYSTEM", id: "receiving" },
+      actor,
       details: {
         receiptId: receipt.id,
         receiptNumber: receipt.receiptNumber,
@@ -955,9 +1097,11 @@ async function settleReversal(
         inventoryOperationId: outcome.operationId,
         fromStatus: moved.from,
         toStatus: moved.to,
+        averageCostLines: costs.recorded,
+        averageCostSkippedLines: costs.skipped,
       },
     });
-  });
+  }, SETTLE_TRANSACTION);
 }
 
 /**
@@ -970,7 +1114,7 @@ async function advanceReceipt(
   db: TenantDb,
   admin: AdminGraphQLClient | null,
   receiptId: string,
-  options: ExecuteInventoryOperationOptions,
+  options: ReceivingOptions,
 ): Promise<ReceiptRecord> {
   const receipt = await loadReceipt(db, receiptId);
   if (receipt.status !== "PENDING" && receipt.status !== "REVERSING") {
@@ -1044,7 +1188,15 @@ async function advanceReceipt(
     options,
   );
   if (TERMINAL_OPERATION_STATUSES.has(result.status)) {
-    await settle(db, receipt, finishedOutcome(result));
+    const outcome = finishedOutcome(result);
+    outcome.availableAfter = await readAvailableAfter(
+      admin,
+      receipt.locationGid,
+      outcome.lines,
+      options,
+    );
+    await settle(db, receipt, outcome);
+    if (admin) await sendCostsToShopify(db, admin, receipt);
   } else {
     await noteUnfinished(
       db,
@@ -1148,7 +1300,7 @@ export async function postPurchaseOrderReceipt(
   admin: AdminGraphQLClient | null,
   actor: InventoryActor,
   input: PostReceiptInput,
-  options: ExecuteInventoryOperationOptions = {},
+  options: ReceivingOptions = {},
 ): Promise<ReceivingResult> {
   const draft = normalizeReceipt(input);
 
@@ -1187,7 +1339,7 @@ export async function resumePurchaseOrderReceipt(
   db: TenantDb,
   admin: AdminGraphQLClient | null,
   receiptId: string,
-  options: ExecuteInventoryOperationOptions = {},
+  options: ReceivingOptions = {},
 ): Promise<ReceivingResult> {
   const before = await loadReceipt(db, receiptId);
   const reversing = [
@@ -1212,7 +1364,7 @@ export async function reversePurchaseOrderReceipt(
   admin: AdminGraphQLClient | null,
   actor: InventoryActor,
   input: { receiptId: string; note?: string | null },
-  options: ExecuteInventoryOperationOptions = {},
+  options: ReceivingOptions = {},
 ): Promise<ReceivingResult> {
   const note = optionalText(input.note, 2000, "Note");
   const receipt = await loadReceipt(db, input.receiptId);

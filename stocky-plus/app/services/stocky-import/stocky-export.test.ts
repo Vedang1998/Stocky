@@ -285,3 +285,67 @@ describe("readStockyExport", () => {
     );
   });
 });
+
+describe("readStockyExport limits (R251-3, R251-5)", () => {
+  it("refuses a small ZIP that unpacks to millions of empty lines, quickly", () => {
+    const lines = `${VARIANT_COLUMNS.join(",")}\n${"\n".repeat(3_000_000)}`;
+    const zip = exportZip({ "product_variants.csv": lines });
+    expect(zip.length).toBeLessThan(20_000);
+
+    const started = Date.now();
+    expect(() => readStockyExport(zip)).toThrow(
+      "product_variants.csv: The file has more than 250,000 rows.",
+    );
+    expect(Date.now() - started).toBeLessThan(2_000);
+  });
+
+  it("refuses a purchase orders file past its row limit while reading it", () => {
+    const lines = `${PURCHASE_ORDER_ITEM_COLUMNS.join(",")}\n${"\n".repeat(200_001)}`;
+    expect(() => readStockyExport(exportZip({ "purchase_order_items.csv": lines }))).toThrow(
+      "purchase_order_items.csv: The file has more than 200,000 rows.",
+    );
+  });
+
+  it("leaves out purchase orders in a currency that is not a 3-letter code", () => {
+    const { purchaseOrders, problems } = readStockyExport(
+      exportZip({
+        "suppliers.csv": stockyCsv(SUPPLIER_COLUMNS, [
+          { "Supplier ID": "31", Name: "Odd Money Co", Hidden: "false", Currency: "euro" },
+        ]),
+        "supplier_variant_costs.csv": stockyCsv(SUPPLIER_PRODUCT_COLUMNS, []),
+        "purchase_order_items.csv": stockyCsv(PURCHASE_ORDER_ITEM_COLUMNS, [
+          {
+            "Purchase order ID": "401",
+            "Purchase order number": "4001",
+            "Supplier ID": "31",
+            "Variant Shopify ID": "1001",
+            "Quantity ordered": "2",
+            Status: "not delivered",
+          },
+        ]),
+      }),
+    );
+    expect(purchaseOrders).toEqual([]);
+    expect(problems).toContainEqual({
+      file: "purchase_order_items.csv",
+      line: 2,
+      message: 'Purchase order 4001 was left out because its currency "EURO" is not a 3-letter code.',
+    });
+  });
+
+  it("leaves a cost empty for a supplier in another currency that has only the store-currency price", () => {
+    const { supplierProducts: products, problems } = readStockyExport(
+      exportZip({
+        "supplier_variant_costs.csv": stockyCsv(SUPPLIER_PRODUCT_COLUMNS, [
+          { "Supplier ID": "12", "Variant Shopify ID": "1002", "Base cost price": "9" },
+        ]),
+      }),
+    );
+    expect(products).toEqual([expect.objectContaining({ variantGid: "gid://shopify/ProductVariant/1002", cost: null })]);
+    expect(problems).toContainEqual({
+      file: "supplier_variant_costs.csv",
+      line: 2,
+      message: "No Local cost price in EUR, so the cost was left empty.",
+    });
+  });
+});

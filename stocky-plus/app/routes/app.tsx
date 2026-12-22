@@ -5,6 +5,7 @@ import { AppProvider } from "@shopify/shopify-app-react-router/react";
 
 import { RouteErrorPage } from "../components/RouteErrorPage";
 import { APP_HOME, APP_NAV_ITEMS } from "../lib/navigation";
+import { POLARIS_URL } from "../lib/polaris";
 import { describeRouteError, isShopifyAuthFlowResponse } from "../lib/route-error";
 import { authenticate } from "../shopify.server";
 
@@ -17,7 +18,7 @@ export default function App() {
   const { apiKey } = useLoaderData<typeof loader>();
 
   return (
-    <AppProvider embedded apiKey={apiKey}>
+    <AppProvider apiKey={apiKey} polarisUrl={POLARIS_URL}>
       <s-app-nav>
         {/* rel="home" points the app name at this link and keeps it out of
             the menu. polaris-types does not declare the attribute. */}

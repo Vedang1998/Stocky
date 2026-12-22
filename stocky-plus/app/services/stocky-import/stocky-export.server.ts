@@ -13,23 +13,37 @@
 import { Prisma } from "@prisma/client";
 import { readZipEntries, ZipReadError } from "../../lib/zip.server";
 import { PurchasingError } from "../purchasing/errors";
-import { parseCsvRecords } from "../purchasing/line-import.server";
+import { parseCsvRecords } from "../purchasing/csv-import.server";
 import type { VariantRuleValues } from "../../lib/replenishment/rules.server";
 
 /** Largest export file accepted, in bytes (Stocky's are a few MB). */
-export const MAX_STOCKY_EXPORT_BYTES = 50_000_000;
-const MAX_ENTRY_BYTES = 50_000_000;
+export const MAX_STOCKY_EXPORT_BYTES = 25_000_000;
+/** Largest file read from inside the export, unpacked. */
+const MAX_ENTRY_BYTES = 30_000_000;
 const MAX_ENTRIES = 100;
 /** Most suppliers and supplier products one import takes. */
 const MAX_STOCKY_SUPPLIERS = 1_000;
 const MAX_STOCKY_SUPPLIER_PRODUCTS = 100_000;
+/** Most purchase orders and purchase order lines one import takes. */
+const MAX_STOCKY_PURCHASE_ORDERS = 20_000;
+const MAX_STOCKY_PURCHASE_ORDER_LINES = 200_000;
+/**
+ * Most rows read from each file, counting blank ones, checked while reading
+ * (R251-3): a small ZIP can unpack to millions of empty lines, and every row
+ * read costs memory before it can be refused. Variants and per-location
+ * levels go well past any catalog the plans allow.
+ */
+const MAX_ROWS: Record<string, number> = {
+  "suppliers.csv": MAX_STOCKY_SUPPLIERS,
+  "supplier_variant_costs.csv": MAX_STOCKY_SUPPLIER_PRODUCTS,
+  "product_variants.csv": 250_000,
+  "min_max_available.csv": 500_000,
+  "purchase_order_items.csv": MAX_STOCKY_PURCHASE_ORDER_LINES,
+};
 const MAX_QUANTITY = 1_000_000;
 const MAX_LEAD_TIME_DAYS = 365;
 const MAX_UNIT_COST = new Prisma.Decimal("1000000");
 const MAX_SUPPLIER_CODE = 255;
-/** Most purchase orders and purchase order lines one import takes. */
-const MAX_STOCKY_PURCHASE_ORDERS = 20_000;
-const MAX_STOCKY_PURCHASE_ORDER_LINES = 200_000;
 
 const MANIFEST = "manifest.json";
 const SUPPLIERS = "suppliers.csv";
@@ -156,7 +170,7 @@ type Row = { line: number; get(column: string): string };
 function rowsOf(file: string, text: string, columns: readonly string[]): Row[] {
   let records: string[][];
   try {
-    records = parseCsvRecords(text);
+    records = parseCsvRecords(text, MAX_ROWS[file]);
   } catch (error) {
     if (error instanceof PurchasingError) throw new StockyExportError(`${file}: ${error.message}`);
     throw error;
@@ -332,9 +346,15 @@ function readSupplierProducts(
       reader.problem(row.line, `Supplier code is longer than ${MAX_SUPPLIER_CODE} characters.`);
       continue;
     }
-    // A supplier in another currency is priced in its own (local) currency.
-    const local = currencyOf.get(supplierStockyId) ? reader.cost(row, "Local cost price") : null;
-    const cost = local ?? reader.cost(row, "Base cost price");
+    // A supplier in another currency is priced in its own (local) currency
+    // only: the base price is in the store's currency (R251-5).
+    const ownCurrency = currencyOf.get(supplierStockyId);
+    const cost = ownCurrency
+      ? reader.cost(row, "Local cost price")
+      : reader.cost(row, "Base cost price");
+    if (ownCurrency && row.get("Local cost price") === "" && row.get("Base cost price") !== "") {
+      reader.problem(row.line, `No Local cost price in ${ownCurrency}, so the cost was left empty.`);
+    }
     products.push({
       supplierStockyId,
       variantGid,
@@ -516,7 +536,14 @@ function readPurchaseOrderHeader(
     return reader.problem(row.line, "The purchase order has no number, or no supplier or vendor.");
   }
   // An order to a supplier in its own currency carries its local amounts.
-  const local = supplierStockyId !== null && currencyOf.get(supplierStockyId) !== null;
+  const ownCurrency = supplierStockyId === null ? null : currencyOf.get(supplierStockyId)!;
+  if (ownCurrency !== null && !/^[A-Z]{3}$/.test(ownCurrency)) {
+    return reader.problem(
+      row.line,
+      `Purchase order ${number} was left out because its currency "${ownCurrency}" is not a 3-letter code.`,
+    );
+  }
+  const local = ownCurrency !== null;
   return {
     stockyId,
     line: row.line,

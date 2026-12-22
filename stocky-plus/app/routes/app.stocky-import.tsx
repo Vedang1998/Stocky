@@ -7,10 +7,17 @@ import { useFetcher, useLoaderData } from "react-router";
 import { boundary } from "@shopify/shopify-app-react-router/server";
 import { requireActivePlanSnapshot } from "../billing/entitlements.server";
 import { PlanRequiredBanner } from "../components/PlanRequiredBanner";
-import { readBoundedBytes } from "../lib/http/bounded-request.server";
 import { readPlanAccess } from "../services/inventory-writes/plan-access.server";
 import { requirePurchasingContext } from "../services/purchasing/actor.server";
 import { readShopProfile } from "../services/purchasing/shop-profile.server";
+import {
+  readUploadInTime,
+  UPLOAD_DEADLINE_MS,
+  AFTER_TIMEOUT_WAIT_MS,
+  waitAfterTimeout,
+  withStockyImportSlot,
+} from "../services/stocky-import/import-slot.server";
+import { authenticate } from "../shopify.server";
 import {
   MAX_STOCKY_EXPORT_BYTES,
   readStockyExport,
@@ -26,6 +33,8 @@ import { requireAdminTenant } from "../tenant/require-admin-tenant.server";
 const SHOWN_PROBLEMS = 20;
 const MAX_FORM_BYTES = MAX_STOCKY_EXPORT_BYTES + 100_000;
 const TOO_LARGE = `The file is larger than ${MAX_STOCKY_EXPORT_BYTES / 1_000_000} MB.`;
+const SHOP_CURRENCY_UNKNOWN =
+  "Your store's currency could not be read from Shopify, so supplier costs can't be matched to it. Try again in a moment.";
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   const { admin, db } = await requireAdminTenant({ request });
@@ -42,14 +51,44 @@ type ActionResult =
     }
   | { ok: false; message: string };
 
+const BUSY =
+  "ProPo is reading another Stocky export right now. Try again in a minute; nothing was imported.";
+
+const TIMED_OUT = `The upload took longer than ${UPLOAD_DEADLINE_MS / 1000} seconds, so nothing was imported. Try again in ${AFTER_TIMEOUT_WAIT_MS / 60_000} minutes, on a faster connection if you can.`;
+const WAITING = `Your last upload took too long. Try again in a few minutes (at most ${AFTER_TIMEOUT_WAIT_MS / 60_000}); nothing was imported.`;
+
 export const action = async ({ request }: ActionFunctionArgs): Promise<ActionResult> => {
-  const context = await requirePurchasingContext({ request });
-  // Reading stops at the limit, whatever Content-Length says.
-  const body = await readBoundedBytes(request, MAX_FORM_BYTES);
+  // Signed in first, from the request's headers alone: no body is read
+  // before the slot is taken, and only a signed-in shop can take it.
+  const { session } = await authenticate.admin(request);
+  const result = await withStockyImportSlot(session.shop, () =>
+    readAndImport(request, session.shop),
+  );
+  if (result.ok) return result.value;
+  return { ok: false, message: result.reason === "busy" ? BUSY : WAITING };
+};
+
+async function readAndImport(request: Request, shop: string): Promise<ActionResult> {
+  // Reading stops at the limit, whatever Content-Length says, and at the
+  // deadline, so a stalled upload cannot keep the slot (S251-5).
+  const body = await readUploadInTime(request, MAX_FORM_BYTES);
+  if (body === "timed_out") {
+    waitAfterTimeout(shop);
+    return { ok: false, message: TIMED_OUT };
+  }
   if (!body) return { ok: false, message: TOO_LARGE };
-  const form = await new Response(body, {
-    headers: { "Content-Type": request.headers.get("Content-Type") ?? "" },
-  }).formData();
+  const received = new Request(request.url, {
+    method: request.method,
+    headers: request.headers,
+    body,
+  });
+  // The export is far larger than the tenant guard's default body ceiling
+  // (R251-1); the guard reads up to this route's own limit instead.
+  const context = await requirePurchasingContext({
+    request: received,
+    maxMultipartBytes: MAX_FORM_BYTES,
+  });
+  const form = await received.formData();
   const intent = form.get("intent") === "import" ? "import" : "check";
   if (intent === "import") await requireActivePlanSnapshot(context.db, context.admin);
   const file = form.get("export");
@@ -59,8 +98,9 @@ export const action = async ({ request }: ActionFunctionArgs): Promise<ActionRes
   if (file.size > MAX_STOCKY_EXPORT_BYTES) return { ok: false, message: TOO_LARGE };
   try {
     const data = readStockyExport(Buffer.from(await file.arrayBuffer()));
-    const { currencyCode } = await readShopProfile(context.admin);
-    const shopCurrency = currencyCode ?? "USD";
+    const { currencyCode: shopCurrency } = await readShopProfile(context.admin);
+    // Costs of suppliers in the store's currency need to know which it is.
+    if (!shopCurrency) return { ok: false, message: SHOP_CURRENCY_UNKNOWN };
     const { problems, ...counts } =
       intent === "import"
         ? await applyStockyImport(context.db, context.actor, data, shopCurrency)
@@ -79,7 +119,7 @@ export const action = async ({ request }: ActionFunctionArgs): Promise<ActionRes
     if (error instanceof StockyExportError) return { ok: false, message: error.message };
     throw error;
   }
-};
+}
 
 /** Which button sent the form: set on click, before the form is read. */
 function sendAs(intent: "check" | "import") {
@@ -130,7 +170,14 @@ function Summary({ result }: { result: Extract<ActionResult, { ok: true }> }) {
     items.push(
       `Stocky's planning levels ${verb} ${plural(levels.variants, "variant", "variants")} (${where})${
         !will && levels.alreadySet ? "; nothing changed" : ""
-      }.`,
+      }.${will ? " A level changed in ProPo since is set back to Stocky's value." : ""}`,
+    );
+  }
+  if (levels.notInLocations > 0) {
+    items.push(
+      `${plural(levels.notInLocations, "level row names", "level rows name")} a location that is not in your synced Shopify locations, so ${
+        levels.notInLocations === 1 ? "it is" : "they are"
+      } left out.`,
     );
   }
   if (counts.suppliers.fromVendors > 0) {
@@ -196,9 +243,12 @@ export default function StockyImport() {
             you can receive or close it in ProPo.
           </s-paragraph>
           <s-paragraph>
-            Check the file first to see what will happen. Importing again later is safe: suppliers
-            already in ProPo keep their details, products they already sell keep their terms, and
-            purchase orders already imported are not added twice.
+              Check the file first to see what will happen. Importing again later is safe for
+              suppliers and purchase orders: suppliers already in ProPo keep their details,
+              products they already sell keep their terms, and purchase orders already imported are
+              not added twice. Planning levels are set to Stocky&apos;s values each time, so a level
+              changed in ProPo since then goes back to Stocky&apos;s; the level history keeps the
+              earlier value.
           </s-paragraph>
           <fetcher.Form method="post" encType="multipart/form-data">
             <input type="hidden" name="intent" defaultValue="check" />
@@ -239,8 +289,8 @@ export default function StockyImport() {
             {result.problemCount > 0 && (
               <s-stack direction="block" gap="small-200">
                 <s-heading>
-                  {plural(result.problemCount, "value", "values")} could not be read and{" "}
-                  {result.intent === "check" ? "will be" : "were"} left out
+                  {plural(result.problemCount, "note", "notes")} on what{" "}
+                  {result.intent === "check" ? "will be" : "was"} left out
                 </s-heading>
                 <s-unordered-list>
                   {result.problems.map((problem, index) => (

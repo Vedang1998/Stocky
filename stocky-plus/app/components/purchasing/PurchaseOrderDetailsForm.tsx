@@ -1,7 +1,8 @@
-import { Form } from "react-router";
+import { useState } from "react";
 import { formatDay } from "../../lib/purchasing/display";
 import type { FieldErrors } from "../../lib/purchasing/form-input";
 import { submitOnEnter } from "../../lib/submit-on-enter";
+import { SaveBarForm } from "../SaveBarForm";
 import type { PurchaseOrderView } from "../../services/purchasing/purchase-order-view.server";
 
 type HeaderKey = keyof PurchaseOrderView["header"];
@@ -94,10 +95,19 @@ export function PurchaseOrderDetailsForm({
   order,
   shopCurrency,
   fieldErrors,
+  failed,
+  editedVersion,
+  onDiscard,
 }: {
   order: PurchaseOrderView;
   shopCurrency: string | null;
   fieldErrors: FieldErrors;
+  /** The server refused the last save of these details. */
+  failed: boolean;
+  /** The order version these edits started from (`useEditedVersion`). */
+  editedVersion: number;
+  /** The save bar's Discard: start over from the order as loaded. */
+  onDiscard?: () => void;
 }) {
   if (!order.permissions.editHeader) {
     return (
@@ -114,9 +124,14 @@ export function PurchaseOrderDetailsForm({
 
   return (
     <s-section heading="Details">
-      <Form method="post" onKeyDown={submitOnEnter}>
+      <SaveBarForm
+        id="purchase-order-details-save-bar"
+        failed={failed}
+        onDiscard={onDiscard}
+        onKeyDown={submitOnEnter}
+      >
         <input type="hidden" name="intent" value="saveDetails" />
-        <input type="hidden" name="version" value={order.version} />
+        <input type="hidden" name="version" value={editedVersion} />
         <s-stack direction="block" gap="base">
           {editTerms ? (
             <s-stack direction="inline" gap="base">
@@ -209,7 +224,36 @@ export function PurchaseOrderDetailsForm({
             </s-button>
           </s-stack>
         </s-stack>
-      </Form>
+      </SaveBarForm>
     </s-section>
   );
+}
+
+/**
+ * The order version the details form was opened on. It follows the order,
+ * except after a refused save: a refusal because someone else changed the
+ * order reloads the page data at a newer version, and following it would
+ * remount the form and lose the merchant's unsaved edits with the save bar
+ * (PR 258 store test, item 8b). The form keeps them and its old version, so
+ * saving again is refused again, never applied over the other change.
+ * Discard starts over from the order as loaded, so `release` moves the held
+ * version up to it (R258-2).
+ */
+export function useEditedVersion(
+  version: number,
+  failed: boolean,
+): { version: number; release: () => void } {
+  const [held, setHeld] = useState(version);
+  const next = editedVersion(held, version, failed);
+  if (next !== held) setHeld(next);
+  return { version: next, release: () => setHeld(version) };
+}
+
+/** `useEditedVersion`'s rule: hold the version while the save is refused. */
+export function editedVersion(
+  held: number,
+  version: number,
+  failed: boolean,
+): number {
+  return failed ? held : version;
 }
