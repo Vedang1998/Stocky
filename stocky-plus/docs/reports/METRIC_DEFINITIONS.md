@@ -169,12 +169,14 @@ table, sorting, filtering, the totals and the export.
 | Sale items | Unit event | Date range | Unit events, net revenue |
 | Orders | Order | Date range | Unit events, net revenue |
 | Sales statistics | Shop-local day | Date range | Unit events, net revenue |
+| Sales by vendor | Vendor | Date range | Unit events, net revenue, catalog vendor |
 | Gross profit | Variant | Date range | Unit events, net revenue, current unit cost (§7) |
 | ABC analysis | Catalog variant | Last 56 complete days | ABC/U (§6) |
 | Stock on hand | Variant and location | Now | Inventory level facts, catalog (§7) |
 | Stock history | Shop-local day | Date range | `DailyStockSnapshot`, `DailyStockLevel` (`DAILY_STOCK_SNAPSHOTS.md`) |
 | Stock on a past date | Variant and location | One past day: the last day of the range | `DailyStockSnapshot`, `DailyStockLevel`, catalog names |
 | Dead stock | Variant | Now, against a chosen number of days | Inventory level facts, order line facts |
+| Overstock | Variant | Stock now, pace from the date range | Inventory level facts, unit events, current unit cost (§7) |
 | Low stock | Variant, product or vendor | The latest replenishment worksheet | `ReplenishmentWorksheetLine` (stock status, reorder point, days of stock, suggested order) |
 | Transfers | Transfer line | Date range, by creation day | `TransferOrder`, `TransferLineItem` |
 | Stocktake variances | Stocktake line | Date range, by completion day | `Stocktake`, `StocktakeLineItem`, current unit cost |
@@ -222,6 +224,15 @@ The Orders report lists product units and product revenue only. It is not the
 order total: shipping, duties, tips and order-level adjustments are not in it.
 No customer data is read or shown.
 
+**Sales by vendor** groups the same events by the vendor on the variant's
+catalog entry today (the vendor recorded on the order line when the variant has
+left the catalog); sales with no vendor are grouped as "No vendor". Net units,
+net revenue and share of revenue are as above; **Products sold** and **Variants
+sold** count those with at least one sale or return in the range; **Orders**
+counts orders in which the vendor's net units are above zero, so an order with
+items from two vendors counts once for each. A product whose vendor changed is
+counted under its current vendor for the whole range.
+
 **Order history import.** The sales reports above, gross profit, ABC analysis
 and dead stock read the imported order history. While it is missing or arriving
 they show their normal figures with a warning that the figures are incomplete:
@@ -261,38 +272,6 @@ Totals leave out rows whose value is blank, and the page says how many variants
 with stock have no cost. "Variants with stock" lists rows whose on-hand
 quantity is not zero, so negative quantities stay visible.
 
-**Low stock.** Variants that are low or out of stock, shown by variant, by
-product or by vendor. The report does not work out stock status itself. It reads
-the lines of the shop's most recently generated replenishment worksheet whose
-status is `LOW` or `OUT_OF_STOCK`, so it always matches what the merchant orders
-from, and `Replenishment: the worksheet` (`docs/replenishment/PARITY_ENGINE.md`)
-is where status, reorder point, days of stock, depletion date and the suggested
-quantity are defined.
-
-- The figures are a snapshot: stock, sales and supplier terms are as they were
-  when that worksheet was generated, and the page says when. There is no date
-  range. With no worksheet the report is empty and says so.
-- A worksheet that counted one location, or was limited to a vendor, product
-  type or supplier, covers only that; the page says so in a warning and does not
-  hide the gap.
-- **Lost revenue per day** is, for an out-of-stock variant only, the worksheet's
-  units sold per day × the price saved on the worksheet line when it was
-  generated, when the price is in the shop currency. It is blank without a
-  positive selling rate (a rate of zero or below, from returns, counts as none)
-  or a price. Low variants are
-  not losing sales yet and carry no figure. In the product and vendor views it is
-  the sum of the known figures of their variants.
-- **Runs out on** in the product and vendor views is the earliest day any of the
-  listed variants is expected to run out.
-- The CSV download holds the rows of the chosen view only.
-- **Home** shows the same worksheet's totals (out of stock, low) and its first
-  five variants: out-of-stock ones first, fastest sellers first, then low ones
-  that run out soonest, with variants whose days of stock are unknown last. It
-  says how long ago the worksheet was created and links to this report. With no
-  worksheet it says there is nothing to show yet and links to Replenishment; it
-  never shows a zero count for a worksheet that does not exist. The older
-  per-variant alert records are not used.
-
 ### 9.3.1 Stock history and stock on a past date
 
 Shopify serves no inventory level for a past date, so these two reports read
@@ -320,6 +299,39 @@ day is a calendar day in the shop's time zone as it was when the day was saved.
 - History starts the day the daily capture first ran for the shop. Earlier days
   cannot be rebuilt. Capture is not tied to a plan, and these reports follow
   the other stock reports: they are open on every plan.
+
+### 9.3.2 Low stock
+
+Variants that are low or out of stock, shown by variant, by
+product or by vendor. The report does not work out stock status itself. It reads
+the lines of the shop's most recently generated replenishment worksheet whose
+status is `LOW` or `OUT_OF_STOCK`, so it always matches what the merchant orders
+from, and `Replenishment: the worksheet` (`docs/replenishment/PARITY_ENGINE.md`)
+is where status, reorder point, days of stock, depletion date and the suggested
+quantity are defined.
+
+- The figures are a snapshot: stock, sales and supplier terms are as they were
+  when that worksheet was generated, and the page says when. There is no date
+  range. With no worksheet the report is empty and says so.
+- A worksheet that counted one location, or was limited to a vendor, product
+  type or supplier, covers only that; the page says so in a warning and does not
+  hide the gap.
+- **Lost revenue per day** is, for an out-of-stock variant only, the worksheet's
+  units sold per day × the price saved on the worksheet line when it was
+  generated, when the price is in the shop currency. It is blank without a
+  positive selling rate (a rate of zero or below, from returns, counts as none)
+  or a price. Low variants are not losing sales yet and carry no figure. In the
+  product and vendor views it is the sum of the known figures of their variants.
+- **Runs out on** in the product and vendor views is the earliest day any of the
+  listed variants is expected to run out.
+- The CSV download holds the rows of the chosen view only.
+- **Home** shows the same worksheet's totals (out of stock, low) and its first
+  five variants: out-of-stock ones first, fastest sellers first, then low ones
+  that run out soonest, with variants whose days of stock are unknown last. It
+  says how long ago the worksheet was created and links to this report. With no
+  worksheet it says there is nothing to show yet and links to Replenishment; it
+  never shows a zero count for a worksheet that does not exist. The older
+  per-variant alert records are not used.
 
 ### 9.4 Dead stock
 
@@ -355,6 +367,114 @@ range or has units on hand now. A variant with neither is left out.
   and not inventory turns. Turns need average stock over time, which is only
   available from daily snapshots.
 - Open on every plan. No schema, job or write path.
+
+### 9.4.2 Inventory turns
+
+How many times a variant's stock was sold through over the days the app saved
+stock for in the range. Stock is the app's own end-of-day copy (9.3.1), sales
+are the imported order history (net units, §2). Only variants with inventory
+tracking on have saved stock, so only they are listed.
+
+- **Measured days.** The first and the last saved day in the range. If the
+  range holds fewer than two saved days the report is empty and says so; if the
+  saved days are narrower than the range, a notice names them.
+- **Opening** and **Closing units** are the units on hand across locations at
+  the close of the first and the last saved day (negative counts as zero; a
+  location with no quantity from Shopify adds nothing).
+- **Net units sold** are counted from the day *after* the first saved day
+  through the last: a saved day is the stock the shop closed with, so that
+  day's own sales are already out of its opening stock. A variant whose
+  returns outweigh its orders counts as zero sold.
+- **Average units** = (opening + closing) ÷ 2. **Turns** = net units sold ÷
+  average units (two decimals; blank when the average is zero). **Turns per
+  year** = turns × 365 ÷ measured days. **Days of stock** = average units ×
+  measured days ÷ net units sold (blank when nothing sold).
+- **Cost of goods sold** = net units sold × today's Shopify cost per item;
+  **Average stock at cost** = average units × the same cost. Both are blank
+  without a cost in the shop currency. The **Turns at cost** tile is the sum of
+  cost of goods sold ÷ the sum of average stock at cost, over the rows shown
+  that have a cost (the tile says how many). Shopify keeps no cost history, so
+  the cost figures are an estimate if a cost changed; turns per variant do not
+  depend on cost.
+- **Net revenue** is the revenue of the same net units (9.5), **Gross profit**
+  = net revenue − net units × today's cost (signed units, exactly as 9.5, so
+  a variant whose returns outweigh its orders gives the same profit in both
+  reports; the Cost of goods sold column shows zero for it), blank without a
+  cost or when a sale has no revenue. **GMROI** (gross margin return on inventory) = gross profit ÷
+  average stock at cost, two decimals, blank when either is missing or the
+  average stock is zero. The **GMROI** tile is the sum of gross profit ÷ the
+  sum of average stock at cost over the rows shown that have a profit. It is
+  over the measured days, not scaled to a year, and it moves with cost changes
+  because it uses today's cost.
+- A day's stock is read shortly after the day ends (up to six hours after).
+  Sales made in those first hours are already out of the saved stock but are
+  counted in the next day, so the average can read a little low and turns a
+  little high. The freshness line is the earlier of the newest order change
+  and the time the last saved day's stock was read.
+- Only the first and last saved day are used; stock between them is not
+  sampled, so a variant that sold out and was restocked inside the range can
+  show a lower average than it really had.
+
+### 9.4.3 Stockout days
+
+For each variant that had no stock at any location on at least one saved day
+in the range, how many saved days that was. Stock is the app's own end-of-day
+copy (9.3.1); a variant is **out of stock** on a saved day when every
+location's available quantity was reported and none was above 0 (a negative
+quantity at one location does not offset a positive one at another, the same
+rule as Home's back-in-stock count). A day with an unreported location is
+unknown and is not counted, and a day the variant had no saved row for
+(inventory tracking off) is not counted.
+
+- **Days out of stock** = saved days out of stock. **Saved days** = days in the
+  range that have saved stock. **Tracked days** = saved days on which the
+  variant had a saved stock row (its inventory was tracked). **Share of days
+  out** = days out ÷ tracked days, so a variant tracked for only part of the
+  range is not diluted by the days before it was tracked.
+- **Longest run** = the most consecutive *calendar* days out of stock; two
+  out-of-stock days with an unsaved day between them are not joined.
+- **First day out**, **Last day out**, and **Out on last saved day** (the
+  latest saved day in the range).
+- Only variants with at least one day out are listed, and only variants still
+  in the catalogue (a notice counts the others). Days in the saved span that
+  were not captured are named in a notice and are not counted, so a stockout
+  that fell only on those days is missed. Only the closing stock of each day
+  is seen: a sell-out and restock inside one day is not counted. The
+  freshness line is when the last saved day's stock was read.
+- No new tables: the report reads the saved daily stock levels.
+
+### 9.4.4 Overstock
+
+Variants that sell but hold far more stock than the range's pace will use.
+Dead stock (9.4) covers variants that do not sell at all; this report covers the
+ones that do, slowly.
+
+```
+units per day = net units sold in the range ÷ days in the range that the order history covers
+days of cover = units on hand now ÷ units per day
+listed when days of cover > the chosen cover days (60, 90, 120 default, 180, 365)
+excess units  = floor(units on hand − units per day × cover days)
+excess at cost = excess units × today's Shopify cost
+```
+
+- **Days that count.** Days before the stored order history begins are missing,
+  not zero, so the pace is counted from the later of the range start and the
+  first day the history covers (the same date the "history starts" notice
+  names). Otherwise a new shop would look slower, and its cover longer, than it is.
+- Net units are as in §2 (a variant whose returns outweigh its orders counts as
+  zero). A variant with stock and zero net units in the range is **not**
+  listed here, because there is no pace; a notice counts them and points to
+  Dead stock.
+- Units on hand are Shopify's current on-hand across all locations (negative
+  counts as zero), so a range that ended earlier gets a notice. Stock already
+  on order or in transit is not counted.
+- Cost is today's Shopify cost in the shop currency; a row without one has a
+  blank excess cost, and the tile says how many rows have a cost.
+- The pace is an average over the whole range, so a spike makes cover look
+  shorter and a quiet range makes it look longer. The report does not forecast.
+- The Low stock report and Home read the replenishment worksheet and are not
+  affected: this report computes its own simple cover and does not change a
+  worksheet's reorder point or status.
 
 ### 9.5 Gross profit
 
@@ -435,9 +555,35 @@ variance value = variance × current unit cost
 ```
 
 Expected is the quantity the app recorded for the item when it was added to the
-stocktake. The value uses the current Shopify cost in the shop currency and is
+stocktake. When stock moved in Shopify during the count and the count was taken
+after the movement, Expected is the quantity Shopify showed when the movement
+was found instead, exactly as the stocktake page and its export do, so counted
+− Expected always equals the variance and stock that sold during the count is
+not a variance. The value uses the current Shopify cost in the shop currency and is
 blank without one. By default only lines with a variance are listed; the report
 can show every counted line.
+
+### 9.7.1 Count accuracy
+
+One row per stocktake completed in the range (by the shop-local completion
+day), built from the same counted lines as 9.7. Lines never counted are left
+out and named in a notice. In-progress and cancelled stocktakes are not listed.
+
+- A line is **exact** when its change is zero: the counted quantity equals the
+  quantity expected when the line was added to the stocktake, or, when stock
+  moved during the count and the count was taken after the movement, the
+  quantity Shopify showed when the movement was found (as in 9.7).
+  **Accuracy** = lines exact ÷ lines
+  counted. It is strict: a miscount of one unit is a miss.
+- **Units over** and **Units short** add up, over the lines, the units found
+  beyond and below the expected quantity.
+- **Value over** and **Value short** are those units × the cost per item saved
+  when the count was completed (kept on lines whose count changed stock), or
+  today's Shopify cost when a line has none saved, in the shop currency. A line
+  with no cost in that currency is left out of both values and counted in a notice; a value is blank
+  when no line of that kind has a cost. **Value short** is the cost of stock
+  that was not there ("shrink").
+- The **Accuracy** tile is exact lines ÷ lines counted over the rows shown.
 
 ### 9.8 Inventory adjustments
 
@@ -583,6 +729,70 @@ purchase order reports. Read live from this app's records.
 - **Overdue now** counts orders that are sent, ordered or partly received, not
   archived, with an expected date before today, as in 9.9.
 
+### 9.11.1 Delivery lead times
+
+One row per supplier that had at least one purchase order fully received in
+the range. Unlike 9.11, orders are picked by the shop-local day they were
+**fully received** (`fullyReceivedAt`), not the day they were created. Cancelled
+orders are never counted; archived orders are. Read live from this app's
+records.
+
+- **Placing day** is the earlier of the day the order was sent and the day it
+  was marked as ordered. An order with neither (for example one imported
+  from Stocky without an ordered date) has no placing day: it is left out of
+  every figure and named in a notice.
+- **Lead time** is whole shop-local calendar days from the placing day to the
+  day the order was fully received, never below zero.
+- **Shortest** and **Longest** are the smallest and largest lead time among the
+  supplier's orders. **Typical** is the median: the middle value, or with an
+  even number of orders the two middle values averaged and rounded half up.
+- **On time**, **Late orders** and **Average days late** use the expected date
+  saved on the order now (it is not kept as a history). On time is the share of
+  orders with an expected date received on or before it; days late are whole
+  shop-local days after it, averaged over late orders and rounded half up.
+  Both are blank when they have nothing to measure.
+
+### 9.11.2 Supplier cost changes
+
+One row per item and supplier, over committed purchase orders (not drafts, not
+cancelled) created in the range. Lines with every unit cancelled are left out.
+Built on the purchase order facts of 9.9; read live from this app's records.
+
+- **First cost** and **Latest cost** are the unit cost typed on the line,
+  before discounts, tax and landed charges, on the first and on the most recent
+  order created in the range (ties broken by order id). It is not Shopify's
+  current cost.
+- **Change** is latest minus first (negative when cheaper). **Change %** is
+  change ÷ first cost, blank when the first cost is zero. **Lowest** and
+  **Highest** are over every order in the range.
+- **Went up**, **Went down** and **Unchanged** are decided on the change
+  rounded to the currency's minor unit (half up), so the label always matches
+  the Change figure shown; a tenth of a cent is "Unchanged".
+- A supplier's price is only compared with that same supplier's earlier price.
+  An item ordered once shows no change ("One order only").
+- Orders in a currency other than the shop's are left out and counted in a
+  notice: converting at each order's own frozen rate would show a change that
+  is only the exchange rate.
+
+### 9.11.3 Catalog data quality
+
+One row per variant of an **active** product that fails at least one check;
+draft and archived products are left out of every check, including the
+duplicate-SKU one. Read from the catalog as last synced from Shopify, so a
+fix made in Shopify shows after the next sync. The freshness line is the
+latest Shopify change time among the active variants checked. It covers product
+details only; costs sync separately, so a cost fixed more recently may already
+be counted.
+
+- **SKU check**: Missing when blank; Duplicate when another active variant has
+  the same SKU (capitals and surrounding spaces ignored); otherwise OK.
+- **Barcode check** and **Vendor check**: Missing when blank.
+- **Cost check** uses Shopify's unit cost for the item: Missing when it has
+  none, Zero when it is 0, OK otherwise. When Shopify did not let the app read
+  costs (no permission, or the read failed) or the inventory item is not
+  synced, the check says Unknown and is **not** counted as a problem.
+- **Problems** is how many of those four checks failed (Unknown never counts).
+
 ### 9.12 Totals, filters and export
 
 Totals are computed from the rows left after filters and search, across every
@@ -607,9 +817,9 @@ spreadsheet formulas.
 - Every cost-based figure (stock value, gross profit, variance value, value of
   an inventory change) uses the current Shopify cost per item, not the cost on
   the day of the sale, count or change.
-- Purchase order reports list orders by creation day only; there is no report
-  by receipt date yet. Supplier performance is measured on orders created in
-  the range, not on receipts made in it, and does not use receipt-level
-  (partial delivery) dates.
+- Purchase order reports list orders by creation day only; only Delivery lead
+  times (9.11.1) is chosen by receipt day. Supplier performance is measured on
+  orders created in the range, not on receipts made in it, and does not use
+  receipt-level (partial delivery) dates.
 - Amounts on a foreign-currency order use the order's frozen rate, so they do
   not move with later exchange-rate changes.

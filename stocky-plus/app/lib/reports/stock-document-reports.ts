@@ -14,6 +14,7 @@ import type {
   TransferStatus,
 } from "../analytics/stock-documents.server";
 import type { StockLocation } from "../analytics/stock-levels.server";
+import { stocktakeLineDelta } from "../../services/stocktakes/stocktake-delta";
 import { transferShipQuantity } from "../../services/transfers/transfer-quantities";
 import { countOf, formatCell } from "./present";
 import { IDENTITY_SEARCH_KEYS, identityColumns } from "./sales-reports";
@@ -27,7 +28,7 @@ function count(value: number): string {
   return formatCell("integer", value, "");
 }
 
-function locationNamer(locations: readonly StockLocation[]) {
+export function locationNamer(locations: readonly StockLocation[]) {
   const names = new Map(locations.map((l) => [l.locationGid, l.name]));
   return (locationGid: string) => names.get(locationGid) ?? UNKNOWN_LOCATION;
 }
@@ -250,7 +251,7 @@ export function buildStocktakeVarianceReport(
       uncounted += 1;
       continue;
     }
-    const variance = line.countedQty - line.expectedQty;
+    const variance = stocktakeLineDelta(line)!;
     if (input.view !== "all" && variance === 0) continue;
     const variant = input.catalog.get(line.variantGid);
     const unitCost = variant ? unitCostIn(variant, currencyCode) : null;
@@ -313,8 +314,8 @@ export function buildStocktakeVarianceReport(
         label: "Expected",
         kind: "integer",
         definition:
-          "The available quantity on record when the item was added to the stocktake.",
-        value: (r) => r.line.expectedQty,
+          "The available quantity on record when the item was added to the stocktake. When stock moved in Shopify during the count, the quantity Shopify showed when the movement was found.",
+        value: (r) => r.line.movementBaselineQty ?? r.line.expectedQty,
       },
       {
         key: "counted",
@@ -327,7 +328,7 @@ export function buildStocktakeVarianceReport(
         label: "Variance",
         kind: "integer",
         definition:
-          "Counted − expected. Above zero means more stock was found than expected; below zero means less.",
+          "Counted − expected. Above zero means more stock was found than expected; below zero means less. When stock moved in Shopify during the count and the count was taken after the movement, counted − the quantity Shopify showed when the movement was found.",
         value: (r) => r.variance,
       },
       {
