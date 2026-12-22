@@ -1,6 +1,6 @@
 /**
- * The whole release sequence, twice, as a migration owner that is not a
- * superuser, on a database that owner owns.
+ * The release command (`npm run release`), twice, as a migration owner that is
+ * not a superuser, on a database that owner owns.
  *
  * The sync roles keep their real names, because the migrations name them. A
  * role that already exists in this cluster was made by the bootstrap
@@ -26,6 +26,7 @@ import {
   defaultControlPlaneRoleName,
   defaultReceiptProbeOwnerRoleName,
 } from "../../sync-control-plane/roles";
+import { RELEASE_STEPS } from "../../release/release";
 import { getBootstrapClient } from "../connection";
 import {
   createNonSuperuserMigrationOwnerFixture,
@@ -38,28 +39,6 @@ const APP_ROOT = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
   "../../..",
 );
-
-const npmRun = (script: string, ...args: string[]): string[] =>
-  args.length === 0
-    ? ["npm", "run", "-s", script]
-    : ["npm", "run", "-s", script, "--", ...args];
-
-/** The release steps, in the order a deploy runs them. */
-const RELEASE_COMMANDS: string[][] = [
-  ["npx", "prisma", "migrate", "deploy"],
-  npmRun("tenant:indexes:apply", "--apply"),
-  npmRun("tenant:indexes:verify"),
-  npmRun("tenant:roles:provision", "--apply"),
-  npmRun("tenant:enforcement:preflight"),
-  npmRun("tenant:enforcement:apply", "--apply"),
-  npmRun("sync:roles:provision", "--apply"),
-  npmRun("tenant:roles:verify"),
-  npmRun("tenant:rls:verify"),
-  npmRun("tenant:immutability:verify"),
-  npmRun("tenant:enforcement:verify"),
-  npmRun("tenant:enforcement:drift"),
-  npmRun("sync:roles:verify"),
-];
 
 const RECEIPT_PROBE = "public.stocky_has_application_receipt(text, text)";
 
@@ -113,34 +92,60 @@ describe.sequential("release as a non-superuser migration owner", () => {
     return rows.rows.map((row) => row.edge);
   };
 
-  const runRelease = (): void => {
+  /**
+   * One npm script, given what the release service is given. `overrides`
+   * replaces a variable, or removes it when the value is undefined.
+   */
+  const runWith = (
+    overrides: Record<string, string | undefined>,
+    script: string,
+    ...args: string[]
+  ) => {
     const env: NodeJS.ProcessEnv = {
       ...process.env,
-      DATABASE_URL: fixture.migrationUrl,
       DATABASE_MIGRATION_URL: fixture.migrationUrl,
-      TENANT_MAINTENANCE_DATABASE_URL: fixture.migrationUrl,
       STOCKY_RUNTIME_ROLE: fixture.runtimeRole,
       STOCKY_RUNTIME_ROLE_PASSWORD: fixture.runtimePassword,
       STOCKY_MIGRATION_ROLE: fixture.migrationOwner,
       STOCKY_REQUIRE_NONSUPERUSER_OWNER: "1",
     };
-    // A release is given the migration URL only: no superuser, no app role.
+    // The migration URL only: no superuser, no app role, and no other name
+    // for the same database that a step could pick up instead.
+    delete env.DATABASE_URL;
+    delete env.TENANT_MAINTENANCE_DATABASE_URL;
     delete env.STOCKY_BOOTSTRAP_DATABASE_URL;
     delete env.DATABASE_RUNTIME_URL;
     delete env.DATABASE_CONTROL_PLANE_URL;
-    for (const [command, ...args] of RELEASE_COMMANDS) {
-      const step = spawnSync(command, args, {
-        cwd: APP_ROOT,
-        env,
-        encoding: "utf8",
-      });
-      if (step.status !== 0) {
-        throw new Error(
-          `release step failed (exit ${step.status}): ${[command, ...args].join(" ")}\n` +
-            `${step.stdout}\n${step.stderr}`.slice(-4000),
-        );
-      }
+    for (const [name, value] of Object.entries(overrides)) {
+      if (value === undefined) delete env[name];
+      else env[name] = value;
     }
+    const run = spawnSync(
+      "npm",
+      ["run", "-s", script, ...(args.length > 0 ? ["--", ...args] : [])],
+      { cwd: APP_ROOT, env, encoding: "utf8" },
+    );
+    return { status: run.status, output: `${run.stdout}\n${run.stderr}` };
+  };
+  const runScript = (script: string, ...args: string[]) =>
+    runWith({}, script, ...args);
+
+  const runRelease = (): void => {
+    const release = runScript("release");
+    if (release.status !== 0) {
+      throw new Error(
+        `release failed (exit ${release.status})\n${release.output.slice(-4000)}`,
+      );
+    }
+    const finished = release.output
+      .split("\n")
+      .filter((line) => line.includes('"release_finished"'));
+    expect(finished).toEqual([
+      JSON.stringify({
+        event: "release_finished",
+        steps: RELEASE_STEPS.length,
+      }),
+    ]);
   };
 
   beforeAll(async () => {
@@ -263,6 +268,24 @@ describe.sequential("release as a non-superuser migration owner", () => {
     }
   });
 
+  it("reports a role that cannot use the schema, and the next run grants it again", async () => {
+    for (const role of syncRoles) {
+      await owner.query(`REVOKE USAGE ON SCHEMA public FROM "${role}"`);
+    }
+    const broken = runScript("sync:roles:verify");
+    expect(broken.status).not.toBe(0);
+    for (const code of [
+      "control_plane_missing_schema_usage",
+      "receipt_probe_owner_missing_schema_usage",
+      "privacy_erasure_owner_missing_schema_usage",
+    ]) {
+      expect(broken.output).toContain(code);
+    }
+
+    expect(runScript("sync:roles:provision", "--apply").status).toBe(0);
+    expect(runScript("sync:roles:verify").status).toBe(0);
+  }, 120_000);
+
   it("reports a grant an interrupted run left open, and the next run closes it", async () => {
     const roles = {
       controlPlaneRole: controlPlane,
@@ -281,6 +304,63 @@ describe.sequential("release as a non-superuser migration owner", () => {
     expect(await verifyPrivacyErasure(owner, roles)).toEqual([]);
   });
 
+  it("reports every membership of an owner role but the creator's ADMIN-only one", async () => {
+    const roles = {
+      controlPlaneRole: controlPlane,
+      runtimeRole: fixture.runtimeRole,
+    };
+    // The creator's own membership with any other set of options.
+    for (const [options, reported] of [
+      [
+        "ADMIN TRUE, INHERIT TRUE, SET FALSE",
+        "admin=true:inherit=true:set=false",
+      ],
+      [
+        "ADMIN TRUE, INHERIT FALSE, SET TRUE",
+        "admin=true:inherit=false:set=true",
+      ],
+      [
+        "ADMIN FALSE, INHERIT FALSE, SET FALSE",
+        "admin=false:inherit=false:set=false",
+      ],
+    ]) {
+      await bootstrap.query(
+        `GRANT "${erasureOwner}" TO "${fixture.migrationOwner}" WITH ${options}`,
+      );
+      try {
+        expect(await verifyPrivacyErasure(owner, roles), options).toEqual([
+          `privacy_erasure_owner_membership:${erasureOwner}:${fixture.migrationOwner}:${reported}`,
+        ]);
+      } finally {
+        await bootstrap.query(creatorEdge(erasureOwner));
+      }
+    }
+    expect(await verifyPrivacyErasure(owner, roles)).toEqual([]);
+
+    // Anyone else's membership, for both owner roles, also when it carries
+    // the same options as the creator's.
+    for (const role of [probeOwner, erasureOwner]) {
+      await owner.query(
+        `GRANT "${role}" TO "${fixture.runtimeRole}" WITH ADMIN TRUE, INHERIT FALSE, SET FALSE`,
+      );
+    }
+    try {
+      const verify = runScript("sync:roles:verify");
+      expect(verify.status).not.toBe(0);
+      expect(verify.output).toContain(
+        `receipt_probe_owner_membership:${probeOwner}:${fixture.runtimeRole}`,
+      );
+      expect(verify.output).toContain(
+        `privacy_erasure_owner_membership:${erasureOwner}:${fixture.runtimeRole}`,
+      );
+    } finally {
+      for (const role of [probeOwner, erasureOwner]) {
+        await owner.query(`REVOKE "${role}" FROM "${fixture.runtimeRole}"`);
+      }
+    }
+    expect(runScript("sync:roles:verify").status).toBe(0);
+  }, 120_000);
+
   it("closes its grant when the work fails", async () => {
     const before = await memberships(probeOwner);
     await expect(
@@ -292,7 +372,7 @@ describe.sequential("release as a non-superuser migration owner", () => {
     expect(await memberships(probeOwner)).toEqual(before);
   });
 
-  it("refuses with the repair to run when the owner holds no ADMIN OPTION on a role", async () => {
+  it("refuses with the repair to run when the owner holds no ADMIN OPTION on a role, and the release exits 1", async () => {
     const roles = {
       controlPlaneRole: controlPlane,
       runtimeRole: fixture.runtimeRole,
@@ -304,12 +384,18 @@ describe.sequential("release as a non-superuser migration owner", () => {
       await expect(provisionPrivacyErasureOwner(owner, roles)).rejects.toThrow(
         `cannot_act_for_role:${erasureOwner}:`,
       );
+      // The release command tells the host it failed, and why.
+      const failed = runScript("release");
+      expect(failed.status).toBe(1);
+      expect(failed.output).toContain(`cannot_act_for_role:${erasureOwner}:`);
+      expect(failed.output).toContain('"event":"release_failed"');
+      expect(failed.output).not.toContain('"event":"release_finished"');
     } finally {
       await bootstrap.query(creatorEdge(erasureOwner));
     }
     await provisionPrivacyErasureOwner(owner, roles);
     expect(await verifyPrivacyErasure(owner, roles)).toEqual([]);
-  });
+  }, 120_000);
 
   it("repairs an owner role attribute it may change and fails on one it may not", async () => {
     const attribute = async (column: string): Promise<boolean> => {
@@ -346,4 +432,40 @@ describe.sequential("release as a non-superuser migration owner", () => {
     await owner.query(closeOwnerRole(probeOwner));
     expect(await memberships(probeOwner)).toEqual(before);
   });
+
+  it("exits 1 without running a step when it is given only the app's DATABASE_URL", () => {
+    const refused = runWith(
+      { DATABASE_MIGRATION_URL: undefined, DATABASE_URL: fixture.runtimeUrl },
+      "release",
+    );
+    expect(refused.status).toBe(1);
+    expect(refused.output).toContain("DATABASE_URL alone is not accepted");
+    expect(refused.output).not.toContain("release_step_started");
+  });
+
+  it("repairs a dangerous default privilege of an owner role when told to, and the release passes again", async () => {
+    await owner.query(openOwnerRole(erasureOwner));
+    try {
+      await owner.query(
+        `ALTER DEFAULT PRIVILEGES FOR ROLE "${erasureOwner}" IN SCHEMA public GRANT EXECUTE ON FUNCTIONS TO "${fixture.runtimeRole}"`,
+      );
+    } finally {
+      await owner.query(closeOwnerRole(erasureOwner));
+    }
+
+    const refused = runScript("tenant:roles:provision", "--apply");
+    expect(refused.status).not.toBe(0);
+    expect(refused.output).toContain("dangerous_default_acl_drift:");
+
+    const repaired = runScript(
+      "tenant:roles:provision",
+      "--apply",
+      "--repair-dangerous-default-privileges",
+    );
+    expect(repaired.status, repaired.output.slice(-2000)).toBe(0);
+    expect(await memberships(erasureOwner)).toEqual([
+      `${fixture.migrationOwner} admin=true inherit=false set=false`,
+    ]);
+    runRelease();
+  }, 300_000);
 });
