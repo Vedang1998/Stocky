@@ -76,6 +76,8 @@ Steps only the owner can take:
 | Publish the privacy policy and terms; have counsel read them | `PRIVACY_POLICY_DRAFT.md` is an outline, not legal text. |
 | Choose the production host and give it a domain | The released app version still points at `example.com`, so install can only be tested through `shopify app dev`. |
 | Deploy the app configuration (`shopify app deploy`) | Not done by any lane. The compliance, catalog and `app_subscriptions/update` webhook subscriptions take effect only then. They are declared in `shopify.app.toml`; if the deploy uses another linked configuration file (for example `shopify.app.propo.toml` on the owner's computer, not in this repository), add the same subscriptions there first. |
+| Turn on the IP allowlist for the public app (Dev Dashboard, the app's settings) | Required for public apps (shopify.dev, "Restrict API access with an IP allowlist"). Without it Shopify blocks bulk operations, which the catalog sync uses (since 2026-11-12), keeps the app out of the App Store and off new installs (since 2026-11-20), and on 2027-01-15 revokes its API access and uninstalls it from every store. List the production host's egress IP addresses, or its ASN if they change, and any development tunnel used for testing. Then confirm a request from another address gets a 403. |
+| Run `shopify app security check` before submitting | Shopify's CLI check of its security practices. Expiring offline access tokens, which public apps need by 2027-01-01, are already on (`future.expiringOfflineAccessTokens` in `app/shopify.server.ts`). |
 | Submit the listing | After everything above. |
 
 ## Deployment requirements
@@ -94,3 +96,14 @@ For whoever sets up the production host. Nothing here has been deployed. The hos
 - `PRIVACY_UNINSTALLED_RETENTION_DAYS` and the other variables are listed in `.env.example`.
 - Pin the base image by digest in the `Dockerfile` when the host is chosen.
 - Rate limiting is left to the hosting edge (R-190).
+
+## Built for Shopify (after launch)
+
+The badge needs 50 paid installs, five reviews and 100 measured page loads, so it comes after launch. The full check of `main` is in `BUILT_FOR_SHOPIFY.md` (2026-12-18). Open items:
+
+| Item | Kind |
+|---|---|
+| Contextual save bar on edit forms (4.1.5) | Code in PR #258 (supplier, PO details, replenishment settings), then dev-store test; PO charges and adjustment reasons still to do |
+| Web Vitals (CLS ≤ 0.1, INP ≤ 200 ms, LCP ≤ 2.5 s) in the Dev Dashboard; confirm they are collected at all | After deploy |
+| Phone layout of the worksheet, PO lines and receiving (4.1.2) | Dev-store test |
+| App Store category and badge tones (4.3.3) | Done 2026-12-18: Inventory optimization + Inventory - Other (`LISTING_DRAFT.md` §8); Overdue to warning in PR #259, Over limit stays red |

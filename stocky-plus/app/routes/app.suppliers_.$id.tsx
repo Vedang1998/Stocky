@@ -240,6 +240,7 @@ export default function SupplierDetail() {
             values={supplier.profile}
             contactMethods={contactMethods}
             fieldErrors={errorsFor("saveProfile")}
+            failed={failure?.intent === "saveProfile"}
             submitLabel="Save supplier"
           />
         ) : (

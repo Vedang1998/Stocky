@@ -5,7 +5,7 @@
  */
 import type { LoaderFunctionArgs } from "react-router";
 import { hasCapability } from "../billing/entitlements";
-import { getShopEntitlements, requireCapability } from "../billing/entitlements.server";
+import { getShopEntitlements, requireCapabilityToRead } from "../billing/entitlements.server";
 import type { SmartForecastLoaderResult } from "../components/replenishment/types";
 import { getWorksheet, getWorksheetLine } from "../lib/replenishment/worksheet/store.server";
 import type { SmartForecast } from "../lib/smart-forecast";
@@ -26,7 +26,7 @@ export const loader = async ({
 }: LoaderFunctionArgs): Promise<SmartForecastLoaderResult> => {
   const { admin, tenant, db } = await requireAdminTenant({ request, params });
   const entitlements = await getShopEntitlements({ admin, db });
-  requireCapability(entitlements, "core.replenishment");
+  requireCapabilityToRead(entitlements, "core.replenishment");
   if (!hasCapability(entitlements, "forecast.smart")) {
     return { ok: false, reason: "PLAN", message: SMART_FORECAST_PLAN_MESSAGE };
   }

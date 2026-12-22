@@ -5,6 +5,7 @@
  */
 import type { Prisma } from "@prisma/client";
 import type { TenantDb } from "../../tenant/tenant-db.server";
+import type { TransactionLimits } from "../inventory-writes/errors";
 import { ZERO } from "../../lib/purchasing/decimal";
 import type { LifecycleState } from "../../lib/purchasing/status";
 import {
@@ -165,6 +166,13 @@ export function remainingQuantity(
 ): number {
   return Math.max(0, line.orderedQty - line.receivedQty - line.cancelledQty);
 }
+
+/**
+ * Limits for a transaction that ends in `persistAllocation`, which updates
+ * the order's lines one at a time: an order of the most lines allowed does
+ * not fit the database client's default 5 seconds (R255-11).
+ */
+export const PURCHASE_ORDER_TRANSACTION: TransactionLimits = { maxWait: 10_000, timeout: 60_000 };
 
 /**
  * Store each line's share of the allocated charges so receiving, reports and

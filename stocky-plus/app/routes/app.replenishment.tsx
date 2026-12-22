@@ -10,9 +10,9 @@ import {
 } from "react-router";
 import { boundary } from "@shopify/shopify-app-react-router/server";
 import {
-  entitlementsOverLimit,
   getShopEntitlements,
-  requireCapability,
+  pagePlanLock,
+  requireCapabilityToRead,
   requireCapabilityToStart,
 } from "../billing/entitlements.server";
 import { PlanRequiredBanner } from "../components/PlanRequiredBanner";
@@ -58,15 +58,15 @@ const STORE_DETAILS_MISSING =
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   const { admin, tenant, db } = await requireAdminTenant({ request });
   const entitlements = await getShopEntitlements({ admin, db });
-  requireCapability(entitlements, "core.replenishment");
+  requireCapabilityToRead(entitlements, "core.replenishment");
 
-  const [profile, defaults, options, suppliers, worksheets, overLimit] = await Promise.all([
+  const [profile, defaults, options, suppliers, worksheets, access] = await Promise.all([
     readShopReportingProfile(tenant),
     getReplenishmentDefaults(db),
     loadSetupOptions(db),
     purchasingSources.listSuppliers(db),
     listWorksheets(db),
-    entitlementsOverLimit(db, entitlements),
+    pagePlanLock(db, entitlements),
   ]);
 
   // "Generate again" opens the form with an earlier worksheet's choices.
@@ -78,7 +78,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
 
   const supplierNames = new Map(suppliers.map((supplier) => [supplier.id, supplier.name]));
   return {
-    overLimit,
+    ...access,
     form: source?.settings
       ? setupFormFromSettings(source.settings, defaults)
       : setupFormFromDefaults(defaults),
@@ -171,7 +171,7 @@ const METHOD_HELP: Record<ParityMethod, string> = {
 };
 
 export default function Replenishment() {
-  const { form, options, suppliers, storeDetailsMissing, worksheets, overLimit } =
+  const { form, options, suppliers, storeDetailsMissing, worksheets, locked, planEnded, overLimit } =
     useLoaderData<typeof loader>();
   const result = useActionData<typeof action>() as ActionResult | undefined;
   const navigation = useNavigation();
@@ -188,7 +188,9 @@ export default function Replenishment() {
       <s-button slot="secondary-actions" href="/app/replenishment/settings">
         Settings
       </s-button>
-      {overLimit && <PlanRequiredBanner records="Your worksheets" overLimit={overLimit} />}
+      {locked && (
+        <PlanRequiredBanner records="Your worksheets" ended={planEnded} overLimit={overLimit} />
+      )}
       {storeDetailsMissing && (
         <s-banner tone="warning" heading="Store details are still syncing">
           <s-paragraph>{STORE_DETAILS_MISSING}</s-paragraph>
@@ -316,7 +318,7 @@ export default function Replenishment() {
             <s-button
               type="submit"
               variant="primary"
-              {...(storeDetailsMissing || overLimit ? { disabled: true } : {})}
+              {...(storeDetailsMissing || locked ? { disabled: true } : {})}
               {...(submitting ? { loading: true } : {})}
             >
               Generate worksheet
@@ -360,7 +362,7 @@ export default function Replenishment() {
                         commandFor={DELETE_MODAL_ID}
                         command="--show"
                         accessibilityLabel={`Delete the worksheet generated ${worksheet.generatedAt}`}
-                        {...(overLimit ? { disabled: true } : {})}
+                        {...(locked ? { disabled: true } : {})}
                         onClick={() => setPendingDelete(worksheet)}
                       >
                         Delete
