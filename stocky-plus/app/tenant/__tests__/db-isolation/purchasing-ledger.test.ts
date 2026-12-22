@@ -898,6 +898,39 @@ describe("purchasing ledger", () => {
       expect([line.orderedQty, line.unitCost.toFixed(2)]).toEqual([8, "3.00"]);
     });
 
+    it("keeps the cost of a partly received supplier-priced line when its quantity crosses a tier", async () => {
+      // R214-N1: the quantity change re-priced the line to the tier, then
+      // refused the new price as a cost change on a received line.
+      const supplierId = await acme();
+      await saveSupplierProduct(dbA, STAFF, supplierId, productTerms());
+      await addPriceTier(dbA, STAFF, supplierId, {
+        variantGid: WIDGET,
+        minQty: 10,
+        maxQty: null,
+        unitCost: decimal("3.00"),
+      });
+      const { id } = await draft(supplierId, [{ variantGid: WIDGET, quantity: 5 }]);
+      await transitionPurchaseOrder(dbA, STAFF, id, 1, "markOrdered");
+      await receiveUnits(id, WIDGET, 2, "PARTIAL");
+      const lineId = (await loadPurchaseOrder(dbA, id)).lineItems[0]!.id;
+
+      await updatePurchaseOrderLine(dbA, STAFF, id, await versionOf(id), lineId, {
+        quantity: 12,
+        unitCost: decimal("3.50"),
+        costShownReadOnly: true,
+        discountPercent: null,
+        taxRatePercent: null,
+        note: null,
+      });
+
+      const line = (await loadPurchaseOrder(dbA, id)).lineItems[0]!;
+      expect([line.orderedQty, line.unitCost.toFixed(2), line.manualCostOverride]).toEqual([
+        12,
+        "3.50",
+        false,
+      ]);
+    });
+
     it("keeps supplier pricing when the posted cost is the automatic one", async () => {
       const supplierId = await acme();
       await saveSupplierProduct(dbA, STAFF, supplierId, productTerms());
