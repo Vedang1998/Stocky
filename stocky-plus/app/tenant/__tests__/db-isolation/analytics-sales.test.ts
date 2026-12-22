@@ -23,6 +23,7 @@ import {
   loadSmallWins,
 } from "../../../lib/analytics/small-wins.server";
 import { isOverdue } from "../../../lib/reports/purchase-order-reports";
+import { loadRecentVariantSales } from "../../../lib/analytics/recent-sales.server";
 import { loadSalesHistory } from "../../../lib/analytics/sales-history.server";
 import {
   DemandHistoryTooLargeError,
@@ -570,6 +571,37 @@ describe("reports analytics over canonical facts (RLS enforced)", () => {
     expect(historyB.events.map((e) => [e.orderGid, e.units])).toEqual([
       ["gid://shopify/Order/1", 500],
     ]);
+  });
+
+  it("counts units sold in the last 30, 60 and 90 days for this shop only", async () => {
+    // 10-20 locally: windows end 10-19 and start 09-20, 08-21 and 07-22.
+    const now = new Date("2026-10-20T16:00:00Z");
+    const variantGids = [VARIANT_OLD, VARIANT_MID, VARIANT_NEW];
+    const salesA = await loadRecentVariantSales(dbA, {
+      variantGids,
+      timeZone: TZ,
+      installedAt: new Date("2026-08-01T00:00:00Z"),
+      now,
+    });
+    expect(salesA.endLocalDate).toBe("2026-10-19");
+    // Order 2 (09-19) is outside the 30-day window; order 1 (09-20) is inside.
+    expect(salesA.byVariant.get(VARIANT_OLD)).toEqual({ 30: 4, 60: 5, 90: 5 });
+    // 3 ordered less 1 refunded, plus 2 added by an edit; order 4 (09-01) only from 60 days.
+    expect(salesA.byVariant.get(VARIANT_MID)).toEqual({ 30: 4, 60: 5, 90: 5 });
+    expect(salesA.byVariant.get(VARIANT_NEW)).toEqual({ 30: 2, 60: 2, 90: 2 });
+    expect(salesA.byVariant.has(VARIANT_GONE)).toBe(false);
+    expect(salesA.windows[90].coveredDays).toBe(90);
+
+    // Shop B's history starts with its only order, on 09-25.
+    const salesB = await loadRecentVariantSales(dbB, {
+      variantGids,
+      timeZone: TZ,
+      installedAt: null,
+      now,
+    });
+    expect(salesB.byVariant.get(VARIANT_OLD)).toEqual({ 30: 500, 60: 500, 90: 500 });
+    expect(salesB.byVariant.get(VARIANT_MID)).toEqual({ 30: 0, 60: 0, 90: 0 });
+    expect(salesB.windows[30].coveredDays).toBe(25);
   });
 
   it("scopes order child facts to the canonical shop", async () => {

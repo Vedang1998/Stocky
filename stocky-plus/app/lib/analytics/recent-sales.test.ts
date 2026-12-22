@@ -1,0 +1,205 @@
+import { describe, expect, it } from "vitest";
+import {
+  recentSalesRange,
+  salesPace,
+  soldText,
+  summariseRecentSales,
+  type DailyNetUnits,
+} from "./recent-sales";
+
+const A = "gid://shopify/ProductVariant/1";
+const B = "gid://shopify/ProductVariant/2";
+const ASOF = "2026-12-22";
+
+function day(
+  variantGid: string,
+  localDate: string,
+  netUnits: number,
+): DailyNetUnits {
+  return { variantGid, localDate, netUnits };
+}
+
+describe("recentSalesRange", () => {
+  it("covers the 90 complete days ending yesterday", () => {
+    expect(recentSalesRange(ASOF)).toEqual({
+      startLocalDate: "2026-09-23",
+      endLocalDate: "2026-12-21",
+    });
+  });
+});
+
+describe("summariseRecentSales", () => {
+  const fullHistory = "2026-01-01";
+
+  it("adds each day into every window that contains it", () => {
+    const sales = summariseRecentSales({
+      asOf: ASOF,
+      variantGids: [A],
+      daily: [day(A, "2026-12-12", 5), day(A, "2026-11-02", 3)],
+      historyStartLocalDate: fullHistory,
+    });
+    expect(sales.byVariant.get(A)).toEqual({ 30: 5, 60: 8, 90: 8 });
+    expect(sales.endLocalDate).toBe("2026-12-21");
+    expect(sales.windows[30]).toEqual({
+      days: 30,
+      startLocalDate: "2026-11-22",
+      coveredDays: 30,
+    });
+    expect(sales.windows[60].startLocalDate).toBe("2026-10-23");
+  });
+
+  it("counts the first and last day of a window and nothing outside the range", () => {
+    const sales = summariseRecentSales({
+      asOf: ASOF,
+      variantGids: [A],
+      daily: [
+        day(A, "2026-12-22", 100),
+        day(A, "2026-12-21", 1),
+        day(A, "2026-11-22", 2),
+        day(A, "2026-11-21", 4),
+        day(A, "2026-09-23", 8),
+        day(A, "2026-09-22", 100),
+      ],
+      historyStartLocalDate: fullHistory,
+    });
+    expect(sales.byVariant.get(A)).toEqual({ 30: 3, 60: 7, 90: 15 });
+  });
+
+  it("lets refunds lower a window but never below zero", () => {
+    const sales = summariseRecentSales({
+      asOf: ASOF,
+      variantGids: [A, B],
+      daily: [
+        day(A, "2026-12-10", 4),
+        day(A, "2026-12-11", -1),
+        day(B, "2026-12-10", -2),
+      ],
+      historyStartLocalDate: fullHistory,
+    });
+    expect(sales.byVariant.get(A)).toEqual({ 30: 3, 60: 3, 90: 3 });
+    expect(sales.byVariant.get(B)).toEqual({ 30: 0, 60: 0, 90: 0 });
+  });
+
+  it("reports every asked variant, and only those", () => {
+    const sales = summariseRecentSales({
+      asOf: ASOF,
+      variantGids: [A],
+      daily: [day(B, "2026-12-10", 9)],
+      historyStartLocalDate: fullHistory,
+    });
+    expect([...sales.byVariant.keys()]).toEqual([A]);
+    expect(sales.byVariant.get(A)).toEqual({ 30: 0, 60: 0, 90: 0 });
+  });
+
+  it("counts only the days the order history covers", () => {
+    const sales = summariseRecentSales({
+      asOf: ASOF,
+      variantGids: [A],
+      daily: [],
+      historyStartLocalDate: "2026-11-12",
+    });
+    expect(sales.windows[30].coveredDays).toBe(30);
+    expect(sales.windows[60].coveredDays).toBe(40);
+    expect(sales.windows[90].coveredDays).toBe(40);
+  });
+
+  it("covers no days without history, or when it starts after yesterday", () => {
+    for (const historyStartLocalDate of [null, "2026-12-22"]) {
+      const sales = summariseRecentSales({
+        asOf: ASOF,
+        variantGids: [A],
+        daily: [],
+        historyStartLocalDate,
+      });
+      expect(sales.windows[30].coveredDays).toBe(0);
+      expect(sales.windows[90].coveredDays).toBe(0);
+    }
+  });
+});
+
+describe("salesPace", () => {
+  it("divides units by the covered days, then stock by the pace", () => {
+    expect(
+      salesPace({ asOf: ASOF, unitsSold: 15, coveredDays: 30, available: 20 }),
+    ).toEqual({
+      unitsPerDay: "0.50",
+      daysOfStock: "40.0",
+    });
+    expect(
+      salesPace({ asOf: ASOF, unitsSold: 10, coveredDays: 30, available: 7 }),
+    ).toEqual({
+      unitsPerDay: "0.33",
+      daysOfStock: "21.0",
+    });
+  });
+
+  it("uses only the days the history covers", () => {
+    expect(
+      salesPace({ asOf: ASOF, unitsSold: 10, coveredDays: 10, available: 5 }),
+    ).toEqual({
+      unitsPerDay: "1.00",
+      daysOfStock: "5.0",
+    });
+  });
+
+  it("has no days of stock while the product is not selling", () => {
+    expect(
+      salesPace({ asOf: ASOF, unitsSold: 0, coveredDays: 30, available: 12 }),
+    ).toEqual({
+      unitsPerDay: "0.00",
+      daysOfStock: null,
+    });
+  });
+
+  it("is out of stock now when nothing is available", () => {
+    expect(
+      salesPace({ asOf: ASOF, unitsSold: 6, coveredDays: 30, available: 0 }),
+    ).toEqual({
+      unitsPerDay: "0.20",
+      daysOfStock: "0.0",
+    });
+    expect(
+      salesPace({ asOf: ASOF, unitsSold: 6, coveredDays: 30, available: -3 }),
+    ).toEqual({
+      unitsPerDay: "0.20",
+      daysOfStock: "0.0",
+    });
+  });
+
+  it("says nothing it cannot know", () => {
+    expect(
+      salesPace({ asOf: ASOF, unitsSold: 6, coveredDays: 0, available: 10 }),
+    ).toEqual({
+      unitsPerDay: null,
+      daysOfStock: null,
+    });
+    expect(
+      salesPace({ asOf: ASOF, unitsSold: 6, coveredDays: 30, available: null }),
+    ).toEqual({
+      unitsPerDay: "0.20",
+      daysOfStock: null,
+    });
+  });
+});
+
+describe("soldText", () => {
+  const window = (coveredDays: number) => ({
+    days: 30 as const,
+    startLocalDate: "2026-11-22",
+    coveredDays,
+  });
+
+  it("shows the count when the history covers the whole window", () => {
+    expect(soldText(12, window(30))).toBe("12");
+    expect(soldText(0, window(30))).toBe("0");
+  });
+
+  it("names the covered days when only part of the window has history", () => {
+    expect(soldText(5, window(12))).toBe("5 in 12 days");
+    expect(soldText(0, window(1))).toBe("0 in 1 day");
+  });
+
+  it("shows a dash without any history", () => {
+    expect(soldText(0, window(0))).toBe("—");
+  });
+});
