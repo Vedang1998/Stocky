@@ -4,6 +4,7 @@
  */
 import {
   PLAN_ENDED_MESSAGE,
+  isNearingLimit,
   snapshotHasEnded,
   trialEndsAt,
   type PlanUsage,
@@ -72,6 +73,13 @@ export interface PlanTermRow {
   value: string;
   /** Measured usage is above the plan limit. */
   overLimit: boolean;
+  /**
+   * Measured usage is close to an enforced limit. Home warns too for
+   * locations and active variants; the purchase order allowance, which a
+   * worksheet enforces when it creates orders, is counted per Shopify billing
+   * month, so only Billing (which reads the subscription) marks it.
+   */
+  nearLimit: boolean;
 }
 
 function capped(limit: number | null, unit = ""): string {
@@ -85,13 +93,14 @@ function metered(
   used: number | null | undefined,
   usedSuffix: string,
   fallback: string,
-): Pick<PlanTermRow, "value" | "overLimit"> {
+): Pick<PlanTermRow, "value" | "overLimit" | "nearLimit"> {
   if (limit === null || used === null || used === undefined) {
-    return { value: fallback, overLimit: false };
+    return { value: fallback, overLimit: false, nearLimit: false };
   }
   return {
     value: `${count.format(used)} of ${count.format(limit)} ${usedSuffix}`,
     overLimit: used > limit,
+    nearLimit: isNearingLimit({ used, allowed: limit }),
   };
 }
 
@@ -145,6 +154,7 @@ export function planTermRows(
       label: "Support",
       value: SUPPORT_LABELS[plan.supportLevel],
       overLimit: false,
+      nearLimit: false,
     },
   ];
 }
