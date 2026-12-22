@@ -29,6 +29,7 @@ describe("report registry", () => {
       "best-sellers",
       "sales-by-variant",
       "sales-by-product",
+      "sales-by-vendor",
       "sale-items",
       "orders",
       "sales-statistics",

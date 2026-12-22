@@ -50,6 +50,7 @@ import {
   lifecycleStateOf,
   loadPurchaseOrder,
   persistAllocation,
+  PURCHASE_ORDER_TRANSACTION,
   remainingQuantity,
   type PurchaseOrderLineRecord,
   type PurchaseOrderRecord,
@@ -621,7 +622,7 @@ export async function createPurchaseOrderDraft(
             .filter((line) => !line.manualCostOverride && line.unitCost.isZero())
             .map((line) => line.shopifyVariantId),
         };
-      });
+      }, PURCHASE_ORDER_TRANSACTION);
     } catch (error) {
       // Postgres does not tell Prisma which unique index was hit, so a
       // violation is either a repeated creation key or a number taken by a
@@ -805,7 +806,7 @@ export async function addPurchaseOrderLines(
       details: { added, merged },
     });
     return { added, merged, missingCostVariantGids: missingCost };
-  });
+  }, PURCHASE_ORDER_TRANSACTION);
 }
 
 function requireLine(po: PurchaseOrderRecord, lineId: string): PurchaseOrderLineRecord {
@@ -834,6 +835,7 @@ export async function updatePurchaseOrderLine(
       "Lines on this purchase order can no longer be edited.",
     );
     const line = requireLine(po, lineId);
+    const costLocked = line.receivedQty > 0;
     const committed = line.receivedQty + line.cancelledQty;
     if (input.quantity < committed) {
       throw invalidInput("Fix the highlighted field.", {
@@ -860,7 +862,7 @@ export async function updatePurchaseOrderLine(
       input.unitCost !== null &&
       input.unitCost.isZero() &&
       !input.costShownReadOnly &&
-      line.receivedQty === 0 &&
+      !costLocked &&
       isMissingCost(line);
     const followsSupplierPricing =
       !line.manualCostOverride &&
@@ -870,7 +872,9 @@ export async function updatePurchaseOrderLine(
     if (manualCost !== null) {
       if (!manualCost.equals(line.unitCost)) data.unitCost = manualCost;
       if (!line.manualCostOverride) data.manualCostOverride = true;
-    } else if (line.manualCostOverride || "orderedQty" in data) {
+    } else if (line.manualCostOverride || ("orderedQty" in data && !costLocked)) {
+      // Once stock is received the cost is fixed, so a new quantity keeps it,
+      // as adding more of the product to the order does, even across a tier.
       const [terms, variants] = await Promise.all([
         loadSupplierTerms(tx, po.supplierId, [line.shopifyVariantId]),
         resolveVariants(tx, [line.shopifyVariantId]),
@@ -888,7 +892,7 @@ export async function updatePurchaseOrderLine(
     }
 
     const moneyFields = ["unitCost", "manualCostOverride", "discountPercent", "taxRatePercent"];
-    if (line.receivedQty > 0 && moneyFields.some((field) => field in data)) {
+    if (costLocked && moneyFields.some((field) => field in data)) {
       throw invalidInput(
         "Cost, discount and tax are fixed on a line once stock has been received against it.",
       );
@@ -906,7 +910,7 @@ export async function updatePurchaseOrderLine(
       actor,
       details: { lineId: line.id, variantGid: line.shopifyVariantId, fields },
     });
-  });
+  }, PURCHASE_ORDER_TRANSACTION);
 }
 
 /** Remove a line outright. Only for drafts; later, cancel the line's remainder instead. */
@@ -934,7 +938,7 @@ export async function removePurchaseOrderLine(
       actor,
       details: { variantGid: line.shopifyVariantId, quantity: line.orderedQty },
     });
-  });
+  }, PURCHASE_ORDER_TRANSACTION);
 }
 
 /**
@@ -982,7 +986,7 @@ export async function setLineCancelledQuantity(
         previousCancelledQty: line.cancelledQty,
       },
     });
-  });
+  }, PURCHASE_ORDER_TRANSACTION);
 }
 
 // ─── Charges ────────────────────────────────────────────────────────────────
@@ -1069,12 +1073,12 @@ export async function replacePurchaseOrderCharges(
         },
       });
     }
-  });
+  }, PURCHASE_ORDER_TRANSACTION);
 }
 
 // ─── Lifecycle ──────────────────────────────────────────────────────────────
 
-const TRANSITION_EVENTS: Record<Exclude<PurchaseOrderAction, "delete">, string> = {
+export const TRANSITION_EVENTS: Record<Exclude<PurchaseOrderAction, "delete">, string> = {
   markSent: "purchase_order.sent",
   markOrdered: "purchase_order.ordered",
   cancel: "purchase_order.cancelled",
@@ -1270,7 +1274,7 @@ export async function duplicatePurchaseOrder(
           },
         });
         return { id: po.id, poNumber };
-      });
+      }, PURCHASE_ORDER_TRANSACTION);
     } catch (error) {
       if (!isUniqueViolation(error)) throw error;
     }

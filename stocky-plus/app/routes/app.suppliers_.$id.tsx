@@ -17,6 +17,8 @@ import { SupplierProfileForm } from "../components/purchasing/SupplierProfileFor
 import { formatMoment } from "../lib/purchasing/display";
 import { describePurchasingEvent } from "../lib/purchasing/history";
 import { readPlanAccess } from "../services/inventory-writes/plan-access.server";
+import { actionFailure } from "../services/purchasing/action-result.server";
+import { MAX_CSV_IMPORT_BYTES } from "../services/purchasing/csv-import.server";
 import { requirePurchasingContext } from "../services/purchasing/actor.server";
 import { PurchasingError } from "../services/purchasing/errors";
 import { listPurchasingEvents } from "../services/purchasing/events.server";
@@ -112,9 +114,15 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
   };
 };
 
+// A catalog file is at most MAX_CSV_IMPORT_BYTES; the rest of the form is small.
+const MAX_FORM_BYTES = 2 * MAX_CSV_IMPORT_BYTES;
+
 export const action = async ({ request, params }: ActionFunctionArgs) => {
   const context = await requirePurchasingContext({ request, params });
   await requireActivePlanSnapshot(context.db, context.admin);
+  if (Number(request.headers.get("Content-Length") ?? 0) > MAX_FORM_BYTES) {
+    return actionFailure("importCatalog", "The file is larger than 1 MB.");
+  }
   return runSupplierIntent(context, params.id ?? "", await request.formData());
 };
 
@@ -218,7 +226,10 @@ export default function SupplierDetail() {
           supplierId={supplier.id}
           search={productSearch}
           vendors={vendors}
-          fieldErrors={errorsFor("addVendor")}
+          fieldErrors={{
+            ...errorsFor("addVendor"),
+            ...errorsFor("importCatalog"),
+          }}
         />
       )}
 
@@ -229,6 +240,7 @@ export default function SupplierDetail() {
             values={supplier.profile}
             contactMethods={contactMethods}
             fieldErrors={errorsFor("saveProfile")}
+            failed={failure?.intent === "saveProfile"}
             submitLabel="Save supplier"
           />
         ) : (
