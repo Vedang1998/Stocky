@@ -3,6 +3,7 @@ import type {
   AdjustBatchRequest,
   SendAdjustBatch,
 } from "../../../app/services/inventory-writes/shopify-adjust.server";
+import type { ReadAvailableQuantities } from "../../../app/services/inventory-writes/shopify-levels.server";
 
 export const item = (n: number) => `gid://shopify/InventoryItem/${n}`;
 export const location = (n: number) => `gid://shopify/Location/${n}`;
@@ -38,6 +39,18 @@ export class FakeShopify {
       this.levels.get(`${item(itemNumber)}|${location(locationNumber)}`) ?? 0
     );
   }
+
+  /** The live read of available quantities: every item is stocked wherever it is read. */
+  readAvailable: ReadAvailableQuantities = async (
+    locationId,
+    inventoryItemIds,
+  ) =>
+    new Map(
+      inventoryItemIds.map((id) => [
+        id,
+        this.levels.get(`${id}|${locationId}`) ?? 0,
+      ]),
+    );
 
   /** Runs once for the next request; returning null falls through to apply. */
   next(step: FakeShopifyStep): void {
