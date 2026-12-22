@@ -20,6 +20,8 @@ import type { ReportData } from "./types";
 export const NO_VENDOR = "No vendor";
 
 export type VendorSalesRow = {
+  /** Unique per row: vendors match ignoring case, the empty bucket is apart. */
+  key: string;
   vendor: string;
   productsSold: number;
   variantsSold: number;
@@ -32,6 +34,7 @@ export type VendorSalesRow = {
 };
 
 type Bucket = {
+  key: string;
   vendor: string;
   products: Set<string>;
   variants: Set<string>;
@@ -46,18 +49,23 @@ export function buildVendorSalesReport(
   const buckets = new Map<string, Bucket>();
   for (const event of input.history.events) {
     const info = input.directory(event.variantGid);
-    const vendor = info.vendor?.trim() ? info.vendor.trim() : NO_VENDOR;
-    let bucket = buckets.get(vendor);
+    const named = info.vendor?.trim() ?? "";
+    // Vendors are matched ignoring case ("Acme" and "ACME" are one vendor).
+    // The empty bucket has its own key so a vendor literally named
+    // "No vendor" stays a separate row.
+    const key = named ? `v:${named.toLowerCase()}` : "none";
+    let bucket = buckets.get(key);
     if (!bucket) {
       bucket = {
-        vendor,
+        key,
+        vendor: named || NO_VENDOR,
         products: new Set(),
         variants: new Set(),
         netUnits: 0,
         revenue: ZERO,
         orderUnits: new Map(),
       };
-      buckets.set(vendor, bucket);
+      buckets.set(key, bucket);
     }
     bucket.products.add(
       input.catalog.get(event.variantGid)?.productGid ??
@@ -77,6 +85,7 @@ export function buildVendorSalesReport(
     .filter((b) => b.revenue.greaterThan(0))
     .reduce((sum, b) => sum.plus(b.revenue), ZERO);
   const rows: VendorSalesRow[] = [...buckets.values()].map((bucket) => ({
+    key: bucket.key,
     vendor: bucket.vendor,
     productsSold: bucket.products.size,
     variantsSold: bucket.variants.size,
@@ -140,7 +149,7 @@ export function buildVendorSalesReport(
       },
     ],
     rows,
-    rowKey: (row) => row.vendor,
+    rowKey: (row) => row.key,
     defaultSort: { key: "revenue", direction: "desc" },
     facets: [],
     searchKeys: ["vendor"],
