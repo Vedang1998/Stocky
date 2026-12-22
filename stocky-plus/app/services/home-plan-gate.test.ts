@@ -185,7 +185,7 @@ describe("Home page plan gate (SEC-18)", () => {
 
     expect(await post({ intent: "closeTour" })).toEqual({ tourClosed: true });
     expect(db.shopSettings.updateMany).toHaveBeenCalledWith({
-      where: { shop: "home.myshopify.com", appTourClosedAt: null },
+      where: { appTourClosedAt: null },
       data: { appTourClosedAt: expect.any(Date) },
     });
     expect(enqueueCatalogSync).not.toHaveBeenCalled();

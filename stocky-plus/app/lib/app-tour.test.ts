@@ -49,7 +49,10 @@ describe("first-run app tour", () => {
     const off = buildAppTour(ALL_OFF);
     for (const id of ["receiving", "stocktakes", "transfers"]) {
       expect(on.find((stop) => stop.id === id)?.body).toMatch(/in Shopify\.$/);
-      expect(off.find((stop) => stop.id === id)?.body).not.toMatch(/Shopify/);
+      // With the switch off the stop says so, as its screen does (R265-4).
+      const body = off.find((stop) => stop.id === id)?.body;
+      expect(body).not.toMatch(/Shopify/);
+      expect(body).toMatch(/(?:turned|switched) off/);
     }
   });
 

@@ -6,27 +6,32 @@ import { useStoredString } from "../lib/use-stored-value";
 /** Browser-remembered stop, so a merchant who opens a screen comes back to it. */
 const STOP_KEY = "propo:app-tour-stop";
 
+/** Set while a tour opened again from Quick links is showing, so it survives a visit to another screen. */
+const REOPENED_KEY = "propo:app-tour-reopened";
+
 export const CLOSE_TOUR_INTENT = "closeTour";
 
 /**
  * Whether Home shows the tour, and the two ways to change it. Closing hides
  * it at once and records it for the store; opening it again from Quick links
- * starts from the first stop and records nothing.
+ * starts from the first stop and is remembered in this browser only.
  */
 export function useAppTour(closed: boolean) {
   const fetcher = useFetcher();
-  const [open, setOpen] = useState(!closed);
+  const [closedHere, setClosedHere] = useState(false);
+  const [reopened, setReopened] = useStoredString(REOPENED_KEY);
   const [, setStop] = useStoredString(STOP_KEY);
   return {
-    open,
+    open: reopened === "1" || (!closed && !closedHere),
     close: () => {
-      setOpen(false);
+      setClosedHere(true);
+      setReopened("0");
       setStop("0");
       fetcher.submit({ intent: CLOSE_TOUR_INTENT }, { method: "post" });
     },
     reopen: () => {
       setStop("0");
-      setOpen(true);
+      setReopened("1");
     },
   };
 }
@@ -53,9 +58,6 @@ export function AppTour({
 
   return (
     <s-section heading="Tour ProPo">
-      <s-button slot="secondary-actions" variant="tertiary" onClick={onClose}>
-        Close tour
-      </s-button>
       <s-stack gap="base">
         <s-text color="subdued">
           Stop {index + 1} of {stops.length}
@@ -72,6 +74,11 @@ export function AppTour({
           ) : (
             <s-button variant="primary" onClick={() => go(index + 1)}>
               Next
+            </s-button>
+          )}
+          {!last && (
+            <s-button variant="tertiary" onClick={onClose}>
+              Close tour
             </s-button>
           )}
         </s-stack>

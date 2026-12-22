@@ -1,6 +1,6 @@
 /**
  * The first-run tour card on Home: a section, not an overlay, with its stop
- * count, a close action in the header and Back/Next/Done to move through it.
+ * count, and Back/Next/Done and a close action to move through it.
  */
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -21,9 +21,12 @@ describe("AppTour", () => {
   it("opens on the first stop as a Home section with a close action", () => {
     const html = render();
     expect(html).toMatch(/^<s-section heading="Tour ProPo">/);
+    // In the body: a section has no slot for actions, so a slotted button is
+    // never drawn (R265-1).
     expect(html).toContain(
-      '<s-button slot="secondary-actions" variant="tertiary">Close tour</s-button>',
+      '<s-button variant="tertiary">Close tour</s-button>',
     );
+    expect(html).not.toContain("slot=");
     expect(html).toContain(`Stop 1 of ${stops.length}`);
     expect(html).toContain("<s-heading>Welcome to ProPo</s-heading>");
   });

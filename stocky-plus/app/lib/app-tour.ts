@@ -13,15 +13,15 @@ export type TourStop = {
   link: { label: string; href: string } | null;
 };
 
-/** Which inventory writes are switched on, so the tour claims only those. */
+/**
+ * Which inventory writes are switched on. With one off, its stop says so, as
+ * the screen itself does, instead of offering the step.
+ */
 export type TourWrites = {
   receipts: boolean;
   stocktakes: boolean;
   transfers: boolean;
 };
-
-const withWrite = (body: string, on: boolean, write: string) =>
-  on ? `${body} ${write}` : body;
 
 export function buildAppTour(writes: TourWrites): TourStop[] {
   return [
@@ -52,31 +52,25 @@ export function buildAppTour(writes: TourWrites): TourStop[] {
     {
       id: "receiving",
       title: "Receiving",
-      body: withWrite(
-        "Receive deliveries against your purchase orders, by scanning barcodes or typing quantities.",
-        writes.receipts,
-        "Completing a receipt adds the stock in Shopify.",
-      ),
+      body: writes.receipts
+        ? "Receive deliveries against your purchase orders, by scanning barcodes or typing quantities. Completing a receipt adds the stock in Shopify."
+        : "See the purchase orders you are waiting for. Receiving is turned off for this store.",
       link: { label: "Open Receiving", href: "/app/warehouse" },
     },
     {
       id: "stocktakes",
       title: "Stocktakes",
-      body: withWrite(
-        "Count stock at a location and review the differences before you apply them.",
-        writes.stocktakes,
-        "Applying a count updates the stock in Shopify.",
-      ),
+      body: writes.stocktakes
+        ? "Count stock at a location and review the differences before you apply them. Applying a count updates the stock in Shopify."
+        : "Count stock at a location and review the differences. Stock changes from counts are switched off.",
       link: { label: "Open Stocktakes", href: "/app/stocktakes" },
     },
     {
       id: "transfers",
       title: "Transfers",
-      body: withWrite(
-        "Move stock from one of your locations to another and receive it at the other end.",
-        writes.transfers,
-        "Shipping and receiving a transfer update the stock in Shopify.",
-      ),
+      body: writes.transfers
+        ? "Move stock from one of your locations to another and receive it at the other end. Shipping and receiving a transfer update the stock in Shopify."
+        : "Plan which stock to move from one of your locations to another. Stock changes from transfers are switched off.",
       link: { label: "Open Transfers", href: "/app/transfers" },
     },
     {

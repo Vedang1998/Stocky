@@ -309,4 +309,26 @@ describe("admin inventory lookup", () => {
       { shop: SHOP_B_DOMAIN, appTourClosedAt: null },
     ]);
   });
+
+  it("closes the tour on a settings row whose shop text is not normalised (R265-2)", async () => {
+    await prisma.shopSettings.deleteMany();
+    await prisma.shopSettings.create({
+      data: { shop: SHOP_A_DOMAIN.toUpperCase(), shopId: shopAId },
+    });
+    const a = tenantDb(shopAId, SHOP_A_DOMAIN);
+
+    await closeAppTour(a, new Date("2026-12-22T10:00:00.000Z"));
+
+    expect((await loadAppTour(a)).closed).toBe(true);
+    expect(await prisma.shopSettings.count()).toBe(1);
+  });
+
+  it("closes the tour before the store's settings row exists (R265-2)", async () => {
+    await prisma.shopSettings.deleteMany();
+    const a = tenantDb(shopAId, SHOP_A_DOMAIN);
+
+    await closeAppTour(a, new Date("2026-12-22T10:00:00.000Z"));
+
+    expect((await loadAppTour(a)).closed).toBe(true);
+  });
 });

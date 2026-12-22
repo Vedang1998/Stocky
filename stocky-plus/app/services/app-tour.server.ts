@@ -1,5 +1,6 @@
 import { isInventoryWriteEnabled } from "../lib/feature-flags.server";
 import { buildAppTour, type TourStop } from "../lib/app-tour";
+import { ensureShopSettings } from "../tenant/shop-settings.server";
 import type { TenantDb } from "../tenant/tenant-db.server";
 
 /**
@@ -23,10 +24,22 @@ export async function loadAppTour(
   };
 }
 
-/** Keep the tour closed for everyone on the store. Closing it twice keeps the first time. */
+/**
+ * Keep the tour closed for everyone on the store. Closing it twice keeps the
+ * first time. Home can render before the afterAuth hook has created the
+ * settings row, so a close that finds nothing to change makes sure the row
+ * exists and tries once more.
+ */
 export async function closeAppTour(db: TenantDb, now: Date): Promise<void> {
-  await db.shopSettings.updateMany({
-    where: { shop: db.authority.myshopifyDomain, appTourClosedAt: null },
-    data: { appTourClosedAt: now },
-  });
+  // No `shop` filter: the tenant scope binds the row by ownership, and a
+  // raw-variant `shop` text would never match (R227-1, R265-2).
+  const close = () =>
+    db.shopSettings.updateMany({
+      where: { appTourClosedAt: null },
+      data: { appTourClosedAt: now },
+    });
+  const { count } = await close();
+  if (count > 0) return;
+  await ensureShopSettings(db);
+  await close();
 }
