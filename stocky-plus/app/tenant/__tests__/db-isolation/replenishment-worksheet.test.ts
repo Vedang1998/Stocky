@@ -54,6 +54,11 @@ import type { WorksheetView } from "../../../lib/replenishment/worksheet/view";
 import type { PurchasingActor } from "../../../services/purchasing/actor.server";
 import { loadPurchaseOrder } from "../../../services/purchasing/purchase-order-records.server";
 import {
+  deletePurchaseOrderDraft,
+  duplicatePurchaseOrder,
+  transitionPurchaseOrder,
+} from "../../../services/purchasing/purchase-orders.server";
+import {
   createSupplier,
   saveSupplierProduct,
 } from "../../../services/purchasing/suppliers.server";
@@ -1702,6 +1707,22 @@ describe("replenishment worksheets", () => {
           input({ incomingSource: "APP_PURCHASE_ORDERS" }),
         );
         expect(bySku(await linesOf(dbA(), next.id), "MER-750").incomingQuantity).toBe(0);
+
+        // Cancelling the order opens its row, and ordering it again makes a new order.
+        const rowOrder = async () => (await getWorksheetLine(dbA(), id, line.id))!.purchaseOrderNumber;
+        await transitionPurchaseOrder(dbA(), STAFF, purchaseOrder.id, purchaseOrder.version, "cancel");
+        expect(await rowOrder()).toBeNull();
+        const [again] = await createForSuppliers(dbA(), port, order);
+        expect(again).toMatchObject({ purchaseOrderNumber: "PO-1002", lines: 1, created: true });
+        expect(await rowOrder()).toBe("PO-1002");
+
+        // Deleting a draft frees its number for the next order; the row must not name that one.
+        const draft = await loadPurchaseOrder(dbA(), again.purchaseOrderId);
+        await deletePurchaseOrderDraft(dbA(), STAFF, draft.id, draft.version);
+        expect(await rowOrder()).toBeNull();
+        const reused = await duplicatePurchaseOrder(dbA(), STAFF, purchaseOrder.id);
+        expect(reused.poNumber).toBe("PO-1002");
+        expect(await rowOrder()).toBeNull();
       } finally {
         await migrationPrisma.$transaction([
           migrationPrisma.purchasingEvent.deleteMany(),
