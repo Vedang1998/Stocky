@@ -22,6 +22,9 @@ export type PurchaseOrderStatus = (typeof PURCHASE_ORDER_STATUSES)[number];
 /** Statuses whose remaining quantities count as incoming stock. */
 export const INCOMING_STATUSES = ["SENT", "ORDERED", "PARTIAL"] as const;
 
+/** Statuses of an order that is still open: a draft or still incoming. */
+export const OPEN_STATUSES = ["DRAFT", ...INCOMING_STATUSES] as const;
+
 /** Statuses a delivery can be received against. */
 export const RECEIVABLE_STATUSES = INCOMING_STATUSES;
 

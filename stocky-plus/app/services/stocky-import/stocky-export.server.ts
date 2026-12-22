@@ -12,7 +12,7 @@
 import { Prisma } from "@prisma/client";
 import { readZipEntries, ZipReadError } from "../../lib/zip.server";
 import { PurchasingError } from "../purchasing/errors";
-import { parseCsvRecords } from "../purchasing/line-import.server";
+import { parseCsvRecords } from "../purchasing/csv-import.server";
 import type { VariantRuleValues } from "../../lib/replenishment/rules.server";
 
 /** Largest export file accepted, in bytes (Stocky's are a few MB). */
