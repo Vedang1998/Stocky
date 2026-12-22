@@ -329,7 +329,8 @@ export default function PurchaseOrders() {
             <s-paragraph>
               One row per line, with PO number, Supplier, Quantity and a SKU,
               Barcode or Variant ID column. Rows with the same PO number become
-              one draft. Suppliers must already be in ProPo. If any row has a
+              one draft, which keeps the PO number as its supplier order
+              number. Suppliers must already be in ProPo. If any row has a
               problem, nothing is created.
             </s-paragraph>
             <s-text color="subdued">
