@@ -49,9 +49,14 @@ describe("app navigation", () => {
     for (const { links } of SETTINGS_SECTIONS) {
       for (const { href } of links) {
         const segments = href.split("/").filter(Boolean).join(".");
-        const candidates = [`${segments}.tsx`, `${segments.replace(/\.([^.]+)$/, "_.$1")}.tsx`];
-        const found = candidates.some((file) => existsSync(join(ROUTES_DIR, file)));
-        expect(found, `${href} has no route module`).toBe(true);
+        const candidates = [
+          `${segments}.tsx`,
+          `${segments.replace(/\.([^.]+)$/, "_.$1")}.tsx`,
+        ].map((file) => join(ROUTES_DIR, file));
+        const file = candidates.find((candidate) => existsSync(candidate));
+        expect(file, `${href} has no route module`).toBeDefined();
+        // A data-only route has a loader but no page; it would show raw JSON.
+        expect(readFileSync(file!, "utf8")).toMatch(/^export default function /m);
       }
     }
   });
