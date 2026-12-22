@@ -647,7 +647,7 @@ function ItemCell({ line }: { line: TransferLineView }) {
 }
 
 /** Part buttons the title bar holds before the parts fold into the card. */
-const MAX_HEADER_PARTS = 2;
+const MAX_HEADER_PARTS = 1;
 
 export default function TransferDetail() {
   const {

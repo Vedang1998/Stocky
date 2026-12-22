@@ -151,10 +151,6 @@ export default function PurchaseOrders() {
     exportLimit,
   } = useLoaderData<typeof loader>();
   const actionData = useActionData<typeof action>();
-  const fileError =
-    actionData && !actionData.ok
-      ? actionData.fieldErrors.ordersFile
-      : undefined;
   const exportParams = new URLSearchParams({ view: list.view });
   if (search) exportParams.set("q", search);
 
@@ -363,7 +359,6 @@ export default function PurchaseOrders() {
                 Import purchase orders
               </s-button>
             </s-stack>
-            {fileError && <s-text tone="critical">{fileError}</s-text>}
           </s-stack>
         </Form>
       </s-section>
