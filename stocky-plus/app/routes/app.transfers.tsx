@@ -249,11 +249,11 @@ export default function Transfers() {
             <s-table>
               <s-table-header-row>
                 <s-table-header listSlot="primary">Transfer</s-table-header>
-                <s-table-header>From</s-table-header>
-                <s-table-header>To</s-table-header>
+                <s-table-header listSlot="labeled">From</s-table-header>
+                <s-table-header listSlot="labeled">To</s-table-header>
                 <s-table-header listSlot="secondary">Status</s-table-header>
-                <s-table-header>Units</s-table-header>
-                <s-table-header>Created</s-table-header>
+                <s-table-header listSlot="labeled">Units</s-table-header>
+                <s-table-header listSlot="labeled">Created</s-table-header>
               </s-table-header-row>
               <s-table-body>
                 {transfers.map((transfer) => {

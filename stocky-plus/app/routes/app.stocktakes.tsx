@@ -270,11 +270,11 @@ export default function Stocktakes() {
             <s-table>
               <s-table-header-row>
                 <s-table-header listSlot="primary">Count</s-table-header>
-                <s-table-header>Location</s-table-header>
+                <s-table-header listSlot="labeled">Location</s-table-header>
                 <s-table-header listSlot="secondary">Status</s-table-header>
-                <s-table-header>Type</s-table-header>
-                <s-table-header>Counted</s-table-header>
-                <s-table-header>Started</s-table-header>
+                <s-table-header listSlot="labeled">Type</s-table-header>
+                <s-table-header listSlot="labeled">Counted</s-table-header>
+                <s-table-header listSlot="labeled">Started</s-table-header>
               </s-table-header-row>
               <s-table-body>
                 {stocktakes.map((stocktake) => {
