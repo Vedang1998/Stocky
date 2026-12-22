@@ -5,7 +5,7 @@
 import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
 import {
   getShopEntitlements,
-  requireCapability,
+  requireCapabilityToRead,
   requireCapabilityToStart,
 } from "../billing/entitlements.server";
 import type { LevelsActionResult, LevelsLoaderResult } from "../components/replenishment/types";
@@ -22,7 +22,7 @@ export const loader = async ({
   params,
 }: LoaderFunctionArgs): Promise<LevelsLoaderResult> => {
   const { admin, db } = await requireAdminTenant({ request, params });
-  requireCapability(await getShopEntitlements({ admin, db }), "core.replenishment");
+  requireCapabilityToRead(await getShopEntitlements({ admin, db }), "core.replenishment");
   const search = new URL(request.url).searchParams;
   try {
     const values = await getVariantRule(

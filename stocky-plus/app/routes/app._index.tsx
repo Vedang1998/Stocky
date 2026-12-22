@@ -36,6 +36,7 @@ import { readCatalogSyncStatus } from "../sync/sync-status.server";
 import { planSummary } from "../billing/plan-display";
 import {
   planLimitRefusal,
+  planLimitWarning,
   readPlanSnapshot,
   requireActivePlanSnapshot,
   snapshotAllowsChanges,
@@ -108,12 +109,17 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   // Home's only action, a catalog sync, stays open then: it is how the
   // counts come back down after the merchant archives or deactivates.
   const overLimit = planActive ? await planLimitRefusal(db, settings) : null;
+  // Close to a limit: say so before the block above applies. Both read the
+  // same cached counts.
+  const nearLimit =
+    planActive && !overLimit ? await planLimitWarning(db, settings) : null;
 
   return {
     plan: planSummary(settings, now),
     planActive,
     planEnded: snapshotHasEnded(settings, now),
     overLimit,
+    nearLimit,
     lowStock: {
       hasWorksheet: lowStock.worksheet !== null,
       generatedAt: lowStock.worksheet?.generatedAt.toISOString() ?? null,
@@ -184,6 +190,7 @@ export default function Dashboard() {
     planActive,
     planEnded,
     overLimit,
+    nearLimit,
     lowStock,
     overdueOrders,
     smallWins,
@@ -213,6 +220,13 @@ export default function Dashboard() {
           ended={planEnded}
           overLimit={overLimit}
         />
+      )}
+      {nearLimit && (
+        <s-banner tone="info" heading="Close to your ProPo plan's limits">
+          <s-paragraph>
+            {nearLimit} <s-link href="/app/billing">Open Billing</s-link>
+          </s-paragraph>
+        </s-banner>
       )}
       {syncStatus.attention && (
         <SyncAttentionBanner attention={syncStatus.attention} />

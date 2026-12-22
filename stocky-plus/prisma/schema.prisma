@@ -101,6 +101,8 @@ model Shop {
   purchasingEvents              PurchasingEvent[]
   purchaseOrderReceipts         PurchaseOrderReceipt[]
   purchaseOrderReceiptLines     PurchaseOrderReceiptLine[]
+  variantAverageCosts           VariantAverageCost[]
+  averageCostEvents             AverageCostEvent[]
   replenishmentSettings ReplenishmentSettings[]
   replenishmentVariantRules ReplenishmentVariantRule[]
   replenishmentLevelChanges ReplenishmentLevelChange[]
@@ -647,6 +649,86 @@ model PurchaseOrderReceiptLine {
   @@index([shopId, lineItemId])
 }
 
+enum AverageCostEventKind {
+  /// A starting average, before any receipt moved it.
+  OPENING
+  RECEIPT
+  RECEIPT_REVERSAL
+}
+
+/// How an event set the average; see `app/lib/purchasing/average-cost.ts`.
+enum AverageCostRule {
+  OPENING
+  FIRST_COST
+  WEIGHTED
+  NEGATIVE_STOCK_RESET
+  KEPT_STOCK_WOULD_BE_NEGATIVE
+  KEPT_NO_STOCK_LEFT
+  KEPT_COST_WOULD_BE_NEGATIVE
+  RESTORED
+}
+
+/// A variant's current average unit cost in shop currency, Stocky's way
+/// (Q-005). Only AverageCostEvent rows move it. A row with no average yet is
+/// what a receipt locks while it works out the first one.
+model VariantAverageCost {
+  id           String   @id @default(cuid())
+  shopId       String
+  variantGid   String   @db.VarChar(256)
+  averageCost  Decimal? @db.Decimal(20, 6)
+  currencyCode String?  @db.VarChar(8)
+  /// The event that set `averageCost`.
+  lastEventId  String?  @db.VarChar(64)
+  /// The average changed since it was last sent to Shopify's cost per item.
+  shopifyCostPending Boolean   @default(false)
+  /// The cost last sent to Shopify, rounded to cents, and when.
+  shopifyCost        Decimal?  @db.Decimal(20, 2)
+  shopifyCostSentAt  DateTime?
+  /// Why the last send failed; null after a send that worked.
+  shopifyCostError   String?   @db.VarChar(1000)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  shop Shop @relation(fields: [shopId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@unique([shopId, id])
+  @@unique([shopId, variantGid])
+  @@index([shopId, shopifyCostPending])
+}
+
+/// Every change to a variant's average cost, written once and never changed.
+model AverageCostEvent {
+  id              String               @id @default(cuid())
+  shopId          String
+  variantGid      String               @db.VarChar(256)
+  kind            AverageCostEventKind
+  rule            AverageCostRule
+  /// Units received (positive) or taken back out (negative); 0 for OPENING.
+  quantity        Int
+  /// Landed cost per unit of those units, or the starting cost; shop currency.
+  unitCost        Decimal              @db.Decimal(20, 6)
+  /// Available units across all locations just before; null for OPENING.
+  stockBefore     Int?
+  averageBefore   Decimal?             @db.Decimal(20, 6)
+  /// Null only for RESTORED: the reversed delivery had set the first average.
+  averageAfter    Decimal?             @db.Decimal(20, 6)
+  currencyCode    String               @db.VarChar(8)
+  /// Where an OPENING cost came from, for example "shopify_cost".
+  source          String?              @db.VarChar(32)
+  purchaseOrderId String?              @db.VarChar(64)
+  receiptId       String?              @db.VarChar(64)
+  receiptLineId   String?              @db.VarChar(64)
+  actorType       String               @db.VarChar(16)
+  actorId         String?              @db.VarChar(64)
+  createdAt       DateTime             @default(now())
+
+  shop Shop @relation(fields: [shopId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@unique([shopId, id])
+  @@unique([shopId, receiptLineId, kind])
+  @@index([shopId, variantGid, createdAt])
+}
+
 // ─── Shopify data cache ─────────────────────────────────────────────────────
 
 model ShopifyVariantCache {
@@ -761,6 +843,9 @@ model ShopSettings {
   subscriptionEndsAt  DateTime?
   /// When someone on the store closed or finished the first-run tour on Home.
   appTourClosedAt     DateTime?
+  /// End of the free trial as of the last plan read, while it is still
+  /// running; null once it has ended, or with no plan or no trial.
+  trialEndsAt         DateTime?
 
   @@index([shopId])
   @@unique([shopId, id])
@@ -2777,6 +2862,9 @@ model ReplenishmentSettings {
   defaultLeadTimeDays       Int?
   applyMinimumOrderQuantity Boolean                     @default(false)
   roundUpToPackSize         Boolean                     @default(false)
+  /// Send average costs to Shopify's cost per item. Only acted on where
+  /// FEATURE_COST_SYNC is on; overwrites the cost in Shopify.
+  syncAverageCostToShopify  Boolean                     @default(false)
   /// Optional worksheet columns the merchant shows; see `worksheet/columns.ts`.
   worksheetColumns          String[]                    @default(["sku", "supplier", "abc", "available", "incoming", "netUnits", "unitsPerDay", "daysOfStock"])
   createdAt                 DateTime                    @default(now())
