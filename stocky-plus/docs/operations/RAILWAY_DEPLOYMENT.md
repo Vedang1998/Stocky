@@ -113,7 +113,7 @@ A migration that replaces a function owned by `stocky_privacy_erasure_owner` or 
 
 ## PostgreSQL 18
 
-CI runs PostgreSQL 16; Railway runs 18. Checked by hand against a local PostgreSQL 18.7 (2026-12-22):
+Railway runs PostgreSQL 18 and Redis 8. CI runs its jobs on PostgreSQL 16 and Redis 7, and two more jobs that CI Gate requires on PostgreSQL 18 and Redis 8.2: they apply the release's steps, run its verifiers and run the four database suites whole. Also checked by hand against a local PostgreSQL 18.7 (2026-12-22):
 
 - The release step passes on an empty database and again on the result, over TLS, from the `Dockerfile.release` image.
 - `connection_limit` in the URL caps Prisma's pool alongside the TLS parameters (12 concurrent statements: 9 sessions on a 4-CPU machine without it, 3 with `connection_limit=3`).
@@ -122,7 +122,7 @@ CI runs PostgreSQL 16; Railway runs 18. Checked by hand against a local PostgreS
 - `test:db-isolation` 379 of 379, `test:tenant-access` 835 of 835, `test:migrations` 1,279 passed and 2 skipped.
 - `test:sync-integration` found one defect: shop data erasure failed on 18 because it reports a refused `ON DELETE RESTRICT` delete as `restrict_violation` (23001), not `foreign_key_violation` (23503). Fixed by migration `20261222060000_privacy_erasure_restrict_violation`; do not deploy a commit without it.
 
-Until CI has a PostgreSQL 18 job, repeat the suites on 18 before a deploy that changes migrations or database functions.
+CI repeats the suites on 18 on every full run, so a deploy needs no repeat by hand. CI does not build the release image or connect over TLS: repeat the first check when `Dockerfile.release` or the database URL form changes.
 
 ## Backups and retention
 
