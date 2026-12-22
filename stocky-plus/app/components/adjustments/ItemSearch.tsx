@@ -32,13 +32,12 @@ function addLine(textareaName: string, form: HTMLFormElement | null, code: strin
 export function AdjustmentItemSearch({ textareaName }: { textareaName: string }) {
   const search = useFetcher<typeof searchLoader>();
   const [query, setQuery] = useState("");
-  const [added, setAdded] = useState<string | null>(null);
+  const [added, setAdded] = useState<{ code: string; name: string }[]>([]);
   const items = search.data?.items ?? [];
   const searched = search.state === "idle" && search.data !== undefined;
 
   function run() {
     if (query.trim() === "") return;
-    setAdded(null);
     search.load(`/app/adjustments/search?q=${encodeURIComponent(query)}`);
   }
 
@@ -72,7 +71,7 @@ export function AdjustmentItemSearch({ textareaName }: { textareaName: string })
               key={item.variantGid}
               onClick={(event: { currentTarget: HTMLElement }) => {
                 addLine(textareaName, event.currentTarget.closest("form"), itemCode(item));
-                setAdded(item.displayName);
+                setAdded((list) => [...list, { code: itemCode(item), name: item.displayName }]);
               }}
             >
               {[item.displayName, item.sku && `SKU ${item.sku}`, item.barcode && `Barcode ${item.barcode}`]
@@ -87,11 +86,17 @@ export function AdjustmentItemSearch({ textareaName }: { textareaName: string })
           ) : null}
         </s-stack>
       ) : null}
-      {added ? (
-        <s-text color="subdued">
-          Added {added} to the list below with quantity 1. Change the quantity
-          there.
-        </s-text>
+      {added.length > 0 ? (
+        <s-stack direction="block" gap="small-200">
+          <s-text color="subdued">
+            Added below with quantity 1. Change the quantity there.
+          </s-text>
+          {added.map((entry, index) => (
+            <s-text key={`${entry.code}-${index}`} color="subdued">
+              {entry.name} — {entry.code}
+            </s-text>
+          ))}
+        </s-stack>
       ) : null}
     </s-stack>
   );
