@@ -1,7 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { LoaderFunctionArgs } from "react-router";
 import type { PrismaClient } from "@prisma/client";
-import { itemCode } from "../../components/adjustments/ItemSearch";
 import { parseAdjustmentLines } from "../../services/adjustments/adjustment-input";
 import {
   findVariantsByCode,
@@ -69,11 +68,11 @@ describe("adjustments item search", () => {
 
     const { items } = await searchAs(SHOP_A_DOMAIN, "loose tea");
     expect(items).toEqual([
-      { variantGid: a.variantGid, displayName: "Loose Tea", sku: null, barcode: null },
+      { variantGid: a.variantGid, code: a.variantGid, displayName: "Loose Tea", sku: null, barcode: null },
     ]);
 
     // The line the page writes resolves, on the server, to that one variant.
-    const code = itemCode(items[0]);
+    const code = items[0].code;
     expect(code).toBe(a.variantGid);
     const parsed = parseAdjustmentLines(`${code}, 4`, "ADJUST");
     if (!parsed.ok) throw new Error(parsed.errors.join(" "));

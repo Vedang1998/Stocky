@@ -5,15 +5,24 @@
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { LoaderFunctionArgs } from "react-router";
-import { itemCode } from "../components/adjustments/ItemSearch";
+import { parseAdjustmentLines } from "./adjustments/adjustment-input";
 
-const { requireAdminTenant, searchLiveVariants } = vi.hoisted(() => ({
-  requireAdminTenant: vi.fn(),
-  searchLiveVariants: vi.fn(),
-}));
+const { requireAdminTenant, searchLiveVariants, findVariantsByCode } = vi.hoisted(
+  () => ({
+    requireAdminTenant: vi.fn(),
+    searchLiveVariants: vi.fn(),
+    findVariantsByCode: vi.fn(),
+  }),
+);
 
 vi.mock("../tenant/require-admin-tenant.server", () => ({ requireAdminTenant }));
 vi.mock("./barcode-lookup.server", () => ({ searchLiveVariants }));
+vi.mock("./inventory-writes/variant-items.server", async () => {
+  const actual = await vi.importActual<
+    typeof import("./inventory-writes/variant-items.server")
+  >("./inventory-writes/variant-items.server");
+  return { ...actual, findVariantsByCode };
+});
 
 const { loader } = await import("../routes/app.adjustments_.search");
 
@@ -28,6 +37,8 @@ describe("adjustments product search", () => {
   beforeEach(() => {
     requireAdminTenant.mockReset();
     searchLiveVariants.mockReset();
+    findVariantsByCode.mockReset();
+    findVariantsByCode.mockResolvedValue([]);
   });
 
   it("searches the signed-in shop's database client and returns only what the page needs", async () => {
@@ -56,6 +67,7 @@ describe("adjustments product search", () => {
       items: [
         {
           variantGid: "gid://shopify/ProductVariant/1",
+          code: "gid://shopify/ProductVariant/1",
           displayName: "House Red",
           sku: null,
           barcode: null,
@@ -72,10 +84,68 @@ describe("adjustments product search", () => {
     expect(searchLiveVariants).not.toHaveBeenCalled();
   });
 
-  it("writes the SKU, then the barcode, and the variant ID for a product with neither", () => {
-    const base = { variantGid: "gid://shopify/ProductVariant/9", displayName: "Tea" };
-    expect(itemCode({ ...base, sku: "TEA-1", barcode: "123" })).toBe("TEA-1");
-    expect(itemCode({ ...base, sku: null, barcode: "123" })).toBe("123");
-    expect(itemCode({ ...base, sku: null, barcode: null })).toBe(base.variantGid);
+  const variant = (n: number, sku: string | null, barcode: string | null) => ({
+    variantGid: `gid://shopify/ProductVariant/${n}`,
+    productGid: "gid://shopify/Product/1",
+    displayName: `Item ${n}`,
+    productTitle: "Item",
+    variantTitle: "Default Title",
+    sku,
+    barcode,
+    imageUrl: null,
+  });
+  const cached = (n: number, sku: string | null, barcode: string | null) => ({
+    shopifyVariantId: `gid://shopify/ProductVariant/${n}`,
+    title: "Item",
+    sku,
+    barcode,
+    inventoryItemId: null,
+  });
+  const codesFor = async (
+    found: ReturnType<typeof variant>[],
+    catalog: ReturnType<typeof cached>[],
+  ) => {
+    requireAdminTenant.mockResolvedValue({ db: {} });
+    searchLiveVariants.mockResolvedValue({ variants: found, truncated: false });
+    findVariantsByCode.mockResolvedValue(catalog);
+    return (await call("x")).items.map((item) => item.code);
+  };
+
+  it("writes the SKU, then the barcode, and the variant ID for a product with neither", async () => {
+    const found = [variant(1, "TEA-1", "111"), variant(2, null, "222"), variant(3, null, null)];
+    const catalog = [cached(1, "TEA-1", "111"), cached(2, null, "222"), cached(3, null, null)];
+    expect(await codesFor(found, catalog)).toEqual([
+      "TEA-1",
+      "222",
+      "gid://shopify/ProductVariant/3",
+    ]);
+  });
+
+  it("uses the variant ID when the SKU is empty or has spaces at an end", async () => {
+    const found = [variant(1, "", null), variant(2, " TEA-2", null)];
+    expect(await codesFor(found, [cached(1, "", null), cached(2, " TEA-2", null)])).toEqual([
+      "gid://shopify/ProductVariant/1",
+      "gid://shopify/ProductVariant/2",
+    ]);
+  });
+
+  it("uses the variant ID when two products share the SKU, so neither is refused as ambiguous", async () => {
+    const found = [variant(1, "DUP", null), variant(2, "DUP", null)];
+    const catalog = [cached(1, "DUP", null), cached(2, "DUP", null)];
+    expect(await codesFor(found, catalog)).toEqual([
+      "gid://shopify/ProductVariant/1",
+      "gid://shopify/ProductVariant/2",
+    ]);
+  });
+
+  it("uses the variant ID for a SKU that holds a comma", async () => {
+    expect(await codesFor([variant(1, "A,B", null)], [cached(1, "A,B", null)])).toEqual([
+      "gid://shopify/ProductVariant/1",
+    ]);
+  });
+
+  it("the line the page writes has no quantity and is refused until one is typed", () => {
+    expect(parseAdjustmentLines("TEA-1, ", "SET").ok).toBe(false);
+    expect(parseAdjustmentLines("TEA-1, 5", "SET").ok).toBe(true);
   });
 });
