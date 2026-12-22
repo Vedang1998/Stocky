@@ -180,7 +180,7 @@ export default function PurchaseOrders() {
                     <s-text color="subdued">{label}</s-text>
                     <s-heading>{count}</s-heading>
                     {key === "overdue" && count > 0 ? (
-                      <s-badge tone="critical">{hint}</s-badge>
+                      <s-badge tone="warning">{hint}</s-badge>
                     ) : (
                       <s-text color="subdued">{hint}</s-text>
                     )}
