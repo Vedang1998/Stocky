@@ -290,6 +290,63 @@ describe("Home page plan gate (SEC-18)", () => {
     });
   });
 
+  describe("a shop close to its plan's limits", () => {
+    beforeEach(() => {
+      db.shopSettings.findUnique.mockResolvedValue({
+        subscriptionActive: true,
+        subscriptionPlan: "essentials",
+        subscriptionEndsAt: null,
+      });
+      db.shopifyVariantFact.count.mockResolvedValue(2_000);
+    });
+    afterEach(() => {
+      db.shopifyVariantFact.count.mockResolvedValue(1);
+    });
+
+    it("warns before the block, without pausing anything", async () => {
+      page.loaderData = await load();
+      const { default: Dashboard } = await import("../routes/app._index");
+
+      const html = renderToStaticMarkup(createElement(Dashboard));
+
+      expect(page.loaderData).toMatchObject({
+        planActive: true,
+        overLimit: null,
+      });
+      expect(html).toContain(
+        'heading="Close to your ProPo plan&#x27;s limits"',
+      );
+      expect(html).toContain(
+        "Close to the Essentials plan&#x27;s limits: 2,000 active variants of 2,500.",
+      );
+      expect(html).not.toContain("over its ProPo plan");
+      // One count per limit serves both the block check and the warning.
+      expect(db.shopifyVariantFact.count).toHaveBeenCalledTimes(1);
+      expect(await post(WRITES[0])).toEqual({ synced: true });
+    });
+
+    it("shows only the block once a limit is exceeded", async () => {
+      db.shopifyVariantFact.count.mockResolvedValue(2_600);
+
+      const data = await load();
+
+      expect(data.overLimit).toContain("Over the Essentials plan");
+      expect(data.nearLimit).toBeNull();
+    });
+
+    it("warns no one without an active plan", async () => {
+      db.shopSettings.findUnique.mockResolvedValue({
+        subscriptionActive: false,
+        subscriptionPlan: "essentials",
+      });
+
+      const data = await load();
+
+      expect(data.nearLimit).toBeNull();
+      expect(db.shopifyVariantFact.count).not.toHaveBeenCalled();
+    });
+  });
+
   it("hands Home a few low-stock lines with a readable name, not the alert table", async () => {
     db.shopSettings.findUnique.mockResolvedValue({ subscriptionActive: true });
     loadLowStockPreview.mockResolvedValue({

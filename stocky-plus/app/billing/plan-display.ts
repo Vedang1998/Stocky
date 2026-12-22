@@ -4,6 +4,7 @@
  */
 import {
   PLAN_ENDED_MESSAGE,
+  isNearingLimit,
   snapshotHasEnded,
   trialEndsAt,
   type PlanUsage,
@@ -72,6 +73,8 @@ export interface PlanTermRow {
   value: string;
   /** Measured usage is above the plan limit. */
   overLimit: boolean;
+  /** An enforced limit the measured usage is close to (Home warns too). */
+  nearLimit: boolean;
 }
 
 function capped(limit: number | null, unit = ""): string {
@@ -85,13 +88,15 @@ function metered(
   used: number | null | undefined,
   usedSuffix: string,
   fallback: string,
-): Pick<PlanTermRow, "value" | "overLimit"> {
+  enforced = true,
+): Pick<PlanTermRow, "value" | "overLimit" | "nearLimit"> {
   if (limit === null || used === null || used === undefined) {
-    return { value: fallback, overLimit: false };
+    return { value: fallback, overLimit: false, nearLimit: false };
   }
   return {
     value: `${count.format(used)} of ${count.format(limit)} ${usedSuffix}`,
     overLimit: used > limit,
+    nearLimit: enforced && isNearingLimit({ used, allowed: limit }),
   };
 }
 
@@ -138,6 +143,7 @@ export function planTermRows(
         limits.monthlyPurchaseOrders === null
           ? "Unlimited, subject to fair use"
           : capped(limits.monthlyPurchaseOrders, " per billing month"),
+        false,
       ),
     },
     {
@@ -145,6 +151,7 @@ export function planTermRows(
       label: "Support",
       value: SUPPORT_LABELS[plan.supportLevel],
       overLimit: false,
+      nearLimit: false,
     },
   ];
 }

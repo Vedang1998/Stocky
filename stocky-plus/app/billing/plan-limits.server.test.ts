@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { TenantDb } from "../tenant/tenant-db.server";
 import {
   findPlanLimitBreaches,
+  findPlanLimitStatus,
   forgetPlanLimitCountsForTests,
   PLAN_LIMIT_CACHE_MS,
 } from "./plan-limits.server";
@@ -46,6 +47,27 @@ describe("findPlanLimitBreaches", () => {
       { limit: "locations", used: 7, allowed: 5 },
       { limit: "activeVariants", used: 40_000, allowed: 15_000 },
     ]);
+  });
+
+  it("reports limits within the plan but at 80% or more as nearing, from the same counts", async () => {
+    const shop = db(4, 15_000);
+    expect(await findPlanLimitStatus(shop, growth)).toEqual({
+      breaches: [],
+      nearing: [
+        { limit: "locations", used: 4, allowed: 5 },
+        { limit: "activeVariants", used: 15_000, allowed: 15_000 },
+      ],
+    });
+    expect(shop.shopifyLocationFact.count).toHaveBeenCalledTimes(1);
+    expect(shop.shopifyVariantFact.count).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not call a limit nearing once it is exceeded, or below 80%", async () => {
+    const shop = db(6, 11_999);
+    expect(await findPlanLimitStatus(shop, growth)).toEqual({
+      breaches: [{ limit: "locations", used: 6, allowed: 5 }],
+      nearing: [],
+    });
   });
 
   it("skips a limit the plan leaves open", async () => {
