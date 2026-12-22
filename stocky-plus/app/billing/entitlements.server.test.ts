@@ -1,4 +1,5 @@
 import { Prisma } from "@prisma/client";
+import { HttpResponseError } from "@shopify/shopify-api";
 import { UNSAFE_ErrorResponseImpl as ErrorResponseImpl } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { describeRouteError } from "../lib/route-error";
@@ -543,19 +544,111 @@ describe("requireActivePlanSnapshot", () => {
       }
     });
 
-    it("pauses no one when Shopify answers a request with an HTTP error (R244-1)", async () => {
-      vi.spyOn(console, "error").mockImplementation(() => {});
-      const rejected = {
-        graphql: vi.fn(async () => {
-          throw new Response(null, { status: 401 });
-        }),
-      };
+    const httpError = (code: number) =>
+      new HttpResponseError({
+        message: `Received an error response (${code}) from Shopify`,
+        code,
+        statusText: "",
+      });
 
-      expect(((await gate(endedDb().db, rejected)) as Response).status).toBe(
-        403,
-      );
-      const renewed = fakeAdmin([adminSubscription()]);
-      expect(await gate(endedDb().db, renewed)).toBe("allowed");
+    it.each([
+      [
+        "a 401 Response (embedded client)",
+        () => new Response(null, { status: 401 }),
+      ],
+      [
+        "a 403 Response (embedded client)",
+        () => new Response(null, { status: 403 }),
+      ],
+      ["a 401 HttpResponseError (offline POS client)", () => httpError(401)],
+    ])(
+      "pauses no one when Shopify refuses the request's session with %s (R244-1, R299-3)",
+      async (_, refusal) => {
+        vi.spyOn(console, "error").mockImplementation(() => {});
+        const rejected = {
+          graphql: vi.fn(async () => {
+            throw refusal();
+          }),
+        };
+
+        expect(((await gate(endedDb().db, rejected)) as Response).status).toBe(
+          403,
+        );
+        const renewed = fakeAdmin([adminSubscription()]);
+        expect(await gate(endedDb().db, renewed)).toBe("allowed");
+      },
+    );
+
+    it.each([
+      [
+        "a 503 Response (embedded client)",
+        () => new Response(null, { status: 503 }),
+      ],
+      [
+        "a 429 Response (embedded client)",
+        () => new Response(null, { status: 429 }),
+      ],
+      ["a 503 HttpResponseError (offline POS client)", () => httpError(503)],
+    ])(
+      "pauses the shop's reads when Shopify is down or throttling, shown by %s (R299-1)",
+      async (_, failure) => {
+        vi.spyOn(console, "error").mockImplementation(() => {});
+        const down = {
+          graphql: vi.fn(async () => {
+            throw failure();
+          }),
+        };
+
+        expect(((await gate(endedDb().db, down)) as Response).status).toBe(403);
+        const next = fakeAdmin([adminSubscription()]);
+        expect(((await gate(endedDb().db, next)) as Response).status).toBe(403);
+        expect(next.graphql).not.toHaveBeenCalled();
+      },
+    );
+
+    it("answers within the time limit when the client is never made, and pauses no one (R299-2)", async () => {
+      vi.useFakeTimers();
+      try {
+        vi.spyOn(console, "error").mockImplementation(() => {});
+        const neverBuilt = vi.fn(() => new Promise<never>(() => {}));
+
+        const first = gate(endedDb().db, neverBuilt);
+        await vi.advanceTimersByTimeAsync(ENDED_PLAN_READ_TIMEOUT_MS);
+        expect(((await first) as Response).status).toBe(403);
+
+        // The next request makes its own client and asks Shopify.
+        const renewed = fakeAdmin([adminSubscription()]);
+        expect(await gate(endedDb().db, renewed)).toBe("allowed");
+        expect(renewed.graphql).toHaveBeenCalledTimes(1);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("makes the client once for requests that arrive together (R299-4, R299-5)", async () => {
+      vi.useFakeTimers();
+      try {
+        let built: (admin: unknown) => void = () => {};
+        const builder = vi.fn(
+          () =>
+            new Promise((resolve) => {
+              built = resolve;
+            }),
+        );
+
+        const requests = Array.from({ length: 5 }, () =>
+          gate(endedDb().db, builder),
+        );
+        await vi.advanceTimersByTimeAsync(100);
+        const admin = fakeAdmin([adminSubscription()]);
+        built(admin);
+
+        expect(await Promise.all(requests)).toEqual(Array(5).fill("allowed"));
+        expect(builder).toHaveBeenCalledTimes(1);
+        expect(admin.graphql).toHaveBeenCalledTimes(1);
+      } finally {
+        vi.useRealTimers();
+      }
     });
 
     it("keeps each shop's read and pause to that shop (R244-2)", async () => {

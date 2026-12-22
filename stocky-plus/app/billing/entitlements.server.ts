@@ -3,6 +3,7 @@
  * what a shop may do; they never compare plan names or prices themselves.
  */
 import { Prisma } from "@prisma/client";
+import { HttpResponseError } from "@shopify/shopify-api";
 import type { AdminGraphQLClient } from "../services/shopify-gql.server";
 import type { TenantDb } from "../tenant/tenant-db.server";
 import {
@@ -323,10 +324,11 @@ async function storeIfUnchanged(
  * the next request sees a renewed plan or no plan and reads Shopify no more
  * (a subscription still listed past its end counts as no plan, R207-4). A
  * failed or slow read is logged and the stored plan decides. Requests of one
- * shop share the read in flight, and after Shopify fails or does not answer
+ * shop share the read in flight, including making its client, all under the
+ * same time limit (R299-2, R299-5). After Shopify fails or does not answer
  * they decide on the stored plan for `ENDED_PLAN_READ_PAUSE_MS` before
- * reading again (R212-3). A failure of this request's own (its client cannot
- * be made, or Shopify answers it with an HTTP error) pauses no one (R244-1).
+ * reading again (R212-3). A client that cannot be made in time, and Shopify
+ * refusing the session (401, 403), pause no one (R244-1, R299-1).
  */
 export async function readPlanSnapshot(
   db: TenantDb,
@@ -348,20 +350,16 @@ export async function readPlanSnapshot(
     if (Date.now() - earlier.failedAt < ENDED_PLAN_READ_PAUSE_MS) return stored;
     endedPlanReads.delete(shopId);
   }
-  let read = earlier?.read;
+  const shared =
+    earlier?.read !== undefined
+      ? earlier
+      : startEndedPlanRead(db, admin, stored);
   try {
-    if (!read) {
-      // Inside the try: a builder that throws at once is this request's
-      // failure (R244-4). Another request may have started the read while
-      // this one made its client.
-      const client = await (typeof admin === "function" ? admin() : admin);
-      read =
-        endedPlanReads.get(shopId)?.read ??
-        startEndedPlanRead(db, client, stored);
-    }
-    return await withTimeout(read, ENDED_PLAN_READ_TIMEOUT_MS);
+    return await withTimeout(shared.read, ENDED_PLAN_READ_TIMEOUT_MS);
   } catch (error) {
-    if (read && pausesReads(error)) pauseAfter(shopId, read);
+    // No client in time: the next request makes its own, and no one pauses.
+    if (!shared.built) forget(shopId, shared.read);
+    else if (pausesReads(error)) pauseAfter(shopId, shared.read);
     console.error(
       "[billing] reading an ended plan again failed:",
       describeFailure(error),
@@ -380,25 +378,46 @@ export async function readPlanSnapshot(
 export const ENDED_PLAN_READ_PAUSE_MS = 30_000;
 
 /**
+ * A gate read of an ended plan in flight. `built` turns true once its client
+ * is made, so a failure after that is Shopify's, not the client's.
+ */
+type SharedRead = {
+  read: Promise<EntitlementSnapshot | null>;
+  built: boolean;
+  failedAt?: undefined;
+};
+
+/**
  * Per shop, in this process: the gate read of an ended plan in flight, which
  * every request of that shop shares, or when the last one failed.
  */
 const endedPlanReads = new Map<
   string,
-  | { read: Promise<EntitlementSnapshot | null>; failedAt?: undefined }
-  | { read?: undefined; failedAt: number }
+  SharedRead | { read?: undefined; failedAt: number }
 >();
 
 function startEndedPlanRead(
   db: TenantDb,
-  admin: AdminGraphQLClient,
+  admin: PlanReadAdmin,
   stored: EntitlementSnapshot,
-): Promise<EntitlementSnapshot | null> {
+): SharedRead {
   const { shopId } = db.authority;
-  const read = readShopEntitlements({ admin, db }).then((entitlements) =>
-    storeIfUnchanged(db, stored, entitlementSnapshot(entitlements)),
-  );
-  endedPlanReads.set(shopId, { read });
+  const shared: SharedRead = {
+    built: false,
+    // Inside the chain: a builder that throws at once fails this read like
+    // one that rejects (R244-4).
+    read: Promise.resolve()
+      .then(() => (typeof admin === "function" ? admin() : admin))
+      .then((client) => {
+        shared.built = true;
+        return readShopEntitlements({ admin: client, db });
+      })
+      .then((entitlements) =>
+        storeIfUnchanged(db, stored, entitlementSnapshot(entitlements)),
+      ),
+  };
+  const { read } = shared;
+  endedPlanReads.set(shopId, shared);
   // When the read lands, even after its waiters stopped waiting: a success
   // ends the shop's entry or its pause, so the next ended request reads
   // again; a failure pauses only if this read is still the shop's current
@@ -409,22 +428,36 @@ function startEndedPlanRead(
       if (!entry?.read || entry.read === read) endedPlanReads.delete(shopId);
     },
     (error: unknown) => {
-      if (pausesReads(error)) pauseAfter(shopId, read);
-      else if (endedPlanReads.get(shopId)?.read === read) {
-        endedPlanReads.delete(shopId);
-      }
+      if (shared.built && pausesReads(error)) pauseAfter(shopId, read);
+      else forget(shopId, read);
     },
   );
-  return read;
+  return shared;
 }
 
 /**
- * Shopify down or not answering pauses the shop's reads. An HTTP error
- * `Response` belongs to the request's session (for a 401 the library has
- * already dropped the token), so the next request reads again (R244-1).
+ * Shopify down, throttling or not answering pauses the shop's reads. Shopify
+ * refusing the request's session (401, 403) does not: the next request, with
+ * its own session, reads again (R244-1). The embedded client throws these as
+ * a `Response`, the offline client used for POS as `HttpResponseError`
+ * (R299-1, R299-3).
  */
 function pausesReads(error: unknown): boolean {
-  return !(error instanceof Response);
+  const status =
+    error instanceof Response
+      ? error.status
+      : error instanceof HttpResponseError
+        ? error.response.code
+        : undefined;
+  return status !== 401 && status !== 403;
+}
+
+/** Ends the shop's entry if `read` is still the one in flight. */
+function forget(
+  shopId: string,
+  read: Promise<EntitlementSnapshot | null>,
+): void {
+  if (endedPlanReads.get(shopId)?.read === read) endedPlanReads.delete(shopId);
 }
 
 /**
