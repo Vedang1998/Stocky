@@ -309,9 +309,10 @@ function creationKey(
  * selection, one per supplier, then links each row to its order. A supplier
  * with more rows than one order holds gets several orders.
  *
- * Safe to repeat: if a request fails after an order was created but before
- * its rows were linked, the next attempt gets the same order back from
- * purchasing and finishes the links.
+ * Safe to repeat with the same rows: if a request fails after an order was
+ * created but before its rows were linked, the next attempt gets the same
+ * order back from purchasing and finishes the links. A next attempt with
+ * other rows ticked makes a new order, and the first draft stays.
  */
 export async function createDraftOrders(
   db: TenantDb,

@@ -6,6 +6,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
 import { Prisma } from "@prisma/client";
+import { forgetPlanLimitCountsForTests } from "../../../billing/plan-limits.server";
 import { resolveEntitlements } from "../../../billing/entitlements";
 import { PurchasingError } from "../../../services/purchasing/errors";
 import type { WorksheetHeader, WorksheetLine } from "./store.server";
@@ -73,7 +74,11 @@ vi.mock("./store.server", async (original) => ({
   loadWorksheetPage: mocks.loadWorksheetPage,
   getWorksheetTotals: mocks.getWorksheetTotals,
 }));
-vi.mock("./options.server", () => ({ loadSetupOptions: mocks.loadSetupOptions }));
+vi.mock("./options.server", () => ({
+  // A promise of its own: a mock listens to the ones it returns, which would
+  // hide a rejection the page left unhandled.
+  loadSetupOptions: async () => mocks.loadSetupOptions(),
+}));
 vi.mock("../rules.server", async (original) => ({
   ...(await original<typeof import("../rules.server")>()),
   applyRuleChanges: mocks.applyRuleChanges,
@@ -200,6 +205,26 @@ describe("worksheet page loader", () => {
     expect(data).toMatchObject({ locked: true, overLimit: null });
     expect(data.worksheet.id).toBe("ws_1");
     expect(mocks.loadWorksheetPage).toHaveBeenCalledWith(context.db, "ws_1", expect.anything());
+  });
+});
+
+describe("worksheet page loader when a read fails", () => {
+  it("answers with the failure and leaves no rejection unhandled, which would end the server", async () => {
+    const unhandled = vi.fn();
+    process.on("unhandledRejection", unhandled);
+    try {
+      mocks.loadSetupOptions.mockRejectedValue(new Error("options query failed"));
+      // The plan check answers after the options read has already failed.
+      forgetPlanLimitCountsForTests();
+      vi.mocked(context.db.shopifyLocationFact.count).mockImplementationOnce(
+        () => new Promise((resolve) => setTimeout(() => resolve(1), 30)),
+      );
+      await expect(loader(get())).rejects.toThrow("options query failed");
+      await new Promise((resolve) => setTimeout(resolve, 40));
+      expect(unhandled).not.toHaveBeenCalled();
+    } finally {
+      process.off("unhandledRejection", unhandled);
+    }
   });
 });
 

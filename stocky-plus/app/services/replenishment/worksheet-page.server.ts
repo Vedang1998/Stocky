@@ -110,7 +110,7 @@ export async function loadWorksheetScreen({
   entitlements,
   worksheet,
   search,
-  options: loadingOptions = loadSetupOptions(db),
+  options: loadingOptions,
 }: {
   db: TenantDb;
   tenant: TenantAuthority;
@@ -120,15 +120,15 @@ export async function loadWorksheetScreen({
   /** The shop's options, when the caller is already loading them. */
   options?: Promise<SetupOptions>;
 }) {
-  const access = await pagePlanLock(db, entitlements);
   const view = parseWorksheetView(search);
   const selection = worksheet.settings?.selection ?? null;
 
-  const [page, totals, orders, options, defaults, suppliers, columns] = await Promise.all([
+  const [access, page, totals, orders, options, defaults, suppliers, columns] = await Promise.all([
+    pagePlanLock(db, entitlements),
     loadWorksheetPage(db, worksheet.id, view),
     getWorksheetTotals(db, worksheet.id),
     getOrderGroups(db, worksheet.id),
-    loadingOptions,
+    loadingOptions ?? loadSetupOptions(db),
     getReplenishmentDefaults(db),
     selection?.supplierId ? purchasingSources.listSuppliers(db) : [],
     getWorksheetColumns(db),

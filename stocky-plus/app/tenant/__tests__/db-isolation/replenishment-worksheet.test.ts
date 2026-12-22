@@ -1350,11 +1350,30 @@ describe("replenishment worksheets", () => {
         groups: [{ supplierId: "sup_acme", lines: 1, units: 5 }],
       });
 
+      // Ticking the ordered row again takes nothing, nor do rows of another forecast.
+      const nothing = { bySupplier: new Map(), withoutSupplier: 0 };
+      await expect(
+        loadPendingSelection(dbA(), worksheet.id, { kind: "lines", lineIds: [merlot.id] }),
+      ).resolves.toEqual(nothing);
+      const other = await worksheetToOrder();
+      await expect(
+        loadPendingSelection(dbA(), other.id, {
+          kind: "lines",
+          lineIds: lines.map((line) => line.id),
+        }),
+      ).resolves.toEqual(nothing);
+      await expect(
+        loadPendingSelection(dbA(), worksheet.id, {
+          kind: "lines",
+          lineIds: Array.from({ length: 501 }, (_, index) => `line_${index}`),
+        }),
+      ).rejects.toThrow("Tick up to 500 rows at a time.");
+
       const fromB = await loadPendingSelection(dbB(), worksheet.id, {
         kind: "lines",
         lineIds: lines.map((line) => line.id),
       });
-      expect(fromB).toEqual({ bySupplier: new Map(), withoutSupplier: 0 });
+      expect(fromB).toEqual(nothing);
     });
 
     it("groups the rows to order by supplier with an estimated cost", async () => {

@@ -1130,6 +1130,11 @@ describe("purchasing ledger", () => {
       await receiveUnits(received.id, WIDGET, 10, "PARTIAL");
       const cancelled = await draft(supplierId, lines);
       await transitionPurchaseOrder(dbA, STAFF, cancelled.id, 1, "cancel");
+      const archived = await draft(supplierId, lines);
+      await migrationPrisma.purchaseOrder.update({
+        where: { id: archived.id },
+        data: { archivedAt: new Date() },
+      });
 
       expect(await getOpenOrderNumbers(dbA, [WIDGET, GADGET])).toEqual({
         [WIDGET]: [first.poNumber, sent.poNumber],

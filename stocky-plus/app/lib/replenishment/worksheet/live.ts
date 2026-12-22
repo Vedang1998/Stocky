@@ -48,22 +48,28 @@ export function parseLiveChoice(search: URLSearchParams): LiveChoice | null {
   };
 }
 
+/** Always names the location: an empty search means nothing was chosen. */
 export function liveChoiceSearch(choice: LiveChoice): URLSearchParams {
-  const search = new URLSearchParams();
-  if (choice.scopeKey !== SHOP_SCOPE) search.set("scope", choice.scopeKey);
+  const search = new URLSearchParams({ scope: choice.scopeKey });
   if (choice.supplierId) search.set("supplier", choice.supplierId);
   else if (choice.vendor) search.set("vendor", choice.vendor);
   return search;
 }
 
-/** The choice a forecast answers; null when its settings can't be read. */
+/**
+ * The choice a forecast answers. Null when its settings can't be read, or
+ * when it covers fewer products than a choice names: a product type, or one
+ * vendor's products from one supplier.
+ */
 export function choiceOf(header: ForecastHeader): LiveChoice | null {
   const selection = header.settings?.selection;
-  if (!selection || selection.productType) return null;
+  if (!selection || selection.productType || (selection.supplierId && selection.vendor)) {
+    return null;
+  }
   return {
     scopeKey: header.scopeKey,
     supplierId: selection.supplierId,
-    vendor: selection.supplierId ? null : selection.vendor,
+    vendor: selection.vendor,
   };
 }
 

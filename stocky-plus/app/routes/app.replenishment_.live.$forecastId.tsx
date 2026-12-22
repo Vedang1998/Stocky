@@ -108,8 +108,9 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
     age: forecastAge(worksheet.asOfLocalDate, localDateOf(new Date(), worksheet.timeZone)),
     newerForecastId: newest && newest.id !== worksheet.id ? newest.id : null,
     picker: {
-      // A forecast filtered by product type is shown as all products of its location.
+      // From a forecast with its own filters, a new location means all its products.
       choice: choice ?? { scopeKey: worksheet.scopeKey, supplierId: null, vendor: null },
+      ownProducts: choice == null,
       locations: options.locations,
       vendors: options.vendors,
       suppliers: suppliers.map((supplier) => ({ id: supplier.id, name: supplier.name })),
@@ -254,6 +255,7 @@ function LiveReplenishmentPage() {
             locations={data.picker.locations}
             suppliers={data.picker.suppliers}
             vendors={data.picker.vendors}
+            ownProducts={data.picker.ownProducts}
           />
           <s-stack direction="block" gap="small-200">
             <s-stack direction="inline" gap="small-200" alignItems="center">

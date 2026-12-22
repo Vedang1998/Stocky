@@ -320,6 +320,17 @@ describe("Run forecast from the empty table", () => {
 });
 
 describe("the forecast table", () => {
+  it("says when the forecast has its own filters instead of naming all products", async () => {
+    const mixed = forecast("ws_1");
+    mixed.settings!.selection = { vendor: "Acme", productType: null, supplierId: "sup_1" };
+    mocks.listWorksheets.mockResolvedValue([mixed]);
+    mocks.getWorksheet.mockResolvedValue(mixed);
+    await expect(tableLoader(tableGet())).resolves.toMatchObject({ picker: { ownProducts: true } });
+
+    mocks.getWorksheet.mockResolvedValue(forecast("ws_1"));
+    await expect(tableLoader(tableGet())).resolves.toMatchObject({ picker: { ownProducts: false } });
+  });
+
   it("sends an old link for a replaced forecast to the newest one", async () => {
     mocks.getWorksheet.mockResolvedValue(null);
     const response = await thrown(() => tableLoader(tableGet("ws_gone")));
@@ -415,6 +426,16 @@ describe("the forecast table", () => {
     );
   });
 
+  it("changes nothing on a forecast the shop does not have", async () => {
+    mocks.getWorksheet.mockResolvedValue(null);
+    for (const intent of ["runForecast", "createOrders"]) {
+      const response = await thrown(() => tableAction(tablePost({ intent })));
+      expect(response.status).toBe(404);
+    }
+    expect(mocks.generateWorksheet).not.toHaveBeenCalled();
+    expect(mocks.createDraftOrders).not.toHaveBeenCalled();
+  });
+
   it("refuses every change without a plan, before the forecast is read", async () => {
     mocks.entitlements.mockResolvedValue(resolveEntitlements([]));
     const response = await thrown(() =>
@@ -425,7 +446,7 @@ describe("the forecast table", () => {
     expect(mocks.createDraftOrders).not.toHaveBeenCalled();
   });
 
-  it("lets only signed-in purchasing staff make changes", async () => {
+  it("changes nothing when the request fails sign-in", async () => {
     mocks.requirePurchasingContext.mockRejectedValue(new Response("Forbidden", { status: 403 }));
     const response = await thrown(() => tableAction(tablePost({ intent: "runForecast" })));
     expect(response.status).toBe(403);

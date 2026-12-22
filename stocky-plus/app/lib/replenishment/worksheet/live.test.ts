@@ -65,7 +65,8 @@ describe("the choice in the URL", () => {
   it("writes a choice back so that reading it gives the same choice", () => {
     const choice = { scopeKey: MAIN, supplierId: "sup_1", vendor: null };
     expect(parseLiveChoice(liveChoiceSearch(choice))).toEqual(choice);
-    expect(liveChoiceSearch(ALL).toString()).toBe("");
+    // All locations with all products is a choice too, not "nothing chosen".
+    expect(parseLiveChoice(liveChoiceSearch(ALL))).toEqual(ALL);
   });
 });
 
@@ -92,6 +93,15 @@ describe("which forecast is shown", () => {
   it("never matches a forecast filtered by product type or one it can't read", () => {
     expect(choiceOf(headers[2])).toBeNull();
     expect(choiceOf(headers[3])).toBeNull();
+  });
+
+  it("never takes one vendor's part of a supplier for the whole supplier", () => {
+    const part = header("part", {
+      selection: { vendor: "Merlot House", productType: null, supplierId: "sup_1" },
+    });
+    expect(choiceOf(part)).toBeNull();
+    expect(newestForecast([part], { ...ALL, supplierId: "sup_1" })).toBeNull();
+    expect(newestForecast([part], { ...ALL, vendor: "Merlot House" })).toBeNull();
   });
 
   it("has nothing to show for a shop without forecasts", () => {

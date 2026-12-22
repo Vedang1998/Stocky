@@ -14,6 +14,7 @@ export const TICK_FIELD = "orderLineId";
 type Option = { id: string; name: string };
 
 const ALL_PRODUCTS = "all";
+const OWN_PRODUCTS = "own";
 
 function productsValue(choice: LiveChoice): string {
   if (choice.supplierId) return `supplier:${choice.supplierId}`;
@@ -45,11 +46,14 @@ export function ForecastPicker({
   locations,
   suppliers,
   vendors,
+  ownProducts = false,
 }: {
   choice: LiveChoice;
   locations: Array<{ gid: string; name: string }>;
   suppliers: Option[];
   vendors: string[];
+  /** The shown forecast covers a mix of filters that is not in the list. */
+  ownProducts?: boolean;
 }) {
   const navigate = useNavigate();
   return (
@@ -70,11 +74,12 @@ export function ForecastPicker({
       </s-select>
       <s-select
         label="Products"
-        value={productsValue(choice)}
+        value={ownProducts ? OWN_PRODUCTS : productsValue(choice)}
         onChange={(event) =>
           navigate(liveChoiceHref(withProducts(choice, event.currentTarget.value)))
         }
       >
+        {ownProducts && <s-option value={OWN_PRODUCTS}>This forecast&apos;s filters</s-option>}
         <s-option value={ALL_PRODUCTS}>All products</s-option>
         {suppliers.length > 0 && (
           <s-option-group label="Supplier">
