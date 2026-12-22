@@ -454,6 +454,8 @@ All 52 approved merchant-owned models must be covered below.
 | `app/services/adjustments/adjustment.server.ts` | `db.inventoryOperation.findFirst` | 1 | service | InventoryOperation | global prisma + shop string | TenantDb scoped by TenantAuthority | TenantAuthority | converted | test:tenant-access | — | — |
 | `app/services/adjustments/adjustment.server.ts` | `db.inventoryOperation.findMany` | 2 | service | InventoryOperation | global prisma + shop string | TenantDb scoped by TenantAuthority | TenantAuthority | converted | test:tenant-access | — | — |
 | `app/services/adjustments/adjustment.server.ts` | `db.inventoryOperationLine.findMany` | 1 | service | InventoryOperationLine | global prisma + shop string | TenantDb scoped by TenantAuthority | TenantAuthority | converted | test:tenant-access | — | — |
+| `app/services/app-tour.server.ts` | `db.shopSettings.findUnique` | 1 | service | ShopSettings | global prisma + shop string | TenantDb scoped by TenantAuthority | TenantAuthority | converted | test:tenant-access | — | — |
+| `app/services/app-tour.server.ts` | `db.shopSettings.updateMany` | 1 | service | ShopSettings | global prisma + shop string | TenantDb scoped by TenantAuthority | TenantAuthority | converted | test:tenant-access | — | — |
 | `app/services/barcode-lookup.server.ts` | `db.shopifyProductFact.findMany` | 1 | service | ShopifyProductFact | global prisma + shop string | TenantDb scoped by TenantAuthority | TenantAuthority | converted | test:tenant-access | — | — |
 | `app/services/barcode-lookup.server.ts` | `db.shopifyVariantFact.findFirst` | 1 | service | ShopifyVariantFact | global prisma + shop string | TenantDb scoped by TenantAuthority | TenantAuthority | converted | test:tenant-access | — | — |
 | `app/services/barcode-lookup.server.ts` | `db.shopifyVariantFact.findMany` | 3 | service | ShopifyVariantFact | global prisma + shop string | TenantDb scoped by TenantAuthority | TenantAuthority | converted | test:tenant-access | — | — |
@@ -787,6 +789,11 @@ All 52 approved merchant-owned models must be covered below.
 | `app/sync/lifecycle.server.ts` | `$transaction` | 6 | other | — | Prisma $transaction | approved exception EX-SYNC-003 | pr4_sync_control_plane | approved exception | tenant:access:audit / test:tenant-access | EX-SYNC-003 | — |
 | `app/sync/replay.server.ts` | `$transaction` | 1 | other | — | Prisma $transaction | approved exception EX-SYNC-004 | pr4_sync_control_plane | approved exception | tenant:access:audit / test:tenant-access | EX-SYNC-004 | — |
 | `app/sync/uninstall.server.ts` | `$transaction` | 1 | other | — | Prisma $transaction | approved exception EX-SYNC-005 | pr4_sync_control_plane | approved exception | tenant:access:audit / test:tenant-access | EX-SYNC-005 | — |
+| `app/tenant/__tests__/admin-inventory-lookup.test.ts` | `prisma.shopSettings.count` | 1 | test | ShopSettings | direct prisma delegate | approved exception EX-TEST-038 | migration_tests | approved exception | allowlist EX-TEST-038 | EX-TEST-038 | PR 2 tenant-access PostgreSQL/Redis integration harness (exact file) |
+| `app/tenant/__tests__/admin-inventory-lookup.test.ts` | `prisma.shopSettings.createMany` | 1 | test | ShopSettings | direct prisma delegate | approved exception EX-TEST-038 | migration_tests | approved exception | allowlist EX-TEST-038 | EX-TEST-038 | PR 2 tenant-access PostgreSQL/Redis integration harness (exact file) |
+| `app/tenant/__tests__/admin-inventory-lookup.test.ts` | `prisma.shopSettings.create` | 1 | test | ShopSettings | direct prisma delegate | approved exception EX-TEST-038 | migration_tests | approved exception | allowlist EX-TEST-038 | EX-TEST-038 | PR 2 tenant-access PostgreSQL/Redis integration harness (exact file) |
+| `app/tenant/__tests__/admin-inventory-lookup.test.ts` | `prisma.shopSettings.deleteMany` | 3 | test | ShopSettings | direct prisma delegate | approved exception EX-TEST-038 | migration_tests | approved exception | allowlist EX-TEST-038 | EX-TEST-038 | PR 2 tenant-access PostgreSQL/Redis integration harness (exact file) |
+| `app/tenant/__tests__/admin-inventory-lookup.test.ts` | `prisma.shopSettings.findMany` | 1 | test | ShopSettings | direct prisma delegate | approved exception EX-TEST-038 | migration_tests | approved exception | allowlist EX-TEST-038 | EX-TEST-038 | PR 2 tenant-access PostgreSQL/Redis integration harness (exact file) |
 | `app/tenant/__tests__/authority.test.ts` | `prisma.shopSettings.createMany` | 1 | test | ShopSettings | direct prisma delegate | approved exception EX-TEST-002 | migration_tests | approved exception | allowlist EX-TEST-002 | EX-TEST-002 | PR 2 tenant-access PostgreSQL/Redis integration harness (exact file) |
 | `app/tenant/__tests__/authority.test.ts` | `prisma.shopSettings.deleteMany` | 1 | test | ShopSettings | direct prisma delegate | approved exception EX-TEST-002 | migration_tests | approved exception | allowlist EX-TEST-002 | EX-TEST-002 | PR 2 tenant-access PostgreSQL/Redis integration harness (exact file) |
 | `app/tenant/__tests__/authority.test.ts` | `prisma.supplier.deleteMany` | 1 | test | Supplier | direct prisma delegate | approved exception EX-TEST-002 | migration_tests | approved exception | allowlist EX-TEST-002 | EX-TEST-002 | PR 2 tenant-access PostgreSQL/Redis integration harness (exact file) |
@@ -1987,6 +1994,7 @@ All 52 approved merchant-owned models must be covered below.
     "EX-TEST-033",
     "EX-TEST-035",
     "EX-TEST-036",
+    "EX-TEST-038",
     "EX-TEST-039",
     "EX-TEST-040",
     "EX-TEST-041",
