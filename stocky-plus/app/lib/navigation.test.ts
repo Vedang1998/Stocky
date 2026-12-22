@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { APP_HOME, APP_NAV_ITEMS } from "./navigation";
+import { APP_HOME, APP_NAV_ITEMS, SETTINGS_SECTIONS } from "./navigation";
 
 const ROUTES_DIR = join(__dirname, "..", "routes");
 
@@ -38,24 +38,21 @@ describe("app navigation", () => {
     expect(new Set(items.map((item) => item.href)).size).toBe(items.length);
   });
 
-  it("follows the product navigation order for the sections that exist", () => {
-    const productOrder = [
-      "Home",
-      "Replenishment",
-      "Purchase orders",
-      "Receiving",
-      "Inventory",
-      "Stocktakes",
-      "Transfers",
-      "Suppliers",
-      "Labels",
-      "Reports",
-      "Alerts",
-      "Settings",
-    ];
-    const listed = items
-      .map((item) => item.label)
-      .filter((label) => productOrder.includes(label));
-    expect(listed).toEqual(productOrder.filter((label) => listed.includes(label)));
+  it("lists Suppliers and Reports among the first items and Settings last", () => {
+    const labels = APP_NAV_ITEMS.map((item) => item.label);
+    expect(labels.indexOf("Suppliers")).toBeLessThan(4);
+    expect(labels.indexOf("Reports")).toBeLessThan(4);
+    expect(labels.at(-1)).toBe("Settings");
+  });
+
+  it("links every settings destination to a page that renders", () => {
+    for (const { links } of SETTINGS_SECTIONS) {
+      for (const { href } of links) {
+        const segments = href.split("/").filter(Boolean).join(".");
+        const candidates = [`${segments}.tsx`, `${segments.replace(/\.([^.]+)$/, "_.$1")}.tsx`];
+        const found = candidates.some((file) => existsSync(join(ROUTES_DIR, file)));
+        expect(found, `${href} has no route module`).toBe(true);
+      }
+    }
   });
 });

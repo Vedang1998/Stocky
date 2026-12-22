@@ -2,6 +2,7 @@ import type { HeadersFunction, LoaderFunctionArgs } from "react-router";
 import { Form, useLoaderData } from "react-router";
 import { boundary } from "@shopify/shopify-app-react-router/server";
 import { submitOnEnter } from "../lib/submit-on-enter";
+import { EmptyState } from "../components/EmptyState";
 import { listSuppliers } from "../services/purchasing/suppliers.server";
 import { requireAdminTenant } from "../tenant/require-admin-tenant.server";
 
@@ -92,13 +93,20 @@ export default function Suppliers() {
           </Form>
 
           {suppliers.length === 0 ? (
-            <s-paragraph>
-              {search
-                ? `No ${archived ? "archived" : "active"} suppliers match “${search}”.`
-                : archived
-                  ? "No archived suppliers."
-                  : "No suppliers yet. Add the companies you buy stock from, then create purchase orders for them."}
-            </s-paragraph>
+            search || archived ? (
+              <s-paragraph>
+                {search
+                  ? `No ${archived ? "archived" : "active"} suppliers match “${search}”.`
+                  : "No archived suppliers."}
+              </s-paragraph>
+            ) : (
+              <EmptyState
+                heading="Add your first supplier"
+                primary={{ label: "Add supplier", href: "/app/suppliers/new" }}
+              >
+                Add the companies you buy stock from, then create purchase orders for them.
+              </EmptyState>
+            )
           ) : (
             <s-table>
               <s-table-header-row>

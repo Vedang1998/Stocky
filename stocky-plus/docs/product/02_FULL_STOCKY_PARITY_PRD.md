@@ -13,15 +13,17 @@ The application must reproduce every documented Stocky workflow that remains com
 - Home
 - Replenishment
 - Purchase orders
-- Receiving
-- Inventory
-- Stocktakes
-- Transfers
 - Suppliers
-- Labels
 - Reports
+- Transfers
+- Stocktakes
+- Adjustments
+- Inventory
+- Receiving
 - Alerts
-- Settings
+- Settings (plan and billing, replenishment defaults, average costs, adjustment reasons, labels, bundles)
+
+Order changed 22 Dec 2026 on the owner's decision to redo the screens before launch: daily buying and stock work first, Suppliers and Reports visible without "View more", Settings last.
 
 Avoid a second in-app sidebar. Use `s-app-nav` and concise names.
 
