@@ -101,7 +101,9 @@ export function describePurchasingEvent(
       const origin =
         details.source === "replenishment"
           ? " from replenishment suggestions"
-          : details.source === "duplicate" &&
+          : details.source === "file_import"
+            ? " from an imported file"
+            : details.source === "duplicate" &&
               typeof details.copiedFrom === "string"
             ? ` as a copy of ${details.copiedFrom}`
             : "";

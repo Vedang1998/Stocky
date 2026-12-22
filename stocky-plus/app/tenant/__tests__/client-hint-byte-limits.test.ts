@@ -8,6 +8,7 @@ import {
   denyConflictingClientShop,
   extractClientShopHints,
 } from "../client-shop.server";
+import { RequestBodyTooLargeError } from "../errors";
 import { SHOP_A_DOMAIN, SHOP_B_DOMAIN } from "./helpers";
 
 const shopA = {
@@ -302,47 +303,86 @@ describe("tenant request-byte and shop-hint tests (F-PR2R2-07/08)", () => {
   });
 });
 
-describe("a larger multipart ceiling for a file-upload route (R251-1)", () => {
-  const upload = (fileBytes: number, shop?: string) => {
-    const form = new FormData();
-    form.set("intent", "check");
-    if (shop) form.set("shop", shop);
-    form.set("export", new Blob([new Uint8Array(fileBytes)]), "export.zip");
-    return new Request("https://example.com/app/stocky-import", { method: "POST", body: form });
-  };
-  const LIMIT = 30_000_000;
+describe("a file-upload route's own multipart ceiling", () => {
+  const ROUTE_LIMIT = 2_000_000;
 
-  it("refuses a 2 MB upload at the default ceiling", async () => {
-    await expect(denyConflictingClientShop(upload(2_000_000), shopA)).rejects.toMatchObject({
-      code: "client_shop_hint_limit",
+  const upload = (fileBytes: number, fields: Record<string, string> = {}) => {
+    const form = new FormData();
+    for (const [name, value] of Object.entries(fields)) form.set(name, value);
+    form.set("file", new Blob([new Uint8Array(fileBytes)]), "file.csv");
+    return new Request("https://example.com/app/upload", {
+      method: "POST",
+      body: form,
     });
+  };
+
+  it("refuses a form over 1 MiB on a route that names no ceiling", async () => {
+    const refusal: unknown = await denyConflictingClientShop(
+      upload(1_500_000),
+      shopA,
+    ).catch((error: unknown) => error);
+
+    expect(refusal).toBeInstanceOf(RequestBodyTooLargeError);
+    expect(refusal).toMatchObject({ code: "client_shop_hint_limit" });
   });
 
-  it("reads a 2 MB upload under the route's own ceiling, and still checks its fields", async () => {
+  it("reads a form over 1 MiB under the route's ceiling and still inspects its fields", async () => {
     await expect(
-      denyConflictingClientShop(upload(2_000_000), shopA, undefined, { maxMultipartBytes: LIMIT }),
-    ).resolves.toBeUndefined();
-    await expect(
-      denyConflictingClientShop(upload(2_000_000, SHOP_B_DOMAIN), shopA, undefined, {
-        maxMultipartBytes: LIMIT,
+      denyConflictingClientShop(upload(1_500_000), shopA, undefined, {
+        maxMultipartBytes: ROUTE_LIMIT,
       }),
+    ).resolves.toBeUndefined();
+
+    await expect(
+      denyConflictingClientShop(
+        upload(1_500_000, { shop: SHOP_B_DOMAIN }),
+        shopA,
+        undefined,
+        { maxMultipartBytes: ROUTE_LIMIT },
+      ),
     ).rejects.toMatchObject({ code: "client_shop_conflict" });
   });
 
-  it("still refuses a body over the route's ceiling", async () => {
+  it("refuses a form over the route's ceiling, also when the ceiling is under 1 MiB", async () => {
     await expect(
-      denyConflictingClientShop(upload(1_500_000), shopA, undefined, { maxMultipartBytes: 1_000_000 }),
-    ).rejects.toMatchObject({ code: "client_shop_hint_limit" });
+      denyConflictingClientShop(upload(ROUTE_LIMIT), shopA, undefined, {
+        maxMultipartBytes: ROUTE_LIMIT,
+      }),
+    ).rejects.toBeInstanceOf(RequestBodyTooLargeError);
+
+    await expect(
+      denyConflictingClientShop(upload(600_000), shopA, undefined, {
+        maxMultipartBytes: 500_000,
+      }),
+    ).rejects.toBeInstanceOf(RequestBodyTooLargeError);
   });
 
-  it("keeps the default ceiling for a JSON body", async () => {
-    const request = new Request("https://example.com/app/stocky-import", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ pad: "x".repeat(CLIENT_HINT_MAX_BODY_BYTES) }),
-    });
-    await expect(
-      denyConflictingClientShop(request, shopA, undefined, { maxMultipartBytes: LIMIT }),
-    ).rejects.toMatchObject({ code: "client_shop_hint_limit" });
+  it("keeps 1 MiB for JSON, URL-encoded and other bodies on that route", async () => {
+    const bodies: Array<[string, string]> = [
+      [
+        "application/json",
+        JSON.stringify({ pad: "x".repeat(CLIENT_HINT_MAX_BODY_BYTES) }),
+      ],
+      [
+        "application/x-www-form-urlencoded",
+        `pad=${"x".repeat(CLIENT_HINT_MAX_BODY_BYTES)}`,
+      ],
+      ["text/plain", "x".repeat(CLIENT_HINT_MAX_BODY_BYTES + 1)],
+    ];
+    for (const [contentType, body] of bodies) {
+      await expect(
+        denyConflictingClientShop(
+          new Request("https://example.com/app/upload", {
+            method: "POST",
+            headers: { "content-type": contentType },
+            body,
+          }),
+          shopA,
+          undefined,
+          { maxMultipartBytes: ROUTE_LIMIT },
+        ),
+        contentType,
+      ).rejects.toBeInstanceOf(RequestBodyTooLargeError);
+    }
   });
 });

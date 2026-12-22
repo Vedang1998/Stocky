@@ -19,7 +19,7 @@ import { describePurchasingEvent } from "../lib/purchasing/history";
 import { readPlanAccess } from "../services/inventory-writes/plan-access.server";
 import { actionFailure } from "../services/purchasing/action-result.server";
 import { MAX_CSV_IMPORT_BYTES } from "../services/purchasing/csv-import.server";
-import { requirePurchasingContext } from "../services/purchasing/actor.server";
+import { requireUploadContext } from "../services/purchasing/upload-context.server";
 import { PurchasingError } from "../services/purchasing/errors";
 import { listPurchasingEvents } from "../services/purchasing/events.server";
 import { readShopProfile } from "../services/purchasing/shop-profile.server";
@@ -118,11 +118,15 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
 const MAX_FORM_BYTES = 2 * MAX_CSV_IMPORT_BYTES;
 
 export const action = async ({ request, params }: ActionFunctionArgs) => {
-  const context = await requirePurchasingContext({ request, params });
-  await requireActivePlanSnapshot(context.db, context.admin);
-  if (Number(request.headers.get("Content-Length") ?? 0) > MAX_FORM_BYTES) {
+  const context = await requireUploadContext({
+    request,
+    params,
+    maxFormBytes: MAX_FORM_BYTES,
+  });
+  if (!context) {
     return actionFailure("importCatalog", "The file is larger than 1 MB.");
   }
+  await requireActivePlanSnapshot(context.db, context.admin);
   return runSupplierIntent(context, params.id ?? "", await request.formData());
 };
 
