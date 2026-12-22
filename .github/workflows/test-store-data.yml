@@ -1,0 +1,64 @@
+name: Test store sales data
+
+# Adds synthetic sales to the development test store every day, so ProPo's
+# sales speed, forecasts and reports run on weeks of realistic history.
+# Writes only to stocky-test-store.myshopify.com (enforced in the script).
+on:
+  schedule:
+    - cron: "15 9 * * *" # 04:15 New York time in winter: sells the shop's previous day
+  workflow_dispatch:
+    inputs:
+      command:
+        description: "catalogue (create missing sample products) or sell"
+        type: choice
+        options: [sell, catalogue]
+        default: sell
+      from:
+        description: "First day to sell, YYYY-MM-DD (blank = yesterday in shop time)"
+        type: string
+        required: false
+      to:
+        description: "Last day to sell, YYYY-MM-DD (blank = same as from)"
+        type: string
+        required: false
+      orders:
+        description: "Typical orders per day"
+        type: string
+        default: "300"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-store-data
+  cancel-in-progress: false
+
+jobs:
+  run:
+    name: Add sample data to test store
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    environment: test-store-data
+    defaults:
+      run:
+        working-directory: stocky-plus
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22.19.0"
+      - name: Run
+        env:
+          TEST_STORE_CLIENT_ID: ${{ secrets.TEST_STORE_CLIENT_ID }}
+          TEST_STORE_CLIENT_SECRET: ${{ secrets.TEST_STORE_CLIENT_SECRET }}
+          COMMAND: ${{ inputs.command || 'sell' }}
+          FROM_DAY: ${{ inputs.from }}
+          TO_DAY: ${{ inputs.to }}
+          ORDERS: ${{ inputs.orders || '300' }}
+        run: |
+          set -euo pipefail
+          args=("$COMMAND" --orders "$ORDERS")
+          if [ "$COMMAND" = sell ] && [ -n "$FROM_DAY" ]; then
+            args+=(--from "$FROM_DAY" --to "${TO_DAY:-$FROM_DAY}")
+          fi
+          npx -y tsx@4.19.3 scripts/test-store-data/run.ts "${args[@]}"
