@@ -323,8 +323,10 @@ async function storeIfUnchanged(
  * the next request sees a renewed plan or no plan and reads Shopify no more
  * (a subscription still listed past its end counts as no plan, R207-4). A
  * failed or slow read is logged and the stored plan decides. Requests of one
- * shop share the read in flight, and after a failure they decide on the
- * stored plan for `ENDED_PLAN_READ_PAUSE_MS` before reading again (R212-3).
+ * shop share the read in flight, and after Shopify fails or does not answer
+ * they decide on the stored plan for `ENDED_PLAN_READ_PAUSE_MS` before
+ * reading again (R212-3). A failure of this request's own (its client cannot
+ * be made, or Shopify answers it with an HTTP error) pauses no one (R244-1).
  */
 export async function readPlanSnapshot(
   db: TenantDb,
@@ -346,11 +348,20 @@ export async function readPlanSnapshot(
     if (Date.now() - earlier.failedAt < ENDED_PLAN_READ_PAUSE_MS) return stored;
     endedPlanReads.delete(shopId);
   }
-  const read = earlier?.read ?? startEndedPlanRead(db, admin, stored);
+  let read = earlier?.read;
   try {
+    if (!read) {
+      // Inside the try: a builder that throws at once is this request's
+      // failure (R244-4). Another request may have started the read while
+      // this one made its client.
+      const client = await (typeof admin === "function" ? admin() : admin);
+      read =
+        endedPlanReads.get(shopId)?.read ??
+        startEndedPlanRead(db, client, stored);
+    }
     return await withTimeout(read, ENDED_PLAN_READ_TIMEOUT_MS);
   } catch (error) {
-    pauseEndedPlanReads(shopId);
+    if (read && pausesReads(error)) pauseAfter(shopId, read);
     console.error(
       "[billing] reading an ended plan again failed:",
       describeFailure(error),
@@ -380,31 +391,52 @@ const endedPlanReads = new Map<
 
 function startEndedPlanRead(
   db: TenantDb,
-  admin: PlanReadAdmin,
+  admin: AdminGraphQLClient,
   stored: EntitlementSnapshot,
 ): Promise<EntitlementSnapshot | null> {
   const { shopId } = db.authority;
-  const read = Promise.resolve(typeof admin === "function" ? admin() : admin)
-    .then((client) => readShopEntitlements({ admin: client, db }))
-    .then((entitlements) =>
-      storeIfUnchanged(db, stored, entitlementSnapshot(entitlements)),
-    );
+  const read = readShopEntitlements({ admin, db }).then((entitlements) =>
+    storeIfUnchanged(db, stored, entitlementSnapshot(entitlements)),
+  );
   endedPlanReads.set(shopId, { read });
-  // When the read lands, even after its waiters stopped waiting, it ends the
-  // shop's entry: a success clears it, so the next ended request reads again,
-  // and a failure pauses. A newer read already in flight is left alone.
-  const settle = (next: () => void) => () => {
-    const entry = endedPlanReads.get(shopId);
-    if (!entry?.read || entry.read === read) next();
-  };
+  // When the read lands, even after its waiters stopped waiting: a success
+  // ends the shop's entry or its pause, so the next ended request reads
+  // again; a failure pauses only if this read is still the shop's current
+  // one. A newer read in flight is left alone.
   read.then(
-    settle(() => endedPlanReads.delete(shopId)),
-    settle(() => pauseEndedPlanReads(shopId)),
+    () => {
+      const entry = endedPlanReads.get(shopId);
+      if (!entry?.read || entry.read === read) endedPlanReads.delete(shopId);
+    },
+    (error: unknown) => {
+      if (pausesReads(error)) pauseAfter(shopId, read);
+      else if (endedPlanReads.get(shopId)?.read === read) {
+        endedPlanReads.delete(shopId);
+      }
+    },
   );
   return read;
 }
 
-function pauseEndedPlanReads(shopId: string): void {
+/**
+ * Shopify down or not answering pauses the shop's reads. An HTTP error
+ * `Response` belongs to the request's session (for a 401 the library has
+ * already dropped the token), so the next request reads again (R244-1).
+ */
+function pausesReads(error: unknown): boolean {
+  return !(error instanceof Response);
+}
+
+/**
+ * Starts the pause only while `read` is still the shop's read in flight: a
+ * pause already running is not moved forward by a later waiter's time-out,
+ * and a read that fails after its pause ended starts none (R244-3).
+ */
+function pauseAfter(
+  shopId: string,
+  read: Promise<EntitlementSnapshot | null>,
+): void {
+  if (endedPlanReads.get(shopId)?.read !== read) return;
   endedPlanReads.set(shopId, { failedAt: Date.now() });
 }
 
