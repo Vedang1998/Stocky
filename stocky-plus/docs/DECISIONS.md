@@ -705,8 +705,17 @@ Product decisions by the owner (Vedang), made on decision cards in the project's
 3. **Drop the `write_products` scope.** It is removed from `shopify.app.toml` in a reviewed PR and takes effect only when the owner approves the app configuration deploy.
 4. **Plan limits.** Locations and active variants are enforced. The users and reporting-history limits come off the Billing page for now.
 5. **Lapsed plan and documents in progress.** A shop whose plan has lapsed may finish documents already in progress, such as receiving a transfer in transit or returning stock from a cancelled transfer. Nothing new can be started without an active plan.
-6. **No plan on open.** A shop with no plan is sent straight to Shopify's plan selection page when it opens the app (App Store requirement 1.2.2).
+6. **No plan on open.** A shop with no plan is sent straight to Shopify's plan selection page when it opens the app (App Store requirement 1.2.2). Narrowed by the owner on 2026-12-22, on a decision card in the App Store thread: this is for a shop that never had a plan. A shop whose plan has ended opens on Home, where a banner says so, and can still read and export its records.
 7. **Replenishment follow-ups.** The replenishment lane owns two items: keeping a history of levels overwritten by bulk "Set levels", and a nightly order-facts reconcile.
 8. **OPEN-17** (a held uninstall and reinstall keeps the old uninstall time). The security lane picks and builds the fix after the launch-critical work.
 
 These decisions do not authorize a deploy, a Shopify configuration or scope change, a billing change or a live-store mutation. Each of those still needs the owner's own approval when it happens.
+
+## Owner cost decision, 2026-12-18
+
+Owner product decision by Vedang, given in the project chat on 2026-12-18 at 19:17 UTC ("1. Stockys way"), answering the question on cost authority. Like the 2026-12-11 decisions, it is an owner product decision and takes no D- number.
+
+1. **Cost authority is Stocky's way (closes Q-005).** ProPo keeps its own running average unit cost per variant in shop currency. Receiving a purchase order moves it: (average × stock + landed cost × units received) ÷ (stock + units received), with stock counted as available units across all locations just before the delivery. Stocky's two exceptions apply: when stock was below zero the average becomes the delivery's landed cost, and units taken back out leave the average unchanged when stock would go below zero. Stocktakes, adjustments and transfers do not move it. Every change is recorded once and never edited. Rules: `docs/purchasing/AVERAGE_COST.md`.
+2. **Shopify's cost per item is not changed by default.** Sending the average to Shopify's cost per item is built behind `FEATURE_COST_SYNC`, which stays off by default; a shop turns it on for itself only where the flag is on. Turning the flag on anywhere other than local development is the owner's call.
+
+This decision does not authorize a deploy, a Shopify configuration or scope change, or a live-store mutation.

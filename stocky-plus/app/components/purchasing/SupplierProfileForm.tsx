@@ -1,4 +1,5 @@
-import { Form, useNavigation } from "react-router";
+import { useNavigation } from "react-router";
+import { SaveBarForm } from "../SaveBarForm";
 import { submitOnEnter } from "../../lib/submit-on-enter";
 import type { SupplierProfileValues } from "../../services/purchasing/supplier-view.server";
 
@@ -11,6 +12,7 @@ export function SupplierProfileForm({
   values,
   contactMethods,
   fieldErrors,
+  failed,
   submitLabel,
   cancelHref,
 }: {
@@ -18,6 +20,8 @@ export function SupplierProfileForm({
   values: SupplierProfileValues;
   contactMethods: Array<{ value: string; label: string }>;
   fieldErrors: Record<string, string>;
+  /** The server refused this form's last save. */
+  failed: boolean;
   submitLabel: string;
   cancelHref?: string;
 }) {
@@ -27,7 +31,11 @@ export function SupplierProfileForm({
     navigation.formData?.get("intent") === intent;
 
   return (
-    <Form method="post" onKeyDown={submitOnEnter}>
+    <SaveBarForm
+      id="supplier-profile-save-bar"
+      failed={failed}
+      onKeyDown={submitOnEnter}
+    >
       <input type="hidden" name="intent" value={intent} />
       <s-stack direction="block" gap="base">
         <s-text-field
@@ -233,6 +241,6 @@ export function SupplierProfileForm({
           )}
         </s-stack>
       </s-stack>
-    </Form>
+    </SaveBarForm>
   );
 }

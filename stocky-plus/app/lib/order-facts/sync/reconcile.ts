@@ -6,6 +6,7 @@ import {
 } from "./apply-nominated";
 import {
   OrderObservationInFlightError,
+  probeReceiptBeforeShopifyIo,
   type OrderFactsTxnHost,
 } from "./apply-composition";
 import {
@@ -180,6 +181,23 @@ export async function runOrderFactsReconcileStep(input: {
     updatedAt: string;
   }): Promise<"applied" | "incomplete" | "held" | "stale"> => {
     const shopifyGid = listed.id;
+    const receipt = nominatedReceipt({
+      durableJobId: input.durableJobId,
+      shopifyGid,
+      sourceJobType: ORDER_FACTS_RECONCILE_JOB_TYPE,
+      // A job passes over its window more than once (it comes back for
+      // held-back orders, and it is retried). An order Shopify changed in
+      // between is a different receipt, so the later pass writes it.
+      listedUpdatedAt: listed.updatedAt,
+    });
+    // An order this job already wrote in the state the listing names is not
+    // read from Shopify again on a later pass (SEC177-N1).
+    const probed = await probeReceiptBeforeShopifyIo(
+      input.db,
+      input.shopId,
+      receipt,
+    );
+    if (probed === "already_applied") return "applied";
     let result;
     try {
       result = await applyNominatedOrderGid({
@@ -190,15 +208,7 @@ export async function runOrderFactsReconcileStep(input: {
         shopifyGid,
         sourceKind: "RECONCILE",
         observedAt: now,
-        receipt: nominatedReceipt({
-          durableJobId: input.durableJobId,
-          shopifyGid,
-          sourceJobType: ORDER_FACTS_RECONCILE_JOB_TYPE,
-          // A job passes over its window more than once (it comes back for
-          // held-back orders, and it is retried). An order Shopify changed in
-          // between is a different receipt, so the later pass writes it.
-          listedUpdatedAt: listed.updatedAt,
-        }),
+        receipt,
         listedUpdatedAt: listed.updatedAt,
         durableJobId: input.durableJobId,
         correlationId: input.correlationId,

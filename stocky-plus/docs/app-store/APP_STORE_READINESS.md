@@ -2,7 +2,7 @@
 
 What stands between the current code and a ProPo listing Shopify would accept. One list, three states: done, in progress, blocked on the owner. Kept by the App Store readiness lane; update it in the same pull request that changes an item.
 
-Last updated: 2026-12-17.
+Last updated: 2026-12-22.
 
 ## Done
 
@@ -36,9 +36,9 @@ Last updated: 2026-12-17.
 
 | Item | State |
 |---|---|
-| Database and Redis connections not required to use TLS (R-191) | Depends on the host; set `sslmode=require` in the database URLs and a `rediss://` Redis URL once it is chosen. |
-| Subscription status has not been observed against a real subscription, from either source, and no `app_subscriptions/update` delivery has been observed | Needs the plans below, the app configuration deployed, and a dev-store test with the $0 private test plan. |
-| A shop with no plan is sent to Shopify's plan selection when the app opens (1.2.2) | Owner decided 2026-12-11. Built and reviewed in #219, held until the owner says whether a shop whose plan lapsed goes there too (with #219 it lands on plan selection and reaches its records only by direct link). Until it merges nothing sends an unsubscribed merchant there. |
+| Database and Redis connections not required to use TLS (R-191) | On Railway the database URLs end in `?sslmode=require&uselibpqcompat=true` (plain `sslmode=require` fails in the `pg` driver against Railway's self-signed certificate). Redis is reached over Railway's private network without TLS. See `../operations/RAILWAY_DEPLOYMENT.md`. |
+| Subscription status has not been observed against a real subscription, from either source, and no `app_subscriptions/update` delivery has been observed | Needs the plans below, the app configuration deployed, and a dev-store test of choosing one of those plans. |
+| A shop that never had a plan is sent to Shopify's plan selection when the app opens (1.2.2); a shop whose plan has ended opens on Home, where a banner says so and its records can still be read and exported | Built in #219 (owner decisions 2026-12-11 and 2026-12-22), waiting for its second reading. Until it merges nothing sends an unsubscribed merchant to plan selection. |
 | Inventory write release gates for receiving, stocktakes and transfers | Owner decision 2026-12-11 puts all three in the launch, but each switch goes on only once its gate in `docs/product/06_ROADMAP_AND_RELEASE_GATES.md` has passed. The evidence for each gate has not been gathered in one place yet. |
 | In-app links to the privacy policy and terms | Not started; needs the published URLs. |
 | Embedded-app checks on the dev store: load time, navigation, App Bridge behaviour, error pages | Not started. Needs the feature pull requests merged and the dev-store thread's time. |
@@ -55,7 +55,7 @@ Decided by the owner on 2026-12-11 (recorded in `DECISIONS.md`, "Owner launch de
 | Drop the `write_products` scope | Removed from `shopify.app.toml` in a PR. It takes effect only when the owner approves the app configuration deploy. A smaller scope list needs no merchant approval: each installed shop loses the scope the next time it opens the app, and `app/scopes_update` fires then (shopify.dev, Manage access scopes). Adding it back later would need approval. |
 | Plan limits: enforce locations and active variants only | Users and reporting-history limits come off the Billing page for now. Over a limit (owner, 2026-12-16): new work is blocked until the store is back within its plan; records stay readable and exportable. |
 | A lapsed plan may finish documents already in progress | For example receiving a transfer in transit or returning stock from a cancelled transfer. Nothing new can be started without an active plan. |
-| A shop with no plan goes straight to Shopify's plan selection when the app opens | App Store requirement 1.2.2. |
+| A shop with no plan goes straight to Shopify's plan selection when the app opens | App Store requirement 1.2.2. On 2026-12-22 the owner limited this to a shop that never had a plan: one whose plan has ended opens on Home with a banner. |
 
 Still open:
 
@@ -73,28 +73,48 @@ Steps only the owner can take:
 
 | Step | Notes |
 |---|---|
-| Create the App Pricing plans in the Partner Dashboard, including a $0 plan or review-store exemption for Shopify's reviewers | None exist. Until they do, the billing page has nothing to offer. |
+| Create the App Pricing plans in the Partner Dashboard | Done 2026-12-20: `essentials`, `growth` and `pro`, monthly with a yearly price and a 14-day trial, matching `app/billing/plans.ts`. Since July 2026 Shopify's reviewers no longer need a $0 plan. |
 | Set `SHOPIFY_APP_HANDLE` in every environment | The billing page builds the plan-selection link from it. |
-| Create a Partner API client and set `SHOPIFY_PARTNER_ORG_ID`, `SHOPIFY_PARTNER_API_ACCESS_TOKEN` and `SHOPIFY_APP_GID` on the web service | Dev Dashboard, Organization settings, Users, Security, Partner API clients. Give it the Manage apps permission and nothing else: the token reads every shop's subscription in the Partner organization. `SHOPIFY_PARTNER_ORG_ID` is the Partner ID from the Partner Dashboard URL, not the organization ID in the Dev Dashboard URL. Without these the app reads the Admin API, which probably lists no App Pricing subscription, so every paying shop would be locked out (R-195). |
+| Create a Partner API client and set `SHOPIFY_PARTNER_ORG_ID`, `SHOPIFY_PARTNER_API_ACCESS_TOKEN` and `SHOPIFY_APP_GID` on the web service | The client (Manage apps only) was created 2026-12-22; the three variables are set when the web service is created. Dev Dashboard, Organization settings, Users, Security, Partner API clients. Give it the Manage apps permission and nothing else: the token reads every shop's subscription in the Partner organization. `SHOPIFY_PARTNER_ORG_ID` is the Partner ID from the Partner Dashboard URL, not the organization ID in the Dev Dashboard URL. Without these the app reads the Admin API, which probably lists no App Pricing subscription, so every paying shop would be locked out (R-195). |
 | Answer the nine protected customer data questions | `PROTECTED_CUSTOMER_DATA_ANSWERS.md` has an answer for each with the code behind it. Answers 1, 3, 5, 6 and 7 change if a feature starts storing customer fields. |
 | Publish the privacy policy and terms; have counsel read them | `PRIVACY_POLICY_DRAFT.md` is an outline, not legal text. |
-| Choose the production host and give it a domain | The released app version still points at `example.com`, so install can only be tested through `shopify app dev`. |
-| Deploy the app configuration (`shopify app deploy`) | Not done by any lane. The compliance, catalog and `app_subscriptions/update` webhook subscriptions take effect only then. They are declared in `shopify.app.toml`; if the deploy uses another linked configuration file (for example `shopify.app.propo.toml` on the owner's computer, not in this repository), add the same subscriptions there first. |
+| Finish the production host and give the app its domain | Railway is chosen. A project with PostgreSQL 18 and Redis exists, but there is no app service and nothing is deployed yet. The released app version still points at `example.com`, so install can only be tested through `shopify app dev`. Shop data erasure failed on PostgreSQL 18; PR 302 fixed it (on `main` through #310). |
+| Deploy the app configuration (`shopify app deploy`) | Not done by any lane. The compliance, catalog and `app_subscriptions/update` webhook subscriptions take effect only then. They are declared in `shopify.app.toml`; if the deploy uses another linked configuration file (for example `shopify.app.propo.toml` on the owner's computer, not in this repository), add the same subscriptions there first and remove `write_products` from its scopes. |
+| Turn on the IP allowlist for the public app (Dev Dashboard, the app's settings) | Required for public apps (shopify.dev, "Restrict API access with an IP allowlist"). Without it Shopify blocks bulk operations, which the catalog sync uses (since 2026-11-12), keeps the app out of the App Store and off new installs (since 2026-11-20), and on 2027-01-15 revokes its API access and uninstalls it from every store. List the production host's egress IP addresses, or its ASN if they change, and any development tunnel used for testing. Then confirm a request from another address gets a 403. Turned on 2026-12-20 with a temporary list (the host's ASN, limited to the US, plus the owner's development address); replace it with the production host's static egress addresses after the first deploy. |
+| Run `shopify app security check` before submitting | Shopify's CLI check of its security practices. Expiring offline access tokens, which public apps need by 2027-01-01, are already on (`future.expiringOfflineAccessTokens` in `app/shopify.server.ts`). |
+| Complete identity verification in the Partner account | Required for every developer who submits a new app, under Shopify's submission rules of 2026-11-10 ([changelog](https://shopify.dev/changelog/posts/shopify-app-store-submission-requirements-build-grow-then-expand)). Done from the Partner account before submitting. The owner reported on 2026-12-22 that both the business details and the identity verification are done; nobody has checked the dashboard yet. |
 | Submit the listing | After everything above. |
+
+Shopify's submission rules of 2026-11-10 (same changelog, checked 2026-12-22):
+
+- A rejected app waits before it can be resubmitted, and the wait gets longer with each repeated rejection. The post gives no durations; it points to the "App submission paused" section of the review guide. Submit only when every row above is done, and fix all review feedback before resubmitting.
+- An app with zero installs six months after listing is removed from the App Store automatically. Line up pilot installs for launch.
+- The minimum of 10 installs on full-priced Shopify stores applies before a developer lists an additional app. It does not apply to ProPo, IVYY's first App Store listing.
 
 ## Deployment requirements
 
-For whoever sets up the production host. Nothing here has been deployed.
+For whoever sets up the production host. Nothing here has been deployed. The host is Railway; `../operations/RAILWAY_DEPLOYMENT.md` has its services, variables and the deploy steps.
 
 - Three processes from one image: web (`npm start`), worker (`npm run worker`), and a release step run once per deploy with migration credentials. The runtime containers get the runtime database credentials only.
-- Release step, in order: `npx prisma migrate deploy`, then the commands `.github/workflows/ci.yml` runs after it, in the same order (`tenant:indexes:apply`, `tenant:roles:provision`, `tenant:enforcement:apply`, `sync:roles:provision`, each with `-- --apply`). The `release` target of the `Dockerfile` has the tooling for these.
-- `tenant:enforcement:apply` takes away all runtime database access for a second or more on every run, even when it has nothing to install (OPEN-16, P3). Run it only in the release step while web and worker are drained or stopped, never against a database that is serving traffic. This is the owner's decision of 2026-11-25, recorded in the security attack test report and risk R-204.
-- Role provisioning has to run as a PostgreSQL superuser (see `DATA_DELETION.md`). Confirm this on the chosen host before launch.
+- Release step: `npm run release`. It runs `npx prisma migrate deploy`, then the commands `.github/workflows/ci.yml` runs after it, in the same order (`tenant:indexes:apply`, `tenant:roles:provision`, `tenant:enforcement:apply`, `sync:roles:provision`, each with `-- --apply`), then the verifiers, and stops at the first failure. The `release` target of the `Dockerfile` runs it; `Dockerfile.release` is the same step for a host that cannot build a named target.
+- `tenant:enforcement:apply` takes away all runtime database access for a second or more on every run, even when it has nothing to install (OPEN-16, P3). Run it only in the release step while web and worker are drained or stopped, never against a database that is serving traffic; `npm run release` refuses to run while either is connected. This is the owner's decision of 2026-11-25, recorded in the security attack test report and risk R-204.
+- Role provisioning has to run as a PostgreSQL superuser (see `DATA_DELETION.md`). On Railway the release step runs as the `postgres` superuser for now, because a migration owner that is not a superuser cannot finish it yet; that is a stopgap and an open risk (see the Railway page).
 - `SHOPIFY_APP_URL` must be set at runtime, and the start command must stay `npm start`: the server takes the only allowed form origin from it (issue #107).
-- The worker stops at start-up without `DATABASE_CONTROL_PLANE_URL` (a connection as the `stocky_control_plane` role) and `STOCKY_DISPATCHER_PROCESS_COUNT` (the number of worker processes, 1 for one). Web and worker also need `DATABASE_URL` for the runtime role, `REDIS_URL` and `TENANT_JOB_ENVELOPE_SECRET`.
+- The worker stops at start-up without `DATABASE_CONTROL_PLANE_URL` (a connection as the `stocky_control_plane` role) and `STOCKY_DISPATCHER_PROCESS_COUNT` (the number of worker processes, 1 for one). Web and worker also need `DATABASE_RUNTIME_URL` for the runtime role (in production the app refuses to fall back to `DATABASE_URL`), `REDIS_URL` and `TENANT_JOB_ENVELOPE_SECRET`.
 - `SESSION_TOKEN_ENCRYPTION_KEY` must be set on web, worker and the release step; in production the app does not start without it. Generate it with `openssl rand -base64 32`. On the first deploy that sets it, and after adding a new key in front of the old one, run `npm run session-tokens:reencrypt` once from the release step; remove the old key only after a run reports nothing rewritten and nothing unreadable (it exits 1 while any row is unreadable and lists those session ids).
 - The three Partner API settings above are needed in production for billing to work.
 - Leave `STOCKY_DEV_PLAN_OVERRIDE` unset. It gives every shop a plan without a subscription and works only when `NODE_ENV` is `development`; anywhere else the app ignores it and logs an error (risk R-205).
 - `PRIVACY_UNINSTALLED_RETENTION_DAYS` and the other variables are listed in `.env.example`.
 - Pin the base image by digest in the `Dockerfile` when the host is chosen.
 - Rate limiting is left to the hosting edge (R-190).
+
+## Built for Shopify (after launch)
+
+The badge needs 50 paid installs, five reviews and 100 measured page loads, so it comes after launch. The full check of `main` is in `BUILT_FOR_SHOPIFY.md` (2026-12-18, affected rows re-checked 2026-12-22). Open items:
+
+| Item | Kind |
+|---|---|
+| Contextual save bar on edit forms (4.1.5) | On `main` for supplier, PO details and replenishment settings (#258, dev-store test passed); PO charges and adjustment reasons still to do |
+| Web Vitals (CLS ≤ 0.1, INP ≤ 200 ms, LCP ≤ 2.5 s) in the Dev Dashboard; confirm they are collected at all | After deploy |
+| Phone layout of the worksheet, PO lines, receiving and Labels (4.1.2) | Dev-store test |
+| App Store category and badge tones (4.3.3) | Done 2026-12-18: Inventory optimization + Inventory - Other (`LISTING_DRAFT.md` §8); Overdue to warning and Cancelled to neutral in PR #259 (on `main`), Over limit stays red |

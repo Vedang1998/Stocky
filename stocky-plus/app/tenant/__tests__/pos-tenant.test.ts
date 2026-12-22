@@ -211,20 +211,76 @@ describe("POS tenant authority", () => {
     ).rejects.toMatchObject({ code: "malformed_authenticated_domain" });
   });
 
-  it("accepts a bare-domain destination", async () => {
+  // Checkout and customer account tokens carry a bare-domain destination and
+  // are signed with the same app secret; only admin-issued tokens are POS.
+  it("rejects a bare-domain destination", async () => {
+    await expect(
+      requirePosTenant({
+        request: posRequest(),
+        authenticatePos: posAuth({ dest: SHOP_A_DOMAIN }),
+        apiKey: API_KEY,
+      }),
+    ).rejects.toMatchObject({ code: "malformed_authenticated_domain" });
+  });
+
+  it.each([
+    ["missing", undefined],
+    ["another shop's admin", `https://${SHOP_B_DOMAIN}/admin`],
+    ["the shop origin without /admin", `https://${SHOP_A_DOMAIN}`],
+    ["a checkout issuer", `https://${SHOP_A_DOMAIN}/checkouts`],
+  ])("rejects an issuer that is %s", async (_label, iss) => {
+    await expect(
+      requirePosTenant({
+        request: posRequest(),
+        authenticatePos: posAuth({ iss }),
+        apiKey: API_KEY,
+      }),
+    ).rejects.toMatchObject({ code: "token_issuer_mismatch" });
+  });
+
+  it.each([
+    ["the origin's /admin", `https://${SHOP_A_DOMAIN}/admin`],
+    ["the host's /admin", `${SHOP_A_DOMAIN}/admin`],
+  ])("accepts an issuer that is %s", async (_label, iss) => {
     const ctx = await requirePosTenant({
       request: posRequest(),
-      authenticatePos: posAuth({ dest: SHOP_A_DOMAIN }),
+      authenticatePos: posAuth({ iss }),
       apiKey: API_KEY,
     });
     expect(ctx.tenant.shopId).toBe(shopAId);
+  });
+
+  it("accepts a destination with a trailing slash", async () => {
+    const ctx = await requirePosTenant({
+      request: posRequest(),
+      authenticatePos: posAuth({ dest: `https://${SHOP_A_DOMAIN}/` }),
+      apiKey: API_KEY,
+    });
+    expect(ctx.tenant.shopId).toBe(shopAId);
+  });
+
+  it("rejects an upper-case destination even with a matching issuer", async () => {
+    const host = SHOP_A_DOMAIN.toUpperCase();
+    await expect(
+      requirePosTenant({
+        request: posRequest(),
+        authenticatePos: posAuth({
+          dest: `https://${host}`,
+          iss: `https://${host}/admin`,
+        }),
+        apiKey: API_KEY,
+      }),
+    ).rejects.toMatchObject({ code: "token_issuer_mismatch" });
   });
 
   it("fails closed for a shop with no canonical record", async () => {
     await expect(
       requirePosTenant({
         request: posRequest(),
-        authenticatePos: posAuth({ dest: "https://unknown-shop.myshopify.com" }),
+        authenticatePos: posAuth({
+          dest: "https://unknown-shop.myshopify.com",
+          iss: "https://unknown-shop.myshopify.com/admin",
+        }),
         apiKey: API_KEY,
       }),
     ).rejects.toMatchObject({ code: "canonical_shop_missing" });
