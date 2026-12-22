@@ -150,30 +150,52 @@ export type LowStockPreview = {
   worksheet: LowStockWorksheet | null;
   outOfStockCount: number;
   lowCount: number;
+  /** Variants the worksheet found well stocked, with no more than the overstock cover. */
+  healthyCount: number;
+  /** Well-stocked variants whose stock would last longer than the overstock cover. */
+  overstockedCount: number;
   /** Out-of-stock variants first (fastest sellers first), then low ones that run out soonest. */
   lines: LowStockPreviewLine[];
 };
 
 /**
  * A few low and out-of-stock lines of the latest worksheet, with the totals,
- * for the Home page. Reads two counts and at most `take` lines, however many
+ * for the Home page. Reads four counts and at most `take` lines, however many
  * variants are low, so Home stays quick on a large catalog.
  */
 export async function loadLowStockPreview(
   db: TenantDb,
   take: number,
+  overstockCoverDays: number,
 ): Promise<LowStockPreview> {
   const worksheet = await loadLatestWorksheet(db);
   if (!worksheet) {
-    return { worksheet: null, outOfStockCount: 0, lowCount: 0, lines: [] };
+    return {
+      worksheet: null,
+      outOfStockCount: 0,
+      lowCount: 0,
+      healthyCount: 0,
+      overstockedCount: 0,
+      lines: [],
+    };
   }
   const inSheet = { worksheetId: worksheet.id };
-  const [outOfStockCount, lowCount] = await Promise.all([
+  const [outOfStockCount, lowCount, okCount, overstockedCount] = await Promise.all([
     db.replenishmentWorksheetLine.count({
       where: { ...inSheet, stockStatus: "OUT_OF_STOCK" },
     }),
     db.replenishmentWorksheetLine.count({
       where: { ...inSheet, stockStatus: "LOW" },
+    }),
+    db.replenishmentWorksheetLine.count({
+      where: { ...inSheet, stockStatus: "OK" },
+    }),
+    db.replenishmentWorksheetLine.count({
+      where: {
+        ...inSheet,
+        stockStatus: "OK",
+        daysOfStock: { gt: overstockCoverDays },
+      },
     }),
   ]);
 
@@ -211,6 +233,8 @@ export async function loadLowStockPreview(
     worksheet,
     outOfStockCount,
     lowCount,
+    healthyCount: okCount - overstockedCount,
+    overstockedCount,
     lines: [...out, ...low].map(toLine),
   };
 }

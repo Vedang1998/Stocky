@@ -8,6 +8,7 @@ import { boundary } from "@shopify/shopify-app-react-router/server";
 import { requireAdminTenant } from "../tenant/require-admin-tenant.server";
 import { AnalyticsPrerequisiteError } from "../lib/analytics/errors";
 import { loadLowStockPreview } from "../lib/analytics/low-stock.server";
+import { DEFAULT_OVERSTOCK_COVER_DAYS } from "../lib/reports/overstock-report";
 import { loadOverdueOrdersPreview } from "../lib/analytics/overdue-orders.server";
 import {
   activityWindow,
@@ -41,6 +42,7 @@ import {
   snapshotHasEnded,
 } from "../billing/entitlements.server";
 import { PlanRequiredBanner } from "../components/PlanRequiredBanner";
+import { StockHealth } from "../components/StockHealth";
 import { TrialEndBanner } from "../components/TrialEndBanner";
 import { trialEndNotice } from "../lib/trial-end-notice";
 
@@ -77,7 +79,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
       // plan only when one whose recorded end has passed is read from
       // Shopify again (R180-5).
       readPlanSnapshot(db, admin),
-      loadLowStockPreview(db, LOW_STOCK_ON_HOME),
+      loadLowStockPreview(db, LOW_STOCK_ON_HOME, DEFAULT_OVERSTOCK_COVER_DAYS),
       // The same orders as the Open view of the purchase-order list.
       db.purchaseOrder.count({
         where: {
@@ -124,6 +126,8 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
       generatedAt: lowStock.worksheet?.generatedAt.toISOString() ?? null,
       outOfStockCount: lowStock.outOfStockCount,
       lowCount: lowStock.lowCount,
+      healthyCount: lowStock.healthyCount,
+      overstockedCount: lowStock.overstockedCount,
       lines: lowStock.lines.map((line) => ({
         variantGid: line.variantGid,
         name: variantLabel(line),
@@ -230,10 +234,19 @@ export default function Dashboard() {
         <SetupGuide guide={setupGuide} syncing={syncing} locked={!planActive} />
       )}
 
+      <StockHealth
+        hasWorksheet={lowStock.hasWorksheet}
+        outOfStock={lowStock.outOfStockCount}
+        atRisk={lowStock.lowCount}
+        healthy={lowStock.healthyCount}
+        overstocked={lowStock.overstockedCount}
+        overstockDays={DEFAULT_OVERSTOCK_COVER_DAYS}
+      />
+
       <s-section heading="Overview">
         <s-query-container>
           <s-grid
-            gridTemplateColumns="@container (inline-size > 480px) 1fr 1fr 1fr 1fr, 1fr 1fr"
+            gridTemplateColumns="@container (inline-size > 480px) 1fr 1fr 1fr, 1fr 1fr"
             gap="base"
           >
             <s-box padding="base" borderWidth="base" borderRadius="base">
@@ -247,14 +260,6 @@ export default function Dashboard() {
             <s-box padding="base" borderWidth="base" borderRadius="base">
               <s-heading>{cachedVariants}</s-heading>
               <s-paragraph>Variants synced</s-paragraph>
-            </s-box>
-            <s-box padding="base" borderWidth="base" borderRadius="base">
-              <s-heading>
-                {lowStock.hasWorksheet
-                  ? lowStock.outOfStockCount + lowStock.lowCount
-                  : "-"}
-              </s-heading>
-              <s-paragraph>Low or out of stock</s-paragraph>
             </s-box>
           </s-grid>
         </s-query-container>
