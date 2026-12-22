@@ -182,6 +182,12 @@ export function describePurchasingEvent(
       return `${receiptNumber(details)} could not be reversed; no stock changed.`;
     case "supplier.created":
       return "Supplier created.";
+    case "supplier.imported": {
+      const products = count(details.products);
+      return products
+        ? `Imported from Stocky with ${plural(products, "product", "products")}.`
+        : "Imported from Stocky.";
+    }
     case "supplier.updated": {
       const fields = fieldList(details.fields, SUPPLIER_FIELD_LABELS);
       return fields ? `Details changed: ${fields}.` : "Details changed.";
