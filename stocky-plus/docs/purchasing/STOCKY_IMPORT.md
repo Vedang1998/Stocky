@@ -53,8 +53,11 @@ The page signs the shop in before it takes that turn, and the file must
 arrive within 90 seconds of it; a shop whose upload ran out of time waits five
 minutes before its next one, so a stalled upload cannot keep other shops out.
 
-Time: a 50,000-variant catalog with a few level values imports in under two
-minutes on CI. Each level save takes about 10 to 15 ms per group of variants,
+Time: a 50,000-variant catalog with a few level values imports in under a
+minute locally, also on a database whose planner statistics say the levels
+table is empty (a new or emptied database, the slowest case; the test starts
+from it). Level lookups go 5,000 variants at a time because in that case
+Postgres reads the shop's whole scope for each lookup. Each level save takes about 10 to 15 ms per group of variants,
 so levels that are all different from variant to variant (thousands of
 distinct values of one level) take longer; 3,000 variants with 350 different
 pairs of minimum and shelf limit take 120 saves, about 12 s locally.
