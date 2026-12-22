@@ -50,6 +50,7 @@ import {
   lifecycleStateOf,
   loadPurchaseOrder,
   persistAllocation,
+  PURCHASE_ORDER_TRANSACTION,
   remainingQuantity,
   type PurchaseOrderLineRecord,
   type PurchaseOrderRecord,
@@ -621,7 +622,7 @@ export async function createPurchaseOrderDraft(
             .filter((line) => !line.manualCostOverride && line.unitCost.isZero())
             .map((line) => line.shopifyVariantId),
         };
-      });
+      }, PURCHASE_ORDER_TRANSACTION);
     } catch (error) {
       // Postgres does not tell Prisma which unique index was hit, so a
       // violation is either a repeated creation key or a number taken by a
@@ -805,7 +806,7 @@ export async function addPurchaseOrderLines(
       details: { added, merged },
     });
     return { added, merged, missingCostVariantGids: missingCost };
-  });
+  }, PURCHASE_ORDER_TRANSACTION);
 }
 
 function requireLine(po: PurchaseOrderRecord, lineId: string): PurchaseOrderLineRecord {
@@ -909,7 +910,7 @@ export async function updatePurchaseOrderLine(
       actor,
       details: { lineId: line.id, variantGid: line.shopifyVariantId, fields },
     });
-  });
+  }, PURCHASE_ORDER_TRANSACTION);
 }
 
 /** Remove a line outright. Only for drafts; later, cancel the line's remainder instead. */
@@ -937,7 +938,7 @@ export async function removePurchaseOrderLine(
       actor,
       details: { variantGid: line.shopifyVariantId, quantity: line.orderedQty },
     });
-  });
+  }, PURCHASE_ORDER_TRANSACTION);
 }
 
 /**
@@ -985,7 +986,7 @@ export async function setLineCancelledQuantity(
         previousCancelledQty: line.cancelledQty,
       },
     });
-  });
+  }, PURCHASE_ORDER_TRANSACTION);
 }
 
 // ─── Charges ────────────────────────────────────────────────────────────────
@@ -1072,7 +1073,7 @@ export async function replacePurchaseOrderCharges(
         },
       });
     }
-  });
+  }, PURCHASE_ORDER_TRANSACTION);
 }
 
 // ─── Lifecycle ──────────────────────────────────────────────────────────────
@@ -1273,7 +1274,7 @@ export async function duplicatePurchaseOrder(
           },
         });
         return { id: po.id, poNumber };
-      });
+      }, PURCHASE_ORDER_TRANSACTION);
     } catch (error) {
       if (!isUniqueViolation(error)) throw error;
     }
