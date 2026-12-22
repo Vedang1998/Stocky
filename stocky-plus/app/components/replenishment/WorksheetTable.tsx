@@ -5,6 +5,7 @@ import { formatDecimal, MISSING_VALUE } from "../../lib/decimal-format";
 import { variantLabel } from "../../lib/replenishment/worksheet/labels";
 import { MAX_QUANTITY, type WarningCode } from "../../lib/replenishment/types";
 import {
+  formatLocalDate,
   lineMargin,
   MARGIN_GAP_CELL,
   revenuePerDay,
@@ -70,7 +71,7 @@ function SortableHeader({
   );
 }
 
-function QuantityCell({ line }: { line: WorksheetLine }) {
+export function QuantityCell({ line }: { line: WorksheetLine }) {
   const fetcher = useFetcher<WorksheetActionResult>();
   const locked = useChangesLocked();
   const result = fetcher.data?.intent === "setQuantity" ? fetcher.data : null;
@@ -121,7 +122,7 @@ function QuantityCell({ line }: { line: WorksheetLine }) {
   );
 }
 
-function Suggested({ line }: { line: WorksheetLine }) {
+export function Suggested({ line }: { line: WorksheetLine }) {
   if (line.suggestedQuantity == null) return <s-text color="subdued">None</s-text>;
   if (line.parityQuantity != null && line.parityQuantity !== line.suggestedQuantity) {
     return (
@@ -146,6 +147,59 @@ function Warnings({ codes }: { codes: WarningCode[] }) {
       ))}
       {hidden > 0 && <s-badge tone="caution">+{hidden} more</s-badge>}
     </>
+  );
+}
+
+/** The row's minimum and shelf limit, when either is set, as "Min 4 · Max 12". */
+function levelsLabel(line: WorksheetLine): string | null {
+  const { minimumQuantity, shelfLimitQuantity } = line.detail.levels;
+  const parts = [
+    minimumQuantity != null ? `Min ${quantity(minimumQuantity)}` : null,
+    shelfLimitQuantity != null ? `Max ${quantity(shelfLimitQuantity)}` : null,
+  ].filter((part): part is string => part != null);
+  return parts.length > 0 ? parts.join(" · ") : null;
+}
+
+/**
+ * The row's state at a glance: stock status, whether it is waiting to be
+ * ordered, its planning levels and any warnings.
+ */
+export function StatusBadges({ line }: { line: WorksheetLine }) {
+  const levels = levelsLabel(line);
+  return (
+    <s-stack direction="inline" gap="small-200">
+      <s-badge tone={STATUS_TONES[line.stockStatus]}>{STOCK_STATUS_LABELS[line.stockStatus]}</s-badge>
+      {!line.purchaseOrderId && line.orderQuantity > 0 && <s-badge tone="info">Order now</s-badge>}
+      {levels && <s-badge tone="neutral">{levels}</s-badge>}
+      <Warnings codes={line.warningCodes} />
+    </s-stack>
+  );
+}
+
+/** Days of stock left and the day it runs out, when sales give one. */
+export function DaysOfStock({ line }: { line: WorksheetLine }) {
+  if (line.daysOfStock == null) return MISSING_VALUE;
+  return (
+    <s-stack direction="block" gap="none" alignItems="end">
+      <s-text>{formatDecimal(line.daysOfStock)}</s-text>
+      {line.depletionDate && (
+        <s-text color="subdued">Out by {formatLocalDate(line.depletionDate)}</s-text>
+      )}
+    </s-stack>
+  );
+}
+
+/** A tick box that puts the row on the next purchase order. */
+function TickCell({ line, name }: { line: WorksheetLine; name: string }) {
+  const locked = useChangesLocked();
+  const orderable = !line.purchaseOrderId && line.orderQuantity > 0;
+  return (
+    <s-checkbox
+      name={name}
+      value={line.id}
+      accessibilityLabel={`Order ${variantLabel(line)}`}
+      {...(!orderable || locked ? { disabled: true } : {})}
+    />
   );
 }
 
@@ -243,7 +297,13 @@ const COLUMNS: Record<WorksheetColumn, ColumnSpec> = {
     numeric: false,
     cell: (line) => line.vendorSku ?? MISSING_VALUE,
   },
-  abc: { label: "ABC", sortKey: "abc", numeric: false, cell: (line) => line.abcClass ?? MISSING_VALUE },
+  abc: {
+    label: "ABC",
+    sortKey: "abc",
+    numeric: false,
+    cell: (line) =>
+      line.abcClass ? <s-badge tone="neutral">{line.abcClass}</s-badge> : MISSING_VALUE,
+  },
   price: {
     label: "Price",
     sortKey: null,
@@ -333,7 +393,7 @@ const COLUMNS: Record<WorksheetColumn, ColumnSpec> = {
     label: "Days of stock",
     sortKey: "daysOfStock",
     numeric: true,
-    cell: (line) => formatDecimal(line.daysOfStock),
+    cell: (line) => <DaysOfStock line={line} />,
   },
   leadTime: {
     label: "Lead time",
@@ -382,6 +442,7 @@ export function WorksheetTable({
   path,
   detailModalId,
   onOpenDetail,
+  tickName,
 }: {
   lines: WorksheetLine[];
   /** The optional columns to show, in table order. */
@@ -395,12 +456,15 @@ export function WorksheetTable({
   path: string;
   detailModalId: string;
   onOpenDetail: (line: WorksheetLine) => void;
+  /** When set, a first column of tick boxes submitted under this name. */
+  tickName?: string;
 }) {
   const header = { view, path };
   const cellContext: CellContext = { currencyCode, salesDays, smartForecast };
   return (
     <s-table>
       <s-table-header-row>
+        {tickName && <s-table-header>Order</s-table-header>}
         <SortableHeader label="Product" sortKey="product" listSlot="primary" {...header} />
         {columns.map((column) => {
           const spec = COLUMNS[column];
@@ -426,6 +490,11 @@ export function WorksheetTable({
       <s-table-body>
         {lines.map((line) => (
           <s-table-row key={line.id}>
+            {tickName && (
+              <s-table-cell>
+                <TickCell line={line} name={tickName} />
+              </s-table-cell>
+            )}
             <s-table-cell>
               {/* A floor on the product column: with many columns on, the
                   table scrolls sideways instead of squeezing the name into
@@ -452,12 +521,7 @@ export function WorksheetTable({
               <QuantityCell line={line} />
             </s-table-cell>
             <s-table-cell>
-              <s-stack direction="inline" gap="small-200">
-                <s-badge tone={STATUS_TONES[line.stockStatus]}>
-                  {STOCK_STATUS_LABELS[line.stockStatus]}
-                </s-badge>
-                <Warnings codes={line.warningCodes} />
-              </s-stack>
+              <StatusBadges line={line} />
             </s-table-cell>
             <s-table-cell>
               <s-button

@@ -1,0 +1,152 @@
+/**
+ * The replenishment table opens on the newest forecast for what the merchant
+ * is looking at (a location, and all products or one supplier or vendor) and
+ * re-runs it with one button. A forecast is a saved worksheet: these helpers
+ * pick which one to show, how old it is, and the settings a re-run uses.
+ */
+import { daysBetween, type LocalDate } from "../local-date";
+import { isScopeKey, SHOP_SCOPE } from "../scope";
+import type { MethodParameters } from "../types";
+import type { SetupDefaults, WorksheetSettings } from "./settings";
+
+const MAX_CHOICE_LENGTH = 255;
+
+/** Whose stock and which products a forecast covers. */
+export type LiveChoice = {
+  scopeKey: string;
+  supplierId: string | null;
+  vendor: string | null;
+};
+
+type ForecastHeader = {
+  id: string;
+  scopeKey: string;
+  settings: WorksheetSettings | null;
+};
+
+function textParam(search: URLSearchParams, name: string): string | null {
+  const value = search.get(name)?.trim() ?? "";
+  return value !== "" && value.length <= MAX_CHOICE_LENGTH ? value : null;
+}
+
+/**
+ * The choice named in the URL, or null when it names none, in which case the
+ * newest forecast of any kind is shown. A supplier wins over a vendor.
+ */
+export function parseLiveChoice(search: URLSearchParams): LiveChoice | null {
+  const scope = textParam(search, "scope");
+  const supplierId = textParam(search, "supplier");
+  const vendor = supplierId ? null : textParam(search, "vendor");
+  if (!scope && !supplierId && !vendor) return null;
+  return {
+    scopeKey: scope && isScopeKey(scope) ? scope : SHOP_SCOPE,
+    supplierId,
+    vendor,
+  };
+}
+
+export function liveChoiceSearch(choice: LiveChoice): URLSearchParams {
+  const search = new URLSearchParams();
+  if (choice.scopeKey !== SHOP_SCOPE) search.set("scope", choice.scopeKey);
+  if (choice.supplierId) search.set("supplier", choice.supplierId);
+  else if (choice.vendor) search.set("vendor", choice.vendor);
+  return search;
+}
+
+/** The choice a forecast answers; null when its settings can't be read. */
+export function choiceOf(header: ForecastHeader): LiveChoice | null {
+  const selection = header.settings?.selection;
+  if (!selection || selection.productType) return null;
+  return {
+    scopeKey: header.scopeKey,
+    supplierId: selection.supplierId,
+    vendor: selection.supplierId ? null : selection.vendor,
+  };
+}
+
+function sameChoice(a: LiveChoice, b: LiveChoice): boolean {
+  return a.scopeKey === b.scopeKey && a.supplierId === b.supplierId && a.vendor === b.vendor;
+}
+
+/** The newest forecast for a choice, or the newest of all; headers come newest first. */
+export function newestForecast<T extends ForecastHeader>(
+  headers: readonly T[],
+  choice: LiveChoice | null,
+): T | null {
+  if (!choice) return headers[0] ?? null;
+  return (
+    headers.find((header) => {
+      const own = choiceOf(header);
+      return own != null && sameChoice(own, choice);
+    }) ?? null
+  );
+}
+
+function paramsFromDefaults(defaults: SetupDefaults): MethodParameters | null {
+  switch (defaults.defaultMethod) {
+    case "LAST_X_DAYS":
+      return {
+        method: "LAST_X_DAYS",
+        sampleDays: defaults.sampleDays,
+        suggestDays: defaults.suggestDays,
+      };
+    case "SAME_PERIOD_LAST_YEAR":
+      return {
+        method: "SAME_PERIOD_LAST_YEAR",
+        suggestDays: defaults.suggestDays,
+      };
+    case "TARGET_STOCK_LEVEL":
+      return defaults.targetQuantity == null
+        ? null
+        : {
+            method: "TARGET_STOCK_LEVEL",
+            targetQuantity: defaults.targetQuantity,
+          };
+    case "FILL_SHELVES":
+    case "FILL_SHELVES_IF_BELOW_MIN":
+      return { method: defaults.defaultMethod };
+  }
+}
+
+/**
+ * What "Run forecast" runs: the shown forecast's method, periods, incoming
+ * stock and supplier rules, or the shop's saved defaults when there is none,
+ * for the chosen location and products. Null when the defaults are not
+ * complete enough to run (a target stock level without a target).
+ */
+export function forecastSettings(
+  base: WorksheetSettings | null,
+  defaults: SetupDefaults,
+  choice: LiveChoice,
+): WorksheetSettings | null {
+  const selection = {
+    vendor: choice.supplierId ? null : choice.vendor,
+    productType: null,
+    supplierId: choice.supplierId,
+  };
+  if (base) return { ...base, scopeKey: choice.scopeKey, selection };
+  const params = paramsFromDefaults(defaults);
+  if (!params) return null;
+  return {
+    params,
+    scopeKey: choice.scopeKey,
+    incomingSource: defaults.incomingSource,
+    rounding: {
+      applyMinimumOrderQuantity: defaults.applyMinimumOrderQuantity,
+      roundUpToPackSize: defaults.roundUpToPackSize,
+    },
+    selection,
+  };
+}
+
+export type ForecastAge = { days: number; label: string; stale: boolean };
+
+/**
+ * How old a forecast is in the shop's days. A forecast from an earlier day
+ * misses that day's sales and stock changes, so it is marked out of date.
+ */
+export function forecastAge(asOf: LocalDate, today: LocalDate): ForecastAge {
+  const days = Math.max(0, daysBetween(asOf, today));
+  const label = days === 0 ? "today" : days === 1 ? "yesterday" : `${days} days ago`;
+  return { days, label, stale: days > 0 };
+}

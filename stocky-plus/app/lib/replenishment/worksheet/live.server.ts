@@ -1,0 +1,76 @@
+/**
+ * "Run forecast" on the replenishment table: a new worksheet for the chosen
+ * location and products, with the shown forecast's settings or the shop's
+ * defaults. Problems the merchant can fix come back as a message.
+ */
+import type { TenantAuthority } from "../../../tenant/authority.server";
+import { readShopReportingProfile } from "../../../tenant/bootstrap.server";
+import type { TenantDb } from "../../../tenant/tenant-db.server";
+import { AnalyticsPrerequisiteError, requireShopCurrency } from "../../analytics/errors";
+import { requireShopTimeZone } from "../../analytics/shop-calendar";
+import { getReplenishmentDefaults } from "../settings.server";
+import { generateWorksheet, WorksheetError } from "./generate.server";
+import { MAX_WORKSHEET_VARIANTS } from "./limits";
+import { forecastSettings, parseLiveChoice } from "./live";
+import { purchasingSources } from "./purchasing.server";
+import type { WorksheetSettings } from "./settings";
+
+export const STORE_DETAILS_MISSING =
+  "Your store's time zone and currency have not synced from Shopify yet. Forecasts need both to read sales by day. Try again in a few minutes.";
+
+const DEFAULTS_INCOMPLETE =
+  "Your default method is a target stock level, but no target is saved. Set one in Settings, then run the forecast.";
+
+export type RunForecastResult =
+  { ok: true; worksheetId: string } | { ok: false; message: string; tooManyVariants?: true };
+
+/** Reads the location and products from the submitted form and runs the forecast. */
+export async function runLiveForecast(
+  db: TenantDb,
+  tenant: TenantAuthority,
+  form: FormData,
+  base: WorksheetSettings | null,
+  now: Date = new Date(),
+): Promise<RunForecastResult> {
+  const fields = new URLSearchParams();
+  for (const name of ["scope", "supplier", "vendor"]) {
+    const value = form.get(name);
+    if (typeof value === "string") fields.set(name, value);
+  }
+  const choice = parseLiveChoice(fields) ?? { scopeKey: "SHOP", supplierId: null, vendor: null };
+
+  const [defaults, profile] = await Promise.all([
+    getReplenishmentDefaults(db),
+    readShopReportingProfile(tenant),
+  ]);
+  const settings = forecastSettings(base, defaults, choice);
+  if (!settings) return { ok: false, message: DEFAULTS_INCOMPLETE };
+
+  try {
+    const worksheet = await generateWorksheet(db, purchasingSources, {
+      settings,
+      shop: {
+        timeZone: requireShopTimeZone(profile.ianaTimezone),
+        currencyCode: requireShopCurrency(profile.currencyCode),
+        installedAt: profile.installedAt,
+      },
+      defaults,
+      now,
+    });
+    return { ok: true, worksheetId: worksheet.id };
+  } catch (error) {
+    if (error instanceof WorksheetError) {
+      return error.code === "too_many_variants"
+        ? {
+            ok: false,
+            tooManyVariants: true,
+            message: `These products have more than ${MAX_WORKSHEET_VARIANTS.toLocaleString("en-US")} variants, more than one forecast can hold, so no forecast was made. Choose one supplier or vendor under Products and run the forecast for each in turn.`,
+          }
+        : { ok: false, message: error.message };
+    }
+    if (error instanceof AnalyticsPrerequisiteError) {
+      return { ok: false, message: STORE_DETAILS_MISSING };
+    }
+    throw error;
+  }
+}
