@@ -75,6 +75,29 @@ export async function grantSchemaUsage(
   await client.query(`GRANT USAGE ON SCHEMA public TO ${quoteIdent(role)}`);
 }
 
+/**
+ * A function-owner role holds CREATE on schema public only inside
+ * `transferFunctionOwnership`. A run that died there leaves it behind, so every
+ * provisioning run takes it away and the verifiers report it.
+ */
+export async function revokeSchemaCreate(
+  client: Client,
+  role: string,
+): Promise<void> {
+  await client.query(`REVOKE CREATE ON SCHEMA public FROM ${quoteIdent(role)}`);
+}
+
+export async function holdsSchemaCreate(
+  client: Client,
+  role: string,
+): Promise<boolean> {
+  const schema = await client.query<{ create: boolean }>(
+    `SELECT has_schema_privilege($1, 'public', 'CREATE') AS create`,
+    [role],
+  );
+  return schema.rows[0]?.create === true;
+}
+
 export async function lacksSchemaUsage(
   client: Client,
   role: string,
@@ -185,11 +208,7 @@ export async function transferFunctionOwnership(
       .query(`REVOKE ${schemaCreate} FROM ${quoteIdent(owner)}`)
       .catch(() => {});
   }
-  const left = await client.query<{ may_create: boolean }>(
-    `SELECT has_schema_privilege($1, 'public', 'CREATE') AS may_create`,
-    [owner],
-  );
-  if (left.rows[0]?.may_create) {
+  if (await holdsSchemaCreate(client, owner)) {
     throw new Error(`owner_role_kept_schema_create:${owner}`);
   }
 }

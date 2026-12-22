@@ -13,7 +13,9 @@ import { quoteIdent } from "../tenant-enforcement/sql";
 import {
   ensureFunctionOwnerRole,
   grantSchemaUsage,
+  holdsSchemaCreate,
   lacksSchemaUsage,
+  revokeSchemaCreate,
   transferFunctionOwnership,
   unapprovedMemberships,
   withPrivilegesOfRole,
@@ -644,6 +646,7 @@ export async function provisionReceiptProbeOwner(
   await ensureFunctionOwnerRole(client, owner);
   // The probe runs as this role and reads a table in schema public.
   await grantSchemaUsage(client, owner);
+  await revokeSchemaCreate(client, owner);
 
   // No membership bridges.
   await client
@@ -795,6 +798,9 @@ async function verifyReceiptProbeFunction(
     if (a.rolcreatedb) errors.push("receipt_probe_owner_has_createdb");
     if (await lacksSchemaUsage(client, ownerName)) {
       errors.push("receipt_probe_owner_missing_schema_usage");
+    }
+    if (await holdsSchemaCreate(client, ownerName)) {
+      errors.push("receipt_probe_owner_has_schema_create");
     }
   }
 

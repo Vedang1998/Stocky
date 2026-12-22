@@ -17,7 +17,9 @@ import { quoteIdent } from "../tenant-enforcement/sql";
 import {
   ensureFunctionOwnerRole,
   grantSchemaUsage,
+  holdsSchemaCreate,
   lacksSchemaUsage,
+  revokeSchemaCreate,
   transferFunctionOwnership,
   unapprovedMemberships,
   withPrivilegesOfRole,
@@ -129,6 +131,7 @@ export async function provisionPrivacyErasureOwner(
   await ensureFunctionOwnerRole(client, owner);
   // The erasure function runs as this role and works on tables in schema public.
   await grantSchemaUsage(client, owner);
+  await revokeSchemaCreate(client, owner);
 
   for (const [granted, member] of [
     [owner, cp],
@@ -314,6 +317,9 @@ export async function verifyPrivacyErasure(
   if (a.rolreplication) errors.push("privacy_erasure_owner_has_replication");
   if (await lacksSchemaUsage(client, owner)) {
     errors.push("privacy_erasure_owner_missing_schema_usage");
+  }
+  if (await holdsSchemaCreate(client, owner)) {
+    errors.push("privacy_erasure_owner_has_schema_create");
   }
 
   for (const membership of await unapprovedMemberships(client, owner)) {

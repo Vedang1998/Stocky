@@ -268,9 +268,13 @@ describe.sequential("release as a non-superuser migration owner", () => {
     }
   });
 
-  it("reports a role that cannot use the schema, and the next run grants it again", async () => {
+  it("reports a role that cannot use the schema, or an owner role that may create in it, and the next run puts both right", async () => {
     for (const role of syncRoles) {
       await owner.query(`REVOKE USAGE ON SCHEMA public FROM "${role}"`);
+    }
+    // What a run that died while handing a function over leaves behind.
+    for (const role of [probeOwner, erasureOwner]) {
+      await owner.query(`GRANT CREATE ON SCHEMA public TO "${role}"`);
     }
     const broken = runScript("sync:roles:verify");
     expect(broken.status).not.toBe(0);
@@ -278,6 +282,8 @@ describe.sequential("release as a non-superuser migration owner", () => {
       "control_plane_missing_schema_usage",
       "receipt_probe_owner_missing_schema_usage",
       "privacy_erasure_owner_missing_schema_usage",
+      "receipt_probe_owner_has_schema_create",
+      "privacy_erasure_owner_has_schema_create",
     ]) {
       expect(broken.output).toContain(code);
     }
