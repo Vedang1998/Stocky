@@ -162,11 +162,8 @@ export default function PurchaseOrders() {
       <ActionFeedback data={actionData} errorHeading="Purchase orders not imported" />
 
       {!firstSteps && (
-        <s-query-container>
-          <s-grid
-            gridTemplateColumns="@container (inline-size > 480px) 1fr 1fr 1fr, 1fr"
-            gap="base"
-          >
+        <s-box paddingBlockEnd="base">
+          <s-grid gridTemplateColumns="1fr 1fr 1fr" gap="small-200">
             {SUMMARY_VIEWS.map(({ key, label, hint }) => {
               const count = list.counts[key];
               return (
@@ -174,6 +171,7 @@ export default function PurchaseOrders() {
                   key={key}
                   href={listHref(key, "")}
                   accessibilityLabel={`${label} purchase orders: ${count}`}
+                  background="base"
                   border="base"
                   borderRadius="base"
                   padding="base"
@@ -191,7 +189,7 @@ export default function PurchaseOrders() {
               );
             })}
           </s-grid>
-        </s-query-container>
+        </s-box>
       )}
 
       <s-section>
