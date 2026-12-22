@@ -65,7 +65,12 @@ export function ReportFilters({
           <s-query-container>
             <s-grid
               gap="base"
-              gridTemplateColumns="@container (inline-size > 700px) 1fr 1fr 1fr 1fr, 1fr 1fr"
+              gridTemplateColumns={
+                preset === CUSTOM_RANGE_PRESET
+                  ? // Two date fields and the other choices need a row each on a phone.
+                    "@container (inline-size > 700px) 1fr 1fr 1fr 1fr, 1fr"
+                  : "@container (inline-size > 700px) 1fr 1fr 1fr 1fr, 1fr 1fr"
+              }
             >
               {report.usesDateRange && (
                 <s-select
