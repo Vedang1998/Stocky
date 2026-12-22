@@ -22,7 +22,7 @@ import {
   todayInTimeZone,
 } from "../../../lib/purchasing/form-input";
 import { STAFF_REQUIRED_MESSAGE } from "../../../services/inventory-writes/actor.server";
-import type { ExecuteInventoryOperationOptions } from "../../../services/inventory-writes/execute.server";
+import type { ReceivingOptions } from "../../../services/purchasing/receiving.server";
 import type { InventoryActor } from "../../../services/inventory-writes/types";
 import {
   STALE_PAGE_MESSAGE,
@@ -194,9 +194,10 @@ describe("purchase-order pages", () => {
     actor: BUYER,
     inventoryActor: RECEIVER,
   });
-  const stockOn = (): ExecuteInventoryOperationOptions => ({
+  const stockOn = (): ReceivingOptions => ({
     sendBatch: shopify.send,
     isCapabilityEnabled: () => true,
+    readAvailable: shopify.readAvailable,
   });
 
   beforeAll(async () => {
@@ -374,7 +375,7 @@ describe("purchase-order pages", () => {
   const receive = (
     id: string,
     fields: Record<string, string>,
-    stock: ExecuteInventoryOperationOptions = stockOn(),
+    stock: ReceivingOptions = stockOn(),
     context:
       | ReturnType<typeof shopA>
       | (Omit<ReturnType<typeof shopA>, "inventoryActor"> & {

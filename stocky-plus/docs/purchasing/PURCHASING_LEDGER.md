@@ -174,6 +174,14 @@ Rules:
   caller is told so. A receipt that was already pending stays pending.
 - **Destination.** Stock is put away at the order's location, which must
   still be active in Shopify.
+- **Stocked at the destination.** Before a new delivery is recorded,
+  Shopify's live `available` is read for the accepted lines' items at the
+  order's location. An item Shopify does not stock there stops the whole
+  delivery with a message on that line: Shopify would take the units but keep
+  them off the available count, so they could be neither sold nor moved. If
+  the quantities cannot be read, nothing is received. A line with only
+  rejected units is not checked, and neither is a delivery that is already
+  recorded (a repeat of the same submission, a resume, a reversal).
 - **Reversal.** `reversePurchaseOrderReceipt` records the ledger's reversal of
   the receipt's operation, once. The order reopens to Partial, Ordered or Sent
   as its quantities imply. Receipts on closed or cancelled orders are not
