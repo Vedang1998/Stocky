@@ -13,6 +13,7 @@ import {
 import { boundary } from "@shopify/shopify-app-react-router/server";
 import { requireActivePlanSnapshot } from "../billing/entitlements.server";
 import { ActionFeedback } from "../components/ActionFeedback";
+import { EmptyState } from "../components/EmptyState";
 import { PlanRequiredBanner } from "../components/PlanRequiredBanner";
 import { chosen } from "../lib/chosen-option";
 import { isInventoryWriteEnabled } from "../lib/feature-flags.server";
@@ -189,6 +190,9 @@ export default function Transfers() {
 
   return (
     <s-page heading="Transfers">
+      <s-button slot="primary-action" variant="primary" href="#new-transfer">
+        New transfer
+      </s-button>
       {!planActive && (
         <PlanRequiredBanner
           records="Transfers"
@@ -210,7 +214,94 @@ export default function Transfers() {
       )}
       <ActionFeedback data={actionData} errorHeading="Transfer issue" />
 
-      <s-section heading="New transfer">
+      <s-section
+        heading={view === "open" ? "Open transfers" : "Closed transfers"}
+      >
+        <s-stack direction="block" gap="base">
+          {inTransitLine && <s-text>{inTransitLine}</s-text>}
+          <s-stack direction="inline" gap="base">
+            {view === "open" ? (
+              <s-link href={listHref("closed", 1)}>
+                Show received and cancelled transfers
+              </s-link>
+            ) : (
+              <s-link href={listHref("open", 1)}>Show open transfers</s-link>
+            )}
+          </s-stack>
+
+          {transfers.length === 0 ? (
+            page === 1 && view === "open" ? (
+              <EmptyState
+                heading="No transfers in progress"
+                primary={{ label: "New transfer", href: "#new-transfer" }}
+              >
+                Move stock between your locations. A transfer is a draft until
+                you ship it.
+              </EmptyState>
+            ) : (
+              <s-paragraph>
+                {page > 1
+                  ? "No more transfers."
+                  : "No transfer has been received or cancelled yet."}
+              </s-paragraph>
+            )
+          ) : (
+            <s-table>
+              <s-table-header-row>
+                <s-table-header listSlot="primary">Transfer</s-table-header>
+                <s-table-header>From</s-table-header>
+                <s-table-header>To</s-table-header>
+                <s-table-header listSlot="secondary">Status</s-table-header>
+                <s-table-header>Units</s-table-header>
+                <s-table-header>Created</s-table-header>
+              </s-table-header-row>
+              <s-table-body>
+                {transfers.map((transfer) => {
+                  const badge = transferStatusBadge(
+                    transfer.status,
+                    transfer.totals,
+                  );
+                  return (
+                    <s-table-row key={transfer.id}>
+                      <s-table-cell>
+                        <s-link href={`/app/transfers/${transfer.id}`}>
+                          {transferReference(transfer.id)}
+                        </s-link>
+                      </s-table-cell>
+                      <s-table-cell>
+                        {locationName(transfer.sourceLocationId)}
+                      </s-table-cell>
+                      <s-table-cell>
+                        {locationName(transfer.destinationLocationId)}
+                      </s-table-cell>
+                      <s-table-cell>
+                        <s-badge tone={badge.tone}>{badge.label}</s-badge>
+                      </s-table-cell>
+                      <s-table-cell>{unitsSummary(transfer)}</s-table-cell>
+                      <s-table-cell>
+                        {formatShopTime(transfer.createdAt, timeZone)}
+                      </s-table-cell>
+                    </s-table-row>
+                  );
+                })}
+              </s-table-body>
+            </s-table>
+          )}
+
+          {(page > 1 || hasMore) && (
+            <s-stack direction="inline" gap="base">
+              {page > 1 && (
+                <s-link href={listHref(view, page - 1)}>Newer transfers</s-link>
+              )}
+              {hasMore && (
+                <s-link href={listHref(view, page + 1)}>Older transfers</s-link>
+              )}
+            </s-stack>
+          )}
+        </s-stack>
+      </s-section>
+
+      <s-section id="new-transfer" heading="New transfer">
         {activeLocations.length < 2 ? (
           <s-paragraph>
             A transfer moves stock between two locations, and fewer than two
@@ -285,85 +376,6 @@ export default function Transfers() {
             </s-stack>
           </Form>
         )}
-      </s-section>
-
-      <s-section
-        heading={view === "open" ? "Open transfers" : "Closed transfers"}
-      >
-        <s-stack direction="block" gap="base">
-          {inTransitLine && <s-text>{inTransitLine}</s-text>}
-          <s-stack direction="inline" gap="base">
-            {view === "open" ? (
-              <s-link href={listHref("closed", 1)}>
-                Show received and cancelled transfers
-              </s-link>
-            ) : (
-              <s-link href={listHref("open", 1)}>Show open transfers</s-link>
-            )}
-          </s-stack>
-
-          {transfers.length === 0 ? (
-            <s-paragraph>
-              {page > 1
-                ? "No more transfers."
-                : view === "open"
-                  ? "No transfer is being drafted or is in transit."
-                  : "No transfer has been received or cancelled yet."}
-            </s-paragraph>
-          ) : (
-            <s-table>
-              <s-table-header-row>
-                <s-table-header listSlot="primary">Transfer</s-table-header>
-                <s-table-header>From</s-table-header>
-                <s-table-header>To</s-table-header>
-                <s-table-header listSlot="secondary">Status</s-table-header>
-                <s-table-header>Units</s-table-header>
-                <s-table-header>Created</s-table-header>
-              </s-table-header-row>
-              <s-table-body>
-                {transfers.map((transfer) => {
-                  const badge = transferStatusBadge(
-                    transfer.status,
-                    transfer.totals,
-                  );
-                  return (
-                    <s-table-row key={transfer.id}>
-                      <s-table-cell>
-                        <s-link href={`/app/transfers/${transfer.id}`}>
-                          {transferReference(transfer.id)}
-                        </s-link>
-                      </s-table-cell>
-                      <s-table-cell>
-                        {locationName(transfer.sourceLocationId)}
-                      </s-table-cell>
-                      <s-table-cell>
-                        {locationName(transfer.destinationLocationId)}
-                      </s-table-cell>
-                      <s-table-cell>
-                        <s-badge tone={badge.tone}>{badge.label}</s-badge>
-                      </s-table-cell>
-                      <s-table-cell>{unitsSummary(transfer)}</s-table-cell>
-                      <s-table-cell>
-                        {formatShopTime(transfer.createdAt, timeZone)}
-                      </s-table-cell>
-                    </s-table-row>
-                  );
-                })}
-              </s-table-body>
-            </s-table>
-          )}
-
-          {(page > 1 || hasMore) && (
-            <s-stack direction="inline" gap="base">
-              {page > 1 && (
-                <s-link href={listHref(view, page - 1)}>Newer transfers</s-link>
-              )}
-              {hasMore && (
-                <s-link href={listHref(view, page + 1)}>Older transfers</s-link>
-              )}
-            </s-stack>
-          )}
-        </s-stack>
       </s-section>
     </s-page>
   );

@@ -3343,4 +3343,13 @@ describe("Transfer times on the shop's clock", () => {
       'attachment; filename="transfer-T-ABC123-2026-11-13.csv"',
     );
   });
+
+  it("shows the list first, with a button that jumps to the create form", () => {
+    const html = renderList({});
+
+    expect(html.indexOf("Open transfers")).toBeLessThan(html.indexOf('id="new-transfer"'));
+    expect(html).toContain('slot="primary-action"');
+    expect(html).toContain('href="#new-transfer"');
+    expect(html).toContain("No transfers in progress");
+  });
 });

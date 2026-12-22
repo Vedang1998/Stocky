@@ -13,6 +13,7 @@ import {
 import { boundary } from "@shopify/shopify-app-react-router/server";
 import { requireActivePlanSnapshot } from "../billing/entitlements.server";
 import { ActionFeedback } from "../components/ActionFeedback";
+import { EmptyState } from "../components/EmptyState";
 import { PlanRequiredBanner } from "../components/PlanRequiredBanner";
 import { chosen } from "../lib/chosen-option";
 import { isInventoryWriteEnabled } from "../lib/feature-flags.server";
@@ -211,6 +212,9 @@ export default function Stocktakes() {
 
   return (
     <s-page heading="Stocktakes">
+      <s-button slot="primary-action" variant="primary" href="#start-count">
+        Start a count
+      </s-button>
       {!planActive && (
         <PlanRequiredBanner
           records="Stocktakes"
@@ -232,7 +236,97 @@ export default function Stocktakes() {
       )}
       <ActionFeedback data={actionData} errorHeading="Stocktake issue" />
 
-      <s-section heading="Start a count">
+      <s-section heading={view === "open" ? "Open counts" : "Closed counts"}>
+        <s-stack direction="block" gap="base">
+          <s-stack direction="inline" gap="base">
+            {view === "open" ? (
+              <s-link href={listHref("closed", 1)}>
+                Show completed and cancelled counts
+              </s-link>
+            ) : (
+              <s-link href={listHref("open", 1)}>Show open counts</s-link>
+            )}
+          </s-stack>
+
+          {stocktakes.length === 0 ? (
+            view === "open" && page === 1 ? (
+              <EmptyState
+                heading="No count in progress"
+                primary={{ label: "Start a count", href: "#start-count" }}
+              >
+                Count the stock on your shelves, review the differences, then
+                apply them to Shopify.
+              </EmptyState>
+            ) : (
+              <s-paragraph>
+                {view === "open"
+                  ? "No count is in progress."
+                  : page > 1
+                    ? "No more counts."
+                    : "No count has been completed or cancelled yet."}
+              </s-paragraph>
+            )
+          ) : (
+            <s-table>
+              <s-table-header-row>
+                <s-table-header listSlot="primary">Count</s-table-header>
+                <s-table-header>Location</s-table-header>
+                <s-table-header listSlot="secondary">Status</s-table-header>
+                <s-table-header>Type</s-table-header>
+                <s-table-header>Counted</s-table-header>
+                <s-table-header>Started</s-table-header>
+              </s-table-header-row>
+              <s-table-body>
+                {stocktakes.map((stocktake) => {
+                  const badge = STOCKTAKE_STATUS_BADGE[stocktake.status];
+                  return (
+                    <s-table-row key={stocktake.id}>
+                      <s-table-cell>
+                        <s-link href={`/app/stocktakes/${stocktake.id}`}>
+                          {stocktake.name}
+                        </s-link>
+                      </s-table-cell>
+                      <s-table-cell>
+                        {locationName(stocktake.locationId)}
+                      </s-table-cell>
+                      <s-table-cell>
+                        <s-badge tone={badge.tone}>{badge.label}</s-badge>
+                      </s-table-cell>
+                      <s-table-cell>
+                        {STOCKTAKE_SCOPE_LABEL[stocktake.scope]}
+                        {stocktake.blind ? ", blind" : ""}
+                      </s-table-cell>
+                      <s-table-cell>
+                        {stocktake.countedCount.toLocaleString("en-US")} of{" "}
+                        {stocktake.lineCount.toLocaleString("en-US")}
+                      </s-table-cell>
+                      <s-table-cell>
+                        {formatShopTime(
+                          stocktake.startedAt ?? stocktake.createdAt,
+                          timeZone,
+                        )}
+                      </s-table-cell>
+                    </s-table-row>
+                  );
+                })}
+              </s-table-body>
+            </s-table>
+          )}
+
+          {(page > 1 || hasMore) && (
+            <s-stack direction="inline" gap="base">
+              {page > 1 && (
+                <s-link href={listHref(view, page - 1)}>Newer counts</s-link>
+              )}
+              {hasMore && (
+                <s-link href={listHref(view, page + 1)}>Older counts</s-link>
+              )}
+            </s-stack>
+          )}
+        </s-stack>
+      </s-section>
+
+      <s-section id="start-count" heading="Start a count">
         {activeLocations.length === 0 ? (
           <s-paragraph>
             No active locations are synced yet. {SYNC_CATALOG_HINT}, then
@@ -345,86 +439,6 @@ export default function Stocktakes() {
             </s-stack>
           </Form>
         )}
-      </s-section>
-
-      <s-section heading={view === "open" ? "Open counts" : "Closed counts"}>
-        <s-stack direction="block" gap="base">
-          <s-stack direction="inline" gap="base">
-            {view === "open" ? (
-              <s-link href={listHref("closed", 1)}>
-                Show completed and cancelled counts
-              </s-link>
-            ) : (
-              <s-link href={listHref("open", 1)}>Show open counts</s-link>
-            )}
-          </s-stack>
-
-          {stocktakes.length === 0 ? (
-            <s-paragraph>
-              {view === "open"
-                ? "No count is in progress."
-                : page > 1
-                  ? "No more counts."
-                  : "No count has been completed or cancelled yet."}
-            </s-paragraph>
-          ) : (
-            <s-table>
-              <s-table-header-row>
-                <s-table-header listSlot="primary">Count</s-table-header>
-                <s-table-header>Location</s-table-header>
-                <s-table-header listSlot="secondary">Status</s-table-header>
-                <s-table-header>Type</s-table-header>
-                <s-table-header>Counted</s-table-header>
-                <s-table-header>Started</s-table-header>
-              </s-table-header-row>
-              <s-table-body>
-                {stocktakes.map((stocktake) => {
-                  const badge = STOCKTAKE_STATUS_BADGE[stocktake.status];
-                  return (
-                    <s-table-row key={stocktake.id}>
-                      <s-table-cell>
-                        <s-link href={`/app/stocktakes/${stocktake.id}`}>
-                          {stocktake.name}
-                        </s-link>
-                      </s-table-cell>
-                      <s-table-cell>
-                        {locationName(stocktake.locationId)}
-                      </s-table-cell>
-                      <s-table-cell>
-                        <s-badge tone={badge.tone}>{badge.label}</s-badge>
-                      </s-table-cell>
-                      <s-table-cell>
-                        {STOCKTAKE_SCOPE_LABEL[stocktake.scope]}
-                        {stocktake.blind ? ", blind" : ""}
-                      </s-table-cell>
-                      <s-table-cell>
-                        {stocktake.countedCount.toLocaleString("en-US")} of{" "}
-                        {stocktake.lineCount.toLocaleString("en-US")}
-                      </s-table-cell>
-                      <s-table-cell>
-                        {formatShopTime(
-                          stocktake.startedAt ?? stocktake.createdAt,
-                          timeZone,
-                        )}
-                      </s-table-cell>
-                    </s-table-row>
-                  );
-                })}
-              </s-table-body>
-            </s-table>
-          )}
-
-          {(page > 1 || hasMore) && (
-            <s-stack direction="inline" gap="base">
-              {page > 1 && (
-                <s-link href={listHref(view, page - 1)}>Newer counts</s-link>
-              )}
-              {hasMore && (
-                <s-link href={listHref(view, page + 1)}>Older counts</s-link>
-              )}
-            </s-stack>
-          )}
-        </s-stack>
       </s-section>
     </s-page>
   );
