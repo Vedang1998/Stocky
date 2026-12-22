@@ -97,6 +97,7 @@ vi.mock("react-router", async () => {
     useLoaderData: () => page.loaderData,
     useActionData: () => page.actionData,
     useNavigation: () => ({ state: "idle" }),
+    useFetcher: () => ({ state: "idle", data: undefined, load: vi.fn() }),
     Form: (props: { children?: ReactNode; method?: string }) =>
       createElement("form", { method: props.method }, props.children),
   };
@@ -1029,6 +1030,16 @@ describe("Adjustments without an active plan", () => {
       'heading="Your ProPo plan&#x27;s end date has passed"',
     );
     expect(html).not.toContain(PLAN_BANNER);
+  });
+
+  it("offers a product search above the Items box and keeps the typed lines", () => {
+    const html = render({ locations: [{ id: LOCATION, name: "Main" }] });
+    const search = html.indexOf("Search by product name, SKU or barcode");
+    const items = html.indexOf('name="lines"');
+
+    expect(search).toBeGreaterThan(-1);
+    expect(items).toBeGreaterThan(search);
+    expect(html).toContain("One item per line: its SKU or barcode");
   });
 
   it("shows no plan banner and leaves the forms open while the plan is active", async () => {

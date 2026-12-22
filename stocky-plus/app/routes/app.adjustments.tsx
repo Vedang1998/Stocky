@@ -13,6 +13,7 @@ import {
 } from "react-router";
 import { boundary } from "@shopify/shopify-app-react-router/server";
 import { ActionFeedback } from "../components/ActionFeedback";
+import { AdjustmentItemSearch } from "../components/adjustments/ItemSearch";
 import { PlanRequiredBanner } from "../components/PlanRequiredBanner";
 import { chosen } from "../lib/chosen-option";
 import { isInventoryWriteEnabled } from "../lib/feature-flags.server";
@@ -508,6 +509,7 @@ export default function Adjustments() {
                   ))}
                 </s-select>
               </s-stack>
+              <AdjustmentItemSearch textareaName="lines" />
               <s-text-area
                 label="Items"
                 name="lines"
