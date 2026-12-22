@@ -301,3 +301,48 @@ describe("tenant request-byte and shop-hint tests (F-PR2R2-07/08)", () => {
     });
   });
 });
+
+describe("a larger multipart ceiling for a file-upload route (R251-1)", () => {
+  const upload = (fileBytes: number, shop?: string) => {
+    const form = new FormData();
+    form.set("intent", "check");
+    if (shop) form.set("shop", shop);
+    form.set("export", new Blob([new Uint8Array(fileBytes)]), "export.zip");
+    return new Request("https://example.com/app/stocky-import", { method: "POST", body: form });
+  };
+  const LIMIT = 30_000_000;
+
+  it("refuses a 2 MB upload at the default ceiling", async () => {
+    await expect(denyConflictingClientShop(upload(2_000_000), shopA)).rejects.toMatchObject({
+      code: "client_shop_hint_limit",
+    });
+  });
+
+  it("reads a 2 MB upload under the route's own ceiling, and still checks its fields", async () => {
+    await expect(
+      denyConflictingClientShop(upload(2_000_000), shopA, undefined, { maxMultipartBytes: LIMIT }),
+    ).resolves.toBeUndefined();
+    await expect(
+      denyConflictingClientShop(upload(2_000_000, SHOP_B_DOMAIN), shopA, undefined, {
+        maxMultipartBytes: LIMIT,
+      }),
+    ).rejects.toMatchObject({ code: "client_shop_conflict" });
+  });
+
+  it("still refuses a body over the route's ceiling", async () => {
+    await expect(
+      denyConflictingClientShop(upload(1_500_000), shopA, undefined, { maxMultipartBytes: 1_000_000 }),
+    ).rejects.toMatchObject({ code: "client_shop_hint_limit" });
+  });
+
+  it("keeps the default ceiling for a JSON body", async () => {
+    const request = new Request("https://example.com/app/stocky-import", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ pad: "x".repeat(CLIENT_HINT_MAX_BODY_BYTES) }),
+    });
+    await expect(
+      denyConflictingClientShop(request, shopA, undefined, { maxMultipartBytes: LIMIT }),
+    ).rejects.toMatchObject({ code: "client_shop_hint_limit" });
+  });
+});

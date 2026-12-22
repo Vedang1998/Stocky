@@ -26,6 +26,8 @@ import { requireAdminTenant } from "../tenant/require-admin-tenant.server";
 const SHOWN_PROBLEMS = 20;
 const MAX_FORM_BYTES = MAX_STOCKY_EXPORT_BYTES + 100_000;
 const TOO_LARGE = `The file is larger than ${MAX_STOCKY_EXPORT_BYTES / 1_000_000} MB.`;
+const SHOP_CURRENCY_UNKNOWN =
+  "Your store's currency could not be read from Shopify, so supplier costs can't be matched to it. Try again in a moment.";
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   const { admin, db } = await requireAdminTenant({ request });
@@ -43,7 +45,9 @@ type ActionResult =
   | { ok: false; message: string };
 
 export const action = async ({ request }: ActionFunctionArgs): Promise<ActionResult> => {
-  const context = await requirePurchasingContext({ request });
+  // The export is far larger than the tenant guard's default body ceiling
+  // (R251-1); the guard reads up to this route's own limit instead.
+  const context = await requirePurchasingContext({ request, maxMultipartBytes: MAX_FORM_BYTES });
   // Reading stops at the limit, whatever Content-Length says.
   const body = await readBoundedBytes(request, MAX_FORM_BYTES);
   if (!body) return { ok: false, message: TOO_LARGE };
@@ -59,8 +63,9 @@ export const action = async ({ request }: ActionFunctionArgs): Promise<ActionRes
   if (file.size > MAX_STOCKY_EXPORT_BYTES) return { ok: false, message: TOO_LARGE };
   try {
     const data = readStockyExport(Buffer.from(await file.arrayBuffer()));
-    const { currencyCode } = await readShopProfile(context.admin);
-    const shopCurrency = currencyCode ?? "USD";
+    const { currencyCode: shopCurrency } = await readShopProfile(context.admin);
+    // Costs of suppliers in the store's currency need to know which it is.
+    if (!shopCurrency) return { ok: false, message: SHOP_CURRENCY_UNKNOWN };
     const { problems, ...counts } =
       intent === "import"
         ? await applyStockyImport(context.db, context.actor, data, shopCurrency)
@@ -123,7 +128,14 @@ function Summary({ result }: { result: Extract<ActionResult, { ok: true }> }) {
     items.push(
       `Stocky's planning levels ${verb} ${plural(levels.variants, "variant", "variants")} (${where})${
         !will && levels.alreadySet ? "; nothing changed" : ""
-      }.`,
+      }.${will ? " A level changed in ProPo since is set back to Stocky's value." : ""}`,
+    );
+  }
+  if (levels.notInLocations > 0) {
+    items.push(
+      `${plural(levels.notInLocations, "level row names", "level rows name")} a location that is not in your synced Shopify locations, so ${
+        levels.notInLocations === 1 ? "it is" : "they are"
+      } left out.`,
     );
   }
   const notInCatalog = counts.supplierProducts.notInCatalog + counts.levels.notInCatalog;
@@ -169,8 +181,11 @@ export default function StockyImport() {
             time). Nothing is changed in Shopify.
           </s-paragraph>
           <s-paragraph>
-            Check the file first to see what will happen. Importing again later is safe: suppliers
-            already in ProPo keep their details and products they already sell keep their terms.
+            Check the file first to see what will happen. Importing again later is safe for
+            suppliers: those already in ProPo keep their details and products they already sell
+            keep their terms. Planning levels are set to Stocky&apos;s values each time, so a level
+            changed in ProPo since then goes back to Stocky&apos;s; the level history keeps the
+            earlier value.
           </s-paragraph>
           <fetcher.Form method="post" encType="multipart/form-data">
             <input type="hidden" name="intent" defaultValue="check" />
@@ -211,8 +226,8 @@ export default function StockyImport() {
             {result.problemCount > 0 && (
               <s-stack direction="block" gap="small-200">
                 <s-heading>
-                  {plural(result.problemCount, "value", "values")} could not be read and{" "}
-                  {result.intent === "check" ? "will be" : "were"} left out
+                  {plural(result.problemCount, "note", "notes")} on what{" "}
+                  {result.intent === "check" ? "will be" : "was"} left out
                 </s-heading>
                 <s-unordered-list>
                   {result.problems.map((problem, index) => (

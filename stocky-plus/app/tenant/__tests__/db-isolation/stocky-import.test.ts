@@ -278,7 +278,12 @@ describe("Stocky import", () => {
     expect(counts.suppliers).toEqual({ created: 2, reused: 1, archived: 0 });
     const kept = await prisma.supplier.findUniqueOrThrow({ where: { id } });
     expect(kept).toMatchObject({ name: "EURO GOODS", contactName: "Kept", currency: "USD" });
-    expect(await prisma.supplierSkuMapping.count({ where: { supplierId: id } })).toBe(1);
+    // Stocky's cost is in EUR and the supplier in ProPo uses USD (R251-5).
+    const [mapping] = await prisma.supplierSkuMapping.findMany({ where: { supplierId: id } });
+    expect(mapping).toMatchObject({ shopifyVariantId: RED, supplierCost: null });
+    expect(counts.problems.map((p) => p.message)).toContain(
+      "Euro Goods: Stocky lists its costs in EUR, but the supplier in ProPo uses USD, so its product costs were left empty.",
+    );
     expect(
       await prisma.purchasingEvent.findFirst({
         where: { subjectId: id, action: "supplier.products_added" },
@@ -300,6 +305,62 @@ describe("Stocky import", () => {
       "Euro Goods",
     ]);
     expect(await prisma.replenishmentVariantRule.count({ where: { shopId: dbB.authority.shopId } })).toBe(0);
+  });
+
+  function exportWith(files: Record<string, string>): StockyExport {
+    return readStockyExport(
+      stockyZip({
+        "manifest.json": STOCKY_MANIFEST,
+        "suppliers.csv": stockyCsv(SUPPLIER_COLUMNS, []),
+        "supplier_variant_costs.csv": stockyCsv(SUPPLIER_PRODUCT_COLUMNS, []),
+        "product_variants.csv": stockyCsv(VARIANT_COLUMNS, []),
+        ...files,
+      }),
+    );
+  }
+
+  it("leaves out levels for a location that is not synced, in the check and the import (R251-2)", async () => {
+    const data = exportWith({
+      "min_max_available.csv": stockyCsv(LOCATION_LEVEL_COLUMNS, [
+        { "Location Shopify ID": "999", "Variant Shopify ID": "1001", "Minimum stock": "3" },
+        { "Location Shopify ID": "999", "Variant Shopify ID": "1002", "Minimum stock": "3" },
+        { "Location Shopify ID": "501", "Variant Shopify ID": "1001", "Minimum stock": "4" },
+      ]),
+    });
+    const leftOut = "Location 999 is not in your synced locations, so its 2 level rows were left out.";
+
+    const check = await previewStockyImport(dbA, data, "CAD");
+    expect(check.levels).toMatchObject({ variants: 1, atLocations: 1, notInLocations: 2 });
+    expect(check.problems.map((p) => p.message)).toEqual([leftOut]);
+
+    const done = await applyStockyImport(dbA, BUYER, data, "CAD");
+    expect(done.levels).toMatchObject({ variants: 1, atLocations: 1, notInLocations: 2, alreadySet: false });
+    expect(done.problems.map((p) => p.message)).toEqual([leftOut]);
+    expect(
+      await prisma.replenishmentVariantRule.findMany({ select: { scopeKey: true, variantGid: true, minimumQuantity: true } }),
+    ).toEqual([{ scopeKey: WAREHOUSE, variantGid: BLUE, minimumQuantity: 4 }]);
+  });
+
+  it("leaves costs empty when the supplier's currency is refused and the store's is used (R251-5)", async () => {
+    const data = exportWith({
+      "suppliers.csv": stockyCsv(SUPPLIER_COLUMNS, [
+        { "Supplier ID": "31", Name: "Odd Money Co", Hidden: "false", Currency: "euro" },
+      ]),
+      "supplier_variant_costs.csv": stockyCsv(SUPPLIER_PRODUCT_COLUMNS, [
+        { "Supplier ID": "31", "Variant Shopify ID": "1001", "Local cost price": "3.00" },
+      ]),
+    });
+
+    const counts = await applyStockyImport(dbA, BUYER, data, "CAD");
+
+    const [supplier] = await suppliersOf(dbA);
+    expect(supplier).toMatchObject({ name: "Odd Money Co", currency: "CAD" });
+    expect(await prisma.supplierSkuMapping.findMany({ select: { shopifyVariantId: true, supplierCost: true } })).toEqual([
+      { shopifyVariantId: BLUE, supplierCost: null },
+    ]);
+    expect(counts.problems.map((p) => p.message)).toContain(
+      "Odd Money Co: Stocky lists its costs in EURO, but the supplier in ProPo uses CAD, so its product costs were left empty.",
+    );
   });
 
   it("imports a 50,000-variant catalog in one go without a transaction timing out", async () => {
@@ -350,4 +411,42 @@ describe("Stocky import", () => {
       }
     }
   }, 300_000);
+
+  it("sets levels that differ from variant to variant in few saves (R251-4)", async () => {
+    const COUNT = 3_000;
+    const ids = Array.from({ length: COUNT }, (_, i) => String(3_000_000 + i));
+    const shopId = dbA.authority.shopId;
+    try {
+      await prisma.shopifyVariantFact.createMany({
+        data: ids.map((id) => completeVariantData({ id, shopId, productId: "101" })),
+      });
+      // 350 different pairs of minimum and shelf limit, from 50 minimums and 70 shelf limits.
+      const data = exportWith({
+        "product_variants.csv": stockyCsv(
+          VARIANT_COLUMNS,
+          ids.map((id, i) => ({
+            "Variant Shopify ID": id,
+            "Minimum stock": String(i % 50),
+            "Shelf limit": String(60 + (i % 70)),
+          })),
+        ),
+      });
+
+      const started = Date.now();
+      const counts = await applyStockyImport(dbA, BUYER, data, "CAD");
+      const seconds = (Date.now() - started) / 1000;
+
+      expect(counts.levels).toMatchObject({ variants: COUNT, storeWide: COUNT });
+      const saves = await prisma.replenishmentLevelChange.groupBy({ by: ["batchId"], _count: true });
+      expect(saves).toHaveLength(120);
+      const sample = await prisma.replenishmentVariantRule.findFirstOrThrow({
+        where: { variantGid: `gid://shopify/ProductVariant/${ids[123]}` },
+      });
+      expect(sample).toMatchObject({ minimumQuantity: 23, shelfLimitQuantity: 60 + 53 });
+      expect(seconds).toBeLessThan(60);
+    } finally {
+      await prisma.$executeRawUnsafe(`TRUNCATE TABLE "ReplenishmentVariantRule", "ReplenishmentLevelChange" CASCADE`);
+      await prisma.shopifyVariantFact.deleteMany({ where: { id: { in: ids } } });
+    }
+  }, 180_000);
 });

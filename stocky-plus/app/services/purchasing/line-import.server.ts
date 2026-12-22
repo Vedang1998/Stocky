@@ -8,7 +8,7 @@ import { Prisma } from "@prisma/client";
 import type { TenantDb } from "../../tenant/tenant-db.server";
 import type { AdminGraphQLClient } from "../shopify-gql.server";
 import type { PurchasingActor } from "./actor.server";
-import { invalidInput } from "./errors";
+import { invalidInput, type PurchasingError } from "./errors";
 import {
   addPurchaseOrderLines,
   MAX_LINE_UNIT_COST,
@@ -81,7 +81,14 @@ export type LineImportResult = {
  * RFC 4180 records: comma separated, fields optionally quoted with doubled
  * quotes inside, CRLF or LF line ends. A leading byte-order mark is ignored.
  */
-export function parseCsvRecords(text: string): string[][] {
+/**
+ * Splits CSV text into records. With `maxRows`, reading stops with an error
+ * as soon as there would be more rows than that after the header (the first
+ * record), so a file of millions of tiny or empty lines costs no more than
+ * the limit allows.
+ */
+export function parseCsvRecords(text: string, maxRows = Infinity): string[][] {
+  const maxRecords = maxRows + 1;
   const source = text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
   const records: string[][] = [];
   let record: string[] = [];
@@ -112,6 +119,7 @@ export function parseCsvRecords(text: string): string[][] {
       field = "";
     } else if (char === "\n" || char === "\r") {
       record.push(field);
+      if (records.length >= maxRecords) throw tooManyRows(maxRows);
       records.push(record);
       record = [];
       field = "";
@@ -126,9 +134,14 @@ export function parseCsvRecords(text: string): string[][] {
   }
   if (field !== "" || record.length > 0) {
     record.push(field);
+    if (records.length >= maxRecords) throw tooManyRows(maxRows);
     records.push(record);
   }
   return records;
+}
+
+function tooManyRows(maxRows: number): PurchasingError {
+  return invalidInput(`The file has more than ${maxRows.toLocaleString("en-US")} rows.`);
 }
 
 function columnIndexes(

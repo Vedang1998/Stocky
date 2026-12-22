@@ -6,9 +6,12 @@
  * ProPo (any case, active or archived) is reused and its details are left as
  * they are; only products it does not sell yet are added, without changing
  * the terms of those it already has. Levels are set to Stocky's values and
- * are recorded in the level history like any other bulk save. Products and
- * locations that are not in the synced Shopify catalog are counted and left
- * out. Nothing is written to Shopify.
+ * are recorded in the level history like any other bulk save, so a level
+ * changed in ProPo since the last import is set back to Stocky's value.
+ * Products and locations that are not in the synced Shopify catalog are
+ * counted and left out. A supplier's product costs are kept only when they
+ * are in the currency the supplier has in ProPo. Nothing is written to
+ * Shopify.
  */
 import type { Supplier } from "@prisma/client";
 import type { TenantDb } from "../../tenant/tenant-db.server";
@@ -17,10 +20,14 @@ import { FormReader } from "../../lib/purchasing/form-input";
 import {
   applyRuleChanges,
   MAX_BULK_RULE_VARIANTS,
+  ReplenishmentRuleError,
+  type RuleChangeOutcome,
   type VariantRuleValues,
 } from "../../lib/replenishment/rules.server";
+import { numericIdFromGid } from "../../lib/shopify-gid";
 import { SHOP_SCOPE } from "../../lib/replenishment/scope";
 import type { PurchasingActor } from "../purchasing/actor.server";
+import { isUniqueViolation } from "../purchasing/errors";
 import { recordPurchasingEvent } from "../purchasing/events.server";
 import {
   parseSupplierProfileForm,
@@ -40,6 +47,7 @@ const INSERT_CHUNK = 1000;
 const SUPPLIER_TRANSACTION = { timeout: 60_000, maxWait: 10_000 };
 const NAME_CHUNK = 100;
 const SUPPLIERS_FILE = "suppliers.csv";
+const LOCATION_LEVELS_FILE = "min_max_available.csv";
 
 export type StockyImportCounts = {
   suppliers: { created: number; reused: number; archived: number };
@@ -51,18 +59,24 @@ export type StockyImportCounts = {
     storeWide: number;
     atLocations: number;
     notInCatalog: number;
+    /** Per-location level rows for locations that are not in the synced locations. */
+    notInLocations: number;
     /** After an import: every level already had Stocky's values, so nothing changed. */
     alreadySet: boolean;
   };
   problems: StockyProblem[];
 };
 
+type FoundSupplier = { id: string; name: string; currency: string };
+
 type SupplierPlan = {
   source: StockySupplier;
   /** The ProPo supplier reused, or null when one is created. */
-  existing: { id: string; name: string } | null;
+  existing: FoundSupplier | null;
   profile: SupplierProfileInput | null;
   products: StockySupplierProduct[];
+  /** Stocky's costs are in another currency than the supplier's in ProPo. */
+  dropCosts: boolean;
 };
 
 function lowerName(name: string): string {
@@ -72,17 +86,17 @@ function lowerName(name: string): string {
 async function findSuppliersByName(
   db: TenantDb,
   names: readonly string[],
-): Promise<Map<string, { id: string; name: string }>> {
-  const found = new Map<string, { id: string; name: string; active: boolean }>();
+): Promise<Map<string, FoundSupplier>> {
+  const found = new Map<string, FoundSupplier & { active: boolean }>();
   const unique = [...new Set(names.map(lowerName))];
   for (let i = 0; i < unique.length; i += NAME_CHUNK) {
-    const rows: Array<Pick<Supplier, "id" | "name" | "status">> = await db.supplier.findMany({
+    const rows: Array<Pick<Supplier, "id" | "name" | "status" | "currency">> = await db.supplier.findMany({
       where: {
         OR: unique.slice(i, i + NAME_CHUNK).map((name) => ({
           name: { equals: likeLiteral(name), mode: "insensitive" as const },
         })),
       },
-      select: { id: true, name: true, status: true },
+      select: { id: true, name: true, status: true, currency: true },
       orderBy: { createdAt: "asc" },
     });
     for (const row of rows) {
@@ -91,11 +105,11 @@ async function findSuppliersByName(
       const current = found.get(key);
       // An active supplier wins over an archived one of the same name.
       if (!current || (active && !current.active)) {
-        found.set(key, { id: row.id, name: row.name, active });
+        found.set(key, { id: row.id, name: row.name, currency: row.currency, active });
       }
     }
   }
-  return new Map([...found].map(([key, { id, name }]) => [key, { id, name }]));
+  return new Map([...found].map(([key, { id, name, currency }]) => [key, { id, name, currency }]));
 }
 
 async function catalogVariants(db: TenantDb, gids: Iterable<string>): Promise<Set<string>> {
@@ -109,6 +123,17 @@ async function catalogVariants(db: TenantDb, gids: Iterable<string>): Promise<Se
     for (const row of rows) live.add(row.shopifyGid);
   }
   return live;
+}
+
+async function syncedLocations(db: TenantDb, gids: Iterable<string>): Promise<Set<string>> {
+  const all = [...new Set(gids)];
+  if (all.length === 0) return new Set();
+  // The same test applyRuleChanges makes before it sets a level at a location.
+  const rows: Array<{ shopifyGid: string }> = await db.shopifyLocationFact.findMany({
+    where: { shopifyGid: { in: all }, existenceState: "LIVE" },
+    select: { shopifyGid: true },
+  });
+  return new Set(rows.map((row) => row.shopifyGid));
 }
 
 const PROFILE_FIELDS: Array<[keyof SupplierProfileInput, (s: StockySupplier) => string | null]> = [
@@ -180,6 +205,7 @@ function supplierProfile(
 type Plan = {
   suppliers: SupplierPlan[];
   live: Set<string>;
+  locations: Set<string>;
   problems: StockyProblem[];
 };
 
@@ -193,37 +219,96 @@ async function plan(db: TenantDb, data: StockyExport, shopCurrency: string): Pro
     productsOf.set(product.supplierStockyId, list);
   }
   const suppliers: SupplierPlan[] = [];
+  // Two Stocky suppliers with one name become one ProPo supplier, in the
+  // currency of the first.
+  const currencyByName = new Map<string, string>();
   for (const source of data.suppliers) {
-    const match = existing.get(lowerName(source.name)) ?? null;
-    const profile = match ? null : supplierProfile(source, shopCurrency, problems);
-    if (!match && !profile) continue;
-    suppliers.push({ source, existing: match, profile, products: productsOf.get(source.stockyId) ?? [] });
+    const key = lowerName(source.name);
+    const match = existing.get(key) ?? null;
+    const profile = match || currencyByName.has(key) ? null : supplierProfile(source, shopCurrency, problems);
+    const currency = match?.currency ?? currencyByName.get(key) ?? profile?.currency;
+    if (currency === undefined) continue;
+    currencyByName.set(key, currency);
+    const products = productsOf.get(source.stockyId) ?? [];
+    const costCurrency = source.currency ?? shopCurrency;
+    const dropCosts = currency !== costCurrency && products.some((product) => product.cost !== null);
+    if (dropCosts) {
+      problems.push({
+        file: SUPPLIERS_FILE,
+        line: source.line,
+        message: `${source.name}: Stocky lists its costs in ${costCurrency}, but the supplier in ProPo uses ${currency}, so its product costs were left empty.`,
+      });
+    }
+    suppliers.push({ source, existing: match, profile, products, dropCosts });
   }
   const live = await catalogVariants(db, [
     ...data.supplierProducts.map((product) => product.variantGid),
     ...data.variantLevels.map((level) => level.variantGid),
     ...data.locationLevels.map((level) => level.variantGid),
   ]);
-  return { suppliers, live, problems };
+  const locations = await syncedLocations(db, data.locationLevels.map((level) => level.locationGid));
+  const leftOut = new Map<string, number>();
+  for (const level of data.locationLevels) {
+    if (!locations.has(level.locationGid)) {
+      leftOut.set(level.locationGid, (leftOut.get(level.locationGid) ?? 0) + 1);
+    }
+  }
+  for (const [gid, rows] of leftOut) {
+    problems.push({
+      file: LOCATION_LEVELS_FILE,
+      line: 0,
+      message: `Location ${numericIdFromGid(gid)} is not in your synced locations, so its ${rows.toLocaleString("en-US")} level ${rows === 1 ? "row was" : "rows were"} left out.`,
+    });
+  }
+  return { suppliers, live, locations, problems };
 }
 
-function levelGroups(data: StockyExport): Map<string, { scopeKey: string; changes: Partial<VariantRuleValues>; variantGids: string[] }> {
-  const groups = new Map<string, { scopeKey: string; changes: Partial<VariantRuleValues>; variantGids: string[] }>();
-  const add = (scopeKey: string, variantGid: string, changes: Partial<VariantRuleValues>) => {
-    const key = JSON.stringify([scopeKey, Object.entries(changes).sort()]);
-    const group = groups.get(key) ?? { scopeKey, changes, variantGids: [] };
-    group.variantGids.push(variantGid);
-    groups.set(key, group);
+type LevelGroup = { scopeKey: string; changes: Partial<VariantRuleValues>; variantGids: string[] };
+
+/**
+ * The levels to set, as few saves as it takes: each save sets the same
+ * values for many variants, so variants are grouped either by all their
+ * levels together or by each level and value on its own, whichever needs
+ * fewer saves (R251-4). Levels that differ from variant to variant usually
+ * repeat one level at a time. Rows of variants or locations that are not
+ * synced are left out.
+ */
+function levelGroups(data: StockyExport, live: Set<string>, locations: Set<string>): LevelGroup[] {
+  const rows: Array<{ scopeKey: string; variantGid: string; changes: Partial<VariantRuleValues> }> = [];
+  for (const level of data.variantLevels) {
+    if (live.has(level.variantGid)) rows.push({ scopeKey: SHOP_SCOPE, ...level });
+  }
+  for (const level of data.locationLevels) {
+    if (live.has(level.variantGid) && locations.has(level.locationGid)) {
+      rows.push({ scopeKey: level.locationGid, variantGid: level.variantGid, changes: level.changes });
+    }
+  }
+  const group = (split: boolean): LevelGroup[] => {
+    const groups = new Map<string, LevelGroup>();
+    for (const { scopeKey, variantGid, changes } of rows) {
+      const parts: Array<Partial<VariantRuleValues>> = split
+        ? Object.entries(changes).map(([field, value]) => ({ [field]: value }))
+        : [changes];
+      for (const part of parts) {
+        const key = JSON.stringify([scopeKey, Object.entries(part).sort()]);
+        const entry: LevelGroup = groups.get(key) ?? { scopeKey, changes: part, variantGids: [] };
+        entry.variantGids.push(variantGid);
+        groups.set(key, entry);
+      }
+    }
+    return [...groups.values()];
   };
-  for (const level of data.variantLevels) add(SHOP_SCOPE, level.variantGid, level.changes);
-  for (const level of data.locationLevels) add(level.locationGid, level.variantGid, level.changes);
-  return groups;
+  const together = group(false);
+  const apart = group(true);
+  return apart.length < together.length ? apart : together;
 }
 
-function uniqueProducts(products: readonly StockySupplierProduct[], live: Set<string>) {
+function uniqueProducts(supplier: SupplierPlan, live: Set<string>) {
   const byVariant = new Map<string, StockySupplierProduct>();
-  for (const product of products) {
-    if (live.has(product.variantGid)) byVariant.set(product.variantGid, product);
+  for (const product of supplier.products) {
+    if (live.has(product.variantGid)) {
+      byVariant.set(product.variantGid, supplier.dropCosts ? { ...product, cost: null } : product);
+    }
   }
   return [...byVariant.values()];
 }
@@ -234,7 +319,7 @@ export async function previewStockyImport(
   data: StockyExport,
   shopCurrency: string,
 ): Promise<StockyImportCounts> {
-  const { suppliers, live, problems } = await plan(db, data, shopCurrency);
+  const { suppliers, live, locations, problems } = await plan(db, data, shopCurrency);
   const counts = emptyCounts(problems);
   const reusedIds = suppliers.flatMap((s) => (s.existing ? [s.existing.id] : []));
   const linked = new Set<string>();
@@ -250,7 +335,7 @@ export async function previewStockyImport(
   for (const supplier of suppliers) {
     countSupplier(counts, supplier, seen);
     counts.supplierProducts.notInCatalog += supplier.products.filter((p) => !live.has(p.variantGid)).length;
-    for (const product of uniqueProducts(supplier.products, live)) {
+    for (const product of uniqueProducts(supplier, live)) {
       if (supplier.existing && linked.has(`${supplier.existing.id} ${product.variantGid}`)) {
         counts.supplierProducts.alreadyLinked++;
       } else {
@@ -258,22 +343,32 @@ export async function previewStockyImport(
       }
     }
   }
-  countLevels(counts, data, live);
+  countLevels(counts, data, live, locations);
   return counts;
 }
 
 /** The level rows that will be set, by catalog variant and by scope. */
-function countLevels(counts: StockyImportCounts, data: StockyExport, live: Set<string>): void {
+function countLevels(
+  counts: StockyImportCounts,
+  data: StockyExport,
+  live: Set<string>,
+  locations: Set<string>,
+): void {
   const variants = new Set<string>();
-  for (const group of levelGroups(data).values()) {
-    for (const gid of group.variantGids) {
-      if (!live.has(gid)) {
-        counts.levels.notInCatalog++;
-        continue;
-      }
-      variants.add(gid);
-      if (group.scopeKey === SHOP_SCOPE) counts.levels.storeWide++;
-      else counts.levels.atLocations++;
+  for (const level of data.variantLevels) {
+    if (!live.has(level.variantGid)) {
+      counts.levels.notInCatalog++;
+      continue;
+    }
+    variants.add(level.variantGid);
+    counts.levels.storeWide++;
+  }
+  for (const level of data.locationLevels) {
+    if (!locations.has(level.locationGid)) counts.levels.notInLocations++;
+    else if (!live.has(level.variantGid)) counts.levels.notInCatalog++;
+    else {
+      variants.add(level.variantGid);
+      counts.levels.atLocations++;
     }
   }
   counts.levels.variants = variants.size;
@@ -283,7 +378,14 @@ function emptyCounts(problems: StockyProblem[]): StockyImportCounts {
   return {
     suppliers: { created: 0, reused: 0, archived: 0 },
     supplierProducts: { added: 0, alreadyLinked: 0, notInCatalog: 0 },
-    levels: { variants: 0, storeWide: 0, atLocations: 0, notInCatalog: 0, alreadySet: false },
+    levels: {
+      variants: 0,
+      storeWide: 0,
+      atLocations: 0,
+      notInCatalog: 0,
+      notInLocations: 0,
+      alreadySet: false,
+    },
     problems,
   };
 }
@@ -306,7 +408,7 @@ export async function applyStockyImport(
   data: StockyExport,
   shopCurrency: string,
 ): Promise<StockyImportCounts> {
-  const { suppliers, live, problems } = await plan(db, data, shopCurrency);
+  const { suppliers, live, locations, problems } = await plan(db, data, shopCurrency);
   const counts = emptyCounts(problems);
   const seen = new Set<string>();
   // Two Stocky suppliers with one name become one ProPo supplier.
@@ -314,73 +416,50 @@ export async function applyStockyImport(
 
   for (const supplier of suppliers) {
     counts.supplierProducts.notInCatalog += supplier.products.filter((p) => !live.has(p.variantGid)).length;
-    const products = uniqueProducts(supplier.products, live);
+    const products = uniqueProducts(supplier, live);
     const key = lowerName(supplier.source.name);
-    const reuseId = supplier.existing?.id ?? createdByName.get(key) ?? null;
     countSupplier(counts, supplier, seen);
 
-    const result = await db.$transaction(async (tx) => {
-      let supplierId = reuseId;
-      if (supplierId === null) {
-        const archived = supplier.source.hidden;
-        const created: Supplier = await tx.supplier.create({
-          data: {
-            ...supplier.profile!,
-            ...(archived ? { status: "ARCHIVED" as const, archivedAt: new Date() } : {}),
-          },
-        });
-        supplierId = created.id;
-      }
-      let added = 0;
-      for (let i = 0; i < products.length; i += INSERT_CHUNK) {
-        const created: { count: number } = await tx.supplierSkuMapping.createMany({
-          data: products.slice(i, i + INSERT_CHUNK).map((product) => ({
-            supplierId: supplierId!,
-            shopifyVariantId: product.variantGid,
-            vendorSku: product.supplierCode,
-            supplierCost: product.cost,
-            moq: product.moq ?? 1,
-            packSize: product.packSize ?? 1,
-          })),
-          // Products the supplier already sells keep the terms they have.
-          skipDuplicates: true,
-        });
-        added += created.count;
-      }
-      if (reuseId === null) {
-        await recordPurchasingEvent(tx, {
-          subjectType: "SUPPLIER",
-          subjectId: supplierId,
-          action: "supplier.imported",
-          actor,
-          details: { name: supplier.source.name, source: "stocky", products: added },
-        });
-      } else if (added > 0) {
-        await recordPurchasingEvent(tx, {
-          subjectType: "SUPPLIER",
-          subjectId: supplierId,
-          action: "supplier.products_added",
-          actor,
-          details: { count: added, source: "stocky" },
-        });
-      }
-      return { supplierId, added };
-    }, SUPPLIER_TRANSACTION);
+    let reuseId = supplier.existing?.id ?? createdByName.get(key) ?? null;
+    let result: { supplierId: string; added: number };
+    try {
+      result = await importSupplier(db, actor, supplier, products, reuseId);
+    } catch (error) {
+      // Another import created an active supplier of this name in the
+      // meantime (the unique active name index refused ours): use it (R251-7).
+      if (reuseId !== null || !isUniqueViolation(error)) throw error;
+      const taken = (await findSuppliersByName(db, [supplier.source.name])).get(key);
+      if (!taken) throw error;
+      reuseId = taken.id;
+      result = await importSupplier(db, actor, supplier, products, reuseId);
+    }
     if (reuseId === null) createdByName.set(key, result.supplierId);
     counts.supplierProducts.added += result.added;
     counts.supplierProducts.alreadyLinked += products.length - result.added;
   }
 
-  countLevels(counts, data, live);
+  countLevels(counts, data, live, locations);
   let levelsChanged = false;
-  for (const group of levelGroups(data).values()) {
+  for (const group of levelGroups(data, live, locations)) {
     for (let i = 0; i < group.variantGids.length; i += MAX_BULK_RULE_VARIANTS) {
-      const outcome = await applyRuleChanges(db, {
-        variantGids: group.variantGids.slice(i, i + MAX_BULK_RULE_VARIANTS),
-        scopeKey: group.scopeKey,
-        changes: group.changes,
-        byUserId: actor.id,
-      });
+      let outcome: RuleChangeOutcome;
+      try {
+        outcome = await applyRuleChanges(db, {
+          variantGids: group.variantGids.slice(i, i + MAX_BULK_RULE_VARIANTS),
+          scopeKey: group.scopeKey,
+          changes: group.changes,
+          byUserId: actor.id,
+        });
+      } catch (error) {
+        // The location was removed from Shopify after the export was checked.
+        if (!(error instanceof ReplenishmentRuleError) || error.code !== "location_not_found") throw error;
+        problems.push({
+          file: LOCATION_LEVELS_FILE,
+          line: 0,
+          message: `Location ${numericIdFromGid(group.scopeKey)} is no longer in your synced locations, so some of its levels were left out.`,
+        });
+        break;
+      }
       if (outcome.batchId !== null) levelsChanged = true;
       if (outcome.missed > 0) {
         problems.push({
@@ -393,4 +472,61 @@ export async function applyStockyImport(
   }
   counts.levels.alreadySet = counts.levels.variants > 0 && !levelsChanged;
   return counts;
+}
+
+/** One supplier and the products it does not sell yet, in one transaction. */
+function importSupplier(
+  db: TenantDb,
+  actor: PurchasingActor,
+  supplier: SupplierPlan,
+  products: readonly StockySupplierProduct[],
+  reuseId: string | null,
+): Promise<{ supplierId: string; added: number }> {
+  return db.$transaction(async (tx) => {
+    let supplierId = reuseId;
+    if (supplierId === null) {
+      const archived = supplier.source.hidden;
+      const created: Supplier = await tx.supplier.create({
+        data: {
+          ...supplier.profile!,
+          ...(archived ? { status: "ARCHIVED" as const, archivedAt: new Date() } : {}),
+        },
+      });
+      supplierId = created.id;
+    }
+    let added = 0;
+    for (let i = 0; i < products.length; i += INSERT_CHUNK) {
+      const created: { count: number } = await tx.supplierSkuMapping.createMany({
+        data: products.slice(i, i + INSERT_CHUNK).map((product) => ({
+          supplierId: supplierId!,
+          shopifyVariantId: product.variantGid,
+          vendorSku: product.supplierCode,
+          supplierCost: product.cost,
+          moq: product.moq ?? 1,
+          packSize: product.packSize ?? 1,
+        })),
+        // Products the supplier already sells keep the terms they have.
+        skipDuplicates: true,
+      });
+      added += created.count;
+    }
+    if (reuseId === null) {
+      await recordPurchasingEvent(tx, {
+        subjectType: "SUPPLIER",
+        subjectId: supplierId,
+        action: "supplier.imported",
+        actor,
+        details: { name: supplier.source.name, source: "stocky", products: added },
+      });
+    } else if (added > 0) {
+      await recordPurchasingEvent(tx, {
+        subjectType: "SUPPLIER",
+        subjectId: supplierId,
+        action: "supplier.products_added",
+        actor,
+        details: { count: added, source: "stocky" },
+      });
+    }
+    return { supplierId, added };
+  }, SUPPLIER_TRANSACTION);
 }

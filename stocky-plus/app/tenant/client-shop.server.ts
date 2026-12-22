@@ -240,8 +240,11 @@ function walkJson(
  * the request. Reading stops at MAX_BODY_BYTES: a larger body is refused
  * without being held in memory, whether or not its length was declared.
  */
-async function readBodyBytes(request: Request): Promise<Uint8Array> {
-  const bytes = await readBoundedBytes(request.clone(), MAX_BODY_BYTES);
+async function readBodyBytes(
+  request: Request,
+  maxBytes: number = MAX_BODY_BYTES,
+): Promise<Uint8Array> {
+  const bytes = await readBoundedBytes(request.clone(), maxBytes);
   if (bytes === null) {
     throw new TenantAuthorityError(
       "client_shop_hint_limit",
@@ -256,12 +259,21 @@ function decodeUtf8(buffer: Uint8Array): string {
 }
 
 /**
+ * Limits a route may change. `maxMultipartBytes` raises the body ceiling for
+ * a multipart form only, for a route that takes a file upload larger than
+ * CLIENT_HINT_MAX_BODY_BYTES; the route must bound the body itself as well.
+ * JSON and other bodies keep the default ceiling.
+ */
+export type ClientShopHintLimits = { maxMultipartBytes?: number };
+
+/**
  * Extract untrusted shop hints from query, headers, params, and body.
  * Does not consume the original request body.
  */
 export async function extractClientShopHints(
   request: Request,
   params?: Record<string, string | undefined>,
+  limits: ClientShopHintLimits = {},
 ): Promise<ClientShopHint[]> {
   const hints: ClientShopHint[] = [];
   const url = new URL(request.url);
@@ -325,7 +337,12 @@ export async function extractClientShopHints(
   ) {
     // Measure the complete encoded request body (includes multipart file parts)
     // before parsing. Do not sum fields independently as a substitute.
-    await readBodyBytes(request);
+    await readBodyBytes(
+      request,
+      contentType.includes("multipart/form-data")
+        ? (limits.maxMultipartBytes ?? MAX_BODY_BYTES)
+        : MAX_BODY_BYTES,
+    );
     try {
       const form = await request.clone().formData();
       for (const [key, value] of form.entries()) {
@@ -384,8 +401,9 @@ export async function denyConflictingClientShop(
   request: Request,
   shop: CanonicalShopIdentity,
   params?: Record<string, string | undefined>,
+  limits: ClientShopHintLimits = {},
 ): Promise<void> {
-  const hints = await extractClientShopHints(request, params);
+  const hints = await extractClientShopHints(request, params, limits);
   for (const hint of hints) {
     if (!hintMatchesShop(hint, shop)) {
       throw new TenantAuthorityError(
