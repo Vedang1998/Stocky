@@ -159,12 +159,34 @@ export default function SupplierDetail() {
     ? supplier.products.find((product) => product.id === editProductId)
     : undefined;
   const deletable = supplier.purchaseOrderCount === 0;
+  // Who this supplier is, in one line, before the products.
+  const glance = [
+    supplier.currency,
+    supplier.contactEmail,
+    supplier.defaultLeadTimeDays === null
+      ? null
+      : `${days(supplier.defaultLeadTimeDays)} lead time`,
+    supplier.purchaseOrderCount === 1
+      ? "1 purchase order"
+      : `${supplier.purchaseOrderCount} purchase orders`,
+  ]
+    .filter(Boolean)
+    .join(" · ");
 
   return (
     <s-page heading={supplier.name}>
       <s-link slot="breadcrumb-actions" href="/app/suppliers">
         Suppliers
       </s-link>
+      {active && (
+        <s-button
+          slot="primary-action"
+          variant="primary"
+          href={`/app/purchase-orders/new?supplier=${supplier.id}`}
+        >
+          Create purchase order
+        </s-button>
+      )}
       {!planActive && (
         <PlanRequiredBanner
           records="Suppliers"
@@ -206,6 +228,8 @@ export default function SupplierDetail() {
         </s-banner>
       )}
 
+      <s-text color="subdued">{glance}</s-text>
+
       <SupplierProducts
         supplier={supplier}
         editable={active}
@@ -239,14 +263,17 @@ export default function SupplierDetail() {
 
       <s-section heading="Details">
         {active ? (
-          <SupplierProfileForm
-            intent="saveProfile"
-            values={supplier.profile}
-            contactMethods={contactMethods}
-            fieldErrors={errorsFor("saveProfile")}
-            failed={failure?.intent === "saveProfile"}
-            submitLabel="Save supplier"
-          />
+          <details open={failure?.intent === "saveProfile"}>
+            <summary>Edit supplier details</summary>
+            <SupplierProfileForm
+              intent="saveProfile"
+              values={supplier.profile}
+              contactMethods={contactMethods}
+              fieldErrors={errorsFor("saveProfile")}
+              failed={failure?.intent === "saveProfile"}
+              submitLabel="Save supplier"
+            />
+          </details>
         ) : (
           <s-stack direction="block" gap="small-200">
             <s-text>Currency: {supplier.currency}</s-text>
@@ -266,14 +293,6 @@ export default function SupplierDetail() {
                 ? "1 purchase order."
                 : `${supplier.purchaseOrderCount} purchase orders.`}
           </s-text>
-          {active && (
-            <s-button
-              variant="primary"
-              href={`/app/purchase-orders/new?supplier=${supplier.id}`}
-            >
-              Create purchase order
-            </s-button>
-          )}
           {supplier.purchaseOrderCount > 0 && (
             <s-link
               href={`/app/purchase-orders?${new URLSearchParams({

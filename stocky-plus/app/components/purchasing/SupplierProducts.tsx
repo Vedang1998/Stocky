@@ -456,35 +456,37 @@ export function AddSupplierProducts({
 
         <s-divider />
 
-        <Form method="post" encType="multipart/form-data">
-          <input type="hidden" name="intent" value="importCatalog" />
-          <s-stack direction="block" gap="small-200">
-            <s-heading>Import a price list or catalog (CSV)</s-heading>
-            <s-paragraph>
-              One row per product with a SKU, Barcode or Variant ID column.
-              Optional columns: Supplier SKU, Cost, Pack size, Minimum order,
-              Lead time (days), Order unit and Preferred (yes or no). Products
-              not yet on this supplier are added; for the others, only the
-              columns in the file change, and a blank cell keeps the current
-              value. If any row has a problem, nothing changes.
-            </s-paragraph>
-            <s-stack direction="inline" gap="small-200" alignItems="center">
-              <input
-                type="file"
-                name="catalogFile"
-                accept=".csv,text/csv"
-                aria-label="Catalog file"
-                required
-              />
-              <s-button type="submit" variant="secondary">
-                Import catalog
-              </s-button>
+        <details open={Boolean(fieldErrors.catalogFile)}>
+          <summary>Import a price list or catalog (CSV)</summary>
+          <Form method="post" encType="multipart/form-data">
+            <input type="hidden" name="intent" value="importCatalog" />
+            <s-stack direction="block" gap="small-200">
+              <s-paragraph>
+                One row per product with a SKU, Barcode or Variant ID column.
+                Optional columns: Supplier SKU, Cost, Pack size, Minimum order,
+                Lead time (days), Order unit and Preferred (yes or no). Products
+                not yet on this supplier are added; for the others, only the
+                columns in the file change, and a blank cell keeps the current
+                value. If any row has a problem, nothing changes.
+              </s-paragraph>
+              <s-stack direction="inline" gap="small-200" alignItems="center">
+                <input
+                  type="file"
+                  name="catalogFile"
+                  accept=".csv,text/csv"
+                  aria-label="Catalog file"
+                  required
+                />
+                <s-button type="submit" variant="secondary">
+                  Import catalog
+                </s-button>
+              </s-stack>
+              {fieldErrors.catalogFile && (
+                <s-text tone="critical">{fieldErrors.catalogFile}</s-text>
+              )}
             </s-stack>
-            {fieldErrors.catalogFile && (
-              <s-text tone="critical">{fieldErrors.catalogFile}</s-text>
-            )}
-          </s-stack>
-        </Form>
+          </Form>
+        </details>
       </s-stack>
     </s-section>
   );

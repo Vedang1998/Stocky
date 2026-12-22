@@ -1200,6 +1200,16 @@ describe("supplier pages", () => {
       expect(html).toContain("Widget - Red");
       expect(html).toContain("Acme Goods");
       expect(html).toContain("Supplier created.");
+      // The way to order sits in the page header, the rarely used forms are
+      // folded away, and one line says who the supplier is.
+      expect(html).toMatch(
+        /<s-button[^>]*slot="primary-action"[^>]*href="\/app\/purchase-orders\/new\?supplier=[^"]+"[^>]*>Create purchase order<\/s-button>/,
+      );
+      expect(html).toContain("<summary>Edit supplier details</summary>");
+      expect(html).toContain(
+        "<summary>Import a price list or catalog (CSV)</summary>",
+      );
+      expect(html).toMatch(/USD( · [^<]*)? · 0 purchase orders/);
       expect(html).not.toMatch(/NaN|\[object Object\]|undefined/);
     });
 
