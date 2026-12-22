@@ -1,6 +1,6 @@
 # Deploying ProPo on Railway
 
-How the production host is laid out and how a deploy is run. Nothing has been deployed yet. Since 2026-12-22 the Railway project holds the `web`, `worker` and `release` services with the settings and variables below and no source connected, beside PostgreSQL and Redis. A deploy needs the owner's approval each time until he says otherwise.
+How the production host is laid out and how a deploy is run. Nothing has been deployed yet. Since 2026-12-22 the Railway project holds the `web`, `worker` and `release` services with the settings and variables below and no source connected, beside PostgreSQL and Redis, and the migration owner exists on the still empty database (see "Migration owner"). A deploy needs the owner's approval each time until he says otherwise.
 
 Railway reads none of this from the repository. Its `railway.json` / `railway.toml` support is deprecated and new services cannot use it, so the settings below are entered on each service (dashboard or the Railway connector) and this page is the record of them. Change the page in the same pull request as any change to how the app is started or released.
 
@@ -22,12 +22,12 @@ Railway builds only the last stage of a Dockerfile, which is why the release ste
 
 Names and where each value comes from. Values are entered in Railway by the owner or generated there; none is written in this repository, a pull request, an issue or a chat. Seal every secret once it is set (a sealed value can still be replaced, never read back).
 
-Shared by the environment (generate each with `openssl rand -hex 32`, which is safe inside a URL):
+Shared by the environment (the two passwords are 64 hex characters, which is safe inside a URL; see "Generated values"):
 
 - `STOCKY_RUNTIME_ROLE_PASSWORD`, `STOCKY_CONTROL_PLANE_ROLE_PASSWORD`: the passwords the two app roles are created with. The release reads them only when it creates a role, which is the first release on a database. Changing one here later does not change the role; see "Changing a role password". That first release sends each password to PostgreSQL inside its `CREATE ROLE` statement, so leave `log_statement` at its default `none` on the Postgres service until both roles exist; if the release fails while creating a role, treat the PostgreSQL log as holding that password and change it.
 - `TENANT_JOB_ENVELOPE_SECRET`, `SESSION_TOKEN_ENCRYPTION_KEY`, `SHOPIFY_API_KEY`, `SHOPIFY_API_SECRET`: one value each, read by `web` and `worker` (generation in the table below).
 
-A service reads a shared variable through a reference, `${{shared.NAME}}`, either as the whole value or inside a URL. The services were given their references before the values existed, so check that all six shared variables are present before the first deploy.
+A service reads a shared variable through a reference, `${{shared.NAME}}`, either as the whole value or inside a URL. The services were given their references before the values existed, so check that all six shared variables are present before the first deploy. The four generated ones have been present since 2026-12-22; the two Shopify ones are entered by the owner.
 
 `release`:
 
@@ -46,17 +46,31 @@ A service reads a shared variable through a reference, `${{shared.NAME}}`, eithe
 | `DATABASE_CONTROL_PLANE_URL` | `stocky_control_plane` with the shared control-plane password, same form, plus its pool size. |
 | `REDIS_URL` | `${{Redis.REDIS_URL}}?family=0`. Railway's private network needs `family=0` for this Redis client; without it the host name does not resolve. |
 | `STOCKY_REQUIRE_RUNTIME_DB_URL` | `1`. The app refuses to start without `DATABASE_RUNTIME_URL` instead of falling back to another URL. Production mode does the same; this keeps it true if `NODE_ENV` is ever wrong. |
-| `TENANT_JOB_ENVELOPE_SECRET` | `openssl rand -base64 48`. Reference to the shared variable. |
-| `SESSION_TOKEN_ENCRYPTION_KEY` | `openssl rand -base64 32`. Reference to the shared variable. |
+| `TENANT_JOB_ENVELOPE_SECRET` | At least 32 bytes. Reference to the shared variable. |
+| `SESSION_TOKEN_ENCRYPTION_KEY` | Exactly 32 bytes in canonical base64 (44 characters). Reference to the shared variable. |
 | `SHOPIFY_API_KEY`, `SHOPIFY_API_SECRET` | The ProPo app's client credentials (Dev Dashboard). References to the shared variables. |
 | `SCOPES`, `SHOPIFY_APP_HANDLE` | As in the deployed app configuration. |
 | `SHOPIFY_APP_URL` | `https://app.propohq.com` |
 | `FEATURE_*` | All `false` for the first deploy. `FEATURE_RECEIPT_WRITES`, `FEATURE_STOCKTAKE_INVENTORY_WRITES` and `FEATURE_TRANSFER_WRITES` go on for the App Store review build, after a healthy first deploy (owner's decision of 2026-12-11). `FEATURE_COST_SYNC` stays off. |
 | `PRIVACY_UNINSTALLED_RETENTION_DAYS` and the rest | As listed in `.env.example`. Leave `STOCKY_DEV_PLAN_OVERRIDE` unset. |
 
-`worker` also needs `STOCKY_DISPATCHER_PROCESS_COUNT=1`. `web` also needs `PORT=3000` (the port its domain targets), `SHOPIFY_PARTNER_ORG_ID`, `SHOPIFY_PARTNER_API_ACCESS_TOKEN` and `SHOPIFY_APP_GID` for billing (see `../app-store/APP_STORE_READINESS.md`). Neither service gets `DATABASE_URL`, `DATABASE_MIGRATION_URL` or a role password: the migration credentials exist on `release` only. `release` holds the migration owner's password in a variable of its own, `STOCKY_MIGRATION_OWNER_PASSWORD` (`openssl rand -hex 32`), and its `DATABASE_MIGRATION_URL` reads it as `${{STOCKY_MIGRATION_OWNER_PASSWORD}}`. It is not a shared variable, so `web` and `worker` cannot reference it.
+`worker` also needs `STOCKY_DISPATCHER_PROCESS_COUNT=1`. `web` also needs `PORT=3000` (the port its domain targets), `SHOPIFY_PARTNER_ORG_ID`, `SHOPIFY_PARTNER_API_ACCESS_TOKEN` and `SHOPIFY_APP_GID` for billing (see `../app-store/APP_STORE_READINESS.md`). Neither service gets `DATABASE_URL`, `DATABASE_MIGRATION_URL` or a role password: the migration credentials exist on `release` only. `release` holds the migration owner's password in a variable of its own, `STOCKY_MIGRATION_OWNER_PASSWORD` (64 hex characters), and its `DATABASE_MIGRATION_URL` reads it as `${{STOCKY_MIGRATION_OWNER_PASSWORD}}`. It is not a shared variable, so `web` and `worker` cannot reference it.
 
 Leave `STOCKY_RUNTIME_ROLE` and `STOCKY_CONTROL_PLANE_ROLE` unset everywhere. They rename the two app roles, and the release looks for connected sessions under the names its own service is given: a name set on `web` or `worker` but not on `release` would let the release run while the app is serving.
+
+### Generated values
+
+The five random values were generated on 2026-12-22 by Railway itself, with its `secret()` template function in the variable's value, so no person or tool has seen them. Railway generates the value once, when the variable is set, and kept it through later variable changes and deployments (checked on a throwaway service before the real values were set).
+
+| Variable | Value as entered |
+|---|---|
+| `STOCKY_RUNTIME_ROLE_PASSWORD`, `STOCKY_CONTROL_PLANE_ROLE_PASSWORD` (shared), `STOCKY_MIGRATION_OWNER_PASSWORD` (`release`) | `${{secret(64, "abcdef0123456789")}}` |
+| `TENANT_JOB_ENVELOPE_SECRET` (shared) | `${{secret(64, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/")}}` |
+| `SESSION_TOKEN_ENCRYPTION_KEY` (shared) | `${{secret(42, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/")}}${{secret(1, "AEIMQUYcgkosw048")}}=` |
+
+The session token key is refused unless it is canonical base64 of exactly 32 bytes. 43 characters and one `=` carry 32 bytes only when the 43rd character has its two low bits clear, which is what the second, 16-character alphabet guarantees.
+
+They were checked without being read: a one-time job that referenced them printed only lengths and yes or no (three passwords of 64 hex characters and all different, the envelope secret 64 characters, the key 44 characters decoding to 32 bytes and canonical, and every service's reference and database URL resolving to the same values in the expected form). Do the same after replacing one; the connector and the dashboard should not be used to read a value back. An equivalent by hand is `openssl rand -hex 32` for a password and `openssl rand -base64 32` for the key.
 
 ### Database URL form
 
@@ -112,17 +126,95 @@ Deploy notes that say "run `tenant:enforcement:apply` and `sync:roles:provision`
 
 The release runs as a migration owner that is not a superuser, as `../phases/phase-1/PR3_DATABASE_ENFORCEMENT_RUNBOOK.md` requires; its section "Migration owner that is not a superuser" has the detail. CI runs `npm run release` twice as such an owner on every full run (`non-superuser-owner-release.test.ts`).
 
-Set the owner up once, before the first release, while the database is still empty. Connected with `psql` as Railway's `postgres` superuser:
+The owner is set up once, before the first release, while the database is still empty, by Railway's `postgres` superuser. It comes to three statements:
 
 ```sql
 CREATE ROLE stocky_migration LOGIN NOSUPERUSER NOCREATEDB CREATEROLE NOBYPASSRLS NOINHERIT;
-\password stocky_migration
+ALTER ROLE stocky_migration PASSWORD '...';
 ALTER DATABASE railway OWNER TO stocky_migration;
 ```
 
-`\password` asks for the password (`openssl rand -hex 32`) and sends only its hash. `railway` is the database name in `${{Postgres.PGDATABASE}}`. Schema `public` belongs to whoever owns the database, so it needs no statement of its own.
+`railway` is the database name in `${{Postgres.PGDATABASE}}`. Schema `public` belongs to whoever owns the database, so it needs no statement of its own.
 
-Then, on `release`: `DATABASE_MIGRATION_URL` is `stocky_migration` with that password, in the URL form above, and `STOCKY_REQUIRE_NONSUPERUSER_OWNER=1`. Nothing in the release command changes. The first release creates `stocky_runtime`, `stocky_control_plane` and the two function-owner roles as that owner. The `postgres` superuser is not used again and its URL is on no service.
+### The one-time owner set-up job (run 2026-12-22)
+
+The database has no public address, and the password must reach neither a person nor a log. So the statements ran as a one-time job inside the project: a temporary service `owner-setup` from the image `postgres:18-alpine` (for `psql` 18), restart policy Never, with three variables and nothing else of the database's:
+
+| Variable | Value |
+|---|---|
+| `SUPERUSER_URL` | `${{Postgres.DATABASE_URL}}` |
+| `OWNER_PASSWORD` | `${{release.STOCKY_MIGRATION_OWNER_PASSWORD}}` |
+| `OWNER_SETUP_SQL` | The script below, without its last line break. |
+
+Start command:
+
+```sh
+sh -c 'test -n "$OWNER_PASSWORD" || { echo "owner_setup_not_run: no owner password"; exit 1; }; test "$(printf "%s\n" "$OWNER_SETUP_SQL" | sha256sum | cut -c1-64)" = 600692a2af46068337bb380451adcbe31857c6bb2a0a8735ef68fb5eb3a9d6a4 || { echo "owner_setup_not_run: script text is not version C"; exit 1; }; printf "%s\n" "$OWNER_SETUP_SQL" | psql "$SUPERUSER_URL" -v ON_ERROR_STOP=1 -X -q -A -t; rc=$?; echo "owner_setup_exit=$rc"; exit $rc'
+```
+
+The script, as the security lane wrote it after two rounds of review ("version C"; with its last line break its SHA-256 is the value in the start command):
+
+```sql
+SET log_statement = 'none';
+SET log_min_error_statement = 'panic';
+SET log_min_duration_statement = -1;
+SET log_min_duration_sample = -1;
+SET log_transaction_sample_rate = 0;
+SET pg_stat_statements.track = 'none';
+SET pgaudit.log = 'none';
+SET pgaudit.role = '';
+SET debug_print_parse = off;
+SET debug_print_rewritten = off;
+SET debug_print_plan = off;
+SET client_min_messages = 'warning';
+SET log_min_messages = 'fatal';
+SET track_activities = off;
+BEGIN;
+DO $$ BEGIN
+  IF EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public') THEN
+    RAISE EXCEPTION 'owner_setup_refused: schema public already holds tables';
+  END IF;
+  IF EXISTS (SELECT 1 FROM unnest(string_to_array(replace(current_setting('shared_preload_libraries'), ' ', ''), ',')) AS lib
+             WHERE lib NOT IN ('', 'pg_stat_statements', 'pgaudit', 'pg_cron')) THEN
+    RAISE EXCEPTION 'owner_setup_refused: preload libraries not rehearsed: %', current_setting('shared_preload_libraries');
+  END IF;
+  IF EXISTS (SELECT 1 FROM pg_settings WHERE name LIKE 'debug_print%' AND setting = 'on') THEN
+    RAISE EXCEPTION 'owner_setup_refused: parse tree logging is on: %',
+      (SELECT string_agg(name, ',') FROM pg_settings WHERE name LIKE 'debug_print%' AND setting = 'on');
+  END IF;
+END $$;
+CREATE ROLE stocky_migration LOGIN NOSUPERUSER NOCREATEDB CREATEROLE NOBYPASSRLS NOINHERIT;
+\getenv owner_password OWNER_PASSWORD
+ALTER ROLE stocky_migration PASSWORD :'owner_password';
+ALTER DATABASE railway OWNER TO stocky_migration;
+COMMIT;
+SELECT 'owner_setup_done' AS result, r.rolsuper, r.rolcreaterole, r.rolcreatedb, r.rolbypassrls, r.rolinherit, r.rolcanlogin,
+       a.rolpassword LIKE 'SCRAM-SHA-256$%' AS scram,
+       (SELECT datdba::regrole::text FROM pg_database WHERE datname = current_database()) AS database_owner
+  FROM pg_roles r JOIN pg_authid a ON a.oid = r.oid WHERE r.rolname = 'stocky_migration';
+```
+
+What each part is for:
+
+- The `SET` lines keep the password out of the server log, the statement statistics, the audit log, parse-tree output (which PostgreSQL would also send to the client) and `pg_stat_activity`, for this session only. Railway's PostgreSQL image preloads `pg_stat_statements`, `pgaudit` and `pg_cron`; a plain `ALTER ROLE ... PASSWORD` is otherwise written out by duration logging and kept by the statistics.
+- The `DO` block refuses, before anything is created, when schema `public` holds a table, when a preloaded library is one the script was not rehearsed against, or when parse-tree logging is still on.
+- `\getenv` reads the password from the job's environment, so it is in no command line and no variable of the script. Everything runs in one transaction: a failure leaves no role.
+- The start command refuses without a password and refuses a script whose text differs by one byte, then prints `psql`'s exit status.
+
+It was rehearsed first with every kind of statement logging switched on, against Railway's own PostgreSQL image and from the job's image: the password appeared in no server log, statistics row or client output, and a failed run left no role.
+
+The run, 2026-12-22 17:24:59 UTC, on an empty database (PostgreSQL 18.7), printed
+
+```
+owner_setup_done|f|t|f|f|f|t|t|stocky_migration
+owner_setup_exit=0
+```
+
+which reads: not a superuser, may create roles, may not create databases, does not bypass row security, does not inherit, may log in, password stored as a SCRAM-SHA-256 verifier, and the database belongs to `stocky_migration`. The PostgreSQL service log holds no line from the run. Afterwards the three variables were overwritten on the temporary service, so no service holds the superuser's URL. Deleting the service itself needs the owner's confirmation in Railway; until then, do not redeploy it.
+
+Do not run the job again on this database: it fails at `CREATE ROLE` now that the owner exists, and refuses once tables exist. For a new, empty database (a staging environment, a restore drill), repeat it exactly, and treat any refusal as a reason to stop and read, not to edit the script. This script is not for changing the owner's password later: that is the procedure in "Changing a role password", with `\password stocky_migration` and the new value in `STOCKY_MIGRATION_OWNER_PASSWORD` on `release`.
+
+On `release`: `DATABASE_MIGRATION_URL` is `stocky_migration` with that password, in the URL form above, and `STOCKY_REQUIRE_NONSUPERUSER_OWNER=1`. Nothing in the release command changes. The first release creates `stocky_runtime`, `stocky_control_plane` and the two function-owner roles as that owner. The `postgres` superuser is not used again and its URL is on no service.
 
 A database that a superuser has already released holds tables, functions and roles the new owner neither owns nor administers. Moving it is a longer job than the three statements above (every object changes owner, and each of the four roles needs the one-time grant in the PR3 runbook). Do not start the first production release as `postgres` and plan to narrow it later.
 
