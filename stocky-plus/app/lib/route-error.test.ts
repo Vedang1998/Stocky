@@ -19,6 +19,12 @@ describe("isShopifyAuthFlowResponse", () => {
     ).toBe(true);
   });
 
+  it("recognises the App Bridge page by its status text alone", () => {
+    expect(
+      isShopifyAuthFlowResponse(new ErrorResponseImpl(200, "Shopify-App-Bridge", "<html></html>")),
+    ).toBe(true);
+  });
+
   it("treats any other HTML body as an app error", () => {
     expect(isShopifyAuthFlowResponse(response(400, '<img src="x" onerror="alert(1)">'))).toBe(false);
     expect(isShopifyAuthFlowResponse(response(404, "<b>x</b>"))).toBe(false);

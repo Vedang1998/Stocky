@@ -11,6 +11,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { UNSAFE_ErrorResponseImpl as ErrorResponseImpl } from "react-router";
 import { afterAll, describe, expect, it, vi } from "vitest";
 import { boundary } from "@shopify/shopify-app-react-router/server";
+import { ShopifyError } from "@shopify/shopify-api";
 
 const { apiSecret, appProvider } = vi.hoisted(() => {
   process.env.SHOPIFY_API_KEY ||= "test-api-key";
@@ -230,6 +231,22 @@ describe("exit-iframe destinations", () => {
 
     expect(result).toBeInstanceOf(Response);
     expect((result as Response).status).toBe(400);
+  });
+
+  it("rethrows a library error raised on another auth path", async () => {
+    const libraryError = new ShopifyError("token exchange failed");
+    const admin = vi.spyOn(authenticate, "admin").mockRejectedValueOnce(libraryError);
+    try {
+      const result = await authLoader({
+        request: new Request(`https://app.example/auth/callback?shop=${SHOP}`),
+        params: {},
+        context: {},
+      } as Parameters<typeof authLoader>[0]).catch((thrown: unknown) => thrown);
+
+      expect(result).toBe(libraryError);
+    } finally {
+      admin.mockRestore();
+    }
   });
 
   it("renders the App Bridge page for the app's own path", async () => {
