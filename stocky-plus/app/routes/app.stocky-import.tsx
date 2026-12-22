@@ -11,6 +11,7 @@ import { readBoundedBytes } from "../lib/http/bounded-request.server";
 import { readPlanAccess } from "../services/inventory-writes/plan-access.server";
 import { requirePurchasingContext } from "../services/purchasing/actor.server";
 import { readShopProfile } from "../services/purchasing/shop-profile.server";
+import { withStockyImportSlot } from "../services/stocky-import/import-slot.server";
 import {
   MAX_STOCKY_EXPORT_BYTES,
   readStockyExport,
@@ -44,7 +45,13 @@ type ActionResult =
     }
   | { ok: false; message: string };
 
-export const action = async ({ request }: ActionFunctionArgs): Promise<ActionResult> => {
+const BUSY =
+  "ProPo is reading another Stocky export right now. Try again in a minute; nothing was imported.";
+
+export const action = async ({ request }: ActionFunctionArgs): Promise<ActionResult> =>
+  (await withStockyImportSlot(() => readAndImport(request))) ?? { ok: false, message: BUSY };
+
+async function readAndImport(request: Request): Promise<ActionResult> {
   // The export is far larger than the tenant guard's default body ceiling
   // (R251-1); the guard reads up to this route's own limit instead.
   const context = await requirePurchasingContext({ request, maxMultipartBytes: MAX_FORM_BYTES });
@@ -84,7 +91,7 @@ export const action = async ({ request }: ActionFunctionArgs): Promise<ActionRes
     if (error instanceof StockyExportError) return { ok: false, message: error.message };
     throw error;
   }
-};
+}
 
 /** Which button sent the form: set on click, before the form is read. */
 function sendAs(intent: "check" | "import") {
