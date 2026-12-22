@@ -1229,6 +1229,11 @@ describe("purchase-order pages", () => {
       expect(html).toContain("$25.00");
       expect(html).toContain("0 of 10");
       expect(html).toContain("Open (1)");
+      // Three counts lead the page, each opening its view.
+      expect(html).toContain('href="/app/purchase-orders?view=incoming"');
+      expect(html).toContain('href="/app/purchase-orders?view=overdue"');
+      expect(html).toContain('href="/app/purchase-orders?view=draft"');
+      expect(html).toContain("1 incoming purchase orders");
       expect(empty).toContain("No open purchase orders match “nothing-here”.");
       expect(html + empty).not.toMatch(/NaN|\[object Object\]|undefined/);
     });
@@ -1449,6 +1454,7 @@ describe("purchase-order pages", () => {
       );
 
       expect(noSupplier).toContain("Make your first purchase order");
+      expect(noSupplier).not.toContain("Past the expected date");
       expect(noSupplier).toContain('href="/app/suppliers/new"');
       expect(noSupplier).not.toContain('href="/app/replenishment"');
       expect(withSupplier).toContain('href="/app/replenishment"');

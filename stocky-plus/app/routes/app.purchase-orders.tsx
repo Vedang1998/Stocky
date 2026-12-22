@@ -123,6 +123,13 @@ function importNotice(result: PurchaseOrderImportResult): string {
   return `${parts.join("; ")}: ${numbers}.${missing}`;
 }
 
+/** The three counts that lead the page; each opens that view. */
+const SUMMARY_VIEWS = [
+  { key: "incoming", label: "Incoming", hint: "Sent, not fully received" },
+  { key: "overdue", label: "Overdue", hint: "Past the expected date" },
+  { key: "draft", label: "Drafts", hint: "Not sent yet" },
+] as const;
+
 function listHref(view: string, search: string, page = 1): string {
   const params = new URLSearchParams({ view });
   if (search) params.set("q", search);
@@ -153,6 +160,39 @@ export default function PurchaseOrders() {
       </s-button>
 
       <ActionFeedback data={actionData} errorHeading="Purchase orders not imported" />
+
+      {!firstSteps && (
+        <s-query-container>
+          <s-grid
+            gridTemplateColumns="@container (inline-size > 480px) 1fr 1fr 1fr, 1fr"
+            gap="base"
+          >
+            {SUMMARY_VIEWS.map(({ key, label, hint }) => {
+              const count = list.counts[key];
+              return (
+                <s-clickable
+                  key={key}
+                  href={listHref(key, "")}
+                  accessibilityLabel={`${count} ${label.toLowerCase()} purchase orders`}
+                  border="base"
+                  borderRadius="base"
+                  padding="base"
+                >
+                  <s-stack direction="block" gap="small-300">
+                    <s-text color="subdued">{label}</s-text>
+                    <s-heading>{count}</s-heading>
+                    {key === "overdue" && count > 0 ? (
+                      <s-badge tone="critical">{hint}</s-badge>
+                    ) : (
+                      <s-text color="subdued">{hint}</s-text>
+                    )}
+                  </s-stack>
+                </s-clickable>
+              );
+            })}
+          </s-grid>
+        </s-query-container>
+      )}
 
       <s-section>
         <s-stack direction="block" gap="base">
@@ -288,15 +328,16 @@ export default function PurchaseOrders() {
           <s-stack direction="block" gap="small-200">
             <s-paragraph>
               One row per line, with PO number, Supplier, Quantity and a SKU,
-              Barcode or Variant ID column. Optional: Destination (needed when
-              you have more than one location), Unit cost, Expected date
-              (YYYY-MM-DD) and Notes. Rows with the same PO number become one
-              draft, which keeps the PO number as its supplier order number.
-              Suppliers must already be in ProPo. If any row has a problem,
-              nothing is created. A PO number already imported for the same
-              supplier is not made again, even from an edited file; change
-              that order in ProPo instead.
+              Barcode or Variant ID column. Rows with the same PO number become
+              one draft. Suppliers must already be in ProPo. If any row has a
+              problem, nothing is created.
             </s-paragraph>
+            <s-text color="subdued">
+              Optional columns: Destination (needed with more than one
+              location), Unit cost, Expected date (YYYY-MM-DD) and Notes. A PO
+              number already imported for the same supplier is not made again,
+              even from an edited file; change that order in ProPo instead.
+            </s-text>
             <s-stack direction="inline" gap="small-200" alignItems="center">
               <input
                 type="file"
