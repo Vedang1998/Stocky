@@ -11,12 +11,17 @@ const response = (status: number, data: unknown, internal = false) =>
   new ErrorResponseImpl(status, "", data, internal);
 
 describe("isShopifyAuthFlowResponse", () => {
-  it("keeps HTML bodies (bounce page, exit-iframe) with the Shopify boundary", () => {
+  it("keeps the library's App Bridge page (bounce, exit-iframe) with the Shopify boundary", () => {
+    const page = '\n<script data-api-key="k" src="app-bridge.js"></script>';
+    expect(isShopifyAuthFlowResponse(response(200, page))).toBe(true);
     expect(
-      isShopifyAuthFlowResponse(
-        response(200, '\n<script data-api-key="k" src="app-bridge.js"></script>'),
-      ),
+      isShopifyAuthFlowResponse(new ErrorResponseImpl(200, "Shopify-App-Bridge", page)),
     ).toBe(true);
+  });
+
+  it("treats any other HTML body as an app error", () => {
+    expect(isShopifyAuthFlowResponse(response(400, '<img src="x" onerror="alert(1)">'))).toBe(false);
+    expect(isShopifyAuthFlowResponse(response(404, "<b>x</b>"))).toBe(false);
   });
 
   it("keeps the empty 401 retry/reauthorize response with the Shopify boundary", () => {
