@@ -1,4 +1,5 @@
 import { Prisma } from "@prisma/client";
+import { HttpResponseError } from "@shopify/shopify-api";
 import { UNSAFE_ErrorResponseImpl as ErrorResponseImpl } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { describeRouteError } from "../lib/route-error";
@@ -158,6 +159,7 @@ describe("requireActivePlanSnapshot", () => {
       findUnique: vi.fn(async () => ({
         subscriptionActive: true,
         subscriptionEndsAt: null,
+        trialEndsAt: null,
       })),
     });
     expect(await outcome(db)).toBe("allowed");
@@ -167,6 +169,7 @@ describe("requireActivePlanSnapshot", () => {
         subscriptionActive: true,
         subscriptionPlan: true,
         subscriptionEndsAt: true,
+        trialEndsAt: true,
       },
     });
   });
@@ -202,6 +205,7 @@ describe("requireActivePlanSnapshot", () => {
           subscriptionActive: true,
           subscriptionPlan: "essentials",
           subscriptionEndsAt: null,
+          trialEndsAt: null,
         })),
       });
       const facts = made.db as unknown as {
@@ -259,6 +263,7 @@ describe("requireActivePlanSnapshot", () => {
         subscriptionActive: false,
         subscriptionPlan: null,
         subscriptionEndsAt: null,
+        trialEndsAt: null,
       });
       expect(((await outcome(db)) as Response).status).toBe(403);
       expect(facts.shopifyLocationFact.count).not.toHaveBeenCalled();
@@ -274,6 +279,7 @@ describe("requireActivePlanSnapshot", () => {
         subscriptionActive: true,
         subscriptionPlan: "Some retired plan",
         subscriptionEndsAt: null,
+        trialEndsAt: null,
       });
       expect(await outcome(db)).toBe("allowed");
       expect(facts.shopifyLocationFact.count).not.toHaveBeenCalled();
@@ -325,6 +331,7 @@ describe("requireActivePlanSnapshot", () => {
           subscriptionActive: true,
           subscriptionPlan: "growth",
           subscriptionEndsAt: null,
+          trialEndsAt: null,
         },
       });
     });
@@ -343,6 +350,7 @@ describe("requireActivePlanSnapshot", () => {
           subscriptionActive: false,
           subscriptionPlan: null,
           subscriptionEndsAt: null,
+          trialEndsAt: null,
         },
       });
     });
@@ -424,6 +432,7 @@ describe("requireActivePlanSnapshot", () => {
           subscriptionActive: true,
           subscriptionPlan: "growth",
           subscriptionEndsAt: null,
+          trialEndsAt: null,
         })),
       });
       expect(await gate(renewing.db, makeAdmin)).toBe("allowed");
@@ -515,6 +524,249 @@ describe("requireActivePlanSnapshot", () => {
         const again = fakeAdmin([adminSubscription()]);
         expect(await gate(endedDb().db, again)).toBe("allowed");
         expect(again.graphql).toHaveBeenCalled();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("pauses no one when a request cannot make its own client (R244-1, R244-4)", async () => {
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      const noSession = vi.fn(async () => {
+        throw new Error("no offline session");
+      });
+      const throwsAtOnce = vi.fn(() => {
+        throw new Error("builder threw");
+      }) as unknown as () => Promise<never>;
+      const unauthorized = vi.fn(async () => {
+        throw new Response(null, { status: 401 });
+      });
+
+      for (const failing of [noSession, throwsAtOnce, unauthorized]) {
+        expect(((await gate(endedDb().db, failing)) as Response).status).toBe(
+          403,
+        );
+        // The next request, with a client that works, still asks Shopify.
+        const renewed = fakeAdmin([adminSubscription()]);
+        expect(await gate(endedDb().db, renewed)).toBe("allowed");
+        expect(renewed.graphql).toHaveBeenCalled();
+      }
+    });
+
+    const httpError = (code: number) =>
+      new HttpResponseError({
+        message: `Received an error response (${code}) from Shopify`,
+        code,
+        statusText: "",
+      });
+
+    it.each([
+      [
+        "a 401 Response (embedded client)",
+        () => new Response(null, { status: 401 }),
+      ],
+      [
+        "a 403 Response (embedded client)",
+        () => new Response(null, { status: 403 }),
+      ],
+      ["a 401 HttpResponseError (offline POS client)", () => httpError(401)],
+    ])(
+      "pauses no one when Shopify refuses the request's session with %s (R244-1, R299-3)",
+      async (_, refusal) => {
+        vi.spyOn(console, "error").mockImplementation(() => {});
+        const rejected = {
+          graphql: vi.fn(async () => {
+            throw refusal();
+          }),
+        };
+
+        expect(((await gate(endedDb().db, rejected)) as Response).status).toBe(
+          403,
+        );
+        const renewed = fakeAdmin([adminSubscription()]);
+        expect(await gate(endedDb().db, renewed)).toBe("allowed");
+      },
+    );
+
+    it.each([
+      [
+        "a 503 Response (embedded client)",
+        () => new Response(null, { status: 503 }),
+      ],
+      [
+        "a 429 Response (embedded client)",
+        () => new Response(null, { status: 429 }),
+      ],
+      ["a 503 HttpResponseError (offline POS client)", () => httpError(503)],
+    ])(
+      "pauses the shop's reads when Shopify is down or throttling, shown by %s (R299-1)",
+      async (_, failure) => {
+        vi.spyOn(console, "error").mockImplementation(() => {});
+        const down = {
+          graphql: vi.fn(async () => {
+            throw failure();
+          }),
+        };
+
+        expect(((await gate(endedDb().db, down)) as Response).status).toBe(403);
+        const next = fakeAdmin([adminSubscription()]);
+        expect(((await gate(endedDb().db, next)) as Response).status).toBe(403);
+        expect(next.graphql).not.toHaveBeenCalled();
+      },
+    );
+
+    it("answers within the time limit when the client is never made, and pauses no one (R299-2)", async () => {
+      vi.useFakeTimers();
+      try {
+        vi.spyOn(console, "error").mockImplementation(() => {});
+        const neverBuilt = vi.fn(() => new Promise<never>(() => {}));
+
+        const first = gate(endedDb().db, neverBuilt);
+        await vi.advanceTimersByTimeAsync(ENDED_PLAN_READ_TIMEOUT_MS);
+        expect(((await first) as Response).status).toBe(403);
+
+        // The next request makes its own client and asks Shopify.
+        const renewed = fakeAdmin([adminSubscription()]);
+        expect(await gate(endedDb().db, renewed)).toBe("allowed");
+        expect(renewed.graphql).toHaveBeenCalledTimes(1);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("makes the client once for requests that arrive together (R299-4, R299-5)", async () => {
+      vi.useFakeTimers();
+      try {
+        let built: (admin: unknown) => void = () => {};
+        const builder = vi.fn(
+          () =>
+            new Promise((resolve) => {
+              built = resolve;
+            }),
+        );
+
+        const requests = Array.from({ length: 5 }, () =>
+          gate(endedDb().db, builder),
+        );
+        await vi.advanceTimersByTimeAsync(100);
+        const admin = fakeAdmin([adminSubscription()]);
+        built(admin);
+
+        expect(await Promise.all(requests)).toEqual(Array(5).fill("allowed"));
+        expect(builder).toHaveBeenCalledTimes(1);
+        expect(admin.graphql).toHaveBeenCalledTimes(1);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("keeps each shop's read and pause to that shop (R244-2)", async () => {
+      vi.useFakeTimers();
+      try {
+        vi.spyOn(console, "error").mockImplementation(() => {});
+        const otherShop = (admin: unknown) => {
+          const { db } = endedDb();
+          const scoped = {
+            ...db,
+            authority: { shopId: "shop-b", myshopifyDomain: "b.myshopify.com" },
+          } as unknown as TenantDb;
+          return gate(scoped, admin);
+        };
+        const hanging = { graphql: vi.fn(() => new Promise(() => {})) };
+
+        // Shop A's read is in flight: shop B starts its own.
+        const shopA = gate(endedDb().db, hanging);
+        const renewedB = fakeAdmin([adminSubscription()]);
+        expect(await otherShop(renewedB)).toBe("allowed");
+        expect(renewedB.graphql).toHaveBeenCalledTimes(1);
+
+        // Shop A's read times out and pauses shop A only.
+        await vi.advanceTimersByTimeAsync(ENDED_PLAN_READ_TIMEOUT_MS);
+        expect(((await shopA) as Response).status).toBe(403);
+        const againB = fakeAdmin([adminSubscription()]);
+        expect(await otherShop(againB)).toBe("allowed");
+        expect(againB.graphql).toHaveBeenCalledTimes(1);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("pauses for 30 seconds from the failure, however many waiters time out later (R244-2, R244-3)", async () => {
+      expect(ENDED_PLAN_READ_PAUSE_MS).toBe(30_000);
+      vi.useFakeTimers();
+      try {
+        vi.spyOn(console, "error").mockImplementation(() => {});
+        let fail: (error: Error) => void = () => {};
+        const hanging = {
+          graphql: vi.fn(
+            () =>
+              new Promise((_, reject) => {
+                fail = reject;
+              }),
+          ),
+        };
+
+        const first = gate(endedDb().db, hanging);
+        await vi.advanceTimersByTimeAsync(4_900);
+        // Joins the read in flight; its own time-out comes at 9.9 s.
+        const joiner = gate(endedDb().db, hanging);
+        await vi.advanceTimersByTimeAsync(100);
+        expect(((await first) as Response).status).toBe(403); // pause from 5 s
+        await vi.advanceTimersByTimeAsync(4_900);
+        expect(((await joiner) as Response).status).toBe(403);
+        expect(hanging.graphql).toHaveBeenCalledTimes(1);
+
+        // 35 s: the pause that began at 5 s is over.
+        await vi.advanceTimersByTimeAsync(25_100);
+        const renewed = fakeAdmin([adminSubscription()]);
+        expect(await gate(endedDb().db, renewed)).toBe("allowed");
+
+        // The old read failing late starts no new pause.
+        fail(new Error("Shopify unavailable"));
+        await vi.advanceTimersByTimeAsync(0);
+        const after = fakeAdmin([adminSubscription()]);
+        expect(await gate(endedDb().db, after)).toBe("allowed");
+        expect(after.graphql).toHaveBeenCalled();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("lets only the shop's current read end its entry (R244-2)", async () => {
+      vi.useFakeTimers();
+      try {
+        vi.spyOn(console, "error").mockImplementation(() => {});
+        let answerOld: (value: unknown) => void = () => {};
+        const old = {
+          graphql: vi.fn(
+            () =>
+              new Promise((resolve) => {
+                answerOld = resolve;
+              }),
+          ),
+        };
+        // The old read times out (pause), the pause ends, a newer read starts.
+        const first = gate(endedDb().db, old);
+        await vi.advanceTimersByTimeAsync(ENDED_PLAN_READ_TIMEOUT_MS);
+        await first;
+        await vi.advanceTimersByTimeAsync(ENDED_PLAN_READ_PAUSE_MS);
+        const newer = { graphql: vi.fn(() => new Promise(() => {})) };
+        const second = gate(endedDb().db, newer);
+        await vi.advanceTimersByTimeAsync(0);
+
+        // The old read lands now: the newer read stays the shared one.
+        answerOld({
+          json: async () => ({
+            data: { currentAppInstallation: { activeSubscriptions: [] } },
+          }),
+        });
+        await vi.advanceTimersByTimeAsync(0);
+        const joinerAdmin = fakeAdmin([adminSubscription()]);
+        const joiner = gate(endedDb().db, joinerAdmin);
+        await vi.advanceTimersByTimeAsync(ENDED_PLAN_READ_TIMEOUT_MS);
+        await second;
+        expect(((await joiner) as Response).status).toBe(403);
+        expect(joinerAdmin.graphql).not.toHaveBeenCalled();
+        expect(newer.graphql).toHaveBeenCalledTimes(1);
       } finally {
         vi.useRealTimers();
       }
@@ -675,6 +927,7 @@ describe("persistEntitlementSnapshot", () => {
     subscriptionActive: true,
     subscriptionPlan: "growth",
     subscriptionEndsAt: null,
+    trialEndsAt: null,
   };
 
   it("creates the settings row when none exists", async () => {
@@ -845,8 +1098,43 @@ describe("getShopEntitlements", () => {
         subscriptionActive: true,
         subscriptionPlan: "growth",
         subscriptionEndsAt: null,
+        trialEndsAt: null,
       },
     });
+  });
+
+  it("stores the trial end while the trial runs and clears it on the first read after", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date("2026-11-10T00:00:00Z"));
+      const stored = {
+        subscriptionActive: true,
+        subscriptionPlan: "growth",
+        subscriptionEndsAt: null,
+        trialEndsAt: null as Date | null,
+      };
+      const { db, shopSettings } = fakeDb({
+        findUnique: vi.fn(async () => stored),
+      });
+      const admin = fakeAdmin([adminSubscription()]);
+
+      await getShopEntitlements({ admin, db });
+      // Created 1 Nov with 14 trial days.
+      expect(shopSettings.update).toHaveBeenLastCalledWith({
+        where: { shop: SHOP_DOMAIN },
+        data: { ...stored, trialEndsAt: new Date("2026-11-15T00:00:00Z") },
+      });
+
+      stored.trialEndsAt = new Date("2026-11-15T00:00:00Z");
+      vi.setSystemTime(new Date("2026-11-15T00:00:01Z"));
+      await getShopEntitlements({ admin, db });
+      expect(shopSettings.update).toHaveBeenLastCalledWith({
+        where: { shop: SHOP_DOMAIN },
+        data: { ...stored, trialEndsAt: null },
+      });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("clears a stored plan when no subscription is active", async () => {
@@ -868,6 +1156,7 @@ describe("getShopEntitlements", () => {
         subscriptionActive: false,
         subscriptionPlan: null,
         subscriptionEndsAt: null,
+        trialEndsAt: null,
       },
     });
   });
@@ -904,6 +1193,7 @@ describe("getShopEntitlements", () => {
         subscriptionActive: false,
         subscriptionPlan: null,
         subscriptionEndsAt: null,
+        trialEndsAt: null,
       },
     });
     expect(warn).toHaveBeenCalledTimes(1);
@@ -930,11 +1220,13 @@ describe("refreshPlanSnapshotAfterAuth", () => {
     subscriptionActive: true,
     subscriptionPlan: "growth",
     subscriptionEndsAt: null,
+    trialEndsAt: null,
   };
   const NO_PLAN = {
     subscriptionActive: false,
     subscriptionPlan: null,
     subscriptionEndsAt: null,
+    trialEndsAt: null,
   };
 
   /** A settings row that remembers what was written to it, in order. */

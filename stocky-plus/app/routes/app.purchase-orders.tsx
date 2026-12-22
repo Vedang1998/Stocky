@@ -147,6 +147,9 @@ export default function PurchaseOrders() {
       >
         Create purchase order
       </s-button>
+      <s-button slot="secondary-actions" href="/app/average-costs">
+        Average costs
+      </s-button>
 
       <ActionFeedback data={actionData} errorHeading="Purchase orders not imported" />
 

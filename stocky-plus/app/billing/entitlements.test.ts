@@ -229,6 +229,7 @@ describe("resolveEntitlements", () => {
       subscriptionActive: false,
       subscriptionPlan: null,
       subscriptionEndsAt: null,
+      trialEndsAt: null,
     });
   });
 
@@ -285,6 +286,7 @@ describe("entitlementSnapshot", () => {
       subscriptionActive: true,
       subscriptionPlan: "growth",
       subscriptionEndsAt: null,
+      trialEndsAt: null,
     });
   });
 
@@ -293,6 +295,7 @@ describe("entitlementSnapshot", () => {
       subscriptionActive: false,
       subscriptionPlan: null,
       subscriptionEndsAt: null,
+      trialEndsAt: null,
     });
   });
 
@@ -305,7 +308,21 @@ describe("entitlementSnapshot", () => {
       subscriptionActive: true,
       subscriptionPlan: "growth",
       subscriptionEndsAt: new Date("2026-12-01T00:00:00Z"),
+      trialEndsAt: null,
     });
+  });
+
+  it("stores the trial end while the trial runs, and none once it is over", () => {
+    const trial = resolveEntitlements([
+      subscription({ trialEndsAt: "2026-11-15T12:00:00Z" }),
+    ]);
+    expect(
+      entitlementSnapshot(trial, new Date("2026-11-12T00:00:00Z")).trialEndsAt,
+    ).toEqual(new Date("2026-11-15T12:00:00Z"));
+    expect(
+      entitlementSnapshot(trial, new Date("2026-11-15T12:00:00Z")).trialEndsAt,
+    ).toBeNull();
+    expect(entitlementSnapshot(NONE).trialEndsAt).toBeNull();
   });
 
   it("uses the trial end when a cancelled plan reports no billing period", () => {
