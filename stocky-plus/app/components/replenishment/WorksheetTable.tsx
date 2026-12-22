@@ -1,6 +1,6 @@
 import { useFetcher } from "react-router";
 import { useChangesLocked } from "./changes-locked";
-import type { ReactNode } from "react";
+import { Fragment, type ReactNode } from "react";
 import { formatDecimal, MISSING_VALUE } from "../../lib/decimal-format";
 import { variantLabel } from "../../lib/replenishment/worksheet/labels";
 import { MAX_QUANTITY, type WarningCode } from "../../lib/replenishment/types";
@@ -176,6 +176,9 @@ export function StatusBadges({ line }: { line: WorksheetLine }) {
   );
 }
 
+/** Wraps "Out by Dec 26, 2026" once, before the date. */
+const RUN_OUT_MIN_WIDTH = "88px";
+
 /** Days of stock left and the day it runs out, when sales give one. */
 export function DaysOfStock({ line }: { line: WorksheetLine }) {
   if (line.daysOfStock == null) return MISSING_VALUE;
@@ -183,14 +186,16 @@ export function DaysOfStock({ line }: { line: WorksheetLine }) {
     <s-stack direction="block" gap="none" alignItems="end">
       <s-text>{formatDecimal(line.daysOfStock)}</s-text>
       {line.depletionDate && (
-        <s-text color="subdued">Out by {formatLocalDate(line.depletionDate)}</s-text>
+        <s-box minInlineSize={RUN_OUT_MIN_WIDTH}>
+          <s-text color="subdued">Out by {formatLocalDate(line.depletionDate)}</s-text>
+        </s-box>
       )}
     </s-stack>
   );
 }
 
 /** A tick box that puts the row on the next purchase order. */
-function TickCell({ line, name }: { line: WorksheetLine; name: string }) {
+export function TickCell({ line, name }: { line: WorksheetLine; name: string }) {
   const locked = useChangesLocked();
   const orderable = !line.purchaseOrderId && line.orderQuantity > 0;
   return (
@@ -456,36 +461,80 @@ export function WorksheetTable({
   path: string;
   detailModalId: string;
   onOpenDetail: (line: WorksheetLine) => void;
-  /** When set, a first column of tick boxes submitted under this name. */
+  /**
+   * When set, a first column of tick boxes submitted under this name. The
+   * order columns then come before the data columns, so a table wider than the
+   * window scrolls the data, never the order box, out of sight.
+   */
   tickName?: string;
 }) {
   const header = { view, path };
   const cellContext: CellContext = { currencyCode, salesDays, smartForecast };
+  const dataHeaders = (
+    <Fragment key="data">
+      {columns.map((column) => {
+        const spec = COLUMNS[column];
+        return spec.sortKey ? (
+          <SortableHeader
+            key={column}
+            label={spec.label}
+            sortKey={spec.sortKey}
+            numeric={spec.numeric}
+            {...header}
+          />
+        ) : (
+          <s-table-header key={column} {...(spec.numeric ? { format: "numeric" as const } : {})}>
+            {spec.label}
+          </s-table-header>
+        );
+      })}
+    </Fragment>
+  );
+  const orderHeaders = (
+    <Fragment key="order">
+      <SortableHeader label="Suggested" sortKey="suggested" numeric {...header} />
+      <SortableHeader label="Order" sortKey="order" numeric {...header} />
+      <s-table-header>Status</s-table-header>
+      <s-table-header>Details</s-table-header>
+    </Fragment>
+  );
+  const dataCells = (line: WorksheetLine) => (
+    <Fragment key="data">
+      {columns.map((column) => (
+        <s-table-cell key={column}>{COLUMNS[column].cell(line, cellContext)}</s-table-cell>
+      ))}
+    </Fragment>
+  );
+  const orderCells = (line: WorksheetLine) => (
+    <Fragment key="order">
+      <s-table-cell>
+        <Suggested line={line} />
+      </s-table-cell>
+      <s-table-cell>
+        <QuantityCell line={line} />
+      </s-table-cell>
+      <s-table-cell>
+        <StatusBadges line={line} />
+      </s-table-cell>
+      <s-table-cell>
+        <s-button
+          variant="tertiary"
+          commandFor={detailModalId}
+          command="--show"
+          accessibilityLabel={`How the quantity for ${variantLabel(line)} was calculated`}
+          onClick={() => onOpenDetail(line)}
+        >
+          View
+        </s-button>
+      </s-table-cell>
+    </Fragment>
+  );
   return (
     <s-table>
       <s-table-header-row>
-        {tickName && <s-table-header>Order</s-table-header>}
+        {tickName && <s-table-header>Select</s-table-header>}
         <SortableHeader label="Product" sortKey="product" listSlot="primary" {...header} />
-        {columns.map((column) => {
-          const spec = COLUMNS[column];
-          return spec.sortKey ? (
-            <SortableHeader
-              key={column}
-              label={spec.label}
-              sortKey={spec.sortKey}
-              numeric={spec.numeric}
-              {...header}
-            />
-          ) : (
-            <s-table-header key={column} {...(spec.numeric ? { format: "numeric" as const } : {})}>
-              {spec.label}
-            </s-table-header>
-          );
-        })}
-        <SortableHeader label="Suggested" sortKey="suggested" numeric {...header} />
-        <SortableHeader label="Order" sortKey="order" numeric {...header} />
-        <s-table-header>Status</s-table-header>
-        <s-table-header>Details</s-table-header>
+        {tickName ? [orderHeaders, dataHeaders] : [dataHeaders, orderHeaders]}
       </s-table-header-row>
       <s-table-body>
         {lines.map((line) => (
@@ -511,29 +560,7 @@ export function WorksheetTable({
                 </s-grid>
               </s-box>
             </s-table-cell>
-            {columns.map((column) => (
-              <s-table-cell key={column}>{COLUMNS[column].cell(line, cellContext)}</s-table-cell>
-            ))}
-            <s-table-cell>
-              <Suggested line={line} />
-            </s-table-cell>
-            <s-table-cell>
-              <QuantityCell line={line} />
-            </s-table-cell>
-            <s-table-cell>
-              <StatusBadges line={line} />
-            </s-table-cell>
-            <s-table-cell>
-              <s-button
-                variant="tertiary"
-                commandFor={detailModalId}
-                command="--show"
-                accessibilityLabel={`How the quantity for ${variantLabel(line)} was calculated`}
-                onClick={() => onOpenDetail(line)}
-              >
-                View
-              </s-button>
-            </s-table-cell>
+            {tickName ? [orderCells(line), dataCells(line)] : [dataCells(line), orderCells(line)]}
           </s-table-row>
         ))}
       </s-table-body>

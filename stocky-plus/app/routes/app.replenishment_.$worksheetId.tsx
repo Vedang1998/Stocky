@@ -32,7 +32,7 @@ import {
   loadWorksheetScreen,
   requireWorksheet,
   worksheetAction,
-} from "../lib/replenishment/worksheet/page.server";
+} from "../services/replenishment/worksheet-page.server";
 import { requireAdminTenant } from "../tenant/require-admin-tenant.server";
 
 export const loader = async ({ request, params }: LoaderFunctionArgs) => {

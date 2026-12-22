@@ -316,7 +316,7 @@ describe("the forecast table", () => {
     mocks.getWorksheet.mockResolvedValue(forecast("ws_1"));
     mocks.listWorksheets.mockResolvedValue([forecast("ws_1")]);
     const data = await tableLoader(tableGet());
-    expect(data.age).toEqual({ days: 3, label: "3 days ago", stale: true });
+    expect(data.age).toEqual({ days: 3, label: "3 days ago", badge: "3 days ago", stale: true });
     expect(data.newerForecastId).toBeNull();
     expect(data.tab).toBe("product");
   });

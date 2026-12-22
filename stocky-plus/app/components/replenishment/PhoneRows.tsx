@@ -1,9 +1,8 @@
 import { formatDecimal } from "../../lib/decimal-format";
 import { variantLabel } from "../../lib/replenishment/worksheet/labels";
 import type { WorksheetLine } from "../../lib/replenishment/worksheet/store.server";
-import { useChangesLocked } from "./changes-locked";
 import { quantity } from "./format";
-import { QuantityCell, StatusBadges } from "./WorksheetTable";
+import { QuantityCell, StatusBadges, TickCell } from "./WorksheetTable";
 
 function KeyNumber({ label, value }: { label: string; value: string }) {
   return (
@@ -30,22 +29,15 @@ export function PhoneRows({
   detailModalId: string;
   onOpenDetail: (line: WorksheetLine) => void;
 }) {
-  const locked = useChangesLocked();
   return (
     <s-stack direction="block" gap="base">
       {lines.map((line) => {
         const label = variantLabel(line);
-        const orderable = !line.purchaseOrderId && line.orderQuantity > 0;
         return (
           <s-box key={line.id} padding="base" border="base" borderRadius="base">
             <s-stack direction="block" gap="small-200">
               <s-grid gridTemplateColumns="auto auto 1fr" gap="small-200" alignItems="center">
-                <s-checkbox
-                  name={tickName}
-                  value={line.id}
-                  accessibilityLabel={`Order ${label}`}
-                  {...(!orderable || locked ? { disabled: true } : {})}
-                />
+                <TickCell line={line} name={tickName} />
                 <s-thumbnail size="small" src={line.imageUrl ?? undefined} alt="" />
                 <s-stack direction="block" gap="none">
                   <s-text type="strong">{line.productTitle}</s-text>
@@ -61,7 +53,8 @@ export function PhoneRows({
                 <KeyNumber label="Days left" value={formatDecimal(line.daysOfStock)} />
                 <KeyNumber label="Suggested" value={quantity(line.suggestedQuantity)} />
               </s-grid>
-              <s-grid gridTemplateColumns="1fr auto" gap="small-200" alignItems="start">
+              <s-grid gridTemplateColumns="auto 1fr auto" gap="small-200" alignItems="center">
+                <s-text color="subdued">Order</s-text>
                 <QuantityCell line={line} />
                 <s-button
                   commandFor={detailModalId}

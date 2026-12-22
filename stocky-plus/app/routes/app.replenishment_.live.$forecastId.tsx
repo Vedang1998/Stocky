@@ -48,7 +48,7 @@ import {
   loadWorksheetScreen,
   requireWorksheet,
   worksheetAction,
-} from "../lib/replenishment/worksheet/page.server";
+} from "../services/replenishment/worksheet-page.server";
 import { purchasingSources } from "../lib/replenishment/worksheet/purchasing.server";
 import {
   getWorksheet,
@@ -143,19 +143,18 @@ function TabButtons({ tab, path, suppliers }: { tab: Tab; path: string; supplier
     supplier: suppliers > 0 ? `By supplier (${suppliers})` : "By supplier",
   };
   return (
-    <s-button-group>
+    <s-stack direction="inline" gap="small-200">
       {TABS.map((value) => (
         <s-button
           key={value}
-          slot="secondary-actions"
           href={value === "product" ? path : `${path}?tab=${value}`}
-          variant={value === tab ? "primary" : "secondary"}
+          variant={value === tab ? "secondary" : "tertiary"}
           accessibilityLabel={value === tab ? `${labels[value]}, shown` : labels[value]}
         >
           {labels[value]}
         </s-button>
       ))}
-    </s-button-group>
+    </s-stack>
   );
 }
 
@@ -259,7 +258,7 @@ function LiveReplenishmentPage() {
           <s-stack direction="block" gap="small-200">
             <s-stack direction="inline" gap="small-200" alignItems="center">
               <s-text type="strong">Updated {worksheet.generatedAt}</s-text>
-              <s-badge tone={age.stale ? "warning" : "success"}>{age.label}</s-badge>
+              <s-badge tone={age.stale ? "warning" : "success"}>{age.badge}</s-badge>
             </s-stack>
             <s-text color="subdued">
               {[
@@ -315,7 +314,7 @@ function LiveReplenishmentPage() {
                   destination={data.destination}
                   locations={data.locations}
                   rowsKey={lines
-                    .map((line) => `${line.id}:${line.purchaseOrderId ?? ""}`)
+                    .map((line) => `${line.id}:${line.purchaseOrderId ?? ""}:${line.orderQuantity}`)
                     .join(",")}
                 />
                 <form ref={ticks} onSubmit={(event) => event.preventDefault()}>

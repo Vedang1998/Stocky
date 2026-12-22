@@ -139,7 +139,7 @@ export function forecastSettings(
   };
 }
 
-export type ForecastAge = { days: number; label: string; stale: boolean };
+export type ForecastAge = { days: number; label: string; badge: string; stale: boolean };
 
 /**
  * How old a forecast is in the shop's days. A forecast from an earlier day
@@ -148,5 +148,6 @@ export type ForecastAge = { days: number; label: string; stale: boolean };
 export function forecastAge(asOf: LocalDate, today: LocalDate): ForecastAge {
   const days = Math.max(0, daysBetween(asOf, today));
   const label = days === 0 ? "today" : days === 1 ? "yesterday" : `${days} days ago`;
-  return { days, label, stale: days > 0 };
+  const badge = label.charAt(0).toUpperCase() + label.slice(1);
+  return { days, label, badge, stale: days > 0 };
 }

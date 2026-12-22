@@ -160,6 +160,7 @@ describe("how old a forecast is", () => {
     expect(forecastAge("2026-12-22", "2026-12-22")).toEqual({
       days: 0,
       label: "today",
+      badge: "Today",
       stale: false,
     });
   });
@@ -168,11 +169,13 @@ describe("how old a forecast is", () => {
     expect(forecastAge("2026-12-21", "2026-12-22")).toEqual({
       days: 1,
       label: "yesterday",
+      badge: "Yesterday",
       stale: true,
     });
     expect(forecastAge("2026-12-01", "2026-12-22")).toEqual({
       days: 21,
       label: "21 days ago",
+      badge: "21 days ago",
       stale: true,
     });
   });

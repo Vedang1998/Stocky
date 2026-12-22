@@ -53,7 +53,7 @@ export function ForecastPicker({
 }) {
   const navigate = useNavigate();
   return (
-    <s-grid gridTemplateColumns="repeat(auto-fit, minmax(200px, 1fr))" gap="base">
+    <s-grid gridTemplateColumns="repeat(auto-fit, minmax(140px, 1fr))" gap="base">
       <s-select
         label="Stock at"
         value={choice.scopeKey}
@@ -110,11 +110,16 @@ export function ChoiceFields({ choice }: { choice: LiveChoice }) {
   );
 }
 
+type TickBox = HTMLElement & { checked: boolean; value: string };
+
+function tickBoxes(form: HTMLFormElement): TickBox[] {
+  return [...form.querySelectorAll<TickBox>("s-checkbox")];
+}
+
 function tickedLineIds(form: HTMLFormElement | null): string[] {
   if (!form) return [];
-  return new FormData(form)
-    .getAll(TICK_FIELD)
-    .filter((value): value is string => typeof value === "string");
+  const values = new FormData(form).getAll(TICK_FIELD);
+  return [...new Set(values.filter((value): value is string => typeof value === "string"))];
 }
 
 /**
@@ -144,9 +149,18 @@ export function TickedOrderBar({
     const form = ticks.current;
     if (!form) return;
     const count = () => setTicked(tickedLineIds(form).length);
+    // Each row has a tick box in the table and one in the phone card, only one
+    // of them visible. Keep the pair equal so a resize never hides a tick.
+    const onChange = (event: Event) => {
+      const changed = event.target as TickBox;
+      for (const box of tickBoxes(form)) {
+        if (box !== changed && box.value === changed.value) box.checked = changed.checked;
+      }
+      count();
+    };
     count();
-    form.addEventListener("change", count, true);
-    return () => form.removeEventListener("change", count, true);
+    form.addEventListener("change", onChange, true);
+    return () => form.removeEventListener("change", onChange, true);
   }, [ticks, rowsKey]);
 
   // Rows that went on an order are locked; clear every tick after a success
@@ -154,9 +168,7 @@ export function TickedOrderBar({
   useEffect(() => {
     const form = ticks.current;
     if (fetcher.state !== "idle" || !result?.ok || !form) return;
-    form.querySelectorAll("s-checkbox").forEach((box) => {
-      (box as HTMLElement & { checked: boolean }).checked = false;
-    });
+    for (const box of tickBoxes(form)) box.checked = false;
     form.dispatchEvent(new Event("change"));
   }, [fetcher.state, result, ticks]);
 
@@ -164,7 +176,7 @@ export function TickedOrderBar({
     const form = new FormData();
     form.set("intent", "createOrders");
     form.set("locationGid", locationGid);
-    for (const lineId of new Set(tickedLineIds(ticks.current))) form.append(TICK_FIELD, lineId);
+    for (const lineId of tickedLineIds(ticks.current)) form.append(TICK_FIELD, lineId);
     fetcher.submit(form, { method: "post" });
   };
 

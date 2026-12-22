@@ -2,36 +2,55 @@
  * The worksheet screen's data and forms, shared by the worksheet page and the
  * replenishment table, which shows the newest worksheet in its own layout.
  */
-import { pagePlanLock } from "../../../billing/entitlements.server";
+import { pagePlanLock } from "../../billing/entitlements.server";
 import type {
   PreviewFormValues,
   WorksheetActionResult,
-} from "../../../components/replenishment/types";
-import { AnalyticsPrerequisiteError } from "../../analytics/errors";
-import { localDateOf } from "../../analytics/shop-calendar";
-import { applyRuleChanges, parseRuleChangesForm, ReplenishmentRuleError } from "../rules.server";
-import { isTransactionAbandoned } from "../db-errors.server";
-import { SHOP_SCOPE } from "../scope";
+} from "../../components/replenishment/types";
+import { AnalyticsPrerequisiteError } from "../../lib/analytics/errors";
+import { localDateOf } from "../../lib/analytics/shop-calendar";
+import {
+  applyRuleChanges,
+  parseRuleChangesForm,
+  ReplenishmentRuleError,
+} from "../../lib/replenishment/rules.server";
+import { isTransactionAbandoned } from "../../lib/replenishment/db-errors.server";
+import { SHOP_SCOPE } from "../../lib/replenishment/scope";
 import {
   getReplenishmentDefaults,
   getWorksheetColumns,
   saveWorksheetColumns,
-} from "../settings.server";
-import { INCOMING_SOURCE_LABELS, MAX_QUANTITY, PARITY_METHOD_LABELS } from "../types";
-import { describeMethod, describeSelection, formatInstant, formatLocalDate } from "./describe";
-import { WorksheetError } from "./generate.server";
-import { loadSetupOptions } from "./options.server";
-import { checkPurchaseOrderAllowance } from "./order-limit.server";
+} from "../../lib/replenishment/settings.server";
+import {
+  INCOMING_SOURCE_LABELS,
+  MAX_QUANTITY,
+  PARITY_METHOD_LABELS,
+} from "../../lib/replenishment/types";
+import {
+  describeMethod,
+  describeSelection,
+  formatInstant,
+  formatLocalDate,
+} from "../../lib/replenishment/worksheet/describe";
+import { WorksheetError } from "../../lib/replenishment/worksheet/generate.server";
+import { loadSetupOptions } from "../../lib/replenishment/worksheet/options.server";
+import { checkPurchaseOrderAllowance } from "../../lib/replenishment/worksheet/order-limit.server";
 import {
   createDraftOrders,
   draftOrderCount,
   getOrderGroups,
   loadPendingSelection,
   type OrderSelection,
-} from "./orders.server";
-import { previewLineSuggestion } from "./preview.server";
-import { draftOrderPort, purchasingSources } from "./purchasing.server";
-import { parseMethodParameters, setupFormFromSettings } from "./settings";
+} from "../../lib/replenishment/worksheet/orders.server";
+import { previewLineSuggestion } from "../../lib/replenishment/worksheet/preview.server";
+import {
+  draftOrderPort,
+  purchasingSources,
+} from "../../lib/replenishment/worksheet/purchasing.server";
+import {
+  parseMethodParameters,
+  setupFormFromSettings,
+} from "../../lib/replenishment/worksheet/settings";
 import {
   getWorksheet,
   getWorksheetLine,
@@ -42,16 +61,16 @@ import {
   chooseLineSupplier,
   WorksheetEditError,
   type WorksheetHeader,
-} from "./store.server";
-import { parseWorksheetView, WORKSHEET_SHOW } from "./view";
-import { PurchasingError } from "../../../services/purchasing/errors";
-import { readShopReportingProfile } from "../../../tenant/bootstrap.server";
-import { smartForecastColumn } from "../../smart-forecast/worksheet.server";
-import type { TenantDb } from "../../../tenant/tenant-db.server";
+} from "../../lib/replenishment/worksheet/store.server";
+import { parseWorksheetView, WORKSHEET_SHOW } from "../../lib/replenishment/worksheet/view";
+import { PurchasingError } from "../purchasing/errors";
+import { readShopReportingProfile } from "../../tenant/bootstrap.server";
+import { smartForecastColumn } from "../../lib/smart-forecast/worksheet.server";
+import type { TenantDb } from "../../tenant/tenant-db.server";
 
-import type { ShopEntitlements } from "../../../billing/entitlements";
-import type { PurchasingContext } from "../../../services/purchasing/actor.server";
-import type { TenantAuthority } from "../../../tenant/authority.server";
+import type { ShopEntitlements } from "../../billing/entitlements";
+import type { PurchasingContext } from "../purchasing/actor.server";
+import type { TenantAuthority } from "../../tenant/authority.server";
 
 const NOT_FOUND =
   "That worksheet no longer exists. It may have been deleted, or replaced by newer worksheets.";
