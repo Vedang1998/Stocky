@@ -9,6 +9,7 @@ import { Prisma, type PrismaClient } from "@prisma/client";
 import type { PurchasingActor } from "../../../services/purchasing/actor.server";
 import { createSupplier, setSupplierArchived } from "../../../services/purchasing/suppliers.server";
 import { readStockyExport, type StockyExport } from "../../../services/stocky-import/stocky-export.server";
+import { SHOP_SCOPE } from "../../../lib/replenishment/scope";
 import {
   applyStockyImport,
   previewStockyImport,
@@ -373,6 +374,21 @@ describe("Stocky import", () => {
           data: ids.slice(i, i + 5_000).map((id) => completeVariantData({ id, shopId, productId: "101" })),
         });
       }
+      // A live database already holds other shops' levels and keeps planner
+      // statistics for them. Without that, this shop's rules grow from an
+      // empty table, the planner scans them for each save until autovacuum
+      // catches up, and the run time follows the runner (108 s to 259 s on CI).
+      for (let i = 0; i < COUNT; i += 5_000) {
+        await prisma.replenishmentVariantRule.createMany({
+          data: ids.slice(i, i + 5_000).map((id) => ({
+            shopId: dbB.authority.shopId,
+            variantGid: `gid://shopify/ProductVariant/${id}`,
+            scopeKey: SHOP_SCOPE,
+            minimumQuantity: 1,
+          })),
+        });
+      }
+      await prisma.$executeRawUnsafe(`ANALYZE "ReplenishmentVariantRule"`);
       const data = readStockyExport(
         stockyZip({
           "manifest.json": STOCKY_MANIFEST,

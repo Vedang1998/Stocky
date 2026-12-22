@@ -7,11 +7,17 @@ import { useFetcher, useLoaderData } from "react-router";
 import { boundary } from "@shopify/shopify-app-react-router/server";
 import { requireActivePlanSnapshot } from "../billing/entitlements.server";
 import { PlanRequiredBanner } from "../components/PlanRequiredBanner";
-import { readBoundedBytes } from "../lib/http/bounded-request.server";
 import { readPlanAccess } from "../services/inventory-writes/plan-access.server";
 import { requirePurchasingContext } from "../services/purchasing/actor.server";
 import { readShopProfile } from "../services/purchasing/shop-profile.server";
-import { withStockyImportSlot } from "../services/stocky-import/import-slot.server";
+import {
+  readUploadInTime,
+  UPLOAD_DEADLINE_MS,
+  AFTER_TIMEOUT_WAIT_MS,
+  waitAfterTimeout,
+  withStockyImportSlot,
+} from "../services/stocky-import/import-slot.server";
+import { authenticate } from "../shopify.server";
 import {
   MAX_STOCKY_EXPORT_BYTES,
   readStockyExport,
@@ -48,19 +54,41 @@ type ActionResult =
 const BUSY =
   "ProPo is reading another Stocky export right now. Try again in a minute; nothing was imported.";
 
-export const action = async ({ request }: ActionFunctionArgs): Promise<ActionResult> =>
-  (await withStockyImportSlot(() => readAndImport(request))) ?? { ok: false, message: BUSY };
+const TIMED_OUT = `The upload took longer than ${UPLOAD_DEADLINE_MS / 1000} seconds, so nothing was imported. Try again in ${AFTER_TIMEOUT_WAIT_MS / 60_000} minutes, on a faster connection if you can.`;
+const WAITING = `Your last upload took too long. Try again in a few minutes (at most ${AFTER_TIMEOUT_WAIT_MS / 60_000}); nothing was imported.`;
 
-async function readAndImport(request: Request): Promise<ActionResult> {
+export const action = async ({ request }: ActionFunctionArgs): Promise<ActionResult> => {
+  // Signed in first, from the request's headers alone: no body is read
+  // before the slot is taken, and only a signed-in shop can take it.
+  const { session } = await authenticate.admin(request);
+  const result = await withStockyImportSlot(session.shop, () =>
+    readAndImport(request, session.shop),
+  );
+  if (result.ok) return result.value;
+  return { ok: false, message: result.reason === "busy" ? BUSY : WAITING };
+};
+
+async function readAndImport(request: Request, shop: string): Promise<ActionResult> {
+  // Reading stops at the limit, whatever Content-Length says, and at the
+  // deadline, so a stalled upload cannot keep the slot (S251-5).
+  const body = await readUploadInTime(request, MAX_FORM_BYTES);
+  if (body === "timed_out") {
+    waitAfterTimeout(shop);
+    return { ok: false, message: TIMED_OUT };
+  }
+  if (!body) return { ok: false, message: TOO_LARGE };
+  const received = new Request(request.url, {
+    method: request.method,
+    headers: request.headers,
+    body,
+  });
   // The export is far larger than the tenant guard's default body ceiling
   // (R251-1); the guard reads up to this route's own limit instead.
-  const context = await requirePurchasingContext({ request, maxMultipartBytes: MAX_FORM_BYTES });
-  // Reading stops at the limit, whatever Content-Length says.
-  const body = await readBoundedBytes(request, MAX_FORM_BYTES);
-  if (!body) return { ok: false, message: TOO_LARGE };
-  const form = await new Response(body, {
-    headers: { "Content-Type": request.headers.get("Content-Type") ?? "" },
-  }).formData();
+  const context = await requirePurchasingContext({
+    request: received,
+    maxMultipartBytes: MAX_FORM_BYTES,
+  });
+  const form = await received.formData();
   const intent = form.get("intent") === "import" ? "import" : "check";
   if (intent === "import") await requireActivePlanSnapshot(context.db, context.admin);
   const file = form.get("export");

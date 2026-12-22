@@ -49,6 +49,9 @@ guard's 1 MiB body ceiling to its own limit for this multipart form only.
 Because one export is held in memory several times while its request runs,
 each server reads one export at a time: a second upload meanwhile is refused at
 once with "try again in a minute" and nothing is imported.
+The page signs the shop in before it takes that turn, and the file must
+arrive within 90 seconds of it; a shop whose upload ran out of time waits five
+minutes before its next one, so a stalled upload cannot keep other shops out.
 
 Time: a 50,000-variant catalog with a few level values imports in under two
 minutes on CI. Each level save takes about 10 to 15 ms per group of variants,
