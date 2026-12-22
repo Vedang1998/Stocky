@@ -100,7 +100,7 @@ export default function ReplenishmentSettings() {
       <SaveBarForm
         id="replenishment-settings-save-bar"
         failed={result?.ok === false}
-        saveDisabled={Boolean(overLimit)}
+        saveDisabled={locked}
       >
         <s-stack direction="block" gap="base">
           <s-section heading="What a new worksheet opens with">
