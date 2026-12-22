@@ -18,7 +18,7 @@
 CREATE TYPE "AverageCostEventKind" AS ENUM ('OPENING', 'RECEIPT', 'RECEIPT_REVERSAL');
 
 -- CreateEnum
-CREATE TYPE "AverageCostRule" AS ENUM ('OPENING', 'FIRST_COST', 'WEIGHTED', 'NEGATIVE_STOCK_RESET', 'KEPT_STOCK_WOULD_BE_NEGATIVE', 'KEPT_NO_STOCK_LEFT', 'KEPT_COST_WOULD_BE_NEGATIVE');
+CREATE TYPE "AverageCostRule" AS ENUM ('OPENING', 'FIRST_COST', 'WEIGHTED', 'NEGATIVE_STOCK_RESET', 'KEPT_STOCK_WOULD_BE_NEGATIVE', 'KEPT_NO_STOCK_LEFT', 'KEPT_COST_WOULD_BE_NEGATIVE', 'RESTORED');
 
 -- AlterTable
 ALTER TABLE "ReplenishmentSettings" ADD COLUMN     "syncAverageCostToShopify" BOOLEAN NOT NULL DEFAULT false;
@@ -58,7 +58,7 @@ CREATE TABLE "AverageCostEvent" (
     "unitCost" DECIMAL(20,6) NOT NULL,
     "stockBefore" INTEGER,
     "averageBefore" DECIMAL(20,6),
-    "averageAfter" DECIMAL(20,6) NOT NULL,
+    "averageAfter" DECIMAL(20,6),
     "currencyCode" VARCHAR(8) NOT NULL,
     "source" VARCHAR(32),
     "purchaseOrderId" VARCHAR(64),
@@ -71,8 +71,12 @@ CREATE TABLE "AverageCostEvent" (
     CONSTRAINT "AverageCostEvent_pkey" PRIMARY KEY ("id"),
     CONSTRAINT "AverageCostEvent_costs_nonnegative" CHECK (
       "unitCost" >= 0
-      AND "averageAfter" >= 0
+      AND COALESCE("averageAfter", 0) >= 0
       AND COALESCE("averageBefore", 0) >= 0
+    ),
+    -- Only a reversal that puts back "no average yet" leaves no average.
+    CONSTRAINT "AverageCostEvent_average_after_present" CHECK (
+      "averageAfter" IS NOT NULL OR ("kind" = 'RECEIPT_REVERSAL' AND "rule" = 'RESTORED')
     ),
     -- An opening sets a cost without units; a receipt adds units and a
     -- reversal takes them out, each with the stock it was weighed against.

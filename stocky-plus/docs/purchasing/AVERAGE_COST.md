@@ -31,6 +31,11 @@ average becomes
 
 Reversing a receipt takes the same units back out at the landed cost recorded
 when they arrived, so charges added to the order afterwards do not change it.
+When nothing moved the variant's average since that receipt, the reversal
+puts back the average from before it instead (`RESTORED`), so a delivery
+received by mistake leaves no trace, even one that set the first average or
+reset it after negative stock. Stocky's "stock would go below zero" and "no
+stock left" cases still keep the average as it is.
 
 Stocktakes, adjustments, transfers and sales never move the average.
 
@@ -47,6 +52,8 @@ Stocktakes, adjustments, transfers and sales never move the average.
 | No average yet and no usable cost per item | Average = the delivery's landed cost | `FIRST_COST` |
 | Units taken out of a variant with no average | Nothing recorded | — |
 | The shop's currency is not synced yet, or the order is in another currency with no exchange rate | Nothing recorded for those lines; the receipt's history entry counts them as `averageCostSkippedLines` | — |
+| A line's landed cost is below zero (an allocated discount larger than the line) | Nothing recorded for that line; counted in `averageCostSkippedLines` | — |
+| A reversal of the receipt that last moved the average | The average from before that receipt; none if it had none | `RESTORED` |
 
 A free line (unit cost 0) counts as a real cost of 0, as on purchase orders.
 
@@ -59,6 +66,12 @@ A free line (unit cost 0) counts as a real cost of 0, as on purchase orders.
   refuses every UPDATE and the app role has no DELETE. Each receipt line moves
   the average once: the settling transaction claims the receipt first, and
   (shop, receipt line, kind) is unique.
+
+- The average cost step runs inside the transaction that settles the
+  receipt and must never fail it: unusable lines are left out and counted,
+  the events go in one statement, and the settle transaction allows 60
+  seconds so a receipt of 1,000 lines fits. A Shopify starting cost is
+  recorded only together with a delivery weighed against it.
 
 Receipts posted before this feature existed move no average.
 
@@ -78,8 +91,8 @@ Off by default (Q-005). Code: `app/services/purchasing/average-cost-sync.server.
   Shopify and nothing is sent.
 - The shop then switches it on itself on the Average costs page
   (`ReplenishmentSettings.syncAverageCostToShopify`). The page says that
-  sending overwrites Shopify's cost per item and cannot be undone. Changing
-  the switch needs an active plan.
+  sending overwrites Shopify's cost per item and cannot be undone. Switching
+  it on, or sending now, needs an active plan; switching it off never does.
 - A receipt or reversal that moves an average marks the variant pending.
   Right after it settles, its variants are sent with `inventoryItemUpdate`
   (cost rounded to the cent, `write_inventory` scope), one request each,
@@ -89,8 +102,12 @@ Off by default (Q-005). Code: `app/services/purchasing/average-cost-sync.server.
   fails the receipt. The page shows how many are waiting and how many failed,
   and "Send waiting costs now" sends up to 50 at a time.
 - An average in another currency than the shop's is not sent.
-- A send only clears the mark if the average is still the one it read, so a
-  receipt that lands in between keeps its own mark.
+- A send only clears the mark if the average is still the one it read. When
+  a receipt moved the average while an older figure was on its way, the row
+  stores the older figure as what Shopify holds and stays marked, so the
+  current average is sent next.
+- A reversal back to "no average yet" clears the mark and sends nothing;
+  Shopify keeps the cost it last received.
 
 ## Not yet built
 

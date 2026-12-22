@@ -5,8 +5,11 @@
  * docs/purchasing/AVERAGE_COST.md.
  *
  * Runs inside the transaction that settles a receipt or its reversal, after
- * the receipt was claimed, so each receipt line moves the average once.
+ * the receipt was claimed, so each receipt line moves the average once. It
+ * must never fail that settlement: a line whose cost cannot be used is left
+ * out and counted, and the statements are batched where the order allows.
  */
+import { randomUUID } from "node:crypto";
 import type { Prisma } from "@prisma/client";
 import {
   nextAverageCost,
@@ -42,6 +45,7 @@ type AverageRow = {
   variantGid: string;
   averageCost: Prisma.Decimal | null;
   currencyCode: string | null;
+  lastEventId: string | null;
 };
 
 type CostEventKind = "RECEIPT" | "RECEIPT_REVERSAL";
@@ -68,7 +72,7 @@ async function lockAverages(
   }
   const rows: AverageRow[] = await tx.variantAverageCost.findMany({
     where: { variantGid: { in: sorted } },
-    select: { variantGid: true, averageCost: true, currencyCode: true },
+    select: { variantGid: true, averageCost: true, currencyCode: true, lastEventId: true },
   });
   return new Map(rows.map((row) => [row.variantGid, row]));
 }
@@ -119,7 +123,10 @@ async function stockBefore(
   return stock;
 }
 
-/** Each receipt line's landed unit cost in shop currency, from its order line; null without a rate. */
+/**
+ * Each receipt line's landed unit cost in shop currency, from its order line;
+ * null without a rate or when it is below zero.
+ */
 function receiptUnitCosts(
   po: PurchaseOrderRecord,
   movements: CostMovement[],
@@ -127,38 +134,76 @@ function receiptUnitCosts(
 ): Map<string, Prisma.Decimal | null> {
   const sameCurrency = po.currency === currencyCode;
   const byLine = new Map(
-    totalsFor(po).lines.map((line) => [
-      line.id,
-      toShopCurrency(line.landedUnitCost, po.exchangeRate, sameCurrency),
-    ]),
+    totalsFor(po).lines.map((line) => {
+      const cost = toShopCurrency(line.landedUnitCost, po.exchangeRate, sameCurrency);
+      // An allocated discount larger than the line leaves no usable cost.
+      return [line.id, cost?.isNegative() ? null : cost];
+    }),
   );
   return new Map(
     movements.map((m) => [m.receiptLineId, byLine.get(m.lineItemId) ?? null]),
   );
 }
 
-/** What each receipt line's units cost when they arrived, from its RECEIPT event. */
-async function reversalUnitCosts(
+type ReceivedEvent = { id: string; unitCost: Prisma.Decimal; averageBefore: Prisma.Decimal | null };
+
+/** What each receipt line recorded when it arrived: its RECEIPT event. */
+async function receivedEvents(
   tx: TenantDb,
   movements: CostMovement[],
   currencyCode: string,
-): Promise<Map<string, Prisma.Decimal>> {
-  const received: Array<{
-    receiptLineId: string;
-    unitCost: Prisma.Decimal;
-    currencyCode: string;
-  }> = await tx.averageCostEvent.findMany({
-    where: {
-      kind: "RECEIPT",
-      receiptLineId: { in: movements.map((m) => m.receiptLineId) },
-    },
-    select: { receiptLineId: true, unitCost: true, currencyCode: true },
-  });
+): Promise<Map<string, ReceivedEvent>> {
+  const events: Array<ReceivedEvent & { receiptLineId: string | null; currencyCode: string }> =
+    await tx.averageCostEvent.findMany({
+      where: {
+        kind: "RECEIPT",
+        receiptLineId: { in: movements.map((m) => m.receiptLineId) },
+      },
+      select: {
+        id: true,
+        receiptLineId: true,
+        unitCost: true,
+        averageBefore: true,
+        currencyCode: true,
+      },
+    });
   return new Map(
-    received
+    events
       .filter((event) => event.currencyCode === currencyCode)
-      .map((event) => [event.receiptLineId, event.unitCost]),
+      .map((event) => [event.receiptLineId!, event]),
   );
+}
+
+/**
+ * For a reversal: the variants whose average was last set by this very
+ * receipt, with the average from before it (null: it had none). Nothing came
+ * between, so the delivery can be undone exactly; recomputing would leave a
+ * first cost or a reset in place.
+ */
+function averagesToRestore(
+  movements: CostMovement[],
+  averages: Map<string, AverageRow>,
+  received: Map<string, ReceivedEvent>,
+): Map<string, Prisma.Decimal | null> {
+  const ownEvents = new Map<string, Set<string>>();
+  const before = new Map<string, Prisma.Decimal | null>();
+  for (const m of movements) {
+    const event = received.get(m.receiptLineId);
+    if (!event) continue;
+    const own = ownEvents.get(m.variantGid) ?? new Set<string>();
+    own.add(event.id);
+    ownEvents.set(m.variantGid, own);
+    // Lines are settled in the order they were received, so a variant's
+    // first line holds the average from before the receipt (after any
+    // starting cost the receipt took from Shopify).
+    if (!before.has(m.variantGid)) before.set(m.variantGid, event.averageBefore);
+  }
+  const restore = new Map<string, Prisma.Decimal | null>();
+  for (const [variantGid, own] of ownEvents) {
+    const last = averages.get(variantGid)?.lastEventId;
+    if (last && own.has(last)) restore.set(variantGid, before.get(variantGid)!);
+  }
+  return restore;
 }
 
 /**
@@ -229,14 +274,20 @@ export async function applyAverageCosts(
   if (movements.length === 0) return { recorded: 0, skipped: 0 };
   if (!currencyCode) return { recorded: 0, skipped: movements.length };
 
-  const unitCosts: Map<string, Prisma.Decimal | null> =
-    kind === "RECEIPT"
-      ? receiptUnitCosts(po, movements, currencyCode)
-      : await reversalUnitCosts(tx, movements, currencyCode);
   const averages = await lockAverages(
     tx,
     movements.map((m) => m.variantGid),
   );
+  const received =
+    kind === "RECEIPT_REVERSAL" ? await receivedEvents(tx, movements, currencyCode) : null;
+  const unitCosts = new Map<string, Prisma.Decimal | null>(
+    received
+      ? movements.map((m) => [m.receiptLineId, received.get(m.receiptLineId)?.unitCost ?? null])
+      : receiptUnitCosts(po, movements, currencyCode),
+  );
+  const restore = received
+    ? averagesToRestore(movements, averages, received)
+    : new Map<string, Prisma.Decimal | null>();
   const stock = await stockBefore(
     tx,
     input.locationGid,
@@ -249,7 +300,7 @@ export async function applyAverageCosts(
       ? await shopifyStartingCosts(tx, movements, averages, currencyCode)
       : new Map<string, Prisma.Decimal>();
 
-  const event = {
+  const shared = {
     currencyCode,
     purchaseOrderId: po.id,
     receiptId: input.receiptId,
@@ -263,66 +314,88 @@ export async function applyAverageCosts(
       eventId: null,
     });
   }
-  for (const [variantGid, cost] of starting) {
-    const opening: { id: string } = await tx.averageCostEvent.create({
-      data: {
-        ...event,
-        variantGid,
-        kind: "OPENING",
-        rule: "OPENING" satisfies AverageCostRule,
-        quantity: 0,
-        unitCost: cost,
-        averageAfter: cost,
-        source: "shopify_cost",
-      },
-      select: { id: true },
-    });
-    current.set(variantGid, { average: cost, eventId: opening.id });
-  }
 
+  // Ids are made here so the events go in one statement and each variant's
+  // row can point at its last one. They share one timestamp, so the ids keep
+  // their order for the history (sorted by time, then id).
+  const events: Omit<Prisma.AverageCostEventCreateManyInput, "shopId">[] = [];
+  const batch = randomUUID();
+  const nextId = () => `${batch}-${String(events.length).padStart(4, "0")}`;
   let recorded = 0;
   for (const m of movements) {
     const unitCost = unitCosts.get(m.receiptLineId) ?? null;
     if (unitCost === null) continue;
     const state = current.get(m.variantGid)!;
+    const opening = starting.get(m.variantGid);
+    if (opening && state.eventId === null) {
+      // The Shopify cost becomes the starting average only together with a
+      // delivery weighed against it.
+      const id = nextId();
+      events.push({
+        ...shared,
+        id,
+        variantGid: m.variantGid,
+        kind: "OPENING",
+        rule: "OPENING" satisfies AverageCostRule,
+        quantity: 0,
+        unitCost: opening,
+        averageAfter: opening,
+        source: "shopify_cost",
+      });
+      state.average = opening;
+      state.eventId = id;
+    }
     const before = stock.get(m.inventoryItemGid) ?? 0;
-    const step = nextAverageCost({
+    let step: { average: Prisma.Decimal | null; rule: AverageCostRule } | null = nextAverageCost({
       average: state.average,
       stock: before,
       quantity: m.quantity,
       unitCost,
     });
     if (step === null) continue;
-    const created: { id: string } = await tx.averageCostEvent.create({
-      data: {
-        ...event,
-        variantGid: m.variantGid,
-        kind,
-        rule: step.rule,
-        quantity: m.quantity,
-        unitCost,
-        stockBefore: before,
-        averageBefore: state.average,
-        averageAfter: step.average,
-        receiptLineId: m.receiptLineId,
-      },
-      select: { id: true },
+    // Stocky's "stock would go below zero / none left" keeps the average as
+    // is; otherwise a reversal of the last change puts back what was there.
+    if (
+      restore.has(m.variantGid) &&
+      step.rule !== "KEPT_STOCK_WOULD_BE_NEGATIVE" &&
+      step.rule !== "KEPT_NO_STOCK_LEFT"
+    ) {
+      step = { average: restore.get(m.variantGid)!, rule: "RESTORED" };
+    }
+    const id = nextId();
+    events.push({
+      ...shared,
+      id,
+      variantGid: m.variantGid,
+      kind,
+      rule: step.rule,
+      quantity: m.quantity,
+      unitCost,
+      stockBefore: before,
+      averageBefore: state.average,
+      averageAfter: step.average,
+      receiptLineId: m.receiptLineId,
     });
-    current.set(m.variantGid, { average: step.average, eventId: created.id });
+    current.set(m.variantGid, { average: step.average, eventId: id });
     stock.set(m.inventoryItemGid, before + m.quantity);
     recorded += 1;
   }
+  if (events.length > 0) await tx.averageCostEvent.createMany({ data: events });
 
   for (const [variantGid, state] of current) {
-    if (state.eventId === null || state.average === null) continue;
+    if (state.eventId === null) continue;
     await tx.variantAverageCost.updateMany({
       where: { variantGid },
-      data: {
-        averageCost: state.average,
-        currencyCode,
-        lastEventId: state.eventId,
-        shopifyCostPending: true,
-      },
+      // Back to no average: the row is an empty lock placeholder again.
+      data:
+        state.average === null
+          ? { averageCost: null, currencyCode: null, lastEventId: null, shopifyCostPending: false }
+          : {
+              averageCost: state.average,
+              currencyCode,
+              lastEventId: state.eventId,
+              shopifyCostPending: true,
+            },
     });
   }
   return { recorded, skipped: movements.length - recorded };
@@ -415,7 +488,8 @@ export type AverageCostHistoryRow = {
   unitCost: string;
   stockBefore: number | null;
   averageBefore: string | null;
-  averageAfter: string;
+  /** Null when a reversal put back "no average yet". */
+  averageAfter: string | null;
   currencyCode: string;
   source: string | null;
   purchaseOrderId: string | null;
@@ -491,7 +565,7 @@ type HistoryEvent = {
   unitCost: Prisma.Decimal;
   stockBefore: number | null;
   averageBefore: Prisma.Decimal | null;
-  averageAfter: Prisma.Decimal;
+  averageAfter: Prisma.Decimal | null;
   currencyCode: string;
   source: string | null;
   purchaseOrderId: string | null;
@@ -544,7 +618,7 @@ export async function getAverageCostHistory(
       unitCost: event.unitCost.toString(),
       stockBefore: event.stockBefore,
       averageBefore: event.averageBefore?.toString() ?? null,
-      averageAfter: event.averageAfter.toString(),
+      averageAfter: event.averageAfter?.toString() ?? null,
       currencyCode: event.currencyCode,
       source: event.source,
       purchaseOrderId: event.purchaseOrderId,

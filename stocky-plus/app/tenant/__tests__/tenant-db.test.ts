@@ -489,7 +489,7 @@ describe("tenant-bound database contract (PR 2)", () => {
     }
 
     // PurchaseOrder needs supplier
-    const supplier = await dbA.supplier.create({ data: { name: "S" } });
+    const supplier = await dbA.supplier.create({ data: { name: "S for the order" } });
     const po = await dbA.purchaseOrder.create({
       data: { supplierId: supplier.id, locationId: "loc" },
     });

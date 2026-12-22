@@ -68,6 +68,12 @@ import {
 } from "./variants.server";
 
 export const MAX_RECEIPT_LINES = 1000;
+
+/**
+ * Settling writes each line and its average cost; a receipt of
+ * MAX_RECEIPT_LINES lines must fit (Prisma's default is 5 seconds).
+ */
+const SETTLE_TRANSACTION = { timeout: 60_000, maxWait: 10_000 };
 export const MAX_RECEIPT_QUANTITY = 1_000_000;
 
 const RECEIPT_KEY = /^[A-Za-z0-9][A-Za-z0-9:._-]{7,127}$/;
@@ -973,7 +979,7 @@ async function settleReceipt(
         averageCostSkippedLines: costs.skipped,
       },
     });
-  });
+  }, SETTLE_TRANSACTION);
 }
 
 /** Take back out of the order what Shopify confirmed leaving stock. */
@@ -1085,7 +1091,7 @@ async function settleReversal(
         averageCostSkippedLines: costs.skipped,
       },
     });
-  });
+  }, SETTLE_TRANSACTION);
 }
 
 /**
