@@ -10,6 +10,7 @@ import { listLocations } from "../services/purchasing/locations.server";
 import { listPurchaseOrders } from "../services/purchasing/purchase-order-list.server";
 import { readShopProfile } from "../services/purchasing/shop-profile.server";
 import { requireAdminTenant } from "../tenant/require-admin-tenant.server";
+import { EmptyState } from "../components/EmptyState";
 
 const MAX_PAGE = 10_000;
 
@@ -141,11 +142,16 @@ export default function Warehouse() {
           </Form>
 
           {orders.length === 0 ? (
-            <s-paragraph>
-              {filtered
-                ? "No incoming purchase orders match."
-                : "Nothing to receive. Purchase orders appear here once they are sent to the supplier."}
-            </s-paragraph>
+            filtered ? (
+              <s-paragraph>No incoming purchase orders match.</s-paragraph>
+            ) : (
+              <EmptyState
+                heading="Nothing to receive"
+                primary={{ label: "View purchase orders", href: "/app/purchase-orders" }}
+              >
+                Purchase orders appear here once they are sent to the supplier.
+              </EmptyState>
+            )
           ) : (
             <s-table>
               <s-table-header-row>
