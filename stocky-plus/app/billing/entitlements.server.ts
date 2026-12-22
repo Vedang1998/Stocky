@@ -11,13 +11,17 @@ import {
   NO_PLAN_SNAPSHOT,
   PLAN_ENDED_MESSAGE,
   planLimitMessage,
+  planLimitWarningMessage,
   resolveEntitlements,
   snapshotAllowsChanges,
   snapshotHasEnded,
   type EntitlementSnapshot,
   type ShopEntitlements,
 } from "./entitlements";
-import { findPlanLimitBreaches } from "./plan-limits.server";
+import {
+  findPlanLimitBreaches,
+  findPlanLimitStatus,
+} from "./plan-limits.server";
 import { findSelfServePlan, type CapabilityKey } from "./plans";
 import { subscriptionSourceFor } from "./subscription-source.server";
 
@@ -322,7 +326,9 @@ async function storeIfUnchanged(
  * opens Billing, which POS staff cannot. The read stores what it finds, so
  * the next request sees a renewed plan or no plan and reads Shopify no more
  * (a subscription still listed past its end counts as no plan, R207-4). A
- * failed or slow read is logged and the stored plan decides.
+ * failed or slow read is logged and the stored plan decides. Requests of one
+ * shop share the read in flight, and after a failure they decide on the
+ * stored plan for `ENDED_PLAN_READ_PAUSE_MS` before reading again (R212-3).
  */
 export async function readPlanSnapshot(
   db: TenantDb,
@@ -337,23 +343,78 @@ export async function readPlanSnapshot(
     },
   });
   if (!admin || !stored || !snapshotHasEnded(stored)) return stored;
+
+  const { shopId } = db.authority;
+  const earlier = endedPlanReads.get(shopId);
+  if (earlier?.failedAt !== undefined) {
+    if (Date.now() - earlier.failedAt < ENDED_PLAN_READ_PAUSE_MS) return stored;
+    endedPlanReads.delete(shopId);
+  }
+  const read = earlier?.read ?? startEndedPlanRead(db, admin, stored);
   try {
-    return await withTimeout(
-      Promise.resolve(typeof admin === "function" ? admin() : admin)
-        .then((client) => readShopEntitlements({ admin: client, db }))
-        .then((entitlements) =>
-          storeIfUnchanged(db, stored, entitlementSnapshot(entitlements)),
-        ),
-      ENDED_PLAN_READ_TIMEOUT_MS,
-    );
+    return await withTimeout(read, ENDED_PLAN_READ_TIMEOUT_MS);
   } catch (error) {
+    pauseEndedPlanReads(shopId);
     console.error(
       "[billing] reading an ended plan again failed:",
       describeFailure(error),
-      { shopId: db.authority.shopId },
+      { shopId },
     );
     return stored;
   }
+}
+
+/**
+ * After a gate read of an ended plan fails or runs out of time, how long
+ * this process decides on the stored plan without asking Shopify again
+ * (R212-3). The shop is refused either way; the pause keeps its pages from
+ * each waiting on Shopify while Shopify is down.
+ */
+export const ENDED_PLAN_READ_PAUSE_MS = 30_000;
+
+/**
+ * Per shop, in this process: the gate read of an ended plan in flight, which
+ * every request of that shop shares, or when the last one failed.
+ */
+const endedPlanReads = new Map<
+  string,
+  | { read: Promise<EntitlementSnapshot | null>; failedAt?: undefined }
+  | { read?: undefined; failedAt: number }
+>();
+
+function startEndedPlanRead(
+  db: TenantDb,
+  admin: PlanReadAdmin,
+  stored: EntitlementSnapshot,
+): Promise<EntitlementSnapshot | null> {
+  const { shopId } = db.authority;
+  const read = Promise.resolve(typeof admin === "function" ? admin() : admin)
+    .then((client) => readShopEntitlements({ admin: client, db }))
+    .then((entitlements) =>
+      storeIfUnchanged(db, stored, entitlementSnapshot(entitlements)),
+    );
+  endedPlanReads.set(shopId, { read });
+  // When the read lands, even after its waiters stopped waiting, it ends the
+  // shop's entry: a success clears it, so the next ended request reads again,
+  // and a failure pauses. A newer read already in flight is left alone.
+  const settle = (next: () => void) => () => {
+    const entry = endedPlanReads.get(shopId);
+    if (!entry?.read || entry.read === read) next();
+  };
+  read.then(
+    settle(() => endedPlanReads.delete(shopId)),
+    settle(() => pauseEndedPlanReads(shopId)),
+  );
+  return read;
+}
+
+function pauseEndedPlanReads(shopId: string): void {
+  endedPlanReads.set(shopId, { failedAt: Date.now() });
+}
+
+/** Tests only: forget every shared read and pause. */
+export function forgetEndedPlanReadsForTests(): void {
+  endedPlanReads.clear();
 }
 
 /**
@@ -404,6 +465,22 @@ export async function planLimitRefusal(
 }
 
 /**
+ * Home's warning for a shop that may still start new work but is close to
+ * its plan's location or active variant limit, or null.
+ */
+export async function planLimitWarning(
+  db: TenantDb,
+  settings: EntitlementSnapshot | null,
+): Promise<string | null> {
+  const plan = findSelfServePlan(settings?.subscriptionPlan);
+  if (!plan) return null;
+  const { nearing } = await findPlanLimitStatus(db, plan);
+  return nearing.length > 0
+    ? planLimitWarningMessage(plan.displayName, nearing)
+    : null;
+}
+
+/**
  * Server-side capability gate for loaders and actions. Throws a 403 Response;
  * hiding a button is not authorization. The app error boundary shows the
  * short plain-text body to the merchant (see lib/route-error.ts).
@@ -422,10 +499,25 @@ export function requireCapability(
 }
 
 /**
+ * The capability gate for a loader or export that only reads a shop's own
+ * records. Without an active plan the records stay readable and exportable,
+ * as on the other lapsed-plan pages (`PlanRequiredBanner` says so), so only
+ * an active plan that leaves the capability out refuses it.
+ * Every action that creates or changes something keeps
+ * `requireCapabilityToStart`.
+ */
+export function requireCapabilityToRead(
+  entitlements: ShopEntitlements,
+  capability: CapabilityKey,
+): void {
+  if (entitlements.state === "active") requireCapability(entitlements, capability);
+}
+
+/**
  * The capability gate for an action that starts or changes work: as
  * `requireCapability`, and also refused while the shop is over its plan's
- * location or active variant limit (owner decision 4, R228-1). Loaders keep
- * `requireCapability`, so the records stay readable.
+ * location or active variant limit (owner decision 4, R228-1). Loaders use
+ * `requireCapabilityToRead`, so the records stay readable.
  */
 export async function requireCapabilityToStart(
   db: TenantDb,
@@ -435,6 +527,27 @@ export async function requireCapabilityToStart(
   requireCapability(entitlements, capability);
   const overLimit = await entitlementsOverLimit(db, entitlements);
   if (overLimit) throw planRequired(overLimit, "over_limit");
+}
+
+/**
+ * What a page that stays readable without a plan tells its component, from
+ * the entitlements it just read: whether its forms are locked (no active
+ * plan, or over the plan's limits, the same rule as
+ * `requireCapabilityToStart`), and what the plan banner needs to say why.
+ * Unlike `readPlanAccess` (inventory writes), it needs no stored snapshot:
+ * these pages have no in-progress document to finish after a plan ends.
+ */
+export async function pagePlanLock(
+  db: TenantDb,
+  entitlements: ShopEntitlements,
+): Promise<{ locked: boolean; planEnded: boolean; overLimit: string | null }> {
+  const overLimit =
+    entitlements.state === "active" ? await entitlementsOverLimit(db, entitlements) : null;
+  return {
+    locked: entitlements.state !== "active" || overLimit !== null,
+    planEnded: snapshotHasEnded(entitlementSnapshot(entitlements)),
+    overLimit,
+  };
 }
 
 /** `planLimitRefusal` for a page that already read the shop's entitlements. */

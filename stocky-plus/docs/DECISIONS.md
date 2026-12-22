@@ -710,3 +710,12 @@ Product decisions by the owner (Vedang), made on decision cards in the project's
 8. **OPEN-17** (a held uninstall and reinstall keeps the old uninstall time). The security lane picks and builds the fix after the launch-critical work.
 
 These decisions do not authorize a deploy, a Shopify configuration or scope change, a billing change or a live-store mutation. Each of those still needs the owner's own approval when it happens.
+
+## Owner cost decision, 2026-12-18
+
+Owner product decision by Vedang, given in the project chat on 2026-12-18 at 19:17 UTC ("1. Stockys way"), answering the question on cost authority. Like the 2026-12-11 decisions, it is an owner product decision and takes no D- number.
+
+1. **Cost authority is Stocky's way (closes Q-005).** ProPo keeps its own running average unit cost per variant in shop currency. Receiving a purchase order moves it: (average × stock + landed cost × units received) ÷ (stock + units received), with stock counted as available units across all locations just before the delivery. Stocky's two exceptions apply: when stock was below zero the average becomes the delivery's landed cost, and units taken back out leave the average unchanged when stock would go below zero. Stocktakes, adjustments and transfers do not move it. Every change is recorded once and never edited. Rules: `docs/purchasing/AVERAGE_COST.md`.
+2. **Shopify's cost per item is not changed by default.** Sending the average to Shopify's cost per item is built behind `FEATURE_COST_SYNC`, which stays off by default; a shop turns it on for itself only where the flag is on. Turning the flag on anywhere other than local development is the owner's call.
+
+This decision does not authorize a deploy, a Shopify configuration or scope change, or a live-store mutation.

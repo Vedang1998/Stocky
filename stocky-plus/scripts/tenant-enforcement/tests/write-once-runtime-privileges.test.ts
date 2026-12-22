@@ -16,6 +16,7 @@ import { resetSchemaAndApplyEnforcement } from "./helpers";
 import { rollbackAndClose, runtimeClientForShop } from "./pr5-f3-test-helpers";
 
 const WRITE_ONCE_TABLES = [
+  "AverageCostEvent",
   "DailyStockLevel",
   "InventoryOperation",
   "InventoryOperationLine",

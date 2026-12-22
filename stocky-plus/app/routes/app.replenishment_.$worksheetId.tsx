@@ -3,15 +3,16 @@ import type { ActionFunctionArgs, HeadersFunction, LoaderFunctionArgs } from "re
 import { Form, useLoaderData, useNavigate } from "react-router";
 import { boundary } from "@shopify/shopify-app-react-router/server";
 import {
-  entitlementsOverLimit,
   getShopEntitlements,
-  requireCapability,
+  pagePlanLock,
+  requireCapabilityToRead,
   requireCapabilityToStart,
 } from "../billing/entitlements.server";
 import {
   LineDetailModal,
   type LineDetailContext,
 } from "../components/replenishment/LineDetailModal";
+import { WhyThisNumber } from "../components/replenishment/WhyThisNumber";
 import { PlanRequiredBanner } from "../components/PlanRequiredBanner";
 import { OrderPanel } from "../components/replenishment/OrderPanel";
 import type {
@@ -115,10 +116,10 @@ function describeRounding(worksheet: WorksheetHeader): string {
 export const loader = async ({ request, params }: LoaderFunctionArgs) => {
   const { admin, tenant, db } = await requireAdminTenant({ request, params });
   const entitlements = await getShopEntitlements({ admin, db });
-  requireCapability(entitlements, "core.replenishment");
-  const [worksheet, overLimit] = await Promise.all([
+  requireCapabilityToRead(entitlements, "core.replenishment");
+  const [worksheet, access] = await Promise.all([
     requireWorksheet(db, params.worksheetId),
-    entitlementsOverLimit(db, entitlements),
+    pagePlanLock(db, entitlements),
   ]);
   const view = parseWorksheetView(new URL(request.url).searchParams);
   const selection = worksheet.settings?.selection ?? null;
@@ -157,7 +158,7 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
     : null;
 
   return {
-    overLimit,
+    ...access,
     columns,
     worksheet: {
       id: worksheet.id,
@@ -430,11 +431,12 @@ function plural(count: number, one: string, many: string): string {
 }
 
 export default function Worksheet() {
-  // Over the plan's limits every action here is refused, so its forms are
-  // disabled (R228-15).
-  const { overLimit } = useLoaderData<typeof loader>();
+  // Without an active plan, or over its limits, every action here is
+  // refused, so its forms are disabled (R228-15); the worksheet stays
+  // readable and exportable.
+  const { locked } = useLoaderData<typeof loader>();
   return (
-    <ChangesLockedContext.Provider value={overLimit != null}>
+    <ChangesLockedContext.Provider value={locked}>
       <WorksheetPage />
     </ChangesLockedContext.Provider>
   );
@@ -452,6 +454,8 @@ function WorksheetPage() {
     totals,
     columns,
     smartForecast,
+    locked,
+    planEnded,
     overLimit,
   } = data;
   const navigate = useNavigate();
@@ -498,7 +502,9 @@ function WorksheetPage() {
         Generate again
       </s-button>
 
-      {overLimit && <PlanRequiredBanner records="This worksheet" overLimit={overLimit} />}
+      {locked && (
+        <PlanRequiredBanner records="This worksheet" ended={planEnded} overLimit={overLimit} />
+      )}
 
       {!worksheet.readable && (
         <s-banner tone="warning" heading="This worksheet can't be recalculated">
@@ -665,6 +671,7 @@ function WorksheetPage() {
             </s-stack>
           ) : (
             <>
+              <WhyThisNumber lines={lines} detailModalId={DETAIL_MODAL_ID} onOpenDetail={setSelected} />
               <WorksheetTable
                 lines={lines}
                 columns={columns}

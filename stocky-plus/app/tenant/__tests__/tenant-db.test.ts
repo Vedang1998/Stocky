@@ -4,6 +4,7 @@ import { issueTenantAuthority } from "../authority.server";
 import { TenantAccessError, TenantAuthorityError } from "../errors";
 import {
   ADJUSTMENT_REASON_DIRECT_MERCHANT_MODELS,
+  AVERAGE_COST_DIRECT_MERCHANT_MODELS,
   CHILD_MERCHANT_MODELS,
   DIRECT_MERCHANT_MODELS,
   INVENTORY_OPERATION_DIRECT_MERCHANT_MODELS,
@@ -114,7 +115,8 @@ describe("tenant-bound database contract (PR 2)", () => {
         REPLENISHMENT_DIRECT_MERCHANT_MODELS.length +
         STOCK_HISTORY_DIRECT_MERCHANT_MODELS.length +
         STOCKTAKE_HISTORY_DIRECT_MERCHANT_MODELS.length +
-        ADJUSTMENT_REASON_DIRECT_MERCHANT_MODELS.length,
+        ADJUSTMENT_REASON_DIRECT_MERCHANT_MODELS.length +
+        AVERAGE_COST_DIRECT_MERCHANT_MODELS.length,
     );
     expect(CHILD_MERCHANT_MODELS).toHaveLength(
       PRE_PR6_A_CHILD_MERCHANT_MODEL_COUNT + PR6_A_CHILD_MERCHANT_MODELS.length,
@@ -465,7 +467,7 @@ describe("tenant-bound database contract (PR 2)", () => {
     }
 
     // PurchaseOrder needs supplier
-    const supplier = await dbA.supplier.create({ data: { name: "S" } });
+    const supplier = await dbA.supplier.create({ data: { name: "S for the order" } });
     const po = await dbA.purchaseOrder.create({
       data: { supplierId: supplier.id, locationId: "loc" },
     });

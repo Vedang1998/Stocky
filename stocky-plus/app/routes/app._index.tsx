@@ -6,7 +6,19 @@ import type {
 import { useLoaderData, useNavigation } from "react-router";
 import { boundary } from "@shopify/shopify-app-react-router/server";
 import { requireAdminTenant } from "../tenant/require-admin-tenant.server";
+import { AnalyticsPrerequisiteError } from "../lib/analytics/errors";
 import { loadLowStockPreview } from "../lib/analytics/low-stock.server";
+import { loadOverdueOrdersPreview } from "../lib/analytics/overdue-orders.server";
+import {
+  activityWindow,
+  loadActivitySummary,
+} from "../lib/analytics/activity-summary.server";
+import { loadSmallWins } from "../lib/analytics/small-wins.server";
+import {
+  localDateOf,
+  requireShopTimeZone,
+} from "../lib/analytics/shop-calendar";
+import { readShopReportingProfile } from "../tenant/bootstrap.server";
 import { formatAge } from "../lib/stock-format";
 import { variantLabel } from "../lib/replenishment/worksheet/labels";
 import { loadSetupGuide } from "../services/setup-guide.server";
@@ -22,6 +34,7 @@ import { readCatalogSyncStatus } from "../sync/sync-status.server";
 import { planSummary } from "../billing/plan-display";
 import {
   planLimitRefusal,
+  planLimitWarning,
   readPlanSnapshot,
   requireActivePlanSnapshot,
   snapshotAllowsChanges,
@@ -31,6 +44,27 @@ import { PlanRequiredBanner } from "../components/PlanRequiredBanner";
 
 /** How many low-stock variants Home lists; the report has the rest. */
 const LOW_STOCK_ON_HOME = 5;
+/** How many overdue orders Home lists; the purchase-order list's Overdue view has the rest. */
+const OVERDUE_ORDERS_ON_HOME = 5;
+/** How many recently received orders Home names; the rest are counted. */
+const RECEIVED_ORDERS_ON_HOME = 3;
+
+/**
+ * The shop's calendar day, or null until its time zone has been synced:
+ * "overdue" and "this week" need that day, and Home never guesses it.
+ */
+async function readShopToday(
+  tenant: Parameters<typeof readShopReportingProfile>[0],
+  now: Date,
+) {
+  try {
+    const profile = await readShopReportingProfile(tenant);
+    return localDateOf(now, requireShopTimeZone(profile.ianaTimezone));
+  } catch (error) {
+    if (error instanceof AnalyticsPrerequisiteError) return null;
+    throw error;
+  }
+}
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   const { admin, tenant, db } = await requireAdminTenant({ request });
@@ -52,24 +86,37 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
       db.supplier.count({ where: { status: "ACTIVE" } }),
       db.shopifyVariantCache.count({ where: {} }),
     ]);
-  const [setupGuide, syncDomains] = await Promise.all([
+  // One clock for the plan card, the gate, the banner and "overdue".
+  const now = new Date();
+  const range = activityWindow(now);
+  const [setupGuide, syncDomains, today, activity] = await Promise.all([
     loadSetupGuide(db),
     readCatalogSyncStatus(tenant),
+    readShopToday(tenant, now),
+    loadActivitySummary(db, range.since, range.until),
   ]);
-
-  // One clock for the plan card, the gate and the banner.
-  const now = new Date();
+  const [overdue, smallWins] = today
+    ? await Promise.all([
+        loadOverdueOrdersPreview(db, today, OVERDUE_ORDERS_ON_HOME),
+        loadSmallWins(db, now, today, RECEIVED_ORDERS_ON_HOME),
+      ])
+    : [null, null];
   const planActive = snapshotAllowsChanges(settings, now);
   // Over the plan's location or active variant limit (owner decision 4).
   // Home's only action, a catalog sync, stays open then: it is how the
   // counts come back down after the merchant archives or deactivates.
   const overLimit = planActive ? await planLimitRefusal(db, settings) : null;
+  // Close to a limit: say so before the block above applies. Both read the
+  // same cached counts.
+  const nearLimit =
+    planActive && !overLimit ? await planLimitWarning(db, settings) : null;
 
   return {
     plan: planSummary(settings, now),
     planActive,
     planEnded: snapshotHasEnded(settings, now),
     overLimit,
+    nearLimit,
     lowStock: {
       hasWorksheet: lowStock.worksheet !== null,
       generatedAt: lowStock.worksheet?.generatedAt.toISOString() ?? null,
@@ -84,6 +131,9 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
         daysOfStock: line.daysOfStock?.toFixed(1) ?? null,
       })),
     },
+    overdueOrders: overdue,
+    smallWins,
+    activity,
     openPOs,
     supplierCount,
     cachedVariants,
@@ -128,7 +178,11 @@ export default function Dashboard() {
     planActive,
     planEnded,
     overLimit,
+    nearLimit,
     lowStock,
+    overdueOrders,
+    smallWins,
+    activity,
     openPOs,
     supplierCount,
     cachedVariants,
@@ -152,6 +206,13 @@ export default function Dashboard() {
           ended={planEnded}
           overLimit={overLimit}
         />
+      )}
+      {nearLimit && (
+        <s-banner tone="info" heading="Close to your ProPo plan's limits">
+          <s-paragraph>
+            {nearLimit} <s-link href="/app/billing">Open Billing</s-link>
+          </s-paragraph>
+        </s-banner>
       )}
       {syncStatus.attention && (
         <SyncAttentionBanner attention={syncStatus.attention} />
@@ -239,6 +300,99 @@ export default function Dashboard() {
           See the full low stock report
         </s-link>
       </s-section>
+
+      <s-section heading="Overdue orders">
+        {overdueOrders === null ? (
+          <s-paragraph>
+            Overdue orders appear here once your store&apos;s time zone has been
+            synced from Shopify.
+          </s-paragraph>
+        ) : overdueOrders.count === 0 ? (
+          <s-paragraph>
+            No purchase order is past its expected date.
+          </s-paragraph>
+        ) : (
+          <>
+            <s-paragraph>
+              {overdueOrders.count} purchase{" "}
+              {overdueOrders.count === 1 ? "order is" : "orders are"} past the
+              expected date and not fully received.
+            </s-paragraph>
+            <s-table>
+              <s-table-header-row>
+                <s-table-header>Order</s-table-header>
+                <s-table-header>Supplier</s-table-header>
+                <s-table-header>Expected</s-table-header>
+                <s-table-header format="numeric">Days late</s-table-header>
+              </s-table-header-row>
+              <s-table-body>
+                {overdueOrders.lines.map((order) => (
+                  <s-table-row key={order.id}>
+                    <s-table-cell>
+                      <s-link href={`/app/purchase-orders/${order.id}`}>
+                        {order.poNumber}
+                      </s-link>
+                    </s-table-cell>
+                    <s-table-cell>{order.supplierName}</s-table-cell>
+                    <s-table-cell>{order.expectedOn}</s-table-cell>
+                    <s-table-cell>{order.daysLate}</s-table-cell>
+                  </s-table-row>
+                ))}
+              </s-table-body>
+            </s-table>
+          </>
+        )}
+        <s-link href="/app/purchase-orders?view=overdue">
+          See every overdue order
+        </s-link>
+      </s-section>
+
+      {smallWins &&
+      (smallWins.receivedOrders.count > 0 ||
+        (smallWins.backInStock?.count ?? 0) > 0) ? (
+        <s-section heading="Good news this week">
+          {smallWins.receivedOrders.lines.map((order) => (
+            <s-paragraph key={order.id}>
+              <s-link href={`/app/purchase-orders/${order.id}`}>
+                {order.poNumber}
+              </s-link>{" "}
+              from {order.supplierName} arrived in full ({order.unitsReceived}{" "}
+              units).
+            </s-paragraph>
+          ))}
+          {smallWins.receivedOrders.count >
+          smallWins.receivedOrders.lines.length ? (
+            <s-paragraph>
+              {smallWins.receivedOrders.count -
+                smallWins.receivedOrders.lines.length}{" "}
+              more arrived in full.
+            </s-paragraph>
+          ) : null}
+          {smallWins.backInStock && smallWins.backInStock.count > 0 ? (
+            <s-paragraph>
+              {smallWins.backInStock.count}{" "}
+              {smallWins.backInStock.count === 1 ? "item is" : "items are"} back
+              in stock since {smallWins.backInStock.from}.
+            </s-paragraph>
+          ) : null}
+        </s-section>
+      ) : null}
+
+      {activity.ordersPlaced +
+        activity.receiptsPosted +
+        activity.countsCompleted >
+      0 ? (
+        <s-section heading="Your last 30 days">
+          <s-paragraph>
+            {activity.ordersPlaced}{" "}
+            {activity.ordersPlaced === 1 ? "order" : "orders"} placed,{" "}
+            {activity.receiptsPosted}{" "}
+            {activity.receiptsPosted === 1 ? "delivery" : "deliveries"}{" "}
+            received, {activity.countsCompleted} stock{" "}
+            {activity.countsCompleted === 1 ? "count" : "counts"} completed.
+          </s-paragraph>
+        </s-section>
+      ) : null}
 
       <SyncStatus
         status={syncStatus}
