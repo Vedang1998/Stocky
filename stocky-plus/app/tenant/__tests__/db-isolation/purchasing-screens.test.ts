@@ -42,6 +42,8 @@ import {
   receivingSheetDocument,
   supplierEmailHref,
 } from "../../../services/purchasing/documents.server";
+import { invalidInput } from "../../../services/purchasing/errors";
+import { importPurchaseOrders } from "../../../services/purchasing/purchase-order-import.server";
 import { exportPurchaseOrders } from "../../../services/purchasing/purchase-order-list.server";
 import { getPurchaseOrderView } from "../../../services/purchasing/purchase-order-view.server";
 import { getPurchasingProgress } from "../../../services/purchasing/progress.server";
@@ -1255,12 +1257,13 @@ describe("purchase-order pages", () => {
 
         expect(first).toMatchObject({
           ok: true,
-          notice: "2 draft purchase orders created: PO-1001, PO-1002. 1 line has no cost yet.",
+          notice:
+            "2 draft purchase orders created: PO-1001 (A-1), PO-1002 (A-2). 1 line has no cost yet.",
         });
         expect(again).toMatchObject({
           ok: true,
           notice:
-            "0 draft purchase orders created; 2 already imported from this file: PO-1001, PO-1002.",
+            "0 draft purchase orders created; 2 already imported earlier: PO-1001 (A-1), PO-1002 (A-2).",
         });
         const orders = await prisma.purchaseOrder.findMany({
           orderBy: { poNumber: "asc" },
@@ -1272,7 +1275,9 @@ describe("purchase-order pages", () => {
           status: "DRAFT",
           locationId: WAREHOUSE,
           notes: "First order",
+          supplierOrderNumber: "A-1",
         });
+        expect(orders[1]).toMatchObject({ supplierOrderNumber: "A-2" });
         expect(orders[0]!.expectedOn?.toISOString()).toBe("2026-12-01T00:00:00.000Z");
         expect(
           orders[0]!.lineItems.map((l) => [l.shopifyVariantId, l.orderedQty, l.unitCost.toString()]),
@@ -1333,6 +1338,91 @@ describe("purchase-order pages", () => {
         });
         expect(noOrderColumn).toMatchObject({ ok: false, error: "The file needs a PO number column." });
         expect(await prisma.purchaseOrder.count()).toBe(0);
+      });
+
+      it("adds only the new orders from an edited file, matching PO numbers in any case (R273-1)", async () => {
+        await createSupplier(dbA, BUYER, supplierProfile("Acme Supply"));
+        await importFile(FILE);
+
+        const edited = await importFile(
+          [
+            FILE,
+            "A-3,Acme Supply,Warehouse,W-BLUE,,5,,,",
+            "a-3,Acme Supply,,,202,1,,,",
+          ].join("\n"),
+        );
+
+        expect(edited).toMatchObject({
+          ok: true,
+          notice:
+            "1 draft purchase order created; 2 already imported earlier: " +
+            "PO-1001 (A-1), PO-1002 (A-2), PO-1003 (A-3). 2 lines have no cost yet.",
+        });
+        const orders = await prisma.purchaseOrder.findMany({
+          orderBy: { poNumber: "asc" },
+          include: { lineItems: { orderBy: { shopifyVariantId: "asc" } } },
+        });
+        expect(orders.map((order) => [order.poNumber, order.supplierOrderNumber])).toEqual([
+          ["PO-1001", "A-1"],
+          ["PO-1002", "A-2"],
+          ["PO-1003", "A-3"],
+        ]);
+        expect(orders[2]!.lineItems.map((l) => [l.shopifyVariantId, l.orderedQty])).toEqual([
+          [BLUE, 5],
+          [RED, 1],
+        ]);
+      });
+
+      it("refuses rows of one order that disagree on the expected date or notes (R273-3)", async () => {
+        await createSupplier(dbA, BUYER, supplierProfile("Acme Supply"));
+
+        const result = await importFile(
+          [
+            "PO number,Supplier,Destination,SKU,Quantity,Expected date,Notes",
+            "B-1,Acme Supply,Warehouse,W-BLUE,1,2026-12-01,Fragile",
+            "B-1,Acme Supply,Warehouse,W-RED,1,2027-01-15,Deliver to dock B",
+            "B-2,Acme Supply,Warehouse,W-BLUE,1,2026-12-01,Fragile",
+            "B-2,Acme Supply,Warehouse,W-RED,1,,",
+          ].join("\n"),
+        );
+
+        expect(result).toMatchObject({
+          ok: false,
+          error:
+            "Nothing was imported. Row 3: PO B-1 has a different expected date from row 2. " +
+            "Row 3: PO B-1 has a different notes from row 2.",
+        });
+        expect(await prisma.purchaseOrder.count()).toBe(0);
+      });
+
+      it("says which orders exist when one fails part way, and finishes on the next import (R273-2)", async () => {
+        await createSupplier(dbA, BUYER, supplierProfile("Acme Supply"));
+        const failSecond = new Proxy(dbA, {
+          get(target, property, receiver) {
+            const value = Reflect.get(target, property, receiver);
+            if (property !== "$transaction") return value;
+            return async (...args: unknown[]) => {
+              if ((await prisma.purchaseOrder.count()) > 0) {
+                throw invalidInput("Several purchase orders were being created at once. Try again.");
+              }
+              return (value as (...a: unknown[]) => unknown).apply(target, args);
+            };
+          },
+        });
+
+        const failed = importPurchaseOrders(failSecond, BUYER, FILE, { today: TODAY });
+
+        await expect(failed).rejects.toThrow(
+          "1 of 2 purchase orders are in ProPo (PO-1001 (A-1)), then this stopped: " +
+            "Several purchase orders were being created at once. Try again. " +
+            "Fix that and import the file again to add the rest; the orders already in ProPo are not made again.",
+        );
+        expect(await importFile(FILE)).toMatchObject({
+          ok: true,
+          notice:
+            "1 draft purchase order created; 1 already imported earlier: PO-1001 (A-1), PO-1002 (A-2).",
+        });
+        expect(await prisma.purchaseOrder.count()).toBe(2);
       });
     });
 

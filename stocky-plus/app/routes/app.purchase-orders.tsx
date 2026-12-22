@@ -21,7 +21,11 @@ import {
   readUploadedCsv,
 } from "../services/purchasing/csv-import.server";
 import { listLocations } from "../services/purchasing/locations.server";
-import { importPurchaseOrders } from "../services/purchasing/purchase-order-import.server";
+import {
+  importPurchaseOrders,
+  orderLabel,
+  type PurchaseOrderImportResult,
+} from "../services/purchasing/purchase-order-import.server";
 import {
   isPurchaseOrderView,
   listPurchaseOrders,
@@ -104,18 +108,13 @@ export const action = async ({ request }: ActionFunctionArgs) => {
   });
 };
 
-function importNotice(result: {
-  orders: Array<{ poNumber: string }>;
-  created: number;
-  alreadyImported: number;
-  missingCostLines: number;
-}): string {
-  const numbers = result.orders.map((order) => order.poNumber).join(", ");
+function importNotice(result: PurchaseOrderImportResult): string {
+  const numbers = result.orders.map(orderLabel).join(", ");
   const parts = [
     `${result.created} draft ${result.created === 1 ? "purchase order" : "purchase orders"} created`,
   ];
   if (result.alreadyImported > 0) {
-    parts.push(`${result.alreadyImported} already imported from this file`);
+    parts.push(`${result.alreadyImported} already imported earlier`);
   }
   const missing =
     result.missingCostLines > 0
@@ -289,9 +288,11 @@ export default function PurchaseOrders() {
               Barcode or Variant ID column. Optional: Destination (needed when
               you have more than one location), Unit cost, Expected date
               (YYYY-MM-DD) and Notes. Rows with the same PO number become one
-              draft. Suppliers must already be in ProPo. If any row has a
-              problem, nothing is created; importing the same file again never
-              makes duplicates.
+              draft, which keeps the PO number as its supplier order number.
+              Suppliers must already be in ProPo. If any row has a problem,
+              nothing is created. A PO number already imported for the same
+              supplier is not made again, even from an edited file; change
+              that order in ProPo instead.
             </s-paragraph>
             <s-stack direction="inline" gap="small-200" alignItems="center">
               <input

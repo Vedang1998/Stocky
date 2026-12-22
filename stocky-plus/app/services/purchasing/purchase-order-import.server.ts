@@ -5,9 +5,10 @@
  * Each order names an existing supplier and a destination by name; each line
  * a product by variant ID, barcode or SKU, with a quantity and optionally a
  * unit cost. The whole file is checked before any order is made. Orders are
- * created as drafts one by one, each with a key taken from the file, so
- * importing the same file again (after a failure part way, or a double
- * click) finishes the missing orders and never makes a second copy.
+ * created as drafts one by one. Each keeps the file's PO number as its
+ * supplier order number and is keyed by that number and its supplier, so an
+ * order already imported is reported instead of made again, whether the file
+ * is the same or has changed since.
  */
 import { createHash } from "node:crypto";
 import { Prisma } from "@prisma/client";
@@ -26,7 +27,7 @@ import {
   readProductRows,
   type ProductRef,
 } from "./csv-import.server";
-import { invalidInput } from "./errors";
+import { invalidInput, PurchasingError } from "./errors";
 import { listLocations } from "./locations.server";
 import {
   createPurchaseOrderDraft,
@@ -70,7 +71,8 @@ type OrderGroup = {
 };
 
 export type PurchaseOrderImportResult = {
-  orders: Array<{ id: string; poNumber: string; created: boolean }>;
+  /** In file order; `reference` is the PO number in the file. */
+  orders: Array<{ id: string; poNumber: string; reference: string; created: boolean }>;
   created: number;
   alreadyImported: number;
   /** Lines with no cost in the file or on file, added at zero. */
@@ -128,25 +130,48 @@ function lower(text: string): string {
   return text.toLocaleLowerCase("en-US");
 }
 
-/** Rows grouped by PO number, in the order each number first appears. */
+/** Order-wide fields, with whether letter case counts when rows are compared. */
+const ORDER_FIELDS = [
+  ["supplier", "supplier", false],
+  ["destination", "destination", false],
+  ["expectedOn", "expected date", true],
+  ["notes", "notes", true],
+] as const;
+
+function comparable(value: string | Date, caseMatters: boolean): string | number {
+  if (value instanceof Date) return value.getTime();
+  return caseMatters ? value : lower(value);
+}
+
+/** An imported order as the merchant reads it: ProPo's number, then the file's. */
+export function orderLabel(order: { poNumber: string; reference: string }): string {
+  return `${order.poNumber} (${order.reference})`;
+}
+
+/**
+ * Rows grouped by PO number, ignoring letter case, in the order each number
+ * first appears. Rows of one order must agree on its order-wide fields.
+ */
 function groupOrders(rows: ImportRow[], problems: string[]): OrderGroup[] {
   const groups = new Map<string, OrderGroup>();
   for (const row of rows) {
-    const group = groups.get(row.order) ?? { reference: row.order, rows: [] };
-    for (const [field, label] of [
-      ["supplier", "supplier"],
-      ["destination", "destination"],
-    ] as const) {
+    const key = lower(row.order);
+    const group = groups.get(key) ?? { reference: row.order, rows: [] };
+    for (const [field, label, caseMatters] of ORDER_FIELDS) {
       const value = row[field];
       const first = group.rows.find((earlier) => earlier[field] !== null);
-      if (value !== null && first && lower(value) !== lower(first[field]!)) {
+      if (
+        value !== null &&
+        first &&
+        comparable(value, caseMatters) !== comparable(first[field]!, caseMatters)
+      ) {
         problems.push(
-          `Row ${row.line}: PO ${row.order} has a different ${label} from row ${first.line}.`,
+          `Row ${row.line}: PO ${group.reference} has a different ${label} from row ${first.line}.`,
         );
       }
     }
     group.rows.push(row);
-    groups.set(row.order, group);
+    groups.set(key, group);
   }
   for (const group of groups.values()) {
     if (group.rows.length > MAX_LINES_PER_ORDER) {
@@ -234,7 +259,9 @@ export async function importPurchaseOrders(
       if (variantGid === undefined) continue;
       const earlier = seen.get(variantGid);
       if (earlier !== undefined) {
-        problems.push(`Row ${row.line}: the same product as row ${earlier} on PO ${group.reference}.`);
+        problems.push(
+          `Row ${row.line}: the same product as row ${earlier} on PO ${group.reference}.`,
+        );
       } else {
         seen.set(variantGid, row.line);
       }
@@ -243,34 +270,49 @@ export async function importPurchaseOrders(
   });
   if (problems.length > 0) throw invalidInput(problemMessage(problems));
 
-  // The key ties each order to this exact file and its place in it.
-  const fileKey = createHash("sha256").update(csv).digest("hex").slice(0, 32);
   const result: PurchaseOrderImportResult = {
     orders: [],
     created: 0,
     alreadyImported: 0,
     missingCostLines: 0,
   };
-  for (const [index, { group, supplierId, locationGid }] of plans.entries()) {
-    const draft = await createPurchaseOrderDraft(
-      db,
-      actor,
-      {
-        supplierId: supplierId!,
-        locationGid: locationGid!,
-        creationKey: `file-po:${fileKey}:${index + 1}`,
-        source: "file_import",
-        expectedOn: firstOf(group, "expectedOn"),
-        notes: firstOf(group, "notes"),
-        lines: group.rows.map((row) => ({
-          variantGid: variants.get(row.line)!,
-          quantity: row.quantity,
-          unitCost: row.unitCost,
-        })),
-      },
-      options,
-    );
-    result.orders.push({ id: draft.id, poNumber: draft.poNumber, created: draft.created });
+  for (const { group, supplierId, locationGid } of plans) {
+    // One order per supplier and PO number, however the file changes around it.
+    const key = createHash("sha256")
+      .update(`${supplierId}\n${lower(group.reference)}`)
+      .digest("hex")
+      .slice(0, 40);
+    let draft;
+    try {
+      draft = await createPurchaseOrderDraft(
+        db,
+        actor,
+        {
+          supplierId: supplierId!,
+          locationGid: locationGid!,
+          creationKey: `file-po:${key}`,
+          source: "file_import",
+          supplierOrderNumber: group.reference,
+          expectedOn: firstOf(group, "expectedOn"),
+          notes: firstOf(group, "notes"),
+          lines: group.rows.map((row) => ({
+            variantGid: variants.get(row.line)!,
+            quantity: row.quantity,
+            unitCost: row.unitCost,
+          })),
+        },
+        options,
+      );
+    } catch (error) {
+      if (result.orders.length === 0 || !(error instanceof PurchasingError)) throw error;
+      throw invalidInput(stoppedPartWay(result, plans.length, error.message));
+    }
+    result.orders.push({
+      id: draft.id,
+      poNumber: draft.poNumber,
+      reference: group.reference,
+      created: draft.created,
+    });
     if (draft.created) {
       result.created++;
       result.missingCostLines += draft.missingCostVariantGids.length;
@@ -279,4 +321,14 @@ export async function importPurchaseOrders(
     }
   }
   return result;
+}
+
+/** A failure once some drafts exist: say which, so none is made twice by hand. */
+function stoppedPartWay(result: PurchaseOrderImportResult, total: number, reason: string): string {
+  const done = result.orders.map(orderLabel).join(", ");
+  return (
+    `${result.orders.length} of ${total} purchase orders are in ProPo (${done}), ` +
+    `then this stopped: ${reason} Fix that and import the file again to add the rest; ` +
+    `the orders already in ProPo are not made again.`
+  );
 }
