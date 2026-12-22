@@ -97,7 +97,7 @@ describe("phoneCard on the real report columns", () => {
     const data = REPORTS.find(([t]) => t === "Stock on hand")![1];
     const card = phoneCard(data.columns, data.defaultSort);
     expect(card.nameKey).toBe("product");
-    expect(card.subtitleKeys).toEqual(["variant", "sku"]);
+    expect(card.subtitleKeys).toEqual(["variant", "sku", "location"]);
     expect(card.figureKeys).toEqual(["available", "onHand", "committed"]);
   });
 
@@ -126,6 +126,17 @@ describe("phoneCard on column shapes", () => {
     expect(
       phoneCard(columns, { key: "note", direction: "asc" }).figureKeys,
     ).toEqual(["note", "units", "rev"]);
+  });
+
+  it("never names a card by its status, so a daily report falls back to the date", () => {
+    const daily = [
+      { key: "date", kind: "date" as const },
+      { key: "status", kind: "text" as const },
+      { key: "units", kind: "integer" as const },
+    ];
+    const card = phoneCard(daily, { key: "units", direction: "desc" });
+    expect(card.nameKey).toBe("date");
+    expect(card.figureKeys).toEqual(["units", "status"]);
   });
 
   it("falls back to the first column when nothing is text", () => {

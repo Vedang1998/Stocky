@@ -12,7 +12,10 @@ export type PhoneCard = {
 };
 
 const FIGURES_ON_CARD = 3;
-const SUBTITLE_KEYS = ["variant", "sku"];
+/** Written under the name; a row per location needs the location to tell cards apart. */
+const SUBTITLE_KEYS = ["variant", "sku", "location"];
+/** A status says how a row is, not what it is, so it never names a card. */
+const NEVER_NAMES = ["status"];
 
 const isNumber = (kind: ColumnKind) =>
   kind === "integer" || kind === "money" || kind === "percent";
@@ -20,10 +23,12 @@ const isNumber = (kind: ColumnKind) =>
 /**
  * Which columns a report's phone card shows without a tap. One rule for every
  * report: the card is named by the product when the report has one, otherwise
- * by its first text column (a PO number, a supplier), otherwise by the first
- * column. The figures are the column the report is sorted by, then number and
- * money columns in order, then whatever else runs out last. The computer table
- * is unaffected.
+ * by its first text column that is not a status (a PO number, a supplier),
+ * otherwise by the first column. The figures are the column the report is
+ * sorted by, then number and money columns in order, then whatever else runs
+ * out last. The computer table lists every column too, with the name column
+ * first, so where the name was not the first column the table's order differs
+ * from the CSV.
  */
 export function phoneCard(
   columns: readonly CardColumn[],
@@ -31,7 +36,9 @@ export function phoneCard(
 ): PhoneCard {
   const name =
     columns.find((column) => column.key === "product") ??
-    columns.find((column) => column.kind === "text") ??
+    columns.find(
+      (column) => column.kind === "text" && !NEVER_NAMES.includes(column.key),
+    ) ??
     columns[0];
   const subtitleKeys = SUBTITLE_KEYS.filter(
     (key) => key !== name.key && columns.some((column) => column.key === key),
