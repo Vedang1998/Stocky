@@ -43,6 +43,22 @@ export async function readCsvFile(
 }
 
 /**
+ * The CSV text of an uploaded form file, or the message to show beside the
+ * file field when there is no file or it is too large.
+ */
+export async function readUploadedCsv(
+  formData: FormData,
+  field: string,
+): Promise<{ csv: string } | { error: string }> {
+  const file = formData.get(field);
+  if (!(file instanceof Blob) || file.size === 0) return { error: "Choose a CSV file to import." };
+  const csv = await readCsvFile(file);
+  return csv === null
+    ? { error: `The file is larger than ${MAX_CSV_IMPORT_BYTES / 1_000_000} MB.` }
+    : { csv };
+}
+
+/**
  * The file's records. A text CSV never holds a NUL; a spreadsheet or a
  * UTF-16 export does, and PostgreSQL cannot look one up or store it.
  */

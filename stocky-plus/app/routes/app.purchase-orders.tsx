@@ -1,11 +1,31 @@
-import type { HeadersFunction, LoaderFunctionArgs } from "react-router";
-import { Form, useLoaderData } from "react-router";
+import type {
+  ActionFunctionArgs,
+  HeadersFunction,
+  LoaderFunctionArgs,
+} from "react-router";
+import { Form, useActionData, useLoaderData } from "react-router";
 import { boundary } from "@shopify/shopify-app-react-router/server";
+import { requireActivePlanSnapshot } from "../billing/entitlements.server";
+import { ActionFeedback } from "../components/ActionFeedback";
 import { formatMoney } from "../lib/decimal-format";
 import { formatDay } from "../lib/purchasing/display";
 import { STATUS_LABELS, STATUS_TONES } from "../lib/purchasing/status";
 import { submitOnEnter } from "../lib/submit-on-enter";
+import {
+  actionFailure,
+  purchasingAction,
+} from "../services/purchasing/action-result.server";
+import { requirePurchasingContext } from "../services/purchasing/actor.server";
+import {
+  MAX_CSV_IMPORT_BYTES,
+  readUploadedCsv,
+} from "../services/purchasing/csv-import.server";
 import { listLocations } from "../services/purchasing/locations.server";
+import {
+  importPurchaseOrders,
+  orderLabel,
+  type PurchaseOrderImportResult,
+} from "../services/purchasing/purchase-order-import.server";
 import {
   isPurchaseOrderView,
   listPurchaseOrders,
@@ -63,6 +83,46 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   };
 };
 
+// An orders file is at most MAX_CSV_IMPORT_BYTES; the rest of the form is small.
+const MAX_FORM_BYTES = 2 * MAX_CSV_IMPORT_BYTES;
+const INTENT = "importOrders";
+
+export const action = async ({ request }: ActionFunctionArgs) => {
+  const { admin, db, actor } = await requirePurchasingContext({ request });
+  await requireActivePlanSnapshot(db, admin);
+  if (Number(request.headers.get("Content-Length") ?? 0) > MAX_FORM_BYTES) {
+    return actionFailure(INTENT, "The file is larger than 1 MB.");
+  }
+  const upload = await readUploadedCsv(await request.formData(), "ordersFile");
+  if ("error" in upload) {
+    return actionFailure(INTENT, upload.error, { ordersFile: upload.error });
+  }
+  const { csv } = upload;
+  return purchasingAction(INTENT, async () => {
+    const profile = await readShopProfile(admin);
+    const result = await importPurchaseOrders(db, actor, csv, {
+      admin,
+      today: profile.today,
+    });
+    return importNotice(result);
+  });
+};
+
+function importNotice(result: PurchaseOrderImportResult): string {
+  const numbers = result.orders.map(orderLabel).join(", ");
+  const parts = [
+    `${result.created} draft ${result.created === 1 ? "purchase order" : "purchase orders"} created`,
+  ];
+  if (result.alreadyImported > 0) {
+    parts.push(`${result.alreadyImported} already imported earlier`);
+  }
+  const missing =
+    result.missingCostLines > 0
+      ? ` ${result.missingCostLines} ${result.missingCostLines === 1 ? "line has" : "lines have"} no cost yet.`
+      : "";
+  return `${parts.join("; ")}: ${numbers}.${missing}`;
+}
+
 function listHref(view: string, search: string, page = 1): string {
   const params = new URLSearchParams({ view });
   if (search) params.set("q", search);
@@ -73,6 +133,9 @@ function listHref(view: string, search: string, page = 1): string {
 export default function PurchaseOrders() {
   const { list, firstSteps, search, viewLabel, views, locationNames, exportLimit } =
     useLoaderData<typeof loader>();
+  const actionData = useActionData<typeof action>();
+  const fileError =
+    actionData && !actionData.ok ? actionData.fieldErrors.ordersFile : undefined;
   const exportParams = new URLSearchParams({ view: list.view });
   if (search) exportParams.set("q", search);
 
@@ -85,6 +148,8 @@ export default function PurchaseOrders() {
       >
         Create purchase order
       </s-button>
+
+      <ActionFeedback data={actionData} errorHeading="Purchase orders not imported" />
 
       <s-section>
         <s-stack direction="block" gap="base">
@@ -214,6 +279,36 @@ export default function PurchaseOrders() {
             </s-stack>
           )}
         </s-stack>
+      </s-section>
+      <s-section heading="Import purchase orders">
+        <Form method="post" encType="multipart/form-data">
+          <s-stack direction="block" gap="small-200">
+            <s-paragraph>
+              One row per line, with PO number, Supplier, Quantity and a SKU,
+              Barcode or Variant ID column. Optional: Destination (needed when
+              you have more than one location), Unit cost, Expected date
+              (YYYY-MM-DD) and Notes. Rows with the same PO number become one
+              draft, which keeps the PO number as its supplier order number.
+              Suppliers must already be in ProPo. If any row has a problem,
+              nothing is created. A PO number already imported for the same
+              supplier is not made again, even from an edited file; change
+              that order in ProPo instead.
+            </s-paragraph>
+            <s-stack direction="inline" gap="small-200" alignItems="center">
+              <input
+                type="file"
+                name="ordersFile"
+                accept=".csv,text/csv"
+                aria-label="Purchase orders file"
+                required
+              />
+              <s-button type="submit" variant="secondary">
+                Import purchase orders
+              </s-button>
+            </s-stack>
+            {fileError && <s-text tone="critical">{fileError}</s-text>}
+          </s-stack>
+        </Form>
       </s-section>
     </s-page>
   );
