@@ -552,6 +552,13 @@ describe("Adjustments page", () => {
     const off = render({ writesEnabled: false });
     expect(off).toContain('heading="Adjustments are switched off"');
     expect(off).not.toMatch(/FEATURE_/);
+    // The form still shows, but its button cannot be pressed.
+    expect(off).toMatch(
+      /<s-button[^>]*type="submit"[^>]*disabled[^>]*>Apply adjustment/,
+    );
+    expect(render({ writesEnabled: true })).not.toMatch(
+      /<s-button[^>]*disabled[^>]*>Apply adjustment/,
+    );
 
     expect(render({ writesEnabled: true })).not.toContain(
       "Adjustments are switched off",
@@ -1039,7 +1046,8 @@ describe("Adjustments without an active plan", () => {
     const data = await route.loader(get("/app/adjustments"));
     expect(data).toMatchObject({ planActive: true });
 
-    page.loaderData = data;
+    // Adjustments themselves are switched on here, so only the plan decides.
+    page.loaderData = { ...data, writesEnabled: true };
     page.actionData = undefined;
     const html = renderToStaticMarkup(createElement(route.default));
 
