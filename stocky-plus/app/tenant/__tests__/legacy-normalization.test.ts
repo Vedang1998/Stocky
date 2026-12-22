@@ -51,12 +51,14 @@ describe("tenant legacy normalization compatibility (F-PR2C-04)", () => {
     const variants = acceptedLegacyShopVariants(SHOP_A_DOMAIN);
     const seeded: string[] = [];
 
-    for (const shop of variants) {
+    // Names carry the index: canonical and uppercase shop domains would
+    // otherwise clash on the active-name unique index (shopId, lower(name)).
+    for (const [index, shop] of variants.entries()) {
       const withId = await prisma.supplier.create({
-        data: { shop, shopId: shopAId, name: `id:${shop}` },
+        data: { shop, shopId: shopAId, name: `id:${index}:${shop}` },
       });
       const nullId = await prisma.supplier.create({
-        data: { shop, shopId: null, name: `null:${shop}` },
+        data: { shop, shopId: null, name: `null:${index}:${shop}` },
       });
       seeded.push(withId.id, nullId.id);
     }

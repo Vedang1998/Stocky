@@ -34,6 +34,8 @@ export type CatalogVariant = {
   unitCostCurrencyCode: string | null;
   /** Why `unitCost` is null, from `CatalogUnitCostAccess`. */
   unitCostAccess: string | null;
+  /** When Shopify last changed the variant; null when it did not say. */
+  shopifyUpdatedAt?: Date | null;
 };
 
 type VariantRow = {
@@ -47,6 +49,7 @@ type VariantRow = {
   priceAmount: Decimal;
   currencyCode: string;
   shopifyCreatedAt: Date | null;
+  shopifyUpdatedAt: Date | null;
 };
 
 type ProductRow = {
@@ -87,6 +90,7 @@ async function loadVariantRows(
     priceAmount: true,
     currencyCode: true,
     shopifyCreatedAt: true,
+    shopifyUpdatedAt: true,
   } as const;
 
   if (variantGids) {
@@ -196,6 +200,7 @@ export async function loadCatalogVariants(
       unitCost: toDecimalOrNull(item?.unitCostAmount ?? null),
       unitCostCurrencyCode: item?.unitCostCurrencyCode ?? null,
       unitCostAccess: item?.unitCostAccess ?? null,
+      shopifyUpdatedAt: variant.shopifyUpdatedAt,
     });
   }
   result.sort((a, b) =>

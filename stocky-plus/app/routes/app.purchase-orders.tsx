@@ -41,9 +41,16 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     page: readPage(url.searchParams.get("page")),
     today: profile.today,
   });
+  // A shop that has never made a purchase order gets ways to start instead
+  // of an empty table.
+  const firstSteps =
+    list.counts.all === 0 && !search
+      ? { hasSuppliers: (await db.supplier.count({ where: { status: "ACTIVE" } })) > 0 }
+      : null;
 
   return {
     list,
+    firstSteps,
     search,
     viewLabel: PURCHASE_ORDER_VIEW_LABELS[list.view].toLowerCase(),
     views: PURCHASE_ORDER_VIEWS.map((key) => ({
@@ -64,7 +71,7 @@ function listHref(view: string, search: string, page = 1): string {
 }
 
 export default function PurchaseOrders() {
-  const { list, search, viewLabel, views, locationNames, exportLimit } =
+  const { list, firstSteps, search, viewLabel, views, locationNames, exportLimit } =
     useLoaderData<typeof loader>();
   const exportParams = new URLSearchParams({ view: list.view });
   if (search) exportParams.set("q", search);
@@ -128,7 +135,9 @@ export default function PurchaseOrders() {
             </s-stack>
           )}
 
-          {list.items.length === 0 ? (
+          {firstSteps ? (
+            <FirstPurchaseOrder hasSuppliers={firstSteps.hasSuppliers} />
+          ) : list.items.length === 0 ? (
             <s-paragraph>
               {search
                 ? `No ${viewLabel} purchase orders match “${search}”.`
@@ -173,7 +182,7 @@ export default function PurchaseOrders() {
                       <s-stack direction="inline" gap="small-200">
                         <s-text>{formatDay(po.expectedOn)}</s-text>
                         {po.overdue && (
-                          <s-badge tone="critical">Overdue</s-badge>
+                          <s-badge tone="warning">Overdue</s-badge>
                         )}
                       </s-stack>
                     </s-table-cell>
@@ -213,3 +222,29 @@ export default function PurchaseOrders() {
 export const headers: HeadersFunction = (headersArgs) => {
   return boundary.headers(headersArgs);
 };
+
+function FirstPurchaseOrder({ hasSuppliers }: { hasSuppliers: boolean }) {
+  const [explanation, primary] = hasSuppliers
+    ? [
+        "Start from a replenishment worksheet to order what is running low, with quantities already worked out, or create a purchase order and add products yourself.",
+        { label: "Open replenishment worksheet", href: "/app/replenishment" },
+      ]
+    : [
+        "A purchase order is sent to one supplier. Add your first supplier, then start from a replenishment worksheet or create the order yourself.",
+        { label: "Add a supplier", href: "/app/suppliers/new" },
+      ];
+  return (
+    <s-stack direction="block" gap="small-200">
+      <s-heading>Make your first purchase order</s-heading>
+      <s-paragraph>{explanation}</s-paragraph>
+      <s-stack direction="inline" gap="small-200">
+        <s-button variant="primary" href={primary.href}>
+          {primary.label}
+        </s-button>
+        <s-button href="/app/purchase-orders/new">
+          Create purchase order
+        </s-button>
+      </s-stack>
+    </s-stack>
+  );
+}

@@ -83,8 +83,9 @@ describe("Replenishment forms over the plan's limits (R228-15)", () => {
   });
 
   it("disables generating and deleting a worksheet on the Replenishment page", async () => {
-    const data = (overLimit: string | null) => ({
+    const data = (overLimit: string | null, locked = overLimit !== null) => ({
       overLimit,
+      locked,
       form: setupFormFromDefaults(INITIAL_DEFAULTS),
       options: {
         locations: [{ gid: "gid://shopify/Location/1", name: "Warehouse" }],
@@ -114,6 +115,12 @@ describe("Replenishment forms over the plan's limits (R228-15)", () => {
       Replenishment,
       data("Over the Essentials plan."),
     );
+    // No active plan: the worksheets stay listed, the forms are locked.
+    const noPlan = await renderRoute(Replenishment, data(null, true));
+    expect(noPlan).toContain(
+      'heading="An active ProPo plan is needed to make changes"',
+    );
+    expect(noPlan).toContain('href="/app/replenishment/w1"');
 
     for (const label of [
       /Generate worksheet/,
@@ -124,10 +131,12 @@ describe("Replenishment forms over the plan's limits (R228-15)", () => {
         disabledControls(named(open, label).join("")),
         String(label),
       ).toEqual([]);
-      expect(
-        disabledControls(named(locked, label).join("")).length,
-        String(label),
-      ).toBe(1);
+      for (const page of [locked, noPlan]) {
+        expect(
+          disabledControls(named(page, label).join("")).length,
+          String(label),
+        ).toBe(1);
+      }
     }
   });
 
@@ -159,7 +168,7 @@ describe("Replenishment forms over the plan's limits (R228-15)", () => {
     }
   });
 
-  it("is provided by the worksheet page from its over-limit reason", () => {
+  it("is provided by the worksheet page from its plan lock (no active plan, or over its limits)", () => {
     const page = readFileSync(
       join(
         __dirname,
@@ -171,7 +180,7 @@ describe("Replenishment forms over the plan's limits (R228-15)", () => {
       "utf8",
     );
     expect(page).toContain(
-      "<ChangesLockedContext.Provider value={overLimit != null}>",
+      "<ChangesLockedContext.Provider value={locked}>",
     );
   });
 });

@@ -1188,6 +1188,55 @@ describe("privacy compliance", () => {
       expect(await rowsByTable(shopB)).toEqual(otherShopBefore);
     });
 
+    it("erases ledger rows when the database refuses with PostgreSQL 18's error class", async () => {
+      const shopA = await seedShop(SHOP_A);
+      await uninstall(SHOP_A);
+      await prisma.shop.update({
+        where: { id: shopA },
+        data: { processingDisabledReason: "REDACTED" },
+      });
+      // PostgreSQL 18 reports a delete refused by a RESTRICT key as
+      // restrict_violation; earlier versions report foreign_key_violation.
+      // This trigger refuses the delete the key refuses, with the newer
+      // class, so the case is covered whichever version runs the suite.
+      await prisma.$executeRawUnsafe(`
+        CREATE FUNCTION public.test_refuse_operation_with_lines()
+        RETURNS trigger LANGUAGE plpgsql AS $fn$
+        BEGIN
+          IF EXISTS (
+            SELECT 1 FROM public."InventoryOperationLine" l
+             WHERE l."shopId" = OLD."shopId" AND l."operationId" = OLD."id"
+          ) THEN
+            RAISE EXCEPTION 'operation % still has lines', OLD."id"
+              USING ERRCODE = 'restrict_violation';
+          END IF;
+          RETURN OLD;
+        END
+        $fn$
+      `);
+      await prisma.$executeRawUnsafe(`
+        CREATE TRIGGER test_refuse_operation_with_lines
+        BEFORE DELETE ON "InventoryOperation"
+        FOR EACH ROW EXECUTE FUNCTION public.test_refuse_operation_with_lines()
+      `);
+
+      try {
+        for (let call = 0; call < 100; call += 1) {
+          if ((await erase(shopA, 1000))[0].deleted === 0n) break;
+        }
+      } finally {
+        await prisma.$executeRawUnsafe(
+          `DROP TRIGGER test_refuse_operation_with_lines ON "InventoryOperation"`,
+        );
+        await prisma.$executeRawUnsafe(
+          `DROP FUNCTION public.test_refuse_operation_with_lines()`,
+        );
+      }
+
+      expect(await rowsByTable(shopA)).toEqual({});
+      expect(await prisma.shop.findUnique({ where: { id: shopA } })).toBeNull();
+    });
+
     it("cannot be executed by the runtime role", async () => {
       const shopA = await seedShop(SHOP_A);
       await expect(
