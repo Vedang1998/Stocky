@@ -7,6 +7,7 @@ import {
   loadTransfers,
   mostCountedIn,
   nextTransferLimit,
+  OLDER_TRANSFERS_NOTE,
   postTransferReceipt,
   sendTransferCount,
   sendTransferScan,
@@ -228,6 +229,13 @@ describe("a longer transfer list", () => {
     expect(nextTransferLimit(20)).toBe(40);
     expect(nextTransferLimit(80)).toBe(100);
     expect(nextTransferLimit(100)).toBeNull();
+  });
+
+  it("says where an older transfer can be received once the list is as long as it gets (SEC206-N2)", () => {
+    expect(nextTransferLimit(100)).toBeNull();
+    expect(OLDER_TRANSFERS_NOTE).toBe(
+      "Only the 100 transfers sent last are shown here. Receive an older one from Transfers in ProPo on the web.",
+    );
   });
 
   it("sends the size only when it is more than the first page", async () => {
