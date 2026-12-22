@@ -15,19 +15,25 @@ const MAX_DETAIL_LENGTH = 200;
 export const REINSTALL_PENDING_MESSAGE =
   "ProPo is finishing setting up your store. Reload the page in a moment.";
 
+/** Status text the Shopify library puts on the App Bridge pages it throws. */
+const APP_BRIDGE_STATUS_TEXT = "Shopify-App-Bridge";
+
 /**
  * The Shopify library signals auth steps by throwing Responses meant for
- * `boundary.error`: an HTML document (session-token bounce, exit-iframe) or an
- * empty 401 carrying App Bridge retry/reauthorize headers. Everything else is
- * an application error. That includes the empty 500 the library throws when
- * token exchange or the afterAuth hook fails; rendering that through
- * `boundary.error` leaves the merchant on a blank "Handling response" screen.
+ * `boundary.error`: its App Bridge page (session-token bounce, exit-iframe) or
+ * an empty 401 carrying App Bridge retry/reauthorize headers. The page is
+ * recognised by its status text, or by its opening script tag where HTTP/2
+ * drops the status text. Everything else is an application error, including
+ * any other HTML body, which the library would print as raw text, and the
+ * empty 500 it throws when token exchange or the afterAuth hook fails, which
+ * `boundary.error` would leave on a blank "Handling response" screen.
  */
 export function isShopifyAuthFlowResponse(error: unknown): boolean {
   if (!isRouteErrorResponse(error)) return false;
+  if (error.statusText === APP_BRIDGE_STATUS_TEXT) return true;
   const body = typeof error.data === "string" ? error.data.trim() : error.data;
   if (body == null || body === "") return error.status === 401;
-  return typeof body === "string" && body.startsWith("<");
+  return typeof body === "string" && body.startsWith("<script data-api-key=");
 }
 
 // Only short, single-line plain text thrown by our own routes is shown.
