@@ -171,8 +171,9 @@ describe("where the plan check is skipped for a finishing step (R222-2)", () => 
     expect(callsOf(/\badjustmentPlanStep\(/g)).toEqual({
       "routes/app.adjustments.tsx": 1,
     });
+    // The purchase order page's action, shared by its two layouts.
     expect(callsOf(/\bpurchaseOrderPlanStep\(/g)).toEqual({
-      "routes/app.purchase-orders_.$id.tsx": 1,
+      "services/purchasing/purchase-order-page.server.ts": 1,
     });
     // Receiving a delivery: finishing, unless it accepts extra units (R237-1).
     expect(callsOf(/\breceiptPlanStep\(/g)).toEqual({
@@ -203,10 +204,10 @@ describe("where the plan check is skipped for a finishing step (R222-2)", () => 
       'lib/pos/stocktake-api.server.ts: "finish"',
       'lib/pos/transfer-receiving-api.server.ts: "finish"',
       "routes/app.adjustments.tsx: step",
-      "routes/app.purchase-orders_.$id.tsx: step",
       "routes/app.purchase-orders_.$id_.receive.tsx: step",
       "routes/app.stocktakes_.$id.tsx: step",
       "routes/app.transfers_.$id.tsx: step",
+      "services/purchasing/purchase-order-page.server.ts: step",
     ]);
   });
 });
