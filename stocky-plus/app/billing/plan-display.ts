@@ -80,6 +80,11 @@ export interface PlanTermRow {
    * month, so only Billing (which reads the subscription) marks it.
    */
   nearLimit: boolean;
+  /**
+   * An allowance refused at its limit is used up: at 50 of 50 purchase orders
+   * a worksheet creates none (R294-1). Shown instead of `nearLimit`.
+   */
+  limitReached: boolean;
 }
 
 function capped(limit: number | null, unit = ""): string {
@@ -93,14 +98,22 @@ function metered(
   used: number | null | undefined,
   usedSuffix: string,
   fallback: string,
-): Pick<PlanTermRow, "value" | "overLimit" | "nearLimit"> {
+  refusedAtLimit = false,
+): Pick<PlanTermRow, "value" | "overLimit" | "nearLimit" | "limitReached"> {
   if (limit === null || used === null || used === undefined) {
-    return { value: fallback, overLimit: false, nearLimit: false };
+    return {
+      value: fallback,
+      overLimit: false,
+      nearLimit: false,
+      limitReached: false,
+    };
   }
+  const limitReached = refusedAtLimit && used === limit;
   return {
     value: `${count.format(used)} of ${count.format(limit)} ${usedSuffix}`,
     overLimit: used > limit,
-    nearLimit: isNearingLimit({ used, allowed: limit }),
+    nearLimit: !limitReached && isNearingLimit({ used, allowed: limit }),
+    limitReached,
   };
 }
 
@@ -147,6 +160,7 @@ export function planTermRows(
         limits.monthlyPurchaseOrders === null
           ? "Unlimited, subject to fair use"
           : capped(limits.monthlyPurchaseOrders, " per billing month"),
+        true,
       ),
     },
     {
@@ -155,6 +169,7 @@ export function planTermRows(
       value: SUPPORT_LABELS[plan.supportLevel],
       overLimit: false,
       nearLimit: false,
+      limitReached: false,
     },
   ];
 }

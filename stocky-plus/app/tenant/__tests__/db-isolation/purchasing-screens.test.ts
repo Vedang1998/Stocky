@@ -26,7 +26,7 @@ import {
   todayInTimeZone,
 } from "../../../lib/purchasing/form-input";
 import { STAFF_REQUIRED_MESSAGE } from "../../../services/inventory-writes/actor.server";
-import type { ExecuteInventoryOperationOptions } from "../../../services/inventory-writes/execute.server";
+import type { ReceivingOptions } from "../../../services/purchasing/receiving.server";
 import type { InventoryActor } from "../../../services/inventory-writes/types";
 import {
   STALE_PAGE_MESSAGE,
@@ -207,9 +207,10 @@ describe("purchase-order pages", () => {
     actor: BUYER,
     inventoryActor: RECEIVER,
   });
-  const stockOn = (): ExecuteInventoryOperationOptions => ({
+  const stockOn = (): ReceivingOptions => ({
     sendBatch: shopify.send,
     isCapabilityEnabled: () => true,
+    readAvailable: shopify.readAvailable,
   });
 
   beforeAll(async () => {
@@ -389,7 +390,7 @@ describe("purchase-order pages", () => {
   const receive = (
     id: string,
     fields: Record<string, string>,
-    stock: ExecuteInventoryOperationOptions = stockOn(),
+    stock: ReceivingOptions = stockOn(),
     context:
       | ReturnType<typeof shopA>
       | (Omit<ReturnType<typeof shopA>, "inventoryActor"> & {
@@ -1235,6 +1236,11 @@ describe("purchase-order pages", () => {
       expect(html).toContain("$25.00");
       expect(html).toContain("0 of 10");
       expect(html).toContain("Open (1)");
+      // Three counts lead the page, each opening its view.
+      expect(html).toContain('href="/app/purchase-orders?view=incoming"');
+      expect(html).toContain('href="/app/purchase-orders?view=overdue"');
+      expect(html).toContain('href="/app/purchase-orders?view=draft"');
+      expect(html).toContain("Incoming purchase orders: 1");
       expect(empty).toContain("No open purchase orders match “nothing-here”.");
       expect(html + empty).not.toMatch(/NaN|\[object Object\]|undefined/);
     });
@@ -1455,6 +1461,7 @@ describe("purchase-order pages", () => {
       );
 
       expect(noSupplier).toContain("Make your first purchase order");
+      expect(noSupplier).not.toContain("Overdue purchase orders");
       expect(noSupplier).toContain('href="/app/suppliers/new"');
       expect(noSupplier).not.toContain('href="/app/replenishment"');
       expect(withSupplier).toContain('href="/app/replenishment"');
@@ -1767,8 +1774,9 @@ describe("purchase-order pages", () => {
       requireAdminTenant.mockResolvedValue({ admin, db: dbB });
       const otherShop = await page("/app/warehouse");
       expect(otherShop.data.orders).toEqual([]);
+      expect(otherShop.html).toContain("Nothing to receive");
       expect(otherShop.html).toContain(
-        "Nothing to receive. Purchase orders appear here once they are sent to the supplier.",
+        "Purchase orders appear here once they are sent to the supplier.",
       );
     });
 

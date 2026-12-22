@@ -19,7 +19,6 @@
 | `app.purchase-orders_.$id_.preview.tsx` | Redesigned PO page at `/preview`: stock and recent sales on each line, supplier facts, side panel | F-046–F-059 | Keep | Same loader and action as the PO page; replaces it after a store test |
 | `app.purchase-orders_.$id_.receive.tsx` | Receive a delivery (scan/count, rejects, over-receipt) | F-057, F-062 | Keep | Inventory ledger `RECEIPT`; `FEATURE_RECEIPT_WRITES` off by default |
 | `app.purchase-orders_.$id_.receiver.tsx` | Receiver PDF | F-052 | Keep/refactor | Shop-scoped loader; still legacy content |
-| `app.buying-table.tsx` | Replenishment worksheet | F-026–F-040, F-039 | Rebuild later | Caps 50 mappings; N+1 live inventory; forced MOQ/pack; wrong forecast; premature Boolean gate |
 | `app.warehouse.tsx` | Receiving queue: incoming POs by destination, linked to the receive page | F-057, F-062 | Keep | Receiving itself happens on the PO receive page |
 | `app.warehouse_.labels.tsx` | ZPL labels | F-084, F-085 | Keep/refactor | Partial |
 | `app.transfers.tsx` | Custom transfer lifecycle | F-081, F-082 | Refactor | Shopify transfer mutations gated; tenant fixes on addLine/pick |
@@ -45,8 +44,7 @@
 
 | Module | Purpose | Disposition |
 |---|---|---|
-| `forecasting.server.ts` | Velocity, ROP, ABC, alerts | Rewrite (Phase 2) — characterization locked |
-| `landed-cost.server.ts` | Legacy allocation and tier lookup used by the Buying Table | Replace with `lib/purchasing/totals.ts` and `services/purchasing` when the Buying Table is rebuilt |
+| `forecasting.server.ts` | Legacy weekly ABC job only (`runAbcAnalysis`); its output has no reader since the Buying Table was retired | Remove with the job |
 | `shopify-gql.server.ts` | Throttled GraphQL helper | Keep concept; validate ops |
 | `shopify-sync.server.ts` | Bulk sync, inventory adjust, transfers, billing mutation | Keep; write paths gated at routes |
 | `jobs/queue.server.ts` + workers | BullMQ webhooks, ABC cron, catalog sync | Keep; need dead-letter / sync-run tables |
@@ -55,7 +53,6 @@
 
 ## Hard caps observed
 
-- Buying Table mappings: `take: 50`
 - Stocktake / PO / transfer variant pickers: `take: 250`
 - PO list: `take: 50`
 - Transfer list: `take: 50`

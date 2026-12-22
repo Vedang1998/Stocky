@@ -6,11 +6,6 @@
  * parity without an explicit Phase-2 decision and replacement engine.
  */
 import { describe, expect, it } from "vitest";
-import {
-  calculateDailySalesVelocity,
-  calculateReorderPoint,
-  calculateToBuy,
-} from "./forecasting.server";
 import { featureFlags } from "../lib/feature-flags.server";
 import { poDisplayNumber, poLineTotals } from "../lib/po-display";
 
@@ -35,33 +30,6 @@ function classifyAbcStockyParity(
   if (beforePct < 0.95) return "B";
   return "C";
 }
-
-describe("CHARACTERIZATION: forecast defaults (KNOWN-WRONG vs Stocky Last X)", () => {
-  it("documents OOS-day exclusion in velocity (NOT Stocky Last X)", () => {
-    // Current: units / (lookback - oos). Parity Last X: units / sample_calendar_days.
-    expect(calculateDailySalesVelocity(60, 30, 10)).toBe(3);
-    expect(calculateDailySalesVelocity(60, 30, 0)).toBe(2);
-  });
-
-  it("documents ROP = velocity * leadTime + safetyStock baked into default path", () => {
-    expect(calculateReorderPoint(2, 7, 5)).toBe(19);
-  });
-
-  it("documents toBuy uses ROP + targetDays (14) rather than simple Last X suggest", () => {
-    // reorder 20 + ceil(2*14)=28 => target 48; onHand 10 + incoming 5 => need 33
-    expect(calculateToBuy(20, 14, 2, 10, 5)).toBe(33);
-  });
-
-  it("documents .env.example defaults lookback=30 targetDays=14", async () => {
-    const fs = await import("node:fs/promises");
-    const envExample = await fs.readFile(
-      new URL("../../.env.example", import.meta.url),
-      "utf8",
-    );
-    expect(envExample).toMatch(/DEFAULT_LOOKBACK_DAYS=30/);
-    expect(envExample).toMatch(/DEFAULT_TARGET_DAYS_OF_STOCK=14/);
-  });
-});
 
 describe("CHARACTERIZATION: ABC 90-day post-add boundary (KNOWN-WRONG)", () => {
   it("classifies the item that crosses 80% as B (Stocky keeps it A)", () => {
