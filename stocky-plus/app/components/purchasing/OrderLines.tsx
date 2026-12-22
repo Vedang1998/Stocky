@@ -139,6 +139,8 @@ const LinesTable = memo(function LinesTable({
     (pick: (numbers: LineSalesNumbers) => string | null) => (row: Row) =>
       row.sales ? (pick(row.sales) ?? MISSING_VALUE) : noSales;
 
+  const hasCharges = order.totals.chargesAmount !== "0.00";
+
   const columns: LineColumn<Row>[] = [
     {
       key: "ordered",
@@ -203,7 +205,22 @@ const LinesTable = memo(function LinesTable({
       label: "Unit cost",
       format: "currency",
       phone: "key",
-      render: ({ line }) => unitCostText(line, order.currency),
+      // The landed cost shares the cell: a column more does not fit beside the
+      // Shopify sidebar.
+      render: ({ line }) => {
+        const cost = unitCostText(line, order.currency);
+        if (!hasCharges) return cost;
+        const landed = formatMoney(
+          line.landedUnitCost,
+          order.currency,
+          UNIT_COST_DIGITS,
+        );
+        return (
+          <>
+            {cost} <s-text color="subdued">landed {landed}</s-text>
+          </>
+        );
+      },
     },
     {
       key: "lineTotal",
@@ -246,17 +263,6 @@ const LinesTable = memo(function LinesTable({
       ),
     },
   ];
-  if (order.totals.chargesAmount !== "0.00") {
-    const margin = columns.findIndex((column) => column.key === "margin");
-    columns.splice(margin, 0, {
-      key: "landedCost",
-      label: "Landed unit cost",
-      format: "currency",
-      render: ({ line }) =>
-        formatMoney(line.landedUnitCost, order.currency, UNIT_COST_DIGITS),
-    });
-  }
-
   return (
     <LineTable
       rows={rows}

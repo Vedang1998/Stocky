@@ -2681,6 +2681,23 @@ describe("purchase-order pages", () => {
       expect(html).toContain("$25.00");
     });
 
+    it("shows the landed cost under the unit cost once the order has charges", async () => {
+      const po = await purchaseOrder();
+      const { page } = await load(po.id);
+      const plain = await renderLines(page, "loading");
+      expect(plain).toContain("<s-table-cell>$2.50</s-table-cell>");
+      const charged = {
+        ...page.order,
+        totals: { ...page.order.totals, chargesAmount: "10.00" },
+        lines: page.order.lines.map((line) => ({
+          ...line,
+          landedUnitCost: "3.5000",
+        })),
+      };
+      const html = await renderLines({ ...page, order: charged }, "loading");
+      expect(html).toMatch(/\$2\.50.{0,60}landed.{0,20}\$3\.50/);
+    });
+
     it("says how fresh the sales are and which orders they leave out", async () => {
       const po = await purchaseOrder();
       const { page, sales } = await load(po.id);
