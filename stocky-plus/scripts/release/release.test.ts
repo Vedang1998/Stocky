@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { readAppSessions, waitForStoppedApp, type AppSessions } from "./drain";
 import { releaseExitCode } from "./main";
 import {
@@ -271,6 +271,10 @@ describe("waiting for the app to stop", () => {
 });
 
 describe("the stopped-app check", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
   it("looks for both roles the app connects as: web and worker's runtime role and the control-plane role", async () => {
     vi.stubEnv("STOCKY_RUNTIME_ROLE", "");
     vi.stubEnv("STOCKY_CONTROL_PLANE_ROLE", "");
@@ -284,7 +288,6 @@ describe("the stopped-app check", () => {
     } as unknown as Parameters<typeof readAppSessions>[0]);
 
     expect(asked).toEqual([[["stocky_runtime", "stocky_control_plane"]]]);
-    vi.unstubAllEnvs();
   });
 });
 
