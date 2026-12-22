@@ -1396,7 +1396,7 @@ describe("purchase-order pages", () => {
           ok: false,
           error:
             "Nothing was imported. Row 3: PO B-1 has a different expected date from row 2. " +
-            "Row 3: PO B-1 has a different notes from row 2.",
+            "Row 3: PO B-1 has different notes from row 2.",
         });
         expect(await prisma.purchaseOrder.count()).toBe(0);
       });
