@@ -17,6 +17,7 @@ import {
   readBoundedRequest,
   WEBHOOK_MAX_BODY_BYTES,
 } from "./lib/http/bounded-request.server";
+import { POLARIS_URL } from "./lib/polaris";
 
 const appConfig = {
   apiKey: process.env.SHOPIFY_API_KEY,
@@ -26,6 +27,7 @@ const appConfig = {
   appUrl: process.env.SHOPIFY_APP_URL || "",
   authPathPrefix: "/auth",
   distribution: AppDistribution.AppStore as const,
+  polarisUrl: POLARIS_URL,
   future: {
     expiringOfflineAccessTokens: true,
   },
