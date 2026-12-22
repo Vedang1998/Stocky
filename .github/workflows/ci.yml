@@ -190,7 +190,8 @@ jobs:
         env:
           TENANT_MAINTENANCE_DATABASE_URL: ${{ env.DATABASE_URL }}
 
-      - name: Compatibility index verify
+      - &index_verify
+        name: Compatibility index verify
         run: npm run tenant:indexes:verify
 
       - name: Prisma schema drift check
@@ -225,31 +226,36 @@ jobs:
           TENANT_MAINTENANCE_DATABASE_URL: ${{ env.DATABASE_URL }}
           DATABASE_MIGRATION_URL: ${{ env.DATABASE_URL }}
 
-      - name: Tenant database role verification
+      - &tenant_roles_verify
+        name: Tenant database role verification
         run: npm run tenant:roles:verify
         env:
           TENANT_MAINTENANCE_DATABASE_URL: ${{ env.DATABASE_URL }}
           DATABASE_MIGRATION_URL: ${{ env.DATABASE_URL }}
 
-      - name: Tenant RLS policy verification
+      - &rls_verify
+        name: Tenant RLS policy verification
         run: npm run tenant:rls:verify
         env:
           TENANT_MAINTENANCE_DATABASE_URL: ${{ env.DATABASE_URL }}
           DATABASE_MIGRATION_URL: ${{ env.DATABASE_URL }}
 
-      - name: Tenant immutability verification
+      - &immutability_verify
+        name: Tenant immutability verification
         run: npm run tenant:immutability:verify
         env:
           TENANT_MAINTENANCE_DATABASE_URL: ${{ env.DATABASE_URL }}
           DATABASE_MIGRATION_URL: ${{ env.DATABASE_URL }}
 
-      - name: Tenant composite constraint verification
+      - &enforcement_verify
+        name: Tenant composite constraint verification
         run: npm run tenant:enforcement:verify
         env:
           TENANT_MAINTENANCE_DATABASE_URL: ${{ env.DATABASE_URL }}
           DATABASE_MIGRATION_URL: ${{ env.DATABASE_URL }}
 
-      - name: Tenant enforcement drift verification
+      - &enforcement_drift
+        name: Tenant enforcement drift verification
         run: npm run tenant:enforcement:drift
         env:
           TENANT_MAINTENANCE_DATABASE_URL: ${{ env.DATABASE_URL }}
@@ -272,7 +278,8 @@ jobs:
           DATABASE_MIGRATION_URL: ${{ env.DATABASE_URL }}
           STOCKY_CONTROL_PLANE_ROLE_PASSWORD: stocky_control_plane_ci_only
 
-      - name: Sync control-plane role verification
+      - &sync_roles_verify
+        name: Sync control-plane role verification
         run: npm run sync:roles:verify
         env:
           TENANT_MAINTENANCE_DATABASE_URL: ${{ env.DATABASE_URL }}
@@ -909,10 +916,20 @@ jobs:
 
       - *migrate_deploy
       - *index_apply
+      - *index_verify
       - *tenant_roles_provision
       - *enforcement_preflight
       - *enforcement_apply
       - *sync_roles_provision
+
+      # The release command ends with these verifiers; run them on the
+      # production versions too, after everything is applied, as it does.
+      - *tenant_roles_verify
+      - *rls_verify
+      - *immutability_verify
+      - *enforcement_verify
+      - *enforcement_drift
+      - *sync_roles_verify
 
       - name: Tenant database isolation suite
         run: npm run test:db-isolation

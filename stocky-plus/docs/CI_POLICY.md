@@ -88,7 +88,9 @@ covered by `.github/scripts/classify-ci-change-set.test.sh`.
    (`production_versions_migrations`). Production runs PostgreSQL 18 and
    Redis 8; the jobs above run PostgreSQL 16 and Redis 7. Each of the two
    first checks that its servers report those versions and prepares its
-   database with the same aliased steps. The first then runs the tenant
+   database with the same aliased steps. The first then runs the seven
+   verifiers a release ends with (indexes, roles, RLS, immutability,
+   composite constraints, enforcement drift, sync roles) and the tenant
    database isolation, sync control-plane and tenant access suites whole; the
    second runs the migration and tenant-backfill suite whole, on its own
    runner because it takes as long as the other three together. They add to
