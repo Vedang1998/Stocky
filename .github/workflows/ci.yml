@@ -90,22 +90,22 @@ jobs:
     services: &ci_services
       postgres:
         image: public.ecr.aws/docker/library/postgres:16-alpine
-        env:
+        env: &ci_postgres_env
           POSTGRES_USER: stocky
           POSTGRES_PASSWORD: stocky
           POSTGRES_DB: stocky_plus_ci
-        ports:
+        ports: &ci_postgres_ports
           - 5432:5432
-        options: >-
+        options: &ci_postgres_options >-
           --health-cmd "pg_isready -U stocky -d stocky_plus_ci"
           --health-interval 10s
           --health-timeout 5s
           --health-retries 5
       redis:
         image: public.ecr.aws/docker/library/redis:7-alpine
-        ports:
+        ports: &ci_redis_ports
           - 6379:6379
-        options: >-
+        options: &ci_redis_options >-
           --health-cmd "redis-cli ping"
           --health-interval 10s
           --health-timeout 5s
@@ -190,7 +190,8 @@ jobs:
         env:
           TENANT_MAINTENANCE_DATABASE_URL: ${{ env.DATABASE_URL }}
 
-      - name: Compatibility index verify
+      - &index_verify
+        name: Compatibility index verify
         run: npm run tenant:indexes:verify
 
       - name: Prisma schema drift check
@@ -225,31 +226,36 @@ jobs:
           TENANT_MAINTENANCE_DATABASE_URL: ${{ env.DATABASE_URL }}
           DATABASE_MIGRATION_URL: ${{ env.DATABASE_URL }}
 
-      - name: Tenant database role verification
+      - &tenant_roles_verify
+        name: Tenant database role verification
         run: npm run tenant:roles:verify
         env:
           TENANT_MAINTENANCE_DATABASE_URL: ${{ env.DATABASE_URL }}
           DATABASE_MIGRATION_URL: ${{ env.DATABASE_URL }}
 
-      - name: Tenant RLS policy verification
+      - &rls_verify
+        name: Tenant RLS policy verification
         run: npm run tenant:rls:verify
         env:
           TENANT_MAINTENANCE_DATABASE_URL: ${{ env.DATABASE_URL }}
           DATABASE_MIGRATION_URL: ${{ env.DATABASE_URL }}
 
-      - name: Tenant immutability verification
+      - &immutability_verify
+        name: Tenant immutability verification
         run: npm run tenant:immutability:verify
         env:
           TENANT_MAINTENANCE_DATABASE_URL: ${{ env.DATABASE_URL }}
           DATABASE_MIGRATION_URL: ${{ env.DATABASE_URL }}
 
-      - name: Tenant composite constraint verification
+      - &enforcement_verify
+        name: Tenant composite constraint verification
         run: npm run tenant:enforcement:verify
         env:
           TENANT_MAINTENANCE_DATABASE_URL: ${{ env.DATABASE_URL }}
           DATABASE_MIGRATION_URL: ${{ env.DATABASE_URL }}
 
-      - name: Tenant enforcement drift verification
+      - &enforcement_drift
+        name: Tenant enforcement drift verification
         run: npm run tenant:enforcement:drift
         env:
           TENANT_MAINTENANCE_DATABASE_URL: ${{ env.DATABASE_URL }}
@@ -272,7 +278,8 @@ jobs:
           DATABASE_MIGRATION_URL: ${{ env.DATABASE_URL }}
           STOCKY_CONTROL_PLANE_ROLE_PASSWORD: stocky_control_plane_ci_only
 
-      - name: Sync control-plane role verification
+      - &sync_roles_verify
+        name: Sync control-plane role verification
         run: npm run sync:roles:verify
         env:
           TENANT_MAINTENANCE_DATABASE_URL: ${{ env.DATABASE_URL }}
@@ -853,10 +860,121 @@ jobs:
       - name: Constrained-memory subject evidence
         run: npm run test:subject-memory
 
+  production_versions:
+    # Production runs PostgreSQL 18 and Redis 8; the jobs above run PostgreSQL
+    # 16 and Redis 7. This job and the next prepare their databases with the
+    # same steps and between them run each database suite whole on the
+    # production versions, so a difference between the versions fails here
+    # and not in a release. One such difference: PostgreSQL 18 reports a
+    # refused ON DELETE RESTRICT as restrict_violation, where 16 reports
+    # foreign_key_violation.
+    name: Database suites on PostgreSQL 18 and Redis 8
+    needs: classify
+    if: ${{ needs.classify.outputs.full_ci == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    defaults: *ci_defaults
+    services: &production_services
+      postgres:
+        image: public.ecr.aws/docker/library/postgres:18-alpine
+        env: *ci_postgres_env
+        ports: *ci_postgres_ports
+        options: *ci_postgres_options
+      redis:
+        image: public.ecr.aws/docker/library/redis:8.2-alpine
+        ports: *ci_redis_ports
+        options: *ci_redis_options
+    env: *ci_env
+
+    steps:
+      - *checkout
+      - *setup_node
+      - *pin_npm
+      - *verify_versions
+      - *install_dependencies
+      - *prisma_generate
+
+      # A wrong image tag would leave this job green on the old versions.
+      - &verify_production_versions
+        name: Verify PostgreSQL 18 and Redis 8 are the servers under test
+        env:
+          REDIS_CONTAINER: ${{ job.services.redis.id }}
+        run: |
+          set -euo pipefail
+          postgres_version="$(psql "${DATABASE_URL}" -Atc 'SHOW server_version')"
+          redis_version="$(docker exec "${REDIS_CONTAINER}" redis-server --version)"
+          echo "postgres=${postgres_version}"
+          echo "redis=${redis_version}"
+          case "${postgres_version}" in
+            18.*) ;;
+            *) echo "expected PostgreSQL 18" >&2; exit 1 ;;
+          esac
+          case "${redis_version}" in
+            *" v=8."*) ;;
+            *) echo "expected Redis 8" >&2; exit 1 ;;
+          esac
+
+      - *migrate_deploy
+      - *index_apply
+      - *index_verify
+      - *tenant_roles_provision
+      - *enforcement_preflight
+      - *enforcement_apply
+      - *sync_roles_provision
+
+      # The release command ends with these verifiers; run them on the
+      # production versions too, after everything is applied, as it does.
+      - *tenant_roles_verify
+      - *rls_verify
+      - *immutability_verify
+      - *enforcement_verify
+      - *enforcement_drift
+      - *sync_roles_verify
+
+      - name: Tenant database isolation suite
+        run: npm run test:db-isolation
+
+      - name: Sync control-plane suite
+        run: npm run test:sync-integration
+
+      - name: Tenant access suite
+        run: npm run test:tenant-access
+
+  production_versions_migrations:
+    # The migration suite takes as long as the other three suites together,
+    # so it has its own runner, as it does on PostgreSQL 16.
+    name: Migration suite on PostgreSQL 18 and Redis 8
+    needs: classify
+    if: ${{ needs.classify.outputs.full_ci == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    defaults: *ci_defaults
+    services: *production_services
+    env: *ci_env
+
+    steps:
+      - *checkout
+      - *setup_node
+      - *pin_npm
+      - *verify_versions
+      - *install_dependencies
+      - *prisma_generate
+      - *verify_production_versions
+      - *migrate_deploy
+      - *index_apply
+      - *tenant_roles_provision
+      - *enforcement_preflight
+      - *enforcement_apply
+      - *sync_roles_provision
+      - *graphql_codegen
+
+      - name: Migration and tenant-backfill suite
+        run: npm run test:migrations
+
   gate:
     name: CI Gate
     if: always()
-    needs: [classify, validate, tenant_enforcement, sync_control_plane, tenant_access, migrations]
+    needs: [classify, validate, tenant_enforcement, sync_control_plane, tenant_access, migrations, production_versions, production_versions_migrations]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -868,6 +986,8 @@ jobs:
           SYNC_CONTROL_PLANE_RESULT: ${{ needs.sync_control_plane.result }}
           TENANT_ACCESS_RESULT: ${{ needs.tenant_access.result }}
           MIGRATIONS_RESULT: ${{ needs.migrations.result }}
+          PRODUCTION_VERSIONS_RESULT: ${{ needs.production_versions.result }}
+          PRODUCTION_VERSIONS_MIGRATIONS_RESULT: ${{ needs.production_versions_migrations.result }}
           FULL_CI: ${{ needs.classify.outputs.full_ci }}
           DOCS_ONLY: ${{ needs.classify.outputs.docs_only }}
         run: |
@@ -878,6 +998,8 @@ jobs:
           echo "sync_control_plane_result=${SYNC_CONTROL_PLANE_RESULT}"
           echo "tenant_access_result=${TENANT_ACCESS_RESULT}"
           echo "migrations_result=${MIGRATIONS_RESULT}"
+          echo "production_versions_result=${PRODUCTION_VERSIONS_RESULT}"
+          echo "production_versions_migrations_result=${PRODUCTION_VERSIONS_MIGRATIONS_RESULT}"
           echo "full_ci=${FULL_CI}"
           echo "docs_only=${DOCS_ONLY}"
           if [ "${CLASSIFY_RESULT}" != "success" ]; then
@@ -891,7 +1013,9 @@ jobs:
               "tenant_enforcement=${TENANT_ENFORCEMENT_RESULT}" \
               "sync_control_plane=${SYNC_CONTROL_PLANE_RESULT}" \
               "tenant_access=${TENANT_ACCESS_RESULT}" \
-              "migrations=${MIGRATIONS_RESULT}"; do
+              "migrations=${MIGRATIONS_RESULT}" \
+              "production_versions=${PRODUCTION_VERSIONS_RESULT}" \
+              "production_versions_migrations=${PRODUCTION_VERSIONS_MIGRATIONS_RESULT}"; do
               if [ "${job_result#*=}" != "success" ]; then
                 echo "CI Gate FAIL: full CI required but ${job_result%%=*} result is ${job_result#*=}"
                 failed=1

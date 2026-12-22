@@ -40,6 +40,8 @@ function staffUserId(auth: unknown): string | null {
 export async function requirePurchasingContext(input: {
   request: Request;
   params?: Record<string, string | undefined>;
+  /** See RequireAdminTenantInput.maxMultipartBytes. */
+  maxMultipartBytes?: number;
 }): Promise<PurchasingContext> {
   let actorId: string | null = null;
   let inventoryActor: InventoryActor | null = null;

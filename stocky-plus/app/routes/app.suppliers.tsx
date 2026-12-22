@@ -54,6 +54,9 @@ export default function Suppliers() {
       >
         Add supplier
       </s-button>
+      <s-button slot="secondary-actions" href="/app/stocky-import">
+        Import from Stocky
+      </s-button>
 
       <s-section>
         <s-stack direction="block" gap="base">

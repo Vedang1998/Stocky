@@ -4,11 +4,11 @@
 **Work unit:** PR 3 — Database enforcement
 **Branch:** `phase-1/tenant-enforcement`
 **Generator:** `scripts/tenant-enforcement/inventory.ts` (deterministic)
-**Content digest:** `457576f1a40d594f`
-**Merchant-owned tables:** 50
+**Content digest:** `98803f1ca2486f4e`
+**Merchant-owned tables:** 52
 **Bootstrap tables:** 2
 **Control/maintenance tables:** 4
-**Composite parent keys:** 50
+**Composite parent keys:** 52
 **Composite foreign keys:** 26
 
 > This file is mechanically generated. Do not edit by hand.
@@ -93,6 +93,8 @@
 | PurchaseOrderCharge | `PurchaseOrderCharge` | non-null in Prisma (no expand/backfill) | — | PurchaseOrder | — | — | `PurchaseOrderCharge_shopId_id_key` (PR1) | `PurchaseOrderCharge_shopId_id_key` | `PurchaseOrderCharge_shopId_purchaseOrderId_fkey` | zero-null + zero OPEN quarantine + parent/cross-domain match | yes (FORCE) | `trg_PurchaseOrderCharge_shopId_immutable` | no | SELECT/INSERT/UPDATE/DELETE | non-null → composite key → composite FK → RLS → trigger | reverse RLS/policies only with incident auth; constraints forward-recover | db-isolation + RLS matrix |
 | PurchaseOrderReceipt | `PurchaseOrderReceipt` | non-null in Prisma (no expand/backfill) | — | PurchaseOrder | PurchaseOrderReceiptLine | — | `PurchaseOrderReceipt_shopId_id_key` (PR1) | `PurchaseOrderReceipt_shopId_id_key` | `PurchaseOrderReceipt_shopId_purchaseOrderId_fkey` | zero-null + zero OPEN quarantine + parent/cross-domain match | yes (FORCE) | `trg_PurchaseOrderReceipt_shopId_immutable` | no | SELECT/INSERT/UPDATE | non-null → composite key → composite FK → RLS → trigger | reverse RLS/policies only with incident auth; constraints forward-recover | db-isolation + RLS matrix |
 | PurchaseOrderReceiptLine | `PurchaseOrderReceiptLine` | non-null in Prisma (no expand/backfill) | — | PurchaseOrderReceipt | — | POLineItem | `PurchaseOrderReceiptLine_shopId_id_key` (PR1) | `PurchaseOrderReceiptLine_shopId_id_key` | `PurchaseOrderReceiptLine_shopId_receiptId_fkey`, `PurchaseOrderReceiptLine_shopId_lineItemId_fkey` | zero-null + zero OPEN quarantine + parent/cross-domain match | yes (FORCE) | `trg_PurchaseOrderReceiptLine_shopId_immutable` | no | SELECT/INSERT/UPDATE | non-null → composite key → composite FK → RLS → trigger | reverse RLS/policies only with incident auth; constraints forward-recover | db-isolation + RLS matrix |
+| VariantAverageCost | `VariantAverageCost` | non-null in Prisma (no expand/backfill) | — | — | — | — | `VariantAverageCost_shopId_id_key` (PR1) | `VariantAverageCost_shopId_id_key` | — | zero-null + zero OPEN quarantine + parent/cross-domain match | yes (FORCE) | `trg_VariantAverageCost_shopId_immutable` | no | SELECT/INSERT/UPDATE/DELETE | non-null → composite key → composite FK → RLS → trigger | reverse RLS/policies only with incident auth; constraints forward-recover | db-isolation + RLS matrix |
+| AverageCostEvent | `AverageCostEvent` | non-null in Prisma (no expand/backfill) | — | — | — | — | `AverageCostEvent_shopId_id_key` (PR1) | `AverageCostEvent_shopId_id_key` | — | zero-null + zero OPEN quarantine + parent/cross-domain match | yes (FORCE) | `trg_AverageCostEvent_shopId_immutable` | no | SELECT/INSERT/UPDATE | non-null → composite key → composite FK → RLS → trigger | reverse RLS/policies only with incident auth; constraints forward-recover | db-isolation + RLS matrix |
 
 ## Composite parent keys (`shopId`, `id`)
 
@@ -148,6 +150,8 @@
 | `PurchaseOrderCharge_shopId_id_key` | `PurchaseOrderCharge` | (shopId, id) |
 | `PurchaseOrderReceipt_shopId_id_key` | `PurchaseOrderReceipt` | (shopId, id) |
 | `PurchaseOrderReceiptLine_shopId_id_key` | `PurchaseOrderReceiptLine` | (shopId, id) |
+| `VariantAverageCost_shopId_id_key` | `VariantAverageCost` | (shopId, id) |
+| `AverageCostEvent_shopId_id_key` | `AverageCostEvent` | (shopId, id) |
 
 ## Composite tenant foreign keys
 
@@ -234,7 +238,9 @@
 | `PurchaseOrderCharge` | `PurchaseOrderCharge_shopId_not_null` | `PurchaseOrderCharge_shopId_fkey_shop` | `PurchaseOrderCharge_shopId_id_key` | `PurchaseOrderCharge_tenant_select`, `PurchaseOrderCharge_tenant_insert`, `PurchaseOrderCharge_tenant_update`, `PurchaseOrderCharge_tenant_delete` | `trg_PurchaseOrderCharge_shopId_immutable` |
 | `PurchaseOrderReceipt` | `PurchaseOrderReceipt_shopId_not_null` | `PurchaseOrderReceipt_shopId_fkey_shop` | `PurchaseOrderReceipt_shopId_id_key` | `PurchaseOrderReceipt_tenant_select`, `PurchaseOrderReceipt_tenant_insert`, `PurchaseOrderReceipt_tenant_update`, `PurchaseOrderReceipt_tenant_delete` | `trg_PurchaseOrderReceipt_shopId_immutable` |
 | `PurchaseOrderReceiptLine` | `PurchaseOrderReceiptLine_shopId_not_null` | `PurchaseOrderReceiptLine_shopId_fkey_shop` | `PurchaseOrderReceiptLine_shopId_id_key` | `PurchaseOrderReceiptLine_tenant_select`, `PurchaseOrderReceiptLine_tenant_insert`, `PurchaseOrderReceiptLine_tenant_update`, `PurchaseOrderReceiptLine_tenant_delete` | `trg_PurchaseOrderReceiptLine_shopId_immutable` |
+| `VariantAverageCost` | `VariantAverageCost_shopId_not_null` | `VariantAverageCost_shopId_fkey_shop` | `VariantAverageCost_shopId_id_key` | `VariantAverageCost_tenant_select`, `VariantAverageCost_tenant_insert`, `VariantAverageCost_tenant_update`, `VariantAverageCost_tenant_delete` | `trg_VariantAverageCost_shopId_immutable` |
+| `AverageCostEvent` | `AverageCostEvent_shopId_not_null` | `AverageCostEvent_shopId_fkey_shop` | `AverageCostEvent_shopId_id_key` | `AverageCostEvent_tenant_select`, `AverageCostEvent_tenant_insert`, `AverageCostEvent_tenant_update`, `AverageCostEvent_tenant_delete` | `trg_AverageCostEvent_shopId_immutable` |
 
 ## Schema verification note
 
-Merchant coverage was compared to `app/tenant/models.ts` and `prisma/schema.prisma` on the PR 3 starting main. Count = **50**. Session, Shop, and the four tenant-backfill control tables are classified above and are **not** merchant-domain RLS targets.
+Merchant coverage was compared to `app/tenant/models.ts` and `prisma/schema.prisma` on the PR 3 starting main. Count = **52**. Session, Shop, and the four tenant-backfill control tables are classified above and are **not** merchant-domain RLS targets.
