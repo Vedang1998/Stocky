@@ -243,12 +243,12 @@ export default function StockyImport() {
             you can receive or close it in ProPo.
           </s-paragraph>
           <s-paragraph>
-              Check the file first to see what will happen. Importing again later is safe for
-              suppliers and purchase orders: suppliers already in ProPo keep their details,
-              products they already sell keep their terms, and purchase orders already imported are
-              not added twice. Planning levels are set to Stocky&apos;s values each time, so a level
-              changed in ProPo since then goes back to Stocky&apos;s; the level history keeps the
-              earlier value.
+            Check the file first to see what will happen. Importing again later is safe for
+            suppliers and purchase orders: suppliers already in ProPo keep their details,
+            products they already sell keep their terms, and purchase orders already imported are
+            not added twice. Planning levels are set to Stocky&apos;s values each time, so a level
+            changed in ProPo since then goes back to Stocky&apos;s; the level history keeps the
+            earlier value.
           </s-paragraph>
           <fetcher.Form method="post" encType="multipart/form-data">
             <input type="hidden" name="intent" defaultValue="check" />
