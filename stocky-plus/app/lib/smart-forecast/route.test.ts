@@ -121,6 +121,14 @@ describe("Smart Forecast route", () => {
     expect(mocks.loadDemandHistories).not.toHaveBeenCalled();
   });
 
+  it("tells a shop whose plan has ended the same, answering rather than refusing, and reads nothing", async () => {
+    mocks.entitlements.mockResolvedValue(resolveEntitlements([]));
+    const result = await loader(get(QUERY));
+    expect(result).toMatchObject({ ok: false, reason: "PLAN" });
+    expect(mocks.getWorksheet).not.toHaveBeenCalled();
+    expect(mocks.loadDemandHistories).not.toHaveBeenCalled();
+  });
+
   it("says when the worksheet or the row is gone", async () => {
     mocks.getWorksheetLine.mockResolvedValue(null);
     expect(await loader(get(QUERY))).toMatchObject({ ok: false, reason: "UNAVAILABLE" });

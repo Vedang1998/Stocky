@@ -54,18 +54,31 @@ function audienceMatches(aud: JwtPayload["aud"], apiKey: string): boolean {
   return audiences.some((value) => value === apiKey);
 }
 
-function domainFromDest(dest: unknown): string {
-  if (typeof dest !== "string" || dest.length === 0) {
+/**
+ * Shop domain of a session token issued by the shop's admin, which is how POS
+ * tokens are issued: `dest` is the shop's https origin and `iss` is that
+ * origin's `/admin`. Checkout and customer account tokens are signed with the
+ * same app secret but carry a bare-domain `dest`, so they are refused here as
+ * well as in the library. A path, port, query or other scheme fails shop-domain
+ * normalization.
+ */
+function domainFromToken(token: Pick<JwtPayload, "dest" | "iss">): string {
+  const { dest, iss } = token;
+  if (typeof dest !== "string" || !dest.startsWith("https://")) {
     throw new TenantAuthorityError(
       "malformed_authenticated_domain",
-      "POS session token has no destination shop",
+      "POS session token has no admin destination shop",
     );
   }
-  // Shopify issues `dest` as an https origin on admin and POS tokens and as a
-  // bare domain on other extension tokens. Anything else (path, port, query,
-  // other scheme) fails shop-domain normalization.
-  const host = dest.startsWith("https://") ? dest.slice("https://".length) : dest;
-  return normalizeVerifiedShopifyDomain(host);
+  const host = dest.slice("https://".length).replace(/\/$/, "");
+  const domain = normalizeVerifiedShopifyDomain(host);
+  if (iss !== `https://${host}/admin` && iss !== `${host}/admin`) {
+    throw new TenantAuthorityError(
+      "token_issuer_mismatch",
+      "POS session token was not issued by the destination shop's admin",
+    );
+  }
+  return domain;
 }
 
 /** Numeric Shopify user ID from a token subject ("42" or a User GID). */
@@ -100,7 +113,7 @@ export async function requirePosTenant(
     );
   }
 
-  const domain = domainFromDest(sessionToken.dest);
+  const domain = domainFromToken(sessionToken);
   const resolved = await resolveCanonicalShopProcessingState(domain);
   if (!resolved) {
     throw new TenantAuthorityError(
