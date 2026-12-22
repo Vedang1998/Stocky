@@ -13,6 +13,7 @@ export const TEST_STORE_DOMAIN = "stocky-test-store.myshopify.com";
 export const STORE_SCOPES = "read_products,write_products,read_inventory,write_inventory,read_orders,write_orders,read_locations";
 const API_VERSION = "2026-07";
 const MAX_ATTEMPTS = 5;
+const CLI_TIMEOUT_MS = 120_000;
 
 export type GraphqlOptions = {
   /**
@@ -44,15 +45,20 @@ export const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve
 
 const runShopifyCli: CommandRunner = (args) =>
   new Promise((resolve) => {
-    execFile("shopify", args, { maxBuffer: 64 * 1024 * 1024 }, (error, stdout, stderr) => {
+    execFile("shopify", args, { maxBuffer: 64 * 1024 * 1024, timeout: CLI_TIMEOUT_MS }, (error, stdout, stderr) => {
       const code = error ? (typeof error.code === "number" ? error.code : 1) : 0;
       resolve({ code, stdout, stderr });
     });
   });
 
-/** `store execute --json` may print the whole response or only its data. */
-function parseOutput<T>(stdout: string): GraphqlResponse<T> {
-  const parsed = JSON.parse(stdout) as GraphqlResponse<T> | T;
+/** `store execute --json` may print the whole response or only its data; null when it is not JSON. */
+function parseOutput<T>(stdout: string): GraphqlResponse<T> | null {
+  let parsed: GraphqlResponse<T> | T;
+  try {
+    parsed = JSON.parse(stdout) as GraphqlResponse<T> | T;
+  } catch {
+    return null;
+  }
   return parsed && typeof parsed === "object" && ("data" in parsed || "errors" in parsed)
     ? (parsed as GraphqlResponse<T>)
     : { data: parsed as T };
@@ -86,6 +92,7 @@ export function createCliClient(run: CommandRunner = runShopifyCli): AdminClient
             await sleep(2000 * attempt);
             continue;
           }
+          // A failed, timed-out or unreadable call: a write may still have happened.
           if (!body) {
             if (options.notIdempotent) throw new UncertainWriteError("Shopify CLI failed during a write");
             if (attempt < MAX_ATTEMPTS) {

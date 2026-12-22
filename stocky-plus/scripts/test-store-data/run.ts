@@ -11,9 +11,13 @@
  * yesterday, so days the Mac was off are caught up on the next run. daily.sh
  * is the entry point for a daily launchd job.
  *
+ * Only one run at a time: a lock in the temp folder refuses a second run.
+ *
  * Every write is add-only and tagged: products carry "propo-sample", orders
  * carry "propo-sim" and "propo-sim-<day>". Reruns skip what already exists.
  */
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { parseArgs } from "node:util";
 
 import { buildCatalogue, MAX_VARIANTS_PER_PRODUCT, SAMPLE_TAG, type CatalogueProduct } from "./catalogue";
@@ -36,6 +40,7 @@ import {
 } from "./shopify";
 import { allocateOrder, MAIN_LOCATION_SHARE, openingStock, restockDeltas } from "./stock";
 import { createRandom } from "./random";
+import { acquireRunLock } from "./run-lock";
 
 /** Dev stores accept 5 new orders a minute; stay under it. */
 const ORDER_INTERVAL_MS = 12_500;
@@ -387,6 +392,7 @@ async function sellDays(requestedDays: string[] | null, baseOrders: number, maxM
 async function main() {
   const baseOrders = positiveInt("orders", args.orders!);
   const command = positionals[0];
+  if (!args["dry-run"]) process.on("exit", acquireRunLock(join(tmpdir(), "propo-test-store-data.lock")));
   if (command === "catalogue") return loadCatalogue(args["dry-run"]!, baseOrders);
   if (command !== "sell") throw new Error('Usage: run.ts catalogue|sell [options]; see the header of this file');
 

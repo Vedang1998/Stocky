@@ -1,6 +1,11 @@
+import { readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
 import { describe, expect, it } from "vitest";
 
 import { buildCatalogue, MAX_VARIANTS_PER_PRODUCT, VENDOR_NAMES } from "./catalogue";
+import { acquireRunLock } from "./run-lock";
 import { orderCountFor, planDay, weekdayOf } from "./sales-plan";
 import {
   assertTestStore,
@@ -167,6 +172,14 @@ describe("test store guard", () => {
     await expect(assertTestStore(createCliClient(run))).resolves.toEqual({ ianaTimezone: "UTC", currencyCode: "USD" });
   });
 
+  it("treats unreadable output from a write as uncertain, not as a crash", async () => {
+    const { calls, run } = fakeCli([{ code: 0, stdout: "Update available!\n{}" }]);
+    await expect(createCliClient(run).graphql("mutation { x }", {}, { notIdempotent: true })).rejects.toBeInstanceOf(
+      UncertainWriteError,
+    );
+    expect(calls).toHaveLength(1);
+  });
+
   it("never resends a non-idempotent write after a failed call", async () => {
     const { calls, run } = fakeCli([{ code: 1, stdout: "" }]);
     await expect(createCliClient(run).graphql("mutation { x }", {}, { notIdempotent: true })).rejects.toBeInstanceOf(
@@ -177,5 +190,23 @@ describe("test store guard", () => {
 
   it("keeps every product within one page of variants", () => {
     for (const product of catalogue) expect(product.variants.length).toBeLessThanOrEqual(MAX_VARIANTS_PER_PRODUCT);
+  });
+});
+
+describe("run lock", () => {
+  const lockPath = join(tmpdir(), `propo-test-lock-${process.pid}-${Date.now()}`);
+
+  it("refuses a second run while the first holds the lock, then allows one after release", () => {
+    const release = acquireRunLock(lockPath);
+    expect(() => acquireRunLock(lockPath)).toThrow(/in progress/);
+    release();
+    acquireRunLock(lockPath)();
+  });
+
+  it("takes over a lock left by a run that died", () => {
+    writeFileSync(lockPath, "999999999");
+    const release = acquireRunLock(lockPath);
+    expect(readFileSync(lockPath, "utf8")).toBe(String(process.pid));
+    release();
   });
 });
