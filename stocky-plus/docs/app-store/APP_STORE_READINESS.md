@@ -76,7 +76,14 @@ Steps only the owner can take:
 | Publish the privacy policy and terms; have counsel read them | `PRIVACY_POLICY_DRAFT.md` is an outline, not legal text. |
 | Choose the production host and give it a domain | The released app version still points at `example.com`, so install can only be tested through `shopify app dev`. |
 | Deploy the app configuration (`shopify app deploy`) | Not done by any lane. The compliance, catalog and `app_subscriptions/update` webhook subscriptions take effect only then. They are declared in `shopify.app.toml`; if the deploy uses another linked configuration file (for example `shopify.app.propo.toml` on the owner's computer, not in this repository), add the same subscriptions there first. |
+| Complete identity verification in the Partner account | Required for every developer who submits a new app, under Shopify's submission rules of 2026-11-10 ([changelog](https://shopify.dev/changelog/posts/shopify-app-store-submission-requirements-build-grow-then-expand)). Done from the Partner account before submitting. |
 | Submit the listing | After everything above. |
+
+Shopify's submission rules of 2026-11-10 (same changelog, checked 2026-12-22):
+
+- A rejected app waits before it can be resubmitted, and the wait gets longer with each repeated rejection. The post gives no durations; it points to the "App submission paused" section of the review guide. Submit only when every row above is done, and fix all review feedback before resubmitting.
+- An app with zero installs six months after listing is removed from the App Store automatically. Line up pilot installs for launch.
+- The minimum of 10 installs on full-priced Shopify stores applies before a developer lists an additional app. It does not apply to ProPo, which is IVYY's first app.
 
 ## Deployment requirements
 
