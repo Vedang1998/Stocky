@@ -9,7 +9,9 @@
  * before the delivery. Stocky's two exceptions apply: when stock is negative
  * the average becomes the landed cost of the delivery, and taking units back
  * out (a reversed receipt) leaves the average alone when it would leave stock
- * below zero. Stocktakes, adjustments and transfers never move it.
+ * below zero. Stocktakes, adjustments and transfers never move it. A reversal
+ * of the delivery that last moved the average puts back the average from
+ * before it (see `applyAverageCosts`).
  */
 import { Prisma } from "@prisma/client";
 import { dec, roundTo, type Decimal, type DecimalInput } from "./decimal";
@@ -25,6 +27,7 @@ export const AVERAGE_COST_RULES = [
   "KEPT_STOCK_WOULD_BE_NEGATIVE",
   "KEPT_NO_STOCK_LEFT",
   "KEPT_COST_WOULD_BE_NEGATIVE",
+  "RESTORED",
 ] as const;
 export type AverageCostRule = (typeof AVERAGE_COST_RULES)[number];
 
@@ -36,6 +39,7 @@ export const AVERAGE_COST_RULE_LABELS: Record<AverageCostRule, string> = {
   KEPT_STOCK_WOULD_BE_NEGATIVE: "Unchanged: stock would go below zero",
   KEPT_NO_STOCK_LEFT: "Unchanged: no stock left to average",
   KEPT_COST_WOULD_BE_NEGATIVE: "Unchanged: the average would go below zero",
+  RESTORED: "Put back: the reversed delivery was the last change",
 };
 
 export type AverageCostStep = {

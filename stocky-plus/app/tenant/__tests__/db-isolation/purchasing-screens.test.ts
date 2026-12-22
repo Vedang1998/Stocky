@@ -48,6 +48,8 @@ import {
   createPurchaseOrderDraft,
   transitionPurchaseOrder,
 } from "../../../services/purchasing/purchase-orders.server";
+import { saveCostSyncSetting } from "../../../lib/replenishment/settings.server";
+import { readCostSyncState } from "../../../services/purchasing/average-cost-sync.server";
 import { createSupplier } from "../../../services/purchasing/suppliers.server";
 import { searchVariants } from "../../../services/purchasing/variants.server";
 import { renderRoute, unsafeWirePaths } from "../../../test-utils/render-route";
@@ -1631,6 +1633,30 @@ describe("purchase-order pages", () => {
       expect(await prisma.purchaseOrder.count()).toBe(1);
       expect(await current(po.id)).toMatchObject({ version: po.version });
       expect(await prisma.purchaseOrderReceipt.count()).toBe(0);
+    });
+
+    it("lets a shop with no plan stop sending average costs to Shopify, but not start (R255-4)", async () => {
+      const route = await import("../../../routes/app.average-costs");
+      const path = "/app/average-costs";
+      process.env.FEATURE_COST_SYNC = "true";
+      try {
+        await saveCostSyncSetting(dbA, true);
+        await withoutPlan(prisma, SHOP_A_DOMAIN, async () => {
+          const stopped = await route.action(actionArgs(path, {}, { intent: "sync-off" }));
+          expect(stopped).toMatchObject({ ok: true });
+          expect(await readCostSyncState(dbA)).toEqual({ available: true, enabled: false });
+
+          for (const intent of ["sync-on", "send-now"]) {
+            await expect(route.action(actionArgs(path, {}, { intent }))).rejects.toMatchObject({
+              status: 403,
+            });
+          }
+          expect(await readCostSyncState(dbA)).toEqual({ available: true, enabled: false });
+        });
+      } finally {
+        delete process.env.FEATURE_COST_SYNC;
+        await saveCostSyncSetting(dbA, false);
+      }
     });
   });
 

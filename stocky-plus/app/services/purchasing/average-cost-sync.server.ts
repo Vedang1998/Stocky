@@ -150,12 +150,22 @@ export async function pushAverageCosts(
       await settle({ shopifyCostError: clip(error) });
       failed += 1;
     } else {
-      await settle({
+      const sentAt = new Date();
+      const recorded = await settle({
         shopifyCostPending: false,
         shopifyCost: cost,
-        shopifyCostSentAt: new Date(),
+        shopifyCostSentAt: sentAt,
         shopifyCostError: null,
       });
+      if (recorded.count === 0) {
+        // A receipt moved the average while this older figure was on its way
+        // (and its own send may already have gone): Shopify now holds what
+        // was sent here, so the current average waits to be sent again.
+        await db.variantAverageCost.updateMany({
+          where: { id: row.id },
+          data: { shopifyCostPending: true, shopifyCost: cost, shopifyCostSentAt: sentAt },
+        });
+      }
       sent += 1;
     }
   }

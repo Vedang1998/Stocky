@@ -665,6 +665,7 @@ enum AverageCostRule {
   KEPT_STOCK_WOULD_BE_NEGATIVE
   KEPT_NO_STOCK_LEFT
   KEPT_COST_WOULD_BE_NEGATIVE
+  RESTORED
 }
 
 /// A variant's current average unit cost in shop currency, Stocky's way
@@ -709,7 +710,8 @@ model AverageCostEvent {
   /// Available units across all locations just before; null for OPENING.
   stockBefore     Int?
   averageBefore   Decimal?             @db.Decimal(20, 6)
-  averageAfter    Decimal              @db.Decimal(20, 6)
+  /// Null only for RESTORED: the reversed delivery had set the first average.
+  averageAfter    Decimal?             @db.Decimal(20, 6)
   currencyCode    String               @db.VarChar(8)
   /// Where an OPENING cost came from, for example "shopify_cost".
   source          String?              @db.VarChar(32)

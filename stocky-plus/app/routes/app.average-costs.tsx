@@ -70,7 +70,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
         unitCost: money(row.unitCost, row.currencyCode),
         stockBefore: row.stockBefore === null ? "" : units(row.stockBefore),
         before: row.averageBefore === null ? "none" : money(row.averageBefore, row.currencyCode),
-        after: money(row.averageAfter, row.currencyCode),
+        after: row.averageAfter === null ? "none" : money(row.averageAfter, row.currencyCode),
         rule:
           row.source === "shopify_cost"
             ? "Cost per item in Shopify"
@@ -108,12 +108,13 @@ export const action = async ({ request }: ActionFunctionArgs) => {
   if (!sync.available) {
     return { ok: false, message: "Sending costs to Shopify is not available." };
   }
-  await requireActivePlanSnapshot(db, admin, { limits: false });
-
+  // Stopping is always allowed, also once the plan has ended.
   if (intent === "sync-off") {
     await saveCostSyncSetting(db, false);
     return { ok: true, message: "Average costs will no longer be sent to Shopify." };
   }
+  await requireActivePlanSnapshot(db, admin, { limits: false });
+
   if (intent === "sync-on") {
     await saveCostSyncSetting(db, true);
     return {
