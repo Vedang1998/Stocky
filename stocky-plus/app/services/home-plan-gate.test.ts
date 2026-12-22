@@ -674,4 +674,82 @@ describe("Home page plan gate (SEC-18)", () => {
       "Your last 30 days",
     );
   });
+
+  describe("trial-end reminder", () => {
+    const NOW = new Date("2026-12-20T12:00:00Z");
+    const settingsEndingIn = (hours: number | null) => ({
+      subscriptionActive: true,
+      subscriptionPlan: "growth",
+      subscriptionEndsAt: null,
+      trialEndsAt:
+        hours === null ? null : new Date(NOW.getTime() + hours * 3_600_000),
+    });
+
+    it("hands Home a notice with the days left and what the shop did, in the last three days", async () => {
+      vi.useFakeTimers({ now: NOW });
+      db.shopSettings.findUnique.mockResolvedValue(settingsEndingIn(50));
+      loadActivitySummary.mockResolvedValue({
+        ordersPlaced: 2,
+        receiptsPosted: 0,
+        countsCompleted: 1,
+      });
+
+      page.loaderData = await load();
+      const { default: Dashboard } = await import("../routes/app._index");
+      const html = renderToStaticMarkup(createElement(Dashboard));
+
+      expect(
+        (page.loaderData as { trialNotice: unknown }).trialNotice,
+      ).toEqual({
+        daysLeft: 3,
+        activitySummary: "2 orders placed and 1 stock count completed",
+      });
+      expect(html).toContain('heading="Your free trial ends in 3 days"');
+      expect(html).toContain("2 orders placed and 1 stock count completed");
+    });
+
+    it("shows nothing more than three days out, after the end passed since the last plan read, or without a trial", async () => {
+      vi.useFakeTimers({ now: NOW });
+      for (const hours of [73, -2, null]) {
+        db.shopSettings.findUnique.mockResolvedValue(settingsEndingIn(hours));
+        page.loaderData = await load();
+        const { default: Dashboard } = await import("../routes/app._index");
+
+        expect(
+          (page.loaderData as { trialNotice: unknown }).trialNotice,
+        ).toBeNull();
+        expect(renderToStaticMarkup(createElement(Dashboard))).not.toContain(
+          "Your free trial",
+        );
+      }
+    });
+
+    it("shows nothing beside the plan-ended banner when a stale snapshot still holds a trial end", async () => {
+      vi.useFakeTimers({ now: NOW });
+      db.shopSettings.findUnique.mockResolvedValue({
+        ...settingsEndingIn(50),
+        subscriptionEndsAt: new Date(NOW.getTime() - 3_600_000),
+      });
+
+      page.loaderData = await load();
+      const { default: Dashboard } = await import("../routes/app._index");
+      const html = renderToStaticMarkup(createElement(Dashboard));
+
+      expect(
+        (page.loaderData as { planActive: boolean }).planActive,
+      ).toBe(false);
+      expect(
+        (page.loaderData as { trialNotice: unknown }).trialNotice,
+      ).toBeNull();
+      expect(html).not.toContain("Your free trial");
+    });
+
+    it("shows nothing for a shop with no settings row yet", async () => {
+      db.shopSettings.findUnique.mockResolvedValue(null);
+
+      const data = (await load()) as { trialNotice: unknown };
+
+      expect(data.trialNotice).toBeNull();
+    });
+  });
 });

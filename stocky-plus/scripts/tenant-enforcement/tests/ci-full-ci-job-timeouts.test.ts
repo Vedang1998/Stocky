@@ -10,49 +10,16 @@
  * The workflow is read as text, like the scale-envelope tests do. A timeout
  * written as anything but a literal number is reported as missing.
  */
-import { readFileSync } from "node:fs";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-
-const REPO_ROOT = path.resolve(
-  path.dirname(fileURLToPath(import.meta.url)),
-  "../../../..",
-);
-const CI_WORKFLOW_PATH = path.join(REPO_ROOT, ".github/workflows/ci.yml");
+import {
+  readCiWorkflow,
+  runsUnderFullCi,
+  wholeSuites,
+  workflowJobs,
+  type WorkflowJob,
+} from "./ci-workflow";
 
 const FULL_CI_JOB_TIMEOUT_MINUTES = 120;
-
-interface WorkflowJob {
-  id: string;
-  /** The job's lines below its `<id>:` header, indentation kept. */
-  body: string;
-}
-
-function workflowJobs(yaml: string): WorkflowJob[] {
-  const lines = yaml.split("\n");
-  const jobsLine = lines.findIndex((line) => /^jobs:\s*$/.test(line));
-  if (jobsLine < 0) {
-    throw new Error("workflow has no jobs:");
-  }
-  const jobs: WorkflowJob[] = [];
-  for (const line of lines.slice(jobsLine + 1)) {
-    if (/^\S/.test(line)) break; // next top-level key
-    const header = line.match(/^ {2}([A-Za-z0-9_-]+):\s*$/);
-    if (header) {
-      jobs.push({ id: header[1], body: "" });
-    } else if (jobs.length > 0) {
-      jobs[jobs.length - 1].body += `${line}\n`;
-    }
-  }
-  return jobs;
-}
-
-function runsUnderFullCi(job: WorkflowJob): boolean {
-  return /^ {4}if:.*needs\.classify\.outputs\.full_ci == 'true'/m.test(
-    job.body,
-  );
-}
 
 function timeoutMinutes(job: WorkflowJob): number {
   const timeout = job.body.match(/^ {4}timeout-minutes:\s*(\d+)\s*$/m);
@@ -71,7 +38,7 @@ function fullCiJobTimeouts(yaml: string): Record<string, number> {
 }
 
 function runsMigrationSuite(job: WorkflowJob): boolean {
-  return /^ +run: npm run test:migrations\s*$/m.test(job.body);
+  return wholeSuites(job).includes("test:migrations");
 }
 
 const FIXTURE = `
@@ -100,7 +67,7 @@ jobs:
 
 describe("CI full-CI job timeouts", () => {
   it(`keeps every full-CI job at ${FULL_CI_JOB_TIMEOUT_MINUTES} minutes`, () => {
-    const timeouts = fullCiJobTimeouts(readFileSync(CI_WORKFLOW_PATH, "utf8"));
+    const timeouts = fullCiJobTimeouts(readCiWorkflow());
 
     expect(Object.keys(timeouts)).toContain("validate");
     for (const [job, minutes] of Object.entries(timeouts)) {
@@ -112,9 +79,7 @@ describe("CI full-CI job timeouts", () => {
   });
 
   it("runs the migration suite once per database version, under full CI, with that timeout", () => {
-    const jobs = workflowJobs(readFileSync(CI_WORKFLOW_PATH, "utf8")).filter(
-      runsMigrationSuite,
-    );
+    const jobs = workflowJobs(readCiWorkflow()).filter(runsMigrationSuite);
 
     expect(jobs.map((job) => job.id)).toEqual([
       "migrations",
