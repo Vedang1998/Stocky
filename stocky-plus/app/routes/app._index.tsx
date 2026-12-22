@@ -38,6 +38,7 @@ import {
   readPlanSnapshot,
   requireActivePlanSnapshot,
   snapshotAllowsChanges,
+  shopHadPlan,
   snapshotHasEnded,
 } from "../billing/entitlements.server";
 import { PlanRequiredBanner } from "../components/PlanRequiredBanner";
@@ -75,9 +76,10 @@ async function readShopToday(
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   const { admin, tenant, db, redirect } = await requireAdminTenant({ request });
 
-  // Opening the app without a plan goes to Shopify's plan selection (1.2.2).
-  // Home is where the app opens; other pages stay readable for export. Only
-  // the page load decides, not the open page's own refreshes (R219-3).
+  // Opening the app without ever having had a plan goes to Shopify's plan
+  // selection (1.2.2). Home is where the app opens; other pages stay readable
+  // for export. Only the page load decides, not the open page's own refreshes
+  // (R219-3).
   const planSelection =
     redirect && isAppPageLoad(request)
       ? await noPlanRedirectUrl({ admin, db })
@@ -119,6 +121,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
       ])
     : [null, null];
   const planActive = snapshotAllowsChanges(settings, now);
+  const planEnded = snapshotHasEnded(settings, now);
   // Over the plan's location or active variant limit (owner decision 4).
   // Home's only action, a catalog sync, stays open then: it is how the
   // counts come back down after the merchant archives or deactivates.
@@ -131,7 +134,10 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   return {
     plan: planSummary(settings, now),
     planActive,
-    planEnded: snapshotHasEnded(settings, now),
+    planEnded,
+    // Shopify confirmed the plan is over, unlike `planEnded`, which waits for
+    // the plan to be read again.
+    planLapsed: !planActive && !planEnded && (await shopHadPlan(db)),
     overLimit,
     nearLimit,
     lowStock: {
@@ -199,6 +205,7 @@ export default function Dashboard() {
     plan,
     planActive,
     planEnded,
+    planLapsed,
     overLimit,
     nearLimit,
     lowStock,
@@ -227,6 +234,7 @@ export default function Dashboard() {
         <PlanRequiredBanner
           records="Your ProPo records"
           ended={planEnded}
+          lapsed={planLapsed}
           overLimit={overLimit}
         />
       )}

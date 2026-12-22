@@ -195,6 +195,27 @@ function sameSnapshot(a: EntitlementSnapshot, b: EntitlementSnapshot): boolean {
   );
 }
 
+/**
+ * Marks the shop as having had a plan, when the plan being stored or the one
+ * it replaces is active. The mark is never taken back, so it tells a plan
+ * that ended from a shop that never chose one (`shopHadPlan`).
+ */
+function hadPlanMark(
+  next: EntitlementSnapshot,
+  wasActive = false,
+): { hadPlan?: true } {
+  return next.subscriptionActive || wasActive ? { hadPlan: true } : {};
+}
+
+/** Whether an active plan was ever stored for this shop. */
+export async function shopHadPlan(db: TenantDb): Promise<boolean> {
+  const settings = await db.shopSettings.findUnique({
+    where: { shop: db.authority.myshopifyDomain },
+    select: { hadPlan: true },
+  });
+  return settings?.hadPlan ?? false;
+}
+
 async function readSnapshot(
   db: TenantDb,
   shop: string,
@@ -221,9 +242,13 @@ async function updateSnapshot(
   db: TenantDb,
   shop: string,
   snapshot: EntitlementSnapshot,
+  wasActive: boolean,
 ): Promise<void> {
   try {
-    await db.shopSettings.update({ where: { shop }, data: snapshot });
+    await db.shopSettings.update({
+      where: { shop },
+      data: { ...snapshot, ...hadPlanMark(snapshot, wasActive) },
+    });
   } catch (error) {
     if (!isWriteConflict(error)) throw error;
     const current = await readSnapshot(db, shop);
@@ -246,15 +271,18 @@ export async function persistEntitlementSnapshot(
 
   if (current) {
     if (sameSnapshot(current, snapshot)) return;
-    await updateSnapshot(db, shop, snapshot);
+    await updateSnapshot(db, shop, snapshot, current.subscriptionActive);
     return;
   }
 
   try {
-    await db.shopSettings.create({ data: { shop, ...snapshot } });
+    await db.shopSettings.create({
+      data: { shop, ...snapshot, ...hadPlanMark(snapshot) },
+    });
   } catch (error) {
     if (!isUniqueViolation(error)) throw error;
-    await updateSnapshot(db, shop, snapshot);
+    // The request that created the row marked its own plan.
+    await updateSnapshot(db, shop, snapshot, false);
   }
 }
 
@@ -310,7 +338,7 @@ async function storeIfUnchanged(
       subscriptionEndsAt: expected.subscriptionEndsAt,
       trialEndsAt: expected.trialEndsAt,
     },
-    data: next,
+    data: { ...next, ...hadPlanMark(next, expected.subscriptionActive) },
   });
   if (count > 0) return next;
   console.info(

@@ -46,6 +46,32 @@ vi.mock("../lib/analytics/low-stock.server", () => ({
     lines: [],
   })),
 }));
+vi.mock("../lib/analytics/overdue-orders.server", () => ({
+  loadOverdueOrdersPreview: vi.fn(async () => ({ count: 0, lines: [] })),
+}));
+vi.mock("../lib/analytics/small-wins.server", () => ({
+  loadSmallWins: vi.fn(async () => ({
+    receivedOrders: { count: 0, lines: [] },
+    backInStock: null,
+  })),
+}));
+vi.mock("../lib/analytics/activity-summary.server", async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import("../lib/analytics/activity-summary.server")
+  >()),
+  loadActivitySummary: vi.fn(async () => ({
+    ordersPlaced: 0,
+    receiptsPosted: 0,
+    countsCompleted: 0,
+  })),
+}));
+vi.mock("../tenant/bootstrap.server", () => ({
+  readShopReportingProfile: vi.fn(async () => ({
+    ianaTimezone: "America/New_York",
+    currencyCode: "USD",
+    installedAt: new Date("2026-01-01T00:00:00Z"),
+  })),
+}));
 vi.mock("../services/setup-guide.server", () => ({
   loadSetupGuide: vi.fn(async () => ({
     steps: [],

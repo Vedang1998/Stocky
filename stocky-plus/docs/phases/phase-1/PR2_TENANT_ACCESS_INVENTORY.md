@@ -286,7 +286,7 @@ All 52 approved merchant-owned models must be covered below.
 | File | Symbol | Sites | Execution category | Models touched | Old access method | New access method | Authority source | Conversion status | Test evidence | Exception ID | Exception justification |
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | `app/billing/entitlements.server.ts` | `db.shopSettings.create` | 1 | other | ShopSettings | global prisma + shop string | TenantDb scoped by TenantAuthority | TenantAuthority | converted | test:tenant-access | — | — |
-| `app/billing/entitlements.server.ts` | `db.shopSettings.findUnique` | 2 | other | ShopSettings | global prisma + shop string | TenantDb scoped by TenantAuthority | TenantAuthority | converted | test:tenant-access | — | — |
+| `app/billing/entitlements.server.ts` | `db.shopSettings.findUnique` | 3 | other | ShopSettings | global prisma + shop string | TenantDb scoped by TenantAuthority | TenantAuthority | converted | test:tenant-access | — | — |
 | `app/billing/entitlements.server.ts` | `db.shopSettings.updateMany` | 1 | other | ShopSettings | global prisma + shop string | TenantDb scoped by TenantAuthority | TenantAuthority | converted | test:tenant-access | — | — |
 | `app/billing/entitlements.server.ts` | `db.shopSettings.update` | 1 | other | ShopSettings | global prisma + shop string | TenantDb scoped by TenantAuthority | TenantAuthority | converted | test:tenant-access | — | — |
 | `app/billing/plan-selection.server.ts` | `db.shopSettings.findUnique` | 1 | other | ShopSettings | global prisma + shop string | TenantDb scoped by TenantAuthority | TenantAuthority | converted | test:tenant-access | — | — |

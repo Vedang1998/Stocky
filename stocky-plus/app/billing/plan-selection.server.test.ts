@@ -38,6 +38,7 @@ function dbWith(
   stored: {
     subscriptionActive: boolean;
     subscriptionEndsAt?: Date | null;
+    hadPlan?: boolean;
   } | null,
 ) {
   const findUnique = vi.fn(async () => stored);
@@ -74,7 +75,11 @@ describe("noPlanRedirectUrl (1.2.2)", () => {
     expect(await noPlanRedirectUrl({ admin, db, env })).toBeNull();
     expect(findUnique).toHaveBeenCalledWith({
       where: { shop: SHOP },
-      select: { subscriptionActive: true, subscriptionEndsAt: true },
+      select: {
+        subscriptionActive: true,
+        subscriptionEndsAt: true,
+        hadPlan: true,
+      },
     });
     expect(readPlanWithTimeout).not.toHaveBeenCalled();
   });
@@ -187,7 +192,14 @@ describe("noPlanRedirectUrl (1.2.2)", () => {
     );
   });
 
-  it("decides on the stored plan by the change gate's rule, so a plan whose end has passed is read again (R219-2)", async () => {
+  it("keeps a shop whose plan has ended in the app, and still reads a plan it has just chosen (owner decision 2026-12-22)", async () => {
+    readPlanWithTimeout.mockResolvedValue({ state: "no_subscription" });
+    const { db } = dbWith({ subscriptionActive: false, hadPlan: true });
+    expect(await noPlanRedirectUrl({ admin, db, env })).toBeNull();
+    expect(readPlanWithTimeout).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves a stored plan whose end has passed to Home's own read (R219-2)", async () => {
     readPlanWithTimeout.mockResolvedValue({ state: "no_subscription" });
     const now = Date.UTC(2026, 11, 16, 12);
     const later = dbWith({
@@ -203,9 +215,10 @@ describe("noPlanRedirectUrl (1.2.2)", () => {
       subscriptionActive: true,
       subscriptionEndsAt: new Date(now - 1_000),
     });
-    expect(await noPlanRedirectUrl({ admin, db: ended.db, env, now })).toBe(
-      PLAN_PAGE,
-    );
+    expect(
+      await noPlanRedirectUrl({ admin, db: ended.db, env, now }),
+    ).toBeNull();
+    expect(readPlanWithTimeout).not.toHaveBeenCalled();
   });
 });
 

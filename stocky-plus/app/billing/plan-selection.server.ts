@@ -1,6 +1,6 @@
 import type { AdminGraphQLClient } from "../services/shopify-gql.server";
 import type { TenantDb } from "../tenant/tenant-db.server";
-import { snapshotAllowsChanges } from "./entitlements";
+import { snapshotAllowsChanges, snapshotHasEnded } from "./entitlements";
 import { describeFailure, readPlanWithTimeout } from "./entitlements.server";
 import { buildPlanSelectionUrl } from "./plan-selection";
 import { subscriptionSourceKind } from "./subscription-source.server";
@@ -62,15 +62,18 @@ export function isAppPageLoad(request: Request): boolean {
 }
 
 /**
- * Where to send a shop that opens the app without a plan: Shopify's plan
+ * Where to send a shop that opens the app and never had a plan: Shopify's plan
  * selection page (App Store requirement 1.2.2, owner decision 2026-12-11), or
- * null to show the app.
+ * null to show the app. A shop whose plan has ended is shown the app, where
+ * Home says so, so it can still reach its records (owner decision 2026-12-22).
  *
  * The stored plan answers first, by the rule the change gate uses
  * (`snapshotAllowsChanges`). Otherwise the plan is read from Shopify: a plan
  * chosen a moment ago reaches the stored plan only through that read or the
  * `app_subscriptions/update` webhook, so without it a merchant coming back
- * from plan selection would be sent straight back.
+ * from plan selection would be sent straight back, or told its plan has ended.
+ * A stored plan whose end has passed is left to Home's own read
+ * (`readPlanSnapshot`).
  *
  * The app is shown instead of redirecting when:
  * - the answer would come from the Admin API, which likely lists no App
@@ -78,6 +81,7 @@ export function isAppPageLoad(request: Request): boolean {
  * - the plan selection URL cannot be built (checked before any read);
  * - the subscription matches no plan in the catalog (Billing explains it);
  * - the read fails or is slow;
+ * - Shopify reports no plan, but one was stored for this shop before;
  * - Shopify reports no plan, but this shop was sent to plan selection in
  *   the last `PLAN_REDIRECT_PAUSE_MS`.
  */
@@ -95,9 +99,16 @@ export async function noPlanRedirectUrl({
   const shop = db.authority.myshopifyDomain;
   const stored = await db.shopSettings.findUnique({
     where: { shop },
-    select: { subscriptionActive: true, subscriptionEndsAt: true },
+    select: {
+      subscriptionActive: true,
+      subscriptionEndsAt: true,
+      hadPlan: true,
+    },
   });
-  if (snapshotAllowsChanges(stored, new Date(now))) return null;
+  const at = new Date(now);
+  if (snapshotAllowsChanges(stored, at) || snapshotHasEnded(stored, at)) {
+    return null;
+  }
 
   const url = planSelectionUrl(shop, env);
   if (!url) return null;
@@ -118,6 +129,7 @@ export async function noPlanRedirectUrl({
     );
     return null;
   }
+  if (stored?.hadPlan) return null;
   // The pause stops only the redirect: the read above still runs, so a plan
   // chosen a moment ago is stored when the merchant returns (R219-5).
   const last = lastPlanRedirect.get(shop);
