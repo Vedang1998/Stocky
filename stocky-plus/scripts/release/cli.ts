@@ -11,25 +11,20 @@
  * connected. Exits 0 only when every step and every verifier passed.
  */
 import { spawn } from "node:child_process";
-import {
-  getMigrationClient,
-  resolveMigrationDatabaseUrl,
-} from "../tenant-enforcement/connection";
-import { readAppSessions, waitForStoppedApp } from "./drain";
-import {
-  RELEASE_STEPS,
-  releaseEnvironment,
-  runRelease,
-  type ReleaseStep,
-} from "./release";
+import { getMigrationClient } from "../tenant-enforcement/connection";
+import { readAppSessions } from "./drain";
+import { releaseExitCode } from "./main";
+import type { ReleaseStep } from "./release";
 
-function runStep(step: ReleaseStep, env: NodeJS.ProcessEnv): Promise<number> {
+function spawnStep(
+  step: ReleaseStep,
+  env: NodeJS.ProcessEnv,
+): Promise<number | null> {
   const [file, ...args] = step.command;
   return new Promise((resolve, reject) => {
     const child = spawn(file, args, { env, stdio: "inherit" });
     child.on("error", reject);
-    // A step ended by a signal has no exit code; that is a failure.
-    child.on("close", (code) => resolve(code ?? 1));
+    child.on("close", resolve);
   });
 }
 
@@ -44,18 +39,12 @@ async function connectedAppSessions() {
   }
 }
 
-async function main(): Promise<number> {
-  const migrationUrl = resolveMigrationDatabaseUrl({ requireExplicit: true });
-  const env = releaseEnvironment(process.env, migrationUrl);
-  const outcome = await runRelease(RELEASE_STEPS, {
-    runStep: (step) => runStep(step, env),
-    waitForStoppedApp: () => waitForStoppedApp(connectedAppSessions),
-    log: (event) => console.log(JSON.stringify(event)),
-  });
-  return outcome.ok ? 0 : 1;
-}
-
-main()
+releaseExitCode({
+  env: process.env,
+  spawnStep,
+  readAppSessions: connectedAppSessions,
+  log: (event) => console.log(JSON.stringify(event)),
+})
   .then((exitCode) => process.exit(exitCode))
   .catch((error: unknown) => {
     console.error(
