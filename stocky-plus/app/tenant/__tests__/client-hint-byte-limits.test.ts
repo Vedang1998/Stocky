@@ -387,7 +387,7 @@ describe("a file-upload route's own multipart ceiling", () => {
   });
 });
 
-describe("the content type is read the way the route's formData() reads it (S251-4)", () => {
+describe("every body the route's formData() would read is inspected (S251-4, R376-1)", () => {
   const BOUNDARY = "----stockyboundary";
   const multipartBody = (shop: string) =>
     `--${BOUNDARY}\r\nContent-Disposition: form-data; name="shop"\r\n\r\n${shop}\r\n--${BOUNDARY}--\r\n`;
@@ -451,6 +451,48 @@ describe("the content type is read the way the route's formData() reads it (S251
     },
   );
 
+  // `formData()` takes a header written as a list and reads its last usable entry.
+  it.each([
+    ["a form type after another type", "text/plain, application/x-www-form-urlencoded"],
+    ["a form type before a wildcard", "application/x-www-form-urlencoded, */*"],
+    ["a form type with a trailing comma", "application/x-www-form-urlencoded,"],
+  ])("inspects a URL-encoded form sent with %s", async (_label, contentType) => {
+    const body = `shop=${SHOP_B_DOMAIN}`;
+    expect((await post(contentType, body).formData()).get("shop")).toBe(SHOP_B_DOMAIN);
+
+    await expect(
+      denyConflictingClientShop(post(contentType, body), shopA),
+    ).rejects.toMatchObject({ code: "client_shop_conflict" });
+    await expect(
+      denyConflictingClientShop(
+        post(contentType, `shop=${shopA.myshopifyDomain}`),
+        shopA,
+      ),
+    ).resolves.toBeUndefined();
+  });
+
+  it("inspects a multipart form whose type comes second in a list", async () => {
+    const contentType = `text/plain, multipart/form-data; boundary=${BOUNDARY}`;
+    const parsed = await post(contentType, multipartBody(SHOP_B_DOMAIN)).formData();
+    expect(parsed.get("shop")).toBe(SHOP_B_DOMAIN);
+
+    await expect(
+      denyConflictingClientShop(post(contentType, multipartBody(SHOP_B_DOMAIN)), shopA),
+    ).rejects.toMatchObject({ code: "client_shop_conflict" });
+  });
+
+  it.each([
+    ["a JSON type after another type", "text/plain, application/json"],
+    ["a JSON type before a form type", "application/json, application/x-www-form-urlencoded"],
+  ])("inspects a JSON body sent with %s", async (_label, contentType) => {
+    await expect(
+      denyConflictingClientShop(
+        post(contentType, JSON.stringify({ shop: SHOP_B_DOMAIN })),
+        shopA,
+      ),
+    ).rejects.toMatchObject({ code: "client_shop_conflict" });
+  });
+
   it("gives the upload ceiling to a multipart form only, not to a type that mentions one", async () => {
     const big = "x".repeat(1_500_000);
     const limits = { maxMultipartBytes: 2_000_000 };
@@ -471,12 +513,25 @@ describe("the content type is read the way the route's formData() reads it (S251
       body: form,
     });
     const boundary = upload.headers.get("content-type")!.split("boundary=")[1];
-    const upperCased = new Request(upload, {
-      headers: { "content-type": `MULTIPART/FORM-DATA; boundary=${boundary}` },
-    });
+    const withType = (contentType: string) =>
+      new Request(upload.clone(), { headers: { "content-type": contentType } });
+    for (const contentType of [
+      `MULTIPART/FORM-DATA; boundary=${boundary}`,
+      `multipart/form-data ; boundary=${boundary}`,
+    ]) {
+      await expect(
+        denyConflictingClientShop(withType(contentType), shopA, undefined, limits),
+      ).resolves.toBeUndefined();
+    }
+    // A list is read by the route as a form, but keeps the ordinary ceiling.
     await expect(
-      denyConflictingClientShop(upperCased, shopA, undefined, limits),
-    ).resolves.toBeUndefined();
+      denyConflictingClientShop(
+        withType(`text/plain, multipart/form-data; boundary=${boundary}`),
+        shopA,
+        undefined,
+        limits,
+      ),
+    ).rejects.toBeInstanceOf(RequestBodyTooLargeError);
   });
 });
 

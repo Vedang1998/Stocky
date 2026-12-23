@@ -304,15 +304,17 @@ export async function extractClientShopHints(
     }
   }
 
-  // The media type alone, compared the way `request.formData()` reads it:
-  // without parameters and without regard to case. A substring match would
-  // skip a form sent as `Multipart/Form-Data`, which the route still parses.
-  const mediaType = (request.headers.get("content-type") ?? "")
-    .split(";", 1)[0]
-    .trim()
-    .toLowerCase();
-  const isMultipart = mediaType === "multipart/form-data";
-  if (mediaType === "application/json" || mediaType.endsWith("+json")) {
+  // What is inspected is decided broadly: any header that names a JSON or a
+  // form type, in any letter case. `request.formData()` also accepts a list
+  // (`text/plain, application/x-www-form-urlencoded`) and reads its last usable
+  // entry, so an exact comparison would skip bodies the route still parses.
+  const contentType = (request.headers.get("content-type") ?? "").toLowerCase();
+  // The larger upload ceiling is decided narrowly: only a header that is one
+  // media type, `multipart/form-data`, with or without parameters. A header
+  // that merely mentions it keeps the ordinary ceiling.
+  const isMultipart =
+    contentType.split(";", 1)[0].trim() === "multipart/form-data";
+  if (contentType.includes("application/json") || contentType.includes("+json")) {
     const buffer = await readBodyBytes(request);
     if (buffer.byteLength === 0) return hints;
     let raw: string;
@@ -335,8 +337,8 @@ export async function extractClientShopHints(
       );
     }
   } else if (
-    mediaType === "application/x-www-form-urlencoded" ||
-    isMultipart
+    contentType.includes("application/x-www-form-urlencoded") ||
+    contentType.includes("multipart/form-data")
   ) {
     // Measure the complete encoded request body (includes multipart file parts)
     // before parsing. Do not sum fields independently as a substitute.
