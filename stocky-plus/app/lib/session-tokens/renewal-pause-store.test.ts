@@ -136,11 +136,12 @@ describe("remembering Shopify's refusals (#371)", () => {
     }
   });
 
-  it("keeps a pause written by another process to the longest pause there is", async () => {
+  it("does not take a value that ends later than any pause for a pause, however often it is read", async () => {
     let time = START;
     const redis = fakeRedis(() => time);
-    // Written by a process whose clock is a day ahead.
-    redis.values.set(`propo:offline-token-renewal:pause:${SHOP}`, {
+    const key = `propo:offline-token-renewal:pause:${SHOP}`;
+    // Written by a process whose clock is a day ahead, or by mistake.
+    redis.values.set(key, {
       value: JSON.stringify({ ...THROTTLED, until: START + 24 * 3_600_000 }),
       expiresAt: START + 24 * 3_600_000,
     });
@@ -149,14 +150,39 @@ describe("remembering Shopify's refusals (#371)", () => {
       () => time,
     );
 
+    expect(await store.get(SHOP)).toBeNull();
+    time += LONGEST_RENEWAL_PAUSE_MS;
+    expect(await store.get(SHOP)).toBeNull();
+    expect(LONGEST_RENEWAL_PAUSE_MS).toBe(120_000);
+
+    // The refusal that the early request then gets is stored and kept.
+    await store.set(SHOP, { ...THROTTLED, until: time + 30_000 });
     expect(await store.get(SHOP)).toEqual({
       ...THROTTLED,
-      until: START + LONGEST_RENEWAL_PAUSE_MS,
+      until: time + 30_000,
     });
-    expect(LONGEST_RENEWAL_PAUSE_MS).toBe(120_000);
-    // An honest pause is passed on as it is.
-    await store.set("pause-b.myshopify.com", THROTTLED);
-    time += 1_000;
-    expect(await store.get("pause-b.myshopify.com")).toEqual(THROTTLED);
+  });
+
+  it("takes the longest pause from a process whose clock is a few seconds ahead, and ends it when it says", async () => {
+    let time = START;
+    const redis = fakeRedis(() => time);
+    const longest = {
+      ...THROTTLED,
+      until: START + LONGEST_RENEWAL_PAUSE_MS + 3_000,
+    };
+    redis.values.set(`propo:offline-token-renewal:pause:${SHOP}`, {
+      value: JSON.stringify(longest),
+      expiresAt: START + 24 * 3_600_000,
+    });
+    const store = createRenewalPauseStore(
+      async () => redis as never,
+      () => time,
+    );
+
+    expect(await store.get(SHOP)).toEqual(longest);
+    time = longest.until - 1;
+    expect(await store.get(SHOP)).toEqual(longest);
+    time = longest.until;
+    expect(await store.get(SHOP)).toBeNull();
   });
 });
