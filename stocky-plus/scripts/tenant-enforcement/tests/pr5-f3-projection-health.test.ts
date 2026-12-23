@@ -165,7 +165,6 @@ describe("PR5-F3 projection pending/retry/health PostgreSQL integration", () => 
           shopifyGid: "gid://shopify/ProductVariant/2",
         },
       ],
-      completedObservationCycles: 0,
     });
     expect(result).toMatchObject({
       status: "FAILED",
@@ -199,15 +198,18 @@ describe("PR5-F3 projection pending/retry/health PostgreSQL integration", () => 
     expect(evidence.projectionFailedCount).toBe(0);
   });
 
-  it("bounded recovery processes pending identities without canonical reapply", async () => {
+  it("recovery processes pending identities without canonical reapply", async () => {
     const before = await seedProduct("PROJECTION_PENDING");
     const result = await recoverPendingCompatibilityProjection({
       authority,
-      completedObservationCycles: 0,
-      limit: 1,
     });
     const after = await prisma.shopifyProductFact.findFirstOrThrow();
-    expect(result).toEqual({ attempted: 1, failed: false });
+    expect(result).toEqual({
+      handedOver: 1,
+      projected: 0,
+      failed: 0,
+      finished: true,
+    });
     expect(after.title).toBe(before.title);
     expect(after.existenceResponseGen).toBe(before.existenceResponseGen);
     expect(after.compatibilityProjectionState).toBe("HEALTHY");
@@ -215,11 +217,8 @@ describe("PR5-F3 projection pending/retry/health PostgreSQL integration", () => 
 
   it("empty projection recovery is a no-op", async () => {
     expect(
-      await recoverPendingCompatibilityProjection({
-        authority,
-        completedObservationCycles: 0,
-      }),
-    ).toEqual({ attempted: 0, failed: false });
+      await recoverPendingCompatibilityProjection({ authority }),
+    ).toEqual({ handedOver: 0, projected: 0, failed: 0, finished: true });
   });
 
   it("FX-PROJ-007 processing disabled prevents projection writes", async () => {

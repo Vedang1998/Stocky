@@ -8,6 +8,7 @@ import { dispatchPendingJobs } from "../../sync/dispatcher.server";
 import { assertCanonicalWriterCapacityAtStartup } from "./catalog-facts/capacity";
 import { startPrivacyMaintenanceLoop } from "../../privacy/maintenance.server";
 import { startStrandedJobRecoveryLoop } from "./stranded-job-recovery";
+import { startExpiredAttemptRecoveryLoop } from "./expired-attempt-recovery";
 import { startDailyStockSnapshotLoop } from "./daily-stock-snapshots";
 import { startNightlyOrderReconcileLoop } from "./order-facts-nightly";
 
@@ -49,6 +50,7 @@ async function main() {
   }
 
   startStrandedJobRecoveryLoop();
+  startExpiredAttemptRecoveryLoop();
   startPrivacyMaintenanceLoop();
   startDailyStockSnapshotLoop();
   startNightlyOrderReconcileLoop();
