@@ -700,13 +700,13 @@ describe("something deleted in Shopify", () => {
       await product(1, [11]);
       await product(2, [21]);
       await sync("run-1");
-      shopify.variants.delete(1);
-      await webhook("products/update", { id: 1 });
+      shopify.variants.delete(2);
+      await webhook("products/update", { id: 2 });
       await settle("run-1");
       expect((await states("ABSENT")).products).toBe(0);
       await sync("run-2");
       await settle("run-2");
-      expect(await listed(11, 21)).toEqual([21]);
+      expect(await listed(11, 21)).toEqual([11]);
     });
 
     it("is not removed while the app may not read inventory any more", async () => {
