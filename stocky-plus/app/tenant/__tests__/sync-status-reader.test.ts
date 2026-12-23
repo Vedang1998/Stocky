@@ -199,6 +199,89 @@ describe("catalog sync status reader", () => {
     expect(b.map((row) => row.syncing)).toEqual([true, true, true]);
   });
 
+  // Created in its end state: a finished job cannot be reached by an update.
+  async function seedGivenUpSync(shopId: string, at: string, gaveUpAt: string) {
+    await prisma.durableJob.create({
+      data: {
+        shopId,
+        jobType: "catalog-sync",
+        source: "catalog_sync",
+        queueName: "cron",
+        payloadSchemaVersion: "test",
+        sanitizedPayload: {},
+        payloadDigest: "test-digest",
+        idempotencyKey: `catalog-sync:${shopId}:${at}`,
+        correlationId: `corr-${shopId}-catalog-sync-${at}`,
+        authorityVersion: "v1",
+        state: "DEAD_LETTERED",
+        createdAt: new Date(at),
+        deadLetteredAt: new Date(gaveUpAt),
+      },
+    });
+  }
+
+  const statesOf = (rows: Awaited<ReturnType<typeof readCatalogSyncStatus>>) =>
+    rows.map((row) => row.state);
+
+  // Issue #352: the store's sync gave up after its three exports had
+  // succeeded, and Home kept saying it was finishing up.
+  it("reports what a sync that gave up did not finish as failed", async () => {
+    await prisma.syncHealth.createMany({
+      data: ["locations", "catalog", "inventory_levels"].map((syncDomain) => ({
+        shopId: shopAId,
+        syncDomain,
+        state: "DEGRADED" as const,
+        detailCode: "compatibility_projection_pending",
+      })),
+    });
+    await seedGivenUpSync(shopAId, "2026-11-11T09:00:00Z", "2026-11-11T11:00:00Z");
+    await seedRun(shopAId, "locations", "SUCCEEDED", "2026-11-11T09:00:05Z");
+    const a = authority(shopAId, SHOP_A_DOMAIN);
+    expect(statesOf(await readCatalogSyncStatus(a))).toEqual([
+      "DEGRADED",
+      "FAILED",
+      "FAILED",
+    ]);
+
+    await seedRun(shopAId, "catalog", "SUCCEEDED", "2026-11-11T09:30:00Z");
+    await seedRun(shopAId, "inventory_levels", "SUCCEEDED", "2026-11-11T10:00:00Z");
+    // The stock came in, but copying it was not finished.
+    expect(statesOf(await readCatalogSyncStatus(a))).toEqual([
+      "DEGRADED",
+      "DEGRADED",
+      "FAILED",
+    ]);
+    expect(
+      statesOf(await readCatalogSyncStatus(authority(shopBId, SHOP_B_DOMAIN))),
+    ).toEqual(["NEVER_STARTED", "NEVER_STARTED", "NEVER_STARTED"]);
+  });
+
+  it("shows a sync that gave up on Home with what to do, until the next one starts", async () => {
+    await seedGivenUpSync(shopAId, "2026-11-11T09:00:00Z", "2026-11-11T11:00:00Z");
+
+    const failed = await homeAs(SHOP_A_DOMAIN);
+    expect(failed.syncStatus.inProgress).toBe(false);
+    expect(failed.syncStatus.attention).toMatchObject({
+      tone: "critical",
+      heading: "The last sync did not finish",
+      message: expect.stringContaining("Sync again"),
+    });
+
+    await seedJob(shopAId, "catalog-sync", "2026-11-11T12:00:00Z");
+    const again = await homeAs(SHOP_A_DOMAIN);
+    expect(again.syncStatus.inProgress).toBe(true);
+    expect(again.syncStatus.attention).toBeNull();
+  });
+
+  it("goes on syncing until the stock that came in is copied", async () => {
+    await seedJob(shopAId, "catalog-sync", "2026-11-11T09:00:00Z");
+    for (const syncDomain of ["locations", "catalog", "inventory_levels"]) {
+      await seedRun(shopAId, syncDomain, "SUCCEEDED", "2026-11-11T09:01:00Z");
+    }
+    const rows = await readCatalogSyncStatus(authority(shopAId, SHOP_A_DOMAIN));
+    expect(rows.map((row) => row.syncing)).toEqual([false, false, true]);
+  });
+
   it("takes the most recent successful run and ignores runs that did not succeed", async () => {
     await seedRun(shopAId, "inventory_levels", "SUCCEEDED", "2026-11-08T10:00:00Z");
     await seedRun(shopAId, "inventory_levels", "SUCCEEDED", "2026-11-10T10:00:00Z");
