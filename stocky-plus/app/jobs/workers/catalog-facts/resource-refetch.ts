@@ -423,10 +423,10 @@ export function catalogRefetchRetryDelayMs(attemptNumber: number): number {
 }
 
 /**
- * Shopify returned a live resource but the applicator stored no fact for it:
- * another read of the same resource is still in flight or finished while this
- * one was running, or the response was incomplete. Nothing is recorded as
- * applied, so the job runs again with a fresh read.
+ * What Shopify returned was not stored: an older read of the same resource is
+ * still in flight, or a live resource got no fact because another read finished
+ * while this one was running or the response was incomplete. Nothing is
+ * recorded as applied, so the job runs again with a fresh read.
  */
 export class CatalogFactNotStoredError extends Error {
   readonly code = "catalog_fact_not_stored";
@@ -635,8 +635,8 @@ async function applyChunkWithReceipt(
                 // Throwing rolls the receipt back with the rest, so the retry
                 // is a real second attempt and not an "already applied" no-op.
                 if (
-                  item.existenceKind === "LIVE_REFETCH" &&
-                  row.factId == null
+                  row.outcome === "blocked" ||
+                  (item.existenceKind === "LIVE_REFETCH" && row.factId == null)
                 ) {
                   throw new CatalogFactNotStoredError(
                     item.identity,
@@ -716,6 +716,8 @@ export type CatalogFactWebhookRefetchResult = {
     | "tombstone_held"
     | "covered_by_later_read";
   canonicalOutcome?: string;
+  /** Kept with the job's attempt; read by isCoveredByLaterRead. */
+  coversEarlierChanges?: boolean;
 };
 
 export async function applyCatalogFactWebhookRefetch(
@@ -737,9 +739,9 @@ const LATER_READ_MARGIN_MS = 5_000;
  * Shopify sends one webhook per change, and a job reads the resource as it is
  * now, not as it was at the change. So when webhooks of one product have piled
  * up, the first job to run brings in all of the changes, and the others have
- * nothing left to do: true when a job of the same kind, which has succeeded,
- * began to read the resource after this webhook had arrived. Deletes and
- * disconnects always run, because they also record what the signal said.
+ * nothing left to do: true when a job of the same kind began to read the
+ * resource after this webhook had arrived, and stored all that it read. Deletes
+ * and disconnects always run, because they also record what the signal said.
  */
 async function isCoveredByLaterRead(
   input: CatalogFactWebhookRefetchInput,
@@ -761,17 +763,18 @@ async function isCoveredByLaterRead(
     select: { durableJobId: true },
   });
   if (!later) return false;
-  const job = await getControlPlanePrisma().durableJob.findFirst({
+  const attempt = await getControlPlanePrisma().jobAttempt.findFirst({
     where: {
-      id: later.durableJobId,
+      durableJobId: later.durableJobId,
       shopId: input.authority.shopId,
-      state: "SUCCEEDED",
+      outcome: "SUCCEEDED",
+      resultMetadata: { path: ["coversEarlierChanges"], equals: true },
       // A job of another kind may have read the product without its variants.
-      jobType: { startsWith: `webhook:${resource}/` },
+      durableJob: { jobType: { startsWith: `webhook:${resource}/` } },
     },
     select: { id: true },
   });
-  return job != null;
+  return attempt != null;
 }
 
 async function refetchAndApply(
@@ -865,6 +868,7 @@ async function refetchAndApply(
     throw new Error("catalog_refetch_batch_size_invalid");
   }
   const stored: CanonicalFactIdentity[] = [];
+  let coversEarlierChanges = true;
   const apply = async (
     chunk: readonly DirectCanonicalObservation[],
     applicationKey: string,
@@ -877,9 +881,14 @@ async function refetchAndApply(
     );
     if (applied.status === "already_applied") {
       stored.push(...chunk.map((item) => item.identity));
+      // How the earlier attempt ended for these is not known here.
+      coversEarlierChanges = false;
     } else {
       for (const row of applied.results) {
         if (row.factId != null) stored.push(row.identity);
+        coversEarlierChanges &&=
+          (row.outcome === "applied" || row.outcome === "noop") &&
+          row.diagnosticState == null;
       }
     }
     return applied;
@@ -897,7 +906,7 @@ async function refetchAndApply(
       `parent:${canonicalIdentityKeyForReceipt(parent.identity)}`,
     );
   }
-  const applied = await apply([observation], "0");
+  const applied = await apply([observation], "resource");
   let applicationStatus = applied.status;
 
   if (
@@ -954,5 +963,6 @@ async function refetchAndApply(
   return {
     applicationStatus,
     canonicalOutcome: applied.results[0]?.outcome,
+    coversEarlierChanges,
   };
 }
