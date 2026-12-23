@@ -3,7 +3,10 @@
  * is over, and a Redis outage does not stop renewals.
  */
 import { describe, expect, it } from "vitest";
-import type { RenewalPause } from "./offline-token-renewal.server";
+import {
+  LONGEST_RENEWAL_PAUSE_MS,
+  type RenewalPause,
+} from "./offline-token-renewal.server";
 import { createRenewalPauseStore } from "./renewal-pause-store.server";
 
 const SHOP = "pause-a.myshopify.com";
@@ -112,5 +115,48 @@ describe("remembering Shopify's refusals (#371)", () => {
     );
 
     expect(await store.get(SHOP)).toBeNull();
+  });
+
+  it("does not take a time without a refusal for a pause", async () => {
+    const redis = fakeRedis(() => START);
+    const store = createRenewalPauseStore(
+      async () => redis as never,
+      () => START,
+    );
+    for (const value of [
+      { until: START + 30_000 },
+      { until: START + 30_000, refusal: null },
+      { until: START + 30_000, refusal: { kind: "renewed" } },
+    ]) {
+      redis.values.set(`propo:offline-token-renewal:pause:${SHOP}`, {
+        value: JSON.stringify(value),
+        expiresAt: START + 60_000,
+      });
+      expect(await store.get(SHOP)).toBeNull();
+    }
+  });
+
+  it("keeps a pause written by another process to the longest pause there is", async () => {
+    let time = START;
+    const redis = fakeRedis(() => time);
+    // Written by a process whose clock is a day ahead.
+    redis.values.set(`propo:offline-token-renewal:pause:${SHOP}`, {
+      value: JSON.stringify({ ...THROTTLED, until: START + 24 * 3_600_000 }),
+      expiresAt: START + 24 * 3_600_000,
+    });
+    const store = createRenewalPauseStore(
+      async () => redis as never,
+      () => time,
+    );
+
+    expect(await store.get(SHOP)).toEqual({
+      ...THROTTLED,
+      until: START + LONGEST_RENEWAL_PAUSE_MS,
+    });
+    expect(LONGEST_RENEWAL_PAUSE_MS).toBe(120_000);
+    // An honest pause is passed on as it is.
+    await store.set("pause-b.myshopify.com", THROTTLED);
+    time += 1_000;
+    expect(await store.get("pause-b.myshopify.com")).toEqual(THROTTLED);
   });
 });

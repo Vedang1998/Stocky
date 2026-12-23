@@ -1,8 +1,9 @@
 import IORedis from "ioredis";
-import type {
-  RenewalPause,
-  RenewalPauseStore,
-  RenewalRefusal,
+import {
+  LONGEST_RENEWAL_PAUSE_MS,
+  type RenewalPause,
+  type RenewalPauseStore,
+  type RenewalRefusal,
 } from "./offline-token-renewal.server";
 
 const KEY_PREFIX = "propo:offline-token-renewal:pause:";
@@ -36,12 +37,21 @@ function isRefusal(value: unknown): value is RenewalRefusal {
   return kind === "throttled" || kind === "unavailable" || kind === "refused";
 }
 
-function parsePause(raw: string | null): RenewalPause | null {
+/**
+ * A pause as another process wrote it down. Its end was set by that
+ * process's clock, so it is kept to the longest pause this code ever sets:
+ * a wrong clock, or a wrong value in Redis, cannot stop a store's renewals
+ * for longer.
+ */
+function parsePause(raw: string | null, now: number): RenewalPause | null {
   if (raw === null) return null;
   try {
     const parsed = JSON.parse(raw) as { until?: unknown; refusal?: unknown };
     return typeof parsed.until === "number" && isRefusal(parsed.refusal)
-      ? { until: parsed.until, refusal: parsed.refusal }
+      ? {
+          until: Math.min(parsed.until, now + LONGEST_RENEWAL_PAUSE_MS),
+          refusal: parsed.refusal,
+        }
       : null;
   } catch {
     return null;
@@ -75,6 +85,7 @@ export function createRenewalPauseStore(
               client.get(KEY_PREFIX + shop),
               COMMAND_TIMEOUT_MS,
             ),
+            now(),
           );
         }
       } catch {
