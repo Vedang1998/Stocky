@@ -33,23 +33,35 @@ export type JsonlCompletenessFailureCode =
   | "root_object_count_mismatch"
   | "batch_apply_failed";
 
-export type JsonlStreamResult =
-  | {
-      status: "COMPLETE";
-      streamedObjectCount: string;
-      streamedRootObjectCount: string;
-      lastParsedLineOrdinal: number;
-      lastAppliedLineOrdinal: number;
-    }
-  | {
-      status: "PARTIAL_FAILURE";
-      failureCode: JsonlCompletenessFailureCode;
-      failureSummary: string;
-      streamedObjectCount: string;
-      streamedRootObjectCount: string;
-      lastParsedLineOrdinal: number;
-      lastAppliedLineOrdinal: number;
-    };
+/**
+ * Where a later read of the same export can start: the first byte of a line,
+ * and what came before it. `lines` and `roots` keep the completeness counts
+ * exact although the skipped bytes are never read again.
+ */
+export type JsonlResumePoint = {
+  byteOffset: number;
+  lines: number;
+  roots: number;
+};
+
+export type JsonlStreamReach = {
+  streamedObjectCount: string;
+  streamedRootObjectCount: string;
+  lastParsedLineOrdinal: number;
+  lastAppliedLineOrdinal: number;
+};
+
+export type JsonlStreamResult = JsonlStreamReach &
+  (
+    | { status: "COMPLETE" }
+    /** The caller asked to stop between two batches; all so far are applied. */
+    | { status: "PAUSED" }
+    | {
+        status: "PARTIAL_FAILURE";
+        failureCode: JsonlCompletenessFailureCode;
+        failureSummary: string;
+      }
+  );
 
 export type MappedJsonlLine = {
   observations: CanonicalObservation[];
