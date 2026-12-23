@@ -438,16 +438,15 @@ export const ACCESS_EXCEPTIONS: AccessException[] = [
     path: "app/sync/__tests__/retired-abc-jobs.test.ts",
     category: "migration_tests",
     reason:
-      "Applies migration 20261218200000_retire_abc_analysis_jobs to seeded DurableJob rows on the disposable PostgreSQL harness",
+      "Seeds DurableJob rows of the retired ABC type for two-role assertions on the disposable PostgreSQL harness",
     permittedModelsOrOperations: [
       "PrismaClient construction for test DB lifecycle",
       "TRUNCATE via raw SQL in beforeEach",
-      "Running the migration file's SQL via raw SQL",
     ],
     productionRuntime: "no",
     owner: "phase-1-pr4-sync-control-plane",
     expirationPhaseOrRemovalCondition:
-      "Remove with the retire_abc_analysis_jobs migration test",
+      "Remove together with cancelRetiredAbcJobs",
   },
   {
     id: "EX-SYNC-TEST-REINSTALL-FIRST-REQUEST-001",

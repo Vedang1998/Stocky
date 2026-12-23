@@ -1,24 +1,19 @@
 /**
- * Migration 20261218200000_retire_abc_analysis_jobs: every open job of the
- * retired weekly ABC type is cancelled; finished ones and other job types
- * are left alone, and running it twice changes nothing more.
+ * What a worker does at start with jobs of the retired weekly ABC type: every
+ * open one is cancelled; finished ones and other job types are left alone,
+ * and running it twice changes nothing more.
  */
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { PrismaClient, type DurableJobState } from "@prisma/client";
-import { resetControlPlanePrismaForTests } from "../control-plane-db.server";
+import {
+  getControlPlanePrisma,
+  resetControlPlanePrismaForTests,
+} from "../control-plane-db.server";
+import { cancelRetiredAbcJobs } from "../dispatcher.server";
 import { resetTenantJobEnvelopeSecretCache } from "../../tenant/job-envelope.server";
 import { forceCancellableStateForTests } from "./test-state-helpers";
 
 const SHOP = "retired-abc-jobs.myshopify.com";
-const MIGRATION_SQL = readFileSync(
-  join(
-    process.cwd(),
-    "prisma/migrations/20261218200000_retire_abc_analysis_jobs/migration.sql",
-  ),
-  "utf8",
-);
 const OPEN_STATES = [
   "PENDING",
   "DISPATCH_LEASED",
@@ -84,6 +79,18 @@ describe("retire the weekly ABC analysis job", () => {
     return row.id;
   }
 
+  // As a superuser the clean-up works whatever the policies say, so the test
+  // below proves something only when it runs as the worker's own role.
+  it("runs as a role that row security applies to", async () => {
+    const [role] = await getControlPlanePrisma().$queryRaw<
+      Array<{ name: string; bypasses: boolean }>
+    >`
+      SELECT rolname AS name, (rolsuper OR rolbypassrls) AS bypasses
+      FROM pg_roles WHERE rolname = current_user
+    `;
+    expect(role).toEqual({ name: "stocky_control_plane", bypasses: false });
+  });
+
   it("cancels open ABC jobs only, and is safe to run again", async () => {
     const open = new Map<string, DurableJobState>();
     for (const state of OPEN_STATES) {
@@ -104,8 +111,8 @@ describe("retire the weekly ABC analysis job", () => {
     });
     expect(new Map(states.map((r) => [r.id, r.state]))).toEqual(open);
 
-    expect(await prisma.$executeRawUnsafe(MIGRATION_SQL)).toBe(open.size);
-    expect(await prisma.$executeRawUnsafe(MIGRATION_SQL)).toBe(0);
+    expect(await cancelRetiredAbcJobs()).toBe(open.size);
+    expect(await cancelRetiredAbcJobs()).toBe(0);
 
     const after = await prisma.durableJob.findMany({
       select: {
