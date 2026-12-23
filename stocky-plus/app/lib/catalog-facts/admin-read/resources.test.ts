@@ -6,12 +6,15 @@ import {
   readInventoryItem,
   readInventoryLevelById,
   readInventoryLevelByPair,
+  readLocation,
   readProduct,
   readProductVariant,
   readProductVariants,
   readShopCurrencyCode,
   InventoryLevelIdentityMismatchError,
 } from "./resources";
+import { CanonicalAdminReadError } from "./execute";
+import type { CatalogAdminReadClient } from "./types";
 import { createMockAdmin } from "./__tests__/mock-admin";
 
 describe("PR5-F2A direct resource readers", () => {
@@ -397,5 +400,48 @@ describe("PR5-F2A readInventoryLevelById identity (NEW-CLAUDE-PR5F2A-S01)", () =
   it("returns null when the top-level inventoryLevel object is null", async () => {
     const admin = byIdAdmin(null);
     await expect(readInventoryLevelById(admin, requestedGid)).resolves.toBeNull();
+  });
+});
+
+describe("a direct read whose answer lacks the resource", () => {
+  const id = "gid://shopify/Product/1";
+  const level = { inventoryItemGid: id, locationGid: id };
+
+  it.each([
+    ["product", (admin: CatalogAdminReadClient) => readProduct(admin, id)],
+    [
+      "productVariant",
+      (admin: CatalogAdminReadClient) => readProductVariant(admin, id),
+    ],
+    [
+      "inventoryItem",
+      (admin: CatalogAdminReadClient) => readInventoryItem(admin, id),
+    ],
+    ["location", (admin: CatalogAdminReadClient) => readLocation(admin, id)],
+    [
+      "inventoryItem",
+      (admin: CatalogAdminReadClient) => readInventoryLevelByPair(admin, level),
+    ],
+  ])(
+    "fails without %s, and is null only when Shopify says so",
+    async (field, read) => {
+      for (const data of [null, {}]) {
+        await expect(read(createMockAdmin(() => ({ data })))).rejects.toThrow(
+          `has no ${field}`,
+        );
+      }
+      await expect(
+        read(createMockAdmin(() => ({ data: { [field]: null } }))),
+      ).resolves.toBeNull();
+    },
+  );
+
+  it("fails when an item is returned without its stock level", async () => {
+    await expect(
+      readInventoryLevelByPair(
+        createMockAdmin(() => ({ data: { inventoryItem: { id } } })),
+        level,
+      ),
+    ).rejects.toThrow("has no inventoryLevel");
   });
 });

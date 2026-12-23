@@ -182,6 +182,7 @@ const ENFORCEMENT_FILES = [
   "scripts/tenant-enforcement/tests/pr5-f3-webhook-refetch.test.ts",
   "scripts/tenant-enforcement/tests/large-store-projection.test.ts",
   "scripts/tenant-enforcement/tests/large-store-sync.test.ts",
+  "scripts/tenant-enforcement/tests/deleted-products.test.ts",
   "scripts/tenant-enforcement/tests/pr6-a-order-fact-foundation.test.ts",
   "scripts/tenant-enforcement/tests/pr6-d-observation-wait.test.ts",
   "scripts/tenant-enforcement/tests/inventory-operation-ledger.test.ts",

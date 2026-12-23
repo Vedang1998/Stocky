@@ -1087,11 +1087,16 @@ describe("PR5-F3 authoritative webhook refetch and R-165", () => {
       const deletion = {
         ...baseInput(
           authority,
-          admin((query) =>
-            query.includes("query CatalogFactProduct(")
-              ? { data: { product: null } }
-              : undefined,
-          ),
+          admin((query, variables) => {
+            if (query.includes("query CatalogFactProductVariants(")) {
+              return {
+                data: { nodes: (variables.ids as string[]).map(() => null) },
+              };
+            }
+            if (query.includes("query CatalogFactProduct(")) {
+              return { data: { product: null } };
+            }
+          }),
         ),
         ...PRODUCT,
         topic: "products/delete" as const,

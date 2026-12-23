@@ -29,7 +29,7 @@ export interface CatalogAdminReadClient {
   graphql: (
     query: string,
     options?: { variables?: Record<string, unknown> },
-  ) => Promise<{ json: () => Promise<unknown> }>;
+  ) => Promise<{ status?: number; json: () => Promise<unknown> }>;
 }
 
 export type AdminGraphQLError = {

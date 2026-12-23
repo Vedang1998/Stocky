@@ -34,7 +34,11 @@ function sleep(ms: number): Promise<void> {
 
 function isThrottled(errors: AdminGraphQLError[] | undefined): boolean {
   return Boolean(
-    errors?.some((error) => error.message.toLowerCase().includes("throttled")),
+    errors?.some(
+      (error) =>
+        error.extensions?.code === "THROTTLED" ||
+        error.message.toLowerCase().includes("throttled"),
+    ),
   );
 }
 
@@ -48,6 +52,11 @@ export async function executeAdminReadQuery<T>(
 
   for (let attempt = 0; attempt < MAX_RETRIES; attempt++) {
     const response = await admin.graphql(document, { variables });
+    if (response.status !== undefined && response.status !== 200) {
+      throw new CanonicalAdminReadError(
+        `Shopify answered with status ${response.status}`,
+      );
+    }
     const json = (await response.json()) as AdminGraphQLResponse<T>;
     const errors = json.errors ?? [];
 

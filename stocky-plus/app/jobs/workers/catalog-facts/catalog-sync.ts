@@ -43,6 +43,7 @@ import type {
   ParsedJsonlBatch,
 } from "../../../lib/catalog-facts/ingest/types";
 import { nominateAbsenceCandidates } from "./absence";
+import { settleExistence } from "./absence-confirmation";
 import { applyCanonicalObservationBatches } from "./canonical-batch";
 import { reconcileCatalogDiagnostics } from "./diagnostic-reconciler";
 import { fetchBulkResult } from "./bulk-result";
@@ -684,6 +685,42 @@ async function runBulkDomain(input: {
 }
 
 /**
+ * Removes what these syncs did not see and Shopify no longer has. Returns null
+ * once nothing is left.
+ */
+async function settleMissing(
+  input: Omit<DomainRunKey, "domain"> & {
+    admin: CatalogAdminReadClient;
+    durableJobId: string;
+    canonicalBatchSize: number;
+    canonicalConcurrency: number;
+    deadline: number;
+    signal?: AbortSignal;
+  },
+  domains: readonly CatalogSyncDomain[],
+): Promise<CatalogSyncStepResult | null> {
+  for (const domain of domains) {
+    const run = await latestDomainRun({ ...input, domain });
+    if (run?.status !== "SUCCEEDED" || run.fenceGeneration == null) continue;
+    const { finished } = await settleExistence({
+      ...input,
+      domain,
+      epochId: run.id,
+      fenceGeneration: run.fenceGeneration,
+      assertMayGoOn: () => assertMayGoOn(input),
+    });
+    if (!finished) {
+      return {
+        status: "CONTINUE",
+        backoffMs: 1,
+        reason: "deletions_continue",
+      };
+    }
+  }
+  return null;
+}
+
+/**
  * Copies what the sync brought in to the tables the rest of ProPo reads.
  * Returns null once nothing is left.
  */
@@ -719,7 +756,13 @@ export async function runCatalogFactsSyncStep(input: {
     const latest = await latestDomainRun({ ...input, domain });
     if (latest?.status === "SUCCEEDED") continue;
     if (domain === "inventory_levels" && !isUnfinished(latest)) {
-      // Products show up while the much longer stock export is still running.
+      // Products show up, and deleted ones go, while the much longer stock
+      // export is still running.
+      const deleting = await settleMissing({ ...input, deadline }, [
+        "locations",
+        "catalog",
+      ]);
+      if (deleting) return deleting;
       const unfinished = await copyPendingFacts({
         authority: input.authority,
         signal: input.signal,
@@ -741,6 +784,10 @@ export async function runCatalogFactsSyncStep(input: {
     if (result.status !== "SUCCEEDED") return result;
   }
 
+  const deleting = await settleMissing({ ...input, deadline }, [
+    "inventory_levels",
+  ]);
+  if (deleting) return deleting;
   const unfinished = await copyPendingFacts({
     authority: input.authority,
     signal: input.signal,
@@ -821,6 +868,10 @@ export async function runInventoryStateReconcileStep(input: {
     });
     if (result.status !== "SUCCEEDED") return result;
   }
+  const deleting = await settleMissing({ ...input, deadline }, [
+    "inventory_levels",
+  ]);
+  if (deleting) return deleting;
   const unfinished = await copyPendingFacts({
     authority: input.authority,
     signal: input.signal,

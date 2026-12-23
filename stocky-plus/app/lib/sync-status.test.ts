@@ -111,6 +111,16 @@ describe("buildSyncStatusView", () => {
     expect(view.attention?.message).toContain("has not reported a quantity");
   });
 
+  it("says so when something deleted in Shopify may still be listed", () => {
+    const view = buildSyncStatusView([
+      input("locations", "HEALTHY"),
+      input("catalog", "DEGRADED", "deletions_unsettled"),
+    ]);
+    expect(view.rows.map((row) => row.badge.text)).toEqual(["Up to date", "Needs attention"]);
+    expect(view.attention?.tone).toBe("warning");
+    expect(view.attention?.message).toContain("deleted in Shopify");
+  });
+
   it("shows data that is in but still being prepared as finishing, without a warning", () => {
     const view = buildSyncStatusView([
       input("catalog", "DEGRADED", "compatibility_projection_pending"),

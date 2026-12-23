@@ -8,7 +8,8 @@
 
 function envFlag(name: string, defaultEnabled = false): boolean {
   const raw = process.env[name];
-  if (raw === undefined || raw === "") return defaultEnabled;
+  if (raw === undefined) return defaultEnabled;
+  // Anything that is not clearly "on" is off, also a blank or a typing error.
   return ["1", "true", "yes", "on"].includes(raw.toLowerCase());
 }
 

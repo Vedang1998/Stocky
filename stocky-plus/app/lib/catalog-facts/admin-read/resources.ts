@@ -107,7 +107,9 @@ type ProductNode = {
   productType?: unknown;
   tags?: unknown;
   status?: unknown;
-  featuredMedia?: { preview?: { image?: { url?: unknown } | null } | null } | null;
+  featuredMedia?: {
+    preview?: { image?: { url?: unknown } | null } | null;
+  } | null;
   createdAt?: unknown;
   updatedAt?: unknown;
 };
@@ -277,6 +279,32 @@ export function mapInventoryLevelNode(
   };
 }
 
+/**
+ * The field of a direct read, null when Shopify says that the resource does not
+ * exist. Every deletion in ProPo starts here: an answer without the field says
+ * nothing about the resource, and executeAdminReadQuery has refused an answer
+ * with another status than 200 or with errors, which can hold a null as well.
+ */
+export function answeredField<T, K extends keyof T & string>(
+  data: T | null | undefined,
+  field: K,
+): Exclude<T[K], undefined> {
+  const value = data?.[field];
+  if (value === undefined) {
+    throw new CanonicalAdminReadError(`Shopify's answer has no ${field}`);
+  }
+  return value as Exclude<T[K], undefined>;
+}
+
+/** Refuses an answer about another resource than the one asked for. */
+function assertRequested(id: string, node: { id?: unknown } | null): void {
+  if (node && node.id !== id) {
+    throw new CanonicalAdminReadError(
+      "Shopify returned another resource than the one requested",
+    );
+  }
+}
+
 export async function readProduct(
   admin: CatalogAdminReadClient,
   id: string,
@@ -286,7 +314,8 @@ export async function readProduct(
     CATALOG_FACT_PRODUCT_QUERY,
     { id },
   );
-  const node = result.data?.product;
+  const node = answeredField(result.data, "product");
+  assertRequested(id, node);
   return node ? mapProductNode(node) : null;
 }
 
@@ -335,7 +364,8 @@ export async function readProductVariant(
   const result = await executeAdminReadQuery<{
     productVariant?: VariantNode | null;
   }>(admin, CATALOG_FACT_PRODUCT_VARIANT_QUERY, { id });
-  const node = result.data?.productVariant;
+  const node = answeredField(result.data, "productVariant");
+  assertRequested(id, node);
   return node ? mapProductVariantNode(node) : null;
 }
 
@@ -382,7 +412,8 @@ export async function readInventoryItem(
     id,
     includeUnitCost,
   });
-  const node = result.data?.inventoryItem;
+  const node = answeredField(result.data, "inventoryItem");
+  assertRequested(id, node);
   return node ? mapInventoryItemNode(node, includeUnitCost) : null;
 }
 
@@ -390,12 +421,11 @@ export async function readLocation(
   admin: CatalogAdminReadClient,
   id: string,
 ): Promise<LocationRead | null> {
-  const result = await executeAdminReadQuery<{ location?: Parameters<typeof mapLocationNode>[0] | null }>(
-    admin,
-    CATALOG_FACT_LOCATION_QUERY,
-    { id },
-  );
-  const node = result.data?.location;
+  const result = await executeAdminReadQuery<{
+    location?: Parameters<typeof mapLocationNode>[0] | null;
+  }>(admin, CATALOG_FACT_LOCATION_QUERY, { id });
+  const node = answeredField(result.data, "location");
+  assertRequested(id, node);
   return node ? mapLocationNode(node) : null;
 }
 
@@ -415,7 +445,8 @@ export async function readInventoryLevelByPair(
     includeInactive: options?.includeInactive ?? true,
     quantityNames: INVENTORY_QUANTITY_NAMES_ARGUMENT,
   });
-  const level = result.data?.inventoryItem?.inventoryLevel;
+  const item = answeredField(result.data, "inventoryItem");
+  const level = item && answeredField(item, "inventoryLevel");
   if (!level) return null;
   assertInventoryLevelPairMatchesRequest(identity, level);
   return mapInventoryLevelNode(level, {

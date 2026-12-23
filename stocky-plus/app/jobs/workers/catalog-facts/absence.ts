@@ -10,7 +10,7 @@ export const DEFAULT_ABSENCE_BREAKER_PROPORTION_BPS = 200;
 export type PresenceAuthorityDomain =
   "catalog" | "locations" | "inventory_levels";
 
-type FactDescriptor = {
+export type FactDescriptor = {
   resourceKind: CanonicalFactIdentity["resourceKind"];
   delegate:
     | "shopifyProductFact"
@@ -20,7 +20,7 @@ type FactDescriptor = {
     | "shopifyInventoryLevelFact";
 };
 
-const DOMAIN_FACTS: Record<PresenceAuthorityDomain, FactDescriptor[]> = {
+export const DOMAIN_FACTS: Record<PresenceAuthorityDomain, FactDescriptor[]> = {
   catalog: [
     { resourceKind: "Product", delegate: "shopifyProductFact" },
     { resourceKind: "ProductVariant", delegate: "shopifyVariantFact" },
@@ -55,110 +55,147 @@ function candidateWhere(epochId: string, fenceGeneration: bigint) {
   };
 }
 
-type AbsenceCandidateRow = {
+type FactRow = {
   id: string;
+  absenceCandidateEpochId: string | null;
   shopifyGid?: string;
   inventoryItemGid?: string;
   locationGid?: string;
 };
 
-async function countAbsenceCandidates(
+/** Columns and states that all five fact tables have. */
+export type FactFilter = {
+  existenceState?: "LIVE" | "ABSENT";
+  absenceNominationState?:
+    | "NONE"
+    | "CANDIDATE"
+    | "CIRCUIT_BREAKER_HELD"
+    | { not: "NONE" | "CIRCUIT_BREAKER_HELD" };
+  absenceCandidateEpochId?: string | { in: string[] } | { notIn: string[] };
+  lastSeenFullSyncRunId?: string | null | { not: string };
+  existenceRequestGen?: null | { lte: bigint } | { gt: bigint };
+  OR?: FactFilter[];
+  AND?: FactFilter[];
+};
+
+const FACT_ROW = { id: true, absenceCandidateEpochId: true } as const;
+
+const FACT_PAGE_SIZE = 500;
+
+export function countFacts(
   db: ReturnType<typeof createTenantDb>,
   descriptor: FactDescriptor,
-  epochId: string,
-  fenceGeneration: bigint,
-): Promise<{ liveCount: number; candidateCount: number }> {
-  const where = candidateWhere(epochId, fenceGeneration);
+  where: FactFilter,
+): Promise<number> {
   switch (descriptor.delegate) {
     case "shopifyProductFact":
-      return {
-        liveCount: await db.shopifyProductFact.count({
-          where: { existenceState: "LIVE" },
-        }),
-        candidateCount: await db.shopifyProductFact.count({ where }),
-      };
+      return db.shopifyProductFact.count({ where });
     case "shopifyVariantFact":
-      return {
-        liveCount: await db.shopifyVariantFact.count({
-          where: { existenceState: "LIVE" },
-        }),
-        candidateCount: await db.shopifyVariantFact.count({ where }),
-      };
+      return db.shopifyVariantFact.count({ where });
     case "shopifyInventoryItemFact":
-      return {
-        liveCount: await db.shopifyInventoryItemFact.count({
-          where: { existenceState: "LIVE" },
-        }),
-        candidateCount: await db.shopifyInventoryItemFact.count({ where }),
-      };
+      return db.shopifyInventoryItemFact.count({ where });
     case "shopifyLocationFact":
-      return {
-        liveCount: await db.shopifyLocationFact.count({
-          where: { existenceState: "LIVE" },
-        }),
-        candidateCount: await db.shopifyLocationFact.count({ where }),
-      };
+      return db.shopifyLocationFact.count({ where });
     case "shopifyInventoryLevelFact":
-      return {
-        liveCount: await db.shopifyInventoryLevelFact.count({
-          where: { existenceState: "LIVE" },
-        }),
-        candidateCount: await db.shopifyInventoryLevelFact.count({ where }),
-      };
+      return db.shopifyInventoryLevelFact.count({ where });
   }
 }
 
-async function loadAbsenceCandidatePage(
+type Nomination = {
+  absenceNominationState: "NONE" | "CANDIDATE" | "CIRCUIT_BREAKER_HELD";
+  absenceCandidateEpochId: string | null;
+  absenceCandidateGeneration: bigint | null;
+};
+
+/**
+ * Sets the nomination of all facts that match, page by page. Each page is one
+ * statement that looks at the condition again, so a fact that a webhook changed
+ * meanwhile is left alone. Returns how many were set.
+ */
+export async function nominateFacts(
   db: ReturnType<typeof createTenantDb>,
   descriptor: FactDescriptor,
-  epochId: string,
-  fenceGeneration: bigint,
-  cursor: string | undefined,
-): Promise<AbsenceCandidateRow[]> {
-  const where = {
-    ...candidateWhere(epochId, fenceGeneration),
-    ...(cursor ? { id: { gt: cursor } } : {}),
+  filter: FactFilter,
+  data: Nomination,
+): Promise<number> {
+  let nominated = 0;
+  for await (const rows of factPages(db, descriptor, filter)) {
+    const args = {
+      where: { ...filter, id: { in: rows.map((r) => r.id) } },
+      data,
+    };
+    const { count } = await updateFacts(db, descriptor, args);
+    nominated += count;
+  }
+  return nominated;
+}
+
+function updateFacts(
+  db: ReturnType<typeof createTenantDb>,
+  descriptor: FactDescriptor,
+  args: { where: FactFilter & { id: { in: string[] } }; data: Nomination },
+): Promise<{ count: number }> {
+  switch (descriptor.delegate) {
+    case "shopifyProductFact":
+      return db.shopifyProductFact.updateMany(args);
+    case "shopifyVariantFact":
+      return db.shopifyVariantFact.updateMany(args);
+    case "shopifyInventoryItemFact":
+      return db.shopifyInventoryItemFact.updateMany(args);
+    case "shopifyLocationFact":
+      return db.shopifyLocationFact.updateMany(args);
+    case "shopifyInventoryLevelFact":
+      return db.shopifyInventoryLevelFact.updateMany(args);
+  }
+}
+
+/** Pages through the facts of one kind that match, by id. */
+export async function* factPages(
+  db: ReturnType<typeof createTenantDb>,
+  descriptor: FactDescriptor,
+  filter: FactFilter,
+): AsyncGenerator<FactRow[]> {
+  let rows: FactRow[] = [];
+  do {
+    const cursor = rows.at(-1)?.id;
+    rows = await loadFactPage(db, descriptor, {
+      ...filter,
+      ...(cursor && { id: { gt: cursor } }),
+    });
+    if (rows.length > 0) yield rows;
+  } while (rows.length === FACT_PAGE_SIZE);
+}
+
+export function loadFactPage(
+  db: ReturnType<typeof createTenantDb>,
+  descriptor: FactDescriptor,
+  where: FactFilter & { id?: { gt: string } },
+  take = FACT_PAGE_SIZE,
+): Promise<FactRow[]> {
+  const args = {
+    where,
+    orderBy: { id: "asc" as const },
+    take,
+    select: { ...FACT_ROW, shopifyGid: true },
   };
   switch (descriptor.delegate) {
     case "shopifyProductFact":
-      return db.shopifyProductFact.findMany({
-        where,
-        orderBy: { id: "asc" },
-        take: 32,
-        select: { id: true, shopifyGid: true },
-      });
+      return db.shopifyProductFact.findMany(args);
     case "shopifyVariantFact":
-      return db.shopifyVariantFact.findMany({
-        where,
-        orderBy: { id: "asc" },
-        take: 32,
-        select: { id: true, shopifyGid: true },
-      });
+      return db.shopifyVariantFact.findMany(args);
     case "shopifyInventoryItemFact":
-      return db.shopifyInventoryItemFact.findMany({
-        where,
-        orderBy: { id: "asc" },
-        take: 32,
-        select: { id: true, shopifyGid: true },
-      });
+      return db.shopifyInventoryItemFact.findMany(args);
     case "shopifyLocationFact":
-      return db.shopifyLocationFact.findMany({
-        where,
-        orderBy: { id: "asc" },
-        take: 32,
-        select: { id: true, shopifyGid: true },
-      });
+      return db.shopifyLocationFact.findMany(args);
     case "shopifyInventoryLevelFact":
       return db.shopifyInventoryLevelFact.findMany({
-        where,
-        orderBy: { id: "asc" },
-        take: 32,
-        select: { id: true, inventoryItemGid: true, locationGid: true },
+        ...args,
+        select: { ...FACT_ROW, inventoryItemGid: true, locationGid: true },
       });
   }
 }
 
-function identityFromRow(
+export function identityFromRow(
   shopId: string,
   descriptor: FactDescriptor,
   row: {
@@ -204,6 +241,12 @@ function validateBreaker(input: {
   }
 }
 
+const NOT_NOMINATED: Nomination = {
+  absenceNominationState: "NONE",
+  absenceCandidateEpochId: null,
+  absenceCandidateGeneration: null,
+};
+
 export async function nominateAbsenceCandidates(input: {
   authority: TenantAuthority;
   domain: PresenceAuthorityDomain;
@@ -225,50 +268,61 @@ export async function nominateAbsenceCandidates(input: {
   };
   validateBreaker(breaker);
   const db = createTenantDb(input.authority);
+  const descriptors = DOMAIN_FACTS[input.domain];
+  const missing = candidateWhere(input.epochId, input.fenceGeneration);
   let candidateCount = 0;
   let nominatedCount = 0;
   let circuitBreakerHeldCount = 0;
 
-  for (const descriptor of DOMAIN_FACTS[input.domain]) {
-    const { liveCount, candidateCount: count } = await countAbsenceCandidates(
+  // One kind that is missing in bulk holds the others of the domain too, so
+  // that no product goes while its variants wait.
+  let held = false;
+  for (const descriptor of descriptors) {
+    // What was seen again is no longer in question. A fact that was removed
+    // keeps its nomination: it says which sync found out.
+    await nominateFacts(
       db,
       descriptor,
-      input.epochId,
-      input.fenceGeneration,
+      {
+        existenceState: "LIVE",
+        absenceNominationState: { not: "NONE" },
+        OR: [
+          { lastSeenFullSyncRunId: input.epochId },
+          { existenceRequestGen: { gt: input.fenceGeneration } },
+        ],
+      },
+      NOT_NOMINATED,
     );
+    const liveCount = await countFacts(db, descriptor, {
+      existenceState: "LIVE",
+    });
+    const count = await countFacts(db, descriptor, missing);
     candidateCount += count;
-    const proportionBps =
-      liveCount === 0 ? 0 : Math.floor((count * 10_000) / liveCount);
-    const held =
-      count >= breaker.absoluteCount && proportionBps >= breaker.proportionBps;
+    held ||=
+      count >= breaker.absoluteCount &&
+      Math.floor((count * 10_000) / liveCount) >= breaker.proportionBps;
+  }
 
-    let cursor: string | undefined;
-    for (;;) {
-      const rows = await loadAbsenceCandidatePage(
-        db,
-        descriptor,
-        input.epochId,
-        input.fenceGeneration,
-        cursor,
-      );
-      if (rows.length === 0) break;
-      for (const row of rows) {
-        const updated = await writeCanonicalFactMetadata(input.authority, {
-          identity: identityFromRow(input.authority.shopId, descriptor, row),
-          absenceState: held ? "CIRCUIT_BREAKER_HELD" : "CANDIDATE",
-          epochId: input.epochId,
-          candidateGeneration: input.fenceGeneration,
-          diagnostic: held ? "ABSENCE_CIRCUIT_BREAKER_HELD" : undefined,
-          requireFenceEligibility: true,
-        });
-        if (updated) {
-          if (held) circuitBreakerHeldCount += 1;
-          else nominatedCount += 1;
-        }
-      }
-      cursor = rows[rows.length - 1]!.id;
-      if (rows.length < 32) break;
+  const thisSync = {
+    absenceCandidateEpochId: input.epochId,
+    absenceCandidateGeneration: input.fenceGeneration,
+  };
+  for (const descriptor of descriptors) {
+    if (!held) {
+      nominatedCount += await nominateFacts(db, descriptor, missing, {
+        ...thisSync,
+        absenceNominationState: "CANDIDATE",
+      });
+      continue;
     }
+    // What is held already keeps the sync that first missed it.
+    await nominateFacts(
+      db,
+      descriptor,
+      { ...missing, absenceNominationState: { not: "CIRCUIT_BREAKER_HELD" } },
+      { ...thisSync, absenceNominationState: "CIRCUIT_BREAKER_HELD" },
+    );
+    circuitBreakerHeldCount += await countFacts(db, descriptor, missing);
   }
 
   return {
@@ -287,7 +341,10 @@ export async function confirmAbsenceCandidates(input: {
   confirm: (
     identity: CanonicalFactIdentity,
   ) => Promise<"LIVE" | "ABSENT" | "FAILED">;
-  applyConfirmedAbsence: (identity: CanonicalFactIdentity) => Promise<void>;
+  /** Returns how many were stored, if not all. The others stay candidates. */
+  applyConfirmedAbsence: (
+    identities: readonly CanonicalFactIdentity[],
+  ) => Promise<number | void>;
   tombstoneGate?: () => boolean;
 }): Promise<{
   live: number;
@@ -297,6 +354,7 @@ export async function confirmAbsenceCandidates(input: {
 }> {
   const gate = input.tombstoneGate ?? featureFlags.pr5AbsenceTombstone;
   const output = { live: 0, tombstoned: 0, failed: 0, heldByFlag: 0 };
+  const absent: CanonicalFactIdentity[] = [];
   for (const identity of input.identities) {
     const result = await input.confirm(identity);
     if (result === "FAILED") {
@@ -313,20 +371,14 @@ export async function confirmAbsenceCandidates(input: {
       output.live += 1;
       continue;
     }
-    // Required server-side check immediately before the destructive canonical
-    // transition. The default implementation reads the runtime kill switch.
-    if (!gate()) {
-      output.heldByFlag += 1;
-      continue;
-    }
-    await input.applyConfirmedAbsence(identity);
-    await writeCanonicalFactMetadata(input.authority, {
-      identity,
-      absenceState: "NONE",
-      epochId: null,
-      candidateGeneration: null,
-    });
-    output.tombstoned += 1;
+    absent.push(identity);
   }
+  if (absent.length === 0) return output;
+  // Required server-side check immediately before the destructive canonical
+  // transition. The default implementation reads the runtime kill switch.
+  if (!gate()) return { ...output, heldByFlag: absent.length };
+  const stored = await input.applyConfirmedAbsence(absent);
+  output.tombstoned = stored ?? absent.length;
+  output.failed += absent.length - output.tombstoned;
   return output;
 }
