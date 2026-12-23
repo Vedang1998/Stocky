@@ -437,8 +437,13 @@ describe("the content type is read the way the route's formData() reads it (S251
       "application/vnd.api+JSON",
       JSON.stringify({ shop: SHOP_B_DOMAIN }),
     ],
+    [
+      "a JSON body with a space before its parameters",
+      "application/json ; charset=utf-8",
+      JSON.stringify({ shop: SHOP_B_DOMAIN }),
+    ],
   ])(
-    "inspects %s whose type is written in another case",
+    "inspects %s whose type is not written in the plain form",
     async (_label, contentType, body) => {
       await expect(
         denyConflictingClientShop(post(contentType, body), shopA),
