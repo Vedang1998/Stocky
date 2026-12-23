@@ -21,23 +21,23 @@ type CreateOrdersResult = Extract<WorksheetActionResult, { intent: "createOrders
 /** What creating draft purchase orders did, or why nothing was created. */
 export function OrderResult({ result }: { result: CreateOrdersResult | null }) {
   if (!result) return null;
-  const changedLines = result.ok
-    ? result.orders.reduce((count, order) => count + order.changedLines, 0)
-    : 0;
+  const orders = result.ok ? result.orders.filter((order) => !order.withdrawn) : [];
+  const withdrawn = result.ok ? result.orders.filter((order) => order.withdrawn) : [];
+  const changedLines = orders.reduce((count, order) => count + order.changedLines, 0);
   return (
     <>
-      {result.ok && result.orders.length > 0 && (
+      {orders.length > 0 && (
         <s-banner
           tone="success"
           heading={
-            result.orders.length === 1
-              ? `Draft purchase order ${result.orders[0].purchaseOrderNumber} created`
-              : `${result.orders.length} draft purchase orders created`
+            orders.length === 1
+              ? `Draft purchase order ${orders[0].purchaseOrderNumber} created`
+              : `${orders.length} draft purchase orders created`
           }
         >
           <s-stack direction="block" gap="small-200">
             <s-unordered-list>
-              {result.orders.map((order) => (
+              {orders.map((order) => (
                 <s-list-item key={order.purchaseOrderId}>
                   {order.purchaseOrderNumber} for {order.supplierName},{" "}
                   {plural(order.lines, "row", "rows")}
@@ -46,6 +46,15 @@ export function OrderResult({ result }: { result: CreateOrdersResult | null }) {
             </s-unordered-list>
             <s-link href="/app/purchase-orders">Review and send them in Purchase orders</s-link>
           </s-stack>
+        </s-banner>
+      )}
+      {withdrawn.length > 0 && (
+        <s-banner tone="warning" heading="An order was cancelled or deleted while it was being created">
+          <s-paragraph>
+            {withdrawn.map((order) => order.purchaseOrderNumber).join(", ")}{" "}
+            {withdrawn.length === 1 ? "no longer stands" : "no longer stand"}, so {withdrawn.length === 1 ? "its" : "their"} rows are still
+            open here and can be ordered again.
+          </s-paragraph>
         </s-banner>
       )}
       {changedLines > 0 && (
