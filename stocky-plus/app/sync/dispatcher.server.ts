@@ -36,13 +36,25 @@ import {
   buildFairClaimReadinessReconcileSql,
   buildFairClaimSchedulerLockSql,
   shopCapForFairClaim,
+  type FairClaimJobClass,
   type FairClaimSchedulerShop,
 } from "./fair-claim-query.server";
 import type { Queue } from "bullmq";
 
 export const DEFAULT_DISPATCH_BATCH_SIZE = 50;
 export const DEFAULT_DISPATCH_LEASE_MS = 30_000;
+/**
+ * Jobs of one shop claimed in one pass, apart from its webhooks. Those are
+ * limited by the room in the queue, which the shops with work share equally.
+ */
 export const DEFAULT_MAX_PER_SHOP = 2;
+/**
+ * Webhooks that may wait in the queue at once. The queue is first in, first
+ * out for all shops together, so the backlog of a shop that changed thousands
+ * of products stays in the database, where every pass takes from each shop in
+ * turn. The queue holds just enough to keep the workers busy between passes.
+ */
+export const WEBHOOK_QUEUE_WINDOW = DEFAULT_DISPATCH_BATCH_SIZE;
 /** Age after which ENQUEUED without unfinished attempt is considered stranded. */
 export const DEFAULT_STRANDED_ENQUEUED_MS = 5 * 60_000;
 
@@ -135,6 +147,16 @@ function resolveQueue(job: ClaimedJobRow): Queue {
     : getCronQueue();
 }
 
+async function readWebhookQueueRoom(): Promise<number> {
+  try {
+    const waiting = await getWebhookQueue().getWaitingCount();
+    return Math.max(0, WEBHOOK_QUEUE_WINDOW - waiting);
+  } catch {
+    // Redis is out of reach. Adding a job reports that for the job it concerns.
+    return WEBHOOK_QUEUE_WINDOW;
+  }
+}
+
 async function recoverExpiredDispatchLeases(
   prisma: ReturnType<typeof getControlPlanePrisma>,
   now: Date,
@@ -149,16 +171,28 @@ async function recoverExpiredDispatchLeases(
   return recovered.length;
 }
 
+type ClaimLimits = {
+  /** How many more webhooks the queue has room for. */
+  webhookRoom: number;
+  maxWebhooksPerShop: number;
+  maxOthersPerShop: number;
+};
+
 /**
  * Fair claim (D-050 split protocol, READ COMMITTED):
  *   A. Lock due DispatchReadyShop rows (scheduler) — no reconcile.
- *   B. Lock PENDING/RETRY_WAIT candidates for those shops.
+ *   B. Lock PENDING/RETRY_WAIT candidates for those shops. Webhooks and the
+ *      other jobs each have their own slots per shop, and the others, which are
+ *      few, go first, so a stream of webhooks cannot keep a sync waiting.
  *   C. Lease CAS → DISPATCH_LEASED.
  *   D. Fresh-snapshot readiness reconciliation (only non-monotonic correction).
+ *      A shop that was given nothing, because the queue has no room for its
+ *      webhooks, keeps its turn for the next pass.
  *
  * Bounded refill: each round locks ≤ shopCap readiness rows; reconciliation may
  * heal stale false positives. Additional rounds while claimed < batchSize and
- * unlocked due shops remain — capped at FAIR_CLAIM_MAX_REFILL_ROUNDS.
+ * due shops remain that this pass has not looked at — capped at
+ * FAIR_CLAIM_MAX_REFILL_ROUNDS.
  */
 async function claimBatchFair(
   prisma: ReturnType<typeof getControlPlanePrisma>,
@@ -166,13 +200,16 @@ async function claimBatchFair(
   leaseMs: number,
   workerId: string,
   now: Date,
-  maxPerShop: number,
+  limits: ClaimLimits,
 ): Promise<ClaimedJobRow[]> {
   const leaseExpiresAt = new Date(now.getTime() + leaseMs);
+
+  let { webhookRoom } = limits;
 
   return prisma.$transaction(async (tx) => {
     const claimed: ClaimedJobRow[] = [];
     const claimedIds = new Set<string>();
+    const passedOverShopIds: string[] = [];
 
     for (let round = 0; round < FAIR_CLAIM_MAX_REFILL_ROUNDS; round++) {
       const remaining = batchSize - claimed.length;
@@ -180,26 +217,48 @@ async function claimBatchFair(
 
       const shopCap = shopCapForFairClaim(remaining);
       const lockedShops = await tx.$queryRaw<FairClaimSchedulerShop[]>(
-        buildFairClaimSchedulerLockSql({ now, shopCap }),
+        buildFairClaimSchedulerLockSql({ now, shopCap, passedOverShopIds }),
       );
 
       if (lockedShops.length === 0) {
         break;
       }
 
-      const rows = await tx.$queryRaw<ClaimedJobRow[]>(
-        buildFairClaimJobCandidateSql({
-          now,
-          batchSize: remaining,
-          maxPerShop,
-          shops: lockedShops.map((s) => ({
-            shopId: s.shopId,
-            ordinal: Number(s.ordinal),
-          })),
-        }),
+      const shops = lockedShops.map((s) => ({
+        shopId: s.shopId,
+        ordinal: Number(s.ordinal),
+      }));
+      const claimCandidates = (
+        jobClass: FairClaimJobClass,
+        limit: number,
+        maxPerShop: number,
+      ) =>
+        limit <= 0
+          ? Promise.resolve([])
+          : tx.$queryRaw<ClaimedJobRow[]>(
+              buildFairClaimJobCandidateSql({
+                now,
+                batchSize: limit,
+                maxPerShop,
+                shops,
+                jobClass,
+              }),
+            );
+      const others = await claimCandidates(
+        "other",
+        remaining,
+        limits.maxOthersPerShop,
       );
+      const webhooks = await claimCandidates(
+        "webhook",
+        Math.min(remaining - others.length, webhookRoom),
+        limits.maxWebhooksPerShop,
+      );
+      webhookRoom -= webhooks.length;
+      const rows = [...others, ...webhooks];
 
-      let leasedThisRound = 0;
+      const shopIds = shops.map((shop) => shop.shopId);
+      const servedShopIds = new Set<string>();
       for (const row of rows) {
         if (claimedIds.has(row.id)) continue;
         assertTransition(row.state as DurableJob["state"], "DISPATCH_LEASED");
@@ -217,7 +276,7 @@ async function claimBatchFair(
         if (updated.length === 0) continue;
         claimedIds.add(row.id);
         claimed.push({ ...row, state: "DISPATCH_LEASED" });
-        leasedThisRound += 1;
+        servedShopIds.add(row.shopId);
         if (claimed.length >= batchSize) break;
       }
 
@@ -225,23 +284,11 @@ async function claimBatchFair(
       await tx.$queryRaw(
         buildFairClaimReadinessReconcileSql({
           now,
-          shopIds: lockedShops.map((s) => s.shopId),
+          shopIds,
+          servedShopIds: shopIds.filter((id) => servedShopIds.has(id)),
         }),
       );
-
-      // If this round locked readiness but leased nothing, reconciliation may
-      // have healed stale rows — continue bounded refill while capacity remains.
-      if (leasedThisRound === 0) {
-        const moreDue = await tx.$queryRaw<Array<{ ok: number }>>`
-          SELECT 1 AS ok
-          FROM "DispatchReadyShop"
-          WHERE "processingEnabled" = true
-            AND "nextDispatchAt" <= ${now}
-          LIMIT 1
-        `;
-        if (moreDue.length === 0) break;
-        continue;
-      }
+      passedOverShopIds.push(...shopIds.filter((id) => !servedShopIds.has(id)));
     }
 
     return claimed;
@@ -1333,6 +1380,8 @@ export type DispatchPendingJobsResult = {
   skippedNotRunnable: number;
   shopDisabled: number;
   workerId: string;
+  /** The queue had no room for webhooks, so some may still be waiting. */
+  webhookQueueFull: boolean;
 };
 
 /**
@@ -1343,23 +1392,28 @@ export async function dispatchPendingJobs(options?: {
   batchSize?: number;
   leaseMs?: number;
   workerId?: string;
+  /** Overrides both of the default limits per shop. */
   maxPerShop?: number;
 }): Promise<DispatchPendingJobsResult> {
   const batchSize = options?.batchSize ?? DEFAULT_DISPATCH_BATCH_SIZE;
   const leaseMs = options?.leaseMs ?? DEFAULT_DISPATCH_LEASE_MS;
-  const maxPerShop = options?.maxPerShop ?? DEFAULT_MAX_PER_SHOP;
   const workerId = options?.workerId ?? `dispatcher:${randomUUID()}`;
   const prisma = getControlPlanePrisma();
   const now = new Date();
 
   const recoveredLeases = await recoverExpiredDispatchLeases(prisma, now);
+  const webhookRoom = await readWebhookQueueRoom();
   const claimed = await claimBatchFair(
     prisma,
     batchSize,
     leaseMs,
     workerId,
     now,
-    maxPerShop,
+    {
+      webhookRoom,
+      maxWebhooksPerShop: options?.maxPerShop ?? WEBHOOK_QUEUE_WINDOW,
+      maxOthersPerShop: options?.maxPerShop ?? DEFAULT_MAX_PER_SHOP,
+    },
   );
 
   let enqueued = 0;
@@ -1472,6 +1526,7 @@ export async function dispatchPendingJobs(options?: {
     skippedNotRunnable,
     shopDisabled,
     workerId,
+    webhookQueueFull: webhookRoom === 0,
   };
 }
 

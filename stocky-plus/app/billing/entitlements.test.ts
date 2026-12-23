@@ -1,7 +1,5 @@
 import { describe, expect, it } from "vitest";
 import {
-  checkLimit,
-  currentMonthlyBillingPeriod,
   entitlementSnapshot,
   hasCapability,
   isNearingLimit,
@@ -10,6 +8,7 @@ import {
   resolveEntitlements,
   selectActiveSubscription,
   snapshotAllowsChanges,
+  storedPlanLacks,
   trialEndsAt,
   type ShopEntitlements,
   type SubscriptionRecord,
@@ -376,59 +375,19 @@ describe("snapshotAllowsChanges", () => {
   });
 });
 
-describe("checkLimit", () => {
-  const capped = SELF_SERVE_PLANS.find(
-    (plan) => plan.limits.monthlyPurchaseOrders !== null,
-  )!;
-  const uncapped = SELF_SERVE_PLANS.find(
-    (plan) => plan.limits.monthlyPurchaseOrders === null,
-  )!;
-  const limit = capped.limits.monthlyPurchaseOrders!;
-
-  it("fails closed without a recognized plan", () => {
-    expect(checkLimit(NONE, "locations", 0)).toEqual({
-      allowed: false,
-      reason: "no_active_plan",
-    });
+describe("storedPlanLacks", () => {
+  it("is true only for a catalog plan that leaves the capability out", () => {
+    const lacksPos = (subscriptionPlan: string | null) =>
+      storedPlanLacks({ subscriptionPlan }, "pos.receiving");
+    expect(lacksPos("essentials")).toBe(true);
+    expect(lacksPos("growth")).toBe(false);
+    expect(lacksPos("pro")).toBe(false);
   });
 
-  it("allows usage up to the limit", () => {
-    expect(
-      checkLimit(activeOn(capped.handle), "monthlyPurchaseOrders", limit - 1),
-    ).toEqual({ allowed: true, limit, remaining: 1 });
-  });
-
-  it("denies the request that would exceed the limit", () => {
-    expect(
-      checkLimit(activeOn(capped.handle), "monthlyPurchaseOrders", limit),
-    ).toEqual({ allowed: false, reason: "limit_reached", limit, remaining: 0 });
-    expect(
-      checkLimit(activeOn(capped.handle), "monthlyPurchaseOrders", limit - 1, 2),
-    ).toEqual({ allowed: false, reason: "limit_reached", limit, remaining: 1 });
-  });
-
-  it("reports zero remaining when already over the limit", () => {
-    expect(
-      checkLimit(activeOn(capped.handle), "monthlyPurchaseOrders", limit + 5, 0),
-    ).toEqual({ allowed: false, reason: "limit_reached", limit, remaining: 0 });
-  });
-
-  it("allows any amount when the plan does not cap the dimension", () => {
-    expect(
-      checkLimit(activeOn(uncapped.handle), "monthlyPurchaseOrders", 1_000_000),
-    ).toEqual({ allowed: true, limit: null, remaining: null });
-  });
-
-  it("rejects negative or fractional counts", () => {
-    const entitlements = activeOn(capped.handle);
-    expect(() => checkLimit(entitlements, "locations", -1)).toThrow(RangeError);
-    expect(() => checkLimit(entitlements, "locations", 0.5)).toThrow(RangeError);
-    expect(() => checkLimit(entitlements, "locations", 0, -1)).toThrow(
-      RangeError,
-    );
-    expect(() => checkLimit(entitlements, "locations", Number.NaN)).toThrow(
-      RangeError,
-    );
+  it("leaves a shop without a plan, or with an unknown one, to the other gates", () => {
+    expect(storedPlanLacks(null, "pos.receiving")).toBe(false);
+    expect(storedPlanLacks({ subscriptionPlan: null }, "pos.receiving")).toBe(false);
+    expect(storedPlanLacks({ subscriptionPlan: "dev" }, "pos.receiving")).toBe(false);
   });
 });
 
@@ -450,44 +409,6 @@ describe("trialEndsAt", () => {
     expect(trialEndsAt(subscription(), now)).toBeNull();
     expect(
       trialEndsAt(subscription({ trialEndsAt: "not-a-date" }), now),
-    ).toBeNull();
-  });
-});
-
-describe("currentMonthlyBillingPeriod", () => {
-  const monthly = subscription({ currentPeriodEnd: "2026-12-01T00:00:00Z" });
-
-  it("returns the 30 days ending at currentPeriodEnd", () => {
-    expect(
-      currentMonthlyBillingPeriod(monthly, new Date("2026-11-10T00:00:00Z")),
-    ).toEqual({
-      start: new Date("2026-11-01T00:00:00Z"),
-      end: new Date("2026-12-01T00:00:00Z"),
-    });
-  });
-
-  it("returns null when now falls outside that period", () => {
-    expect(
-      currentMonthlyBillingPeriod(monthly, new Date("2026-10-31T23:59:59Z")),
-    ).toBeNull();
-    expect(
-      currentMonthlyBillingPeriod(monthly, new Date("2026-12-01T00:00:00Z")),
-    ).toBeNull();
-  });
-
-  it("returns null for annual billing or a missing period end", () => {
-    const now = new Date("2026-11-10T00:00:00Z");
-    expect(
-      currentMonthlyBillingPeriod(
-        subscription({ billingInterval: "ANNUAL" }),
-        now,
-      ),
-    ).toBeNull();
-    expect(
-      currentMonthlyBillingPeriod(
-        subscription({ currentPeriodEnd: null }),
-        now,
-      ),
     ).toBeNull();
   });
 });

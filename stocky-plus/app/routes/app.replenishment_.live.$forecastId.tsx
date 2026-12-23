@@ -135,7 +135,7 @@ export const action = async ({
     if (result.ok) return redirect(`${LIVE_PATH}/${result.worksheetId}`);
     return { intent: "runForecast", ...result };
   }
-  return worksheetAction({ ...context, entitlements, worksheet, form });
+  return worksheetAction({ ...context, worksheet, form });
 };
 
 const DETAIL_MODAL_ID = "live-line-detail";

@@ -105,6 +105,39 @@ covered by `.github/scripts/classify-ci-change-set.test.sh`.
 
 Skipped heavy CI must not count as success for a runtime change.
 
+## Database images
+
+The database jobs start PostgreSQL and Redis with
+`.github/scripts/start-ci-services.sh`, not with `services:`. The four images
+are pinned in `.github/workflows/ci.yml` by tag and digest, in the
+`POSTGRES_IMAGE` and `REDIS_IMAGE` values of the steps `Start PostgreSQL 16
+and Redis 7` and `Start PostgreSQL 18 and Redis 8`:
+
+- `postgres:16-alpine` and `redis:7-alpine` for the PostgreSQL 16 jobs;
+- `postgres:18-alpine` and `redis:8.2-alpine` for the production-version jobs.
+
+The script pulls each digest from Amazon ECR Public, then Google's Docker Hub
+cache (`mirror.gcr.io`), then Docker Hub, two attempts each, with each pull
+cut off after 120 seconds. It fails the step, and with it the job, when no
+registry serves the digest, when a container is not healthy within 120
+seconds, or when a server reports a version other than the one its tag names.
+A job never runs its tests without its database.
+
+Nothing updates the digests on a schedule. Refresh them when the step fails
+with "No registry served …", or to take a newer patch release:
+
+1. For each image, read the current digest from all three registries, for
+   example with
+   `docker buildx imagetools inspect public.ecr.aws/docker/library/postgres:16-alpine`,
+   `… mirror.gcr.io/library/postgres:16-alpine` and
+   `… docker.io/library/postgres:16-alpine` (the `Digest:` line). Use the
+   digest only if all three agree.
+2. Replace the `sha256:` value after the matching tag in `ci.yml`. Keep the
+   tag unless the version itself is meant to change; a new major version is a
+   release decision (see job 4 above).
+3. Open a pull request. Its CI run proves the new images: the start step
+   prints the server versions it checked.
+
 ## Concurrency
 
 `cancel-in-progress` remains enabled. The group is

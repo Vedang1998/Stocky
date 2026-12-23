@@ -69,7 +69,6 @@ describe("coerceCanonicalInventoryItem weight validation", () => {
 });
 
 describe("coerceCanonicalVariant inventoryItems shape", () => {
-  const now = new Date("2026-08-17T15:30:00.000Z");
   const validVariant = {
     shopifyGid: "gid://shopify/ProductVariant/1",
     shopifyProductGid: "gid://shopify/Product/1",
@@ -101,7 +100,7 @@ describe("coerceCanonicalVariant inventoryItems shape", () => {
         ...validVariant,
         inventoryItems,
       });
-      writes.push(mapVariantToLegacyCache(variant, now));
+      writes.push(mapVariantToLegacyCache(variant));
     } catch (error) {
       expect(error).toBeInstanceOf(CompatibilityProjectionError);
       const typed = error as CompatibilityProjectionError;

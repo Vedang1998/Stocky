@@ -6,6 +6,7 @@ import {
   CATALOG_FACT_PRODUCT_COLLECTIONS_QUERY,
   CATALOG_FACT_PRODUCT_QUERY,
   CATALOG_FACT_PRODUCT_VARIANT_QUERY,
+  CATALOG_FACT_PRODUCT_VARIANTS_QUERY,
   CATALOG_FACT_SHOP_CURRENCY_QUERY,
   INVENTORY_QUANTITY_NAMES_ARGUMENT,
 } from "./documents";
@@ -22,7 +23,7 @@ import {
   requireNonEmptyString,
   requireString,
 } from "./decimal";
-import { executeAdminReadQuery } from "./execute";
+import { CanonicalAdminReadError, executeAdminReadQuery } from "./execute";
 import { mapLocationNode } from "./locations";
 import { mapInventoryQuantities } from "./quantities";
 import {
@@ -336,6 +337,37 @@ export async function readProductVariant(
   }>(admin, CATALOG_FACT_PRODUCT_VARIANT_QUERY, { id });
   const node = result.data?.productVariant;
   return node ? mapProductVariantNode(node) : null;
+}
+
+/** Shopify answers `nodes` for at most 250 ids; 50 keeps the query cost low. */
+export const PRODUCT_VARIANTS_PER_READ = 50;
+
+/**
+ * Reads up to PRODUCT_VARIANTS_PER_READ variants in one request. The result
+ * has one entry per id, in the same order, null for a variant that is gone.
+ */
+export async function readProductVariants(
+  admin: CatalogAdminReadClient,
+  ids: readonly string[],
+): Promise<Array<ProductVariantRead | null>> {
+  const result = await executeAdminReadQuery<{
+    nodes?: Array<VariantNode | null>;
+  }>(admin, CATALOG_FACT_PRODUCT_VARIANTS_QUERY, { ids });
+  const nodes = result.data?.nodes;
+  if (nodes?.length !== ids.length) {
+    throw new CanonicalAdminReadError(
+      "nodes must have one entry for each requested variant",
+    );
+  }
+  return nodes.map((node, index) => {
+    if (!node) return null;
+    if (node.id !== ids[index]) {
+      throw new CanonicalAdminReadError(
+        "nodes returned another variant than the one requested",
+      );
+    }
+    return mapProductVariantNode(node);
+  });
 }
 
 export async function readInventoryItem(

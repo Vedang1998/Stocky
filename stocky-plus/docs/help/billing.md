@@ -9,8 +9,8 @@ ProPo is billed through Shopify, so charges appear on your Shopify bill. ProPo n
 - A store's first ProPo subscription includes a 14-day free trial. If this store used part of that trial in the last 180 days, Shopify gives only the days that are left.
 - Plans are billed monthly, or yearly at a lower price. `OWNER TO CONFIRM: keep "yearly" only if yearly plans are set up in the Partner Dashboard.`
 - Every plan includes the complete purchasing, receiving, stocktake and transfer workflow. A transfer needs two locations, and the Essentials plan includes one.
-- The Shopify POS tile comes with the Growth and Pro plans. `OWNER TO CONFIRM: POS tile on Growth and Pro only (pricing strategy). The app does not limit POS by plan today; if POS stays on every plan, drop "(Growth and Pro plans)" from the POS headings and this line.`
-- Plans differ in how many **active locations** and **active product variants** they cover. The Essentials plan allows **50 purchase orders per billing month**; when they are used up, a worksheet cannot create more until the next billing month or a plan change. `OWNER TO CONFIRM: remove this sentence if the limit is dropped.`
+- ProPo in Shopify POS comes with the Growth and Pro plans. On Essentials, POS says so when staff open ProPo there; receiving, counting and transfers work in ProPo in the Shopify admin, on a computer or a phone. If you move down to Essentials, your records stay in ProPo and POS stops opening them. If POS still says the plan does not include it after you upgrade, open **Billing** in ProPo once.
+- Plans differ in how many **active locations** and **active product variants** they cover. There is no limit on the number of purchase orders, on any plan.
 
 ## Choose or change a plan
 
@@ -30,4 +30,4 @@ If your store has more active locations or active variants than your plan covers
 
 ## When a plan has ended
 
-Without an active plan, ProPo shows **An active ProPo plan is needed to make changes**, or **Your ProPo plan's end date has passed** when a cancelled plan's period is over. `DO NOT PUBLISH this paragraph until the replenishment pages and the worksheet export open without a plan (replenishment lane change; today they refuse).` The same rules apply as above: view and export everything, finish what is under way, and choose a plan to start new work. For example, a transfer already on its way can still be received.
+Without an active plan, ProPo shows **An active ProPo plan is needed to make changes**, or **Your ProPo plan's end date has passed** when a cancelled plan's period is over. `DO NOT PUBLISH this paragraph until the replenishment pages and the worksheet export open without a plan (replenishment lane change; today they refuse).` The same rules apply as above: view and export everything, finish what is under way, and choose a plan to start new work. For example, a transfer already on its way can still be received. In Shopify POS, staff can finish what is under way, but looking up stock needs an active plan.
