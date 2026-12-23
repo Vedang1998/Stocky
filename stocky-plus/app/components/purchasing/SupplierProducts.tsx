@@ -1,6 +1,7 @@
 import { Form } from "react-router";
 import { formatMoney } from "../../lib/decimal-format";
 import { submitOnEnter } from "../../lib/submit-on-enter";
+import { FoldedSection } from "./FoldedSection";
 import type {
   SupplierProductView,
   SupplierView,
@@ -358,14 +359,14 @@ export function AddSupplierProducts({
   search,
   vendors,
   fieldErrors,
-  importFailed,
+  importRefusal,
 }: {
   supplierId: string;
   search: SupplierProductSearch;
   vendors: string[];
   fieldErrors: Record<string, string>;
-  /** The server refused the last catalog file. */
-  importFailed: boolean;
+  /** The action result when the server refused the last catalog file. */
+  importRefusal: object | null;
 }) {
   return (
     <s-section heading="Add products">
@@ -459,8 +460,10 @@ export function AddSupplierProducts({
 
         <s-divider />
 
-        <details open={importFailed}>
-          <summary>Import a price list or catalog (CSV)</summary>
+        <FoldedSection
+          summary="Import a price list or catalog (CSV)"
+          refusal={importRefusal}
+        >
           <Form method="post" encType="multipart/form-data">
             <input type="hidden" name="intent" value="importCatalog" />
             <s-stack direction="block" gap="small-200">
@@ -489,7 +492,7 @@ export function AddSupplierProducts({
               )}
             </s-stack>
           </Form>
-        </details>
+        </FoldedSection>
       </s-stack>
     </s-section>
   );
