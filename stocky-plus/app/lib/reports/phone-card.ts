@@ -9,11 +9,18 @@ export type PhoneCard = {
   subtitleKeys: string[];
   /** Up to three columns shown on the closed card. */
   figureKeys: string[];
+  /**
+   * The subtitle columns that are also written under the name on a computer
+   * instead of getting a column of their own (variant and SKU of a product).
+   */
+  foldedKeys: string[];
 };
 
 const FIGURES_ON_CARD = 3;
 /** Written under the name; a row per location needs the location to tell cards apart. */
 const SUBTITLE_KEYS = ["variant", "sku", "location"];
+/** Of those, the ones that describe the product and fold under its name on a computer. */
+const PRODUCT_DETAIL_KEYS = ["variant", "sku"];
 /** A status or a "saved at" time says how a row is, not what it is, and can be blank. */
 const NEVER_NAMES = ["status", "capturedAt"];
 
@@ -59,6 +66,10 @@ export function phoneCard(
   return {
     nameKey: name.key,
     subtitleKeys,
+    foldedKeys:
+      name.key === "product"
+        ? subtitleKeys.filter((key) => PRODUCT_DETAIL_KEYS.includes(key))
+        : [],
     figureKeys: ordered.slice(0, FIGURES_ON_CARD).map((column) => column.key),
   };
 }

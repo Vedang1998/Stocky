@@ -113,7 +113,10 @@ export function ReportTable({
   const nameIndex = indexOf(card.nameKey);
   const nameColumn = columns[nameIndex];
   const lineColumns: LineColumn<(typeof table.rows)[number]>[] = columns
-    .filter((column) => column.key !== card.nameKey)
+    .filter(
+      (column) =>
+        column.key !== card.nameKey && !card.foldedKeys.includes(column.key),
+    )
     .map((column) => ({
       key: column.key,
       label: column.label,
@@ -122,11 +125,14 @@ export function ReportTable({
       render: (row) => row.cells[indexOf(column.key)],
       phone: card.figureKeys.includes(column.key) ? "key" : "more",
     }));
-  const subtitleOf = (row: (typeof table.rows)[number]) =>
-    card.subtitleKeys
+  const subtitleOf = (row: (typeof table.rows)[number], keys: string[]) =>
+    keys
       .map((key) => row.cells[indexOf(key)])
       .filter((cell) => cell !== "" && cell !== EMPTY_CELL)
       .join(" · ") || null;
+  const phoneOnlyKeys = card.subtitleKeys.filter(
+    (key) => !card.foldedKeys.includes(key),
+  );
 
   return (
     <s-stack direction="block" gap="base">
@@ -135,12 +141,15 @@ export function ReportTable({
         rowKey={(row) => row.key}
         product={(row) => ({
           name: row.cells[nameIndex],
-          phoneSubtitle: subtitleOf(row),
+          // Variant and SKU sit under the name on every screen; the location
+          // keeps its own column on a computer, so it is added on a phone only.
+          subtitle: subtitleOf(row, card.foldedKeys),
+          phoneSubtitle: subtitleOf(row, phoneOnlyKeys),
         })}
         productLabel={nameColumn.label}
         productSort={sortOf(nameColumn)}
         showPhoto={false}
-        productMinWidth="0px"
+        productMinWidth="150px"
         columns={lineColumns}
         phoneToolbar={
           <PhoneSort columns={columns} sort={table.sort} href={href} />
