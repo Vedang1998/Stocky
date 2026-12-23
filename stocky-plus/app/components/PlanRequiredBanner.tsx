@@ -8,20 +8,24 @@ import { PLAN_ENDED_MESSAGE } from "../billing/entitlements";
  * what is known, in the Plan card's words, and sends the shop to Billing,
  * which reads the plan again. `finishing`: the sentence that says what can
  * still be done to a record already under way (owner decision 5: a shop
- * without a plan may finish what it started).
+ * without a plan may finish what it started). `exportable`: false for records
+ * the page has no export for, such as settings.
  */
 export function PlanRequiredBanner({
   records,
   ended = false,
   finishing,
   overLimit = null,
+  exportable = true,
 }: {
   records: string;
+  exportable?: boolean;
   ended?: boolean;
   finishing?: string;
   /** The over-limit reason from `readPlanAccess` (owner decision 4). */
   overLimit?: string | null;
 }) {
+  const readable = exportable ? "can still be viewed and exported" : "can still be viewed";
   if (overLimit) {
     return (
       <s-banner
@@ -29,7 +33,7 @@ export function PlanRequiredBanner({
         heading="This store is over its ProPo plan's limits"
       >
         <s-paragraph>
-          {overLimit} {records} can still be viewed and exported. {finishing}{" "}
+          {overLimit} {records} {readable}. {finishing}{" "}
           <s-link href="/app/billing">Open Billing</s-link>
         </s-paragraph>
       </s-banner>
@@ -39,7 +43,7 @@ export function PlanRequiredBanner({
     return (
       <s-banner tone="warning" heading="Your ProPo plan's end date has passed">
         <s-paragraph>
-          {PLAN_ENDED_MESSAGE} {records} can still be viewed and exported.
+          {PLAN_ENDED_MESSAGE} {records} {readable}.
           Creating or changing them is unavailable until this shop has an active
           plan. {finishing} <s-link href="/app/billing">Open Billing</s-link>
         </s-paragraph>
@@ -52,7 +56,7 @@ export function PlanRequiredBanner({
       heading="An active ProPo plan is needed to make changes"
     >
       <s-paragraph>
-        {records} can still be viewed and exported. Creating or changing them is
+        {records} {readable}. Creating or changing them is
         unavailable until this shop has an active plan. {finishing}{" "}
         <s-link href="/app/billing">Choose a plan</s-link>
       </s-paragraph>
