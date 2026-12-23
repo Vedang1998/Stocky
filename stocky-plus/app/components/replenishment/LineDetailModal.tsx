@@ -25,7 +25,7 @@ import {
 import {
   CHOOSE_SUPPLIER_REFUSALS,
   supplierChoice,
-} from "../../lib/replenishment/worksheet/choose-supplier";
+} from "../../lib/replenishment/worksheet/supplier-choice";
 import { variantLabel } from "../../lib/replenishment/worksheet/labels";
 import type { WorksheetLine } from "../../lib/replenishment/worksheet/store.server";
 import { MethodPeriodFields } from "./MethodPeriodFields";
