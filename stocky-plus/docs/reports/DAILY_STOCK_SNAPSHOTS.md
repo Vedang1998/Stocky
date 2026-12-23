@@ -135,3 +135,16 @@ The migration `20261223130000_daily_stock_history_changes` only adds columns,
 and the earlier code still runs on them. Once the new code has captured a
 day, the earlier code must not read the history: it would take a day of
 changes for the whole day.
+
+Before the earlier code is put back, remove the days it cannot read, with the
+migration role:
+
+```sql
+DELETE FROM "DailyStockSnapshot" WHERE "baseLocalDate" IS NOT NULL OR "partial";
+```
+
+Their levels go with them. The full copies stay, and the earlier code reads
+them correctly; the days removed are lost and cannot be captured again.
+Days the earlier code captures after that carry no totals. Before this code
+is deployed again, give them their totals with the UPDATE in the migration,
+between its two trigger statements.
