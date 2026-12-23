@@ -290,8 +290,8 @@ export default function Dashboard() {
         {!lowStock.hasWorksheet ? (
           <s-paragraph>
             Nothing to show yet. Low stock comes from the replenishment
-            worksheet, so{" "}
-            <s-link href="/app/replenishment">create a worksheet</s-link> to see
+            forecast, so{" "}
+            <s-link href="/app/replenishment/live">run a forecast</s-link> to see
             which variants are low or out of stock.
           </s-paragraph>
         ) : lowStock.lines.length === 0 ? (
@@ -439,7 +439,7 @@ export default function Dashboard() {
       <s-section slot="aside" heading="Quick links">
         <s-unordered-list>
           <s-list-item>
-            <s-link href="/app/replenishment">Replenishment</s-link>
+            <s-link href="/app/replenishment/live">Replenishment</s-link>
           </s-list-item>
           <s-list-item>
             <s-link href="/app/purchase-orders">Purchase orders</s-link>

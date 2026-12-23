@@ -1457,8 +1457,8 @@ describe("purchase-order pages", () => {
       expect(noSupplier).toContain("Make your first purchase order");
       expect(noSupplier).not.toContain("Overdue purchase orders");
       expect(noSupplier).toContain('href="/app/suppliers/new"');
-      expect(noSupplier).not.toContain('href="/app/replenishment"');
-      expect(withSupplier).toContain('href="/app/replenishment"');
+      expect(noSupplier).not.toContain('href="/app/replenishment/live"');
+      expect(withSupplier).toContain('href="/app/replenishment/live"');
       expect(withSupplier).not.toContain('href="/app/suppliers/new"');
       expect(searched).not.toContain("Make your first purchase order");
       expect(searched).toContain("No open purchase orders match “acme”.");
