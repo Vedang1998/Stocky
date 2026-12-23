@@ -1,4 +1,5 @@
 import { Session } from "@shopify/shopify-api";
+import { readBoundedBytes } from "../http/bounded-request.server";
 
 /**
  * Renews a store's expiring offline access token, once per store at a time.
@@ -58,7 +59,8 @@ const THROTTLED_MAX_MS = 120_000;
 const UNAVAILABLE_FIRST_PAUSE_MS = 2_000;
 const UNAVAILABLE_MAX_PAUSE_MS = 30_000;
 const REFUSED_PAUSE_MS = 60_000;
-const MAX_BODY_CHARS = 16_384;
+/** A token answer is a few hundred bytes; a longer body is not read. */
+const MAX_BODY_BYTES = 16_384;
 const SHOP_DOMAIN = /^[a-zA-Z0-9][a-zA-Z0-9_-]*\.myshopify\.com$/;
 
 export type RenewedTokens = {
@@ -248,6 +250,7 @@ export async function requestOfflineTokenRenewal(input: {
 
   let response: Response;
   let body: string;
+  const longAnswer = new AbortController();
   try {
     response = await (input.fetchFn ?? fetch)(url, {
       method: "POST",
@@ -261,9 +264,15 @@ export async function requestOfflineTokenRenewal(input: {
         grant_type: "refresh_token",
         refresh_token: input.refreshToken,
       }),
-      signal: AbortSignal.timeout(input.timeoutMs ?? REQUEST_TIMEOUT_MS),
+      signal: AbortSignal.any([
+        AbortSignal.timeout(input.timeoutMs ?? REQUEST_TIMEOUT_MS),
+        longAnswer.signal,
+      ]),
     });
-    body = (await response.text()).slice(0, MAX_BODY_CHARS);
+    const bytes = await readBoundedBytes(response, MAX_BODY_BYTES);
+    // The rest of a longer body is not read, so the request is ended.
+    if (bytes === null) longAnswer.abort();
+    body = bytes === null ? "" : new TextDecoder().decode(bytes);
   } catch (error) {
     const timedOut =
       error instanceof Error &&

@@ -905,6 +905,38 @@ describe("asking Shopify for a renewal", () => {
     });
   });
 
+  it("stops reading an answer that is far longer than a token answer", async () => {
+    let chunksSent = 0;
+    const endless = (status: number) =>
+      vi.fn<typeof fetch>(
+        async () =>
+          new Response(
+            new ReadableStream<Uint8Array>({
+              pull(controller) {
+                chunksSent += 1;
+                controller.enqueue(new Uint8Array(4_096).fill(0x61));
+              },
+            }),
+            { status },
+          ),
+      );
+
+    const fetchFn = endless(200);
+    expect(await ask(fetchFn)).toEqual({
+      kind: "unavailable",
+      status: 200,
+      detail: "answer without tokens",
+    });
+    expect(chunksSent).toBeLessThanOrEqual(6);
+    // The request is ended, so the connection is not kept for the rest.
+    expect(fetchFn.mock.calls[0][1]?.signal?.aborted).toBe(true);
+    expect(await ask(endless(429))).toEqual({
+      kind: "throttled",
+      status: 429,
+      retryAfterMs: 30_000,
+    });
+  });
+
   it("keeps nothing of an answer that Shopify refused, apart from its status and error code", async () => {
     const leaky = JSON.stringify({
       error: `invalid_request ${OLD_REFRESH}`,
