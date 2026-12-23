@@ -10,7 +10,7 @@ import {
   reportQuery,
   type ReportLinkState,
 } from "../../lib/reports/links";
-import { EMPTY_CELL } from "../../lib/reports/present";
+import { EMPTY_CELL } from "../../lib/reports/cells";
 import { phoneCard } from "../../lib/reports/phone-card";
 import type { ReportPage } from "../../lib/reports/registry.server";
 import type {
