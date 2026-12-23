@@ -91,6 +91,9 @@ vi.mock("../services/setup-guide.server", () => ({
 vi.mock("../sync/sync-status.server", () => ({
   readCatalogSyncStatus: vi.fn(async () => []),
 }));
+vi.mock("../lib/order-facts/sync/history-state", () => ({
+  readOrderHistoryState: vi.fn(async () => ({ state: null })),
+}));
 
 async function load() {
   const { loader } = await import("../routes/app._index");

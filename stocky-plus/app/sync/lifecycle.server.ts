@@ -290,9 +290,9 @@ export async function completeAttemptRetry(input: {
    * For a retry that is a wait on another job and not a failure of this one:
    * the job gets the attempt back (its allowance grows by one), at most this
    * many times per job. Later retries cost an attempt as usual, so the job
-   * still ends.
+   * still ends. "unlimited" is for a job that bounds its own passes.
    */
-  freeRetryLimit?: number;
+  freeRetryLimit?: number | "unlimited";
 }): Promise<DurableJob> {
   const prisma = getControlPlanePrisma();
   return prisma.$transaction(async (tx) => {
@@ -316,8 +316,9 @@ export async function completeAttemptRetry(input: {
     }
 
     const free =
-      input.freeRetryLimit != null &&
-      (await countFreeRetries(tx, job)) < input.freeRetryLimit;
+      input.freeRetryLimit === "unlimited" ||
+      (input.freeRetryLimit != null &&
+        (await countFreeRetries(tx, job)) < input.freeRetryLimit);
     const maxAttempts = free ? job.maxAttempts + 1 : job.maxAttempts;
 
     if (job.attemptCount >= maxAttempts) {

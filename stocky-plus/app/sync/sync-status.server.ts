@@ -13,6 +13,7 @@ import {
   type TenantAuthority,
 } from "../tenant/authority.server";
 import { getControlPlanePrisma } from "./control-plane-db.server";
+import { lastInstalledAt } from "./last-installed";
 
 /** Domains the catalog sync fills, in the order it runs them. */
 export const CATALOG_SYNC_DOMAINS = [
@@ -126,11 +127,7 @@ export async function readOrderHistoryStatus(
     select: { createdAt: true, reinstalledAt: true },
   });
   if (!shop) return "not_started";
-  // The same rule enqueueOrderFactsSync uses for the install-time import.
-  const importsSince =
-    shop.reinstalledAt && shop.reinstalledAt > shop.createdAt
-      ? shop.reinstalledAt
-      : shop.createdAt;
+  const importsSince = lastInstalledAt(shop);
 
   const [succeeded, unfinished] = await Promise.all([
     prisma.durableJob.findFirst({

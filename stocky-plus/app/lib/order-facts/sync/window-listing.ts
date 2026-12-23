@@ -48,3 +48,8 @@ export function historyWindowQuery(input: {
   }
   return parts.join(" AND ");
 }
+
+/** Orders processed in `[start, end)`. */
+export function processedBetweenQuery(start: Date, end: Date): string {
+  return `processed_at:>='${start.toISOString()}' AND processed_at:<'${end.toISOString()}'`;
+}

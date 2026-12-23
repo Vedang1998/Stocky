@@ -84,6 +84,13 @@ export const SYNC_SURFACES: readonly SyncSurface[] = [
   },
   {
     kind: "producer",
+    id: "producer:order-facts-history",
+    path: "app/jobs/queue.server.ts",
+    symbol: "enqueueOrderFactsHistory",
+    notes: "One job per shop that fills in orders older than the install import",
+  },
+  {
+    kind: "producer",
     id: "producer:abc-analysis-shop",
     path: "app/jobs/queue.server.ts",
     symbol: "enqueueAbcAnalysisForShop",
@@ -161,7 +168,14 @@ export const SYNC_SURFACES: readonly SyncSurface[] = [
     id: "worker:order-facts-sync-jobs",
     path: "app/jobs/workers/order-facts/sync-jobs.ts",
     symbol: "runOrderFactsSyncJob",
-    notes: "Durable order-facts-sync and order-facts-reconcile job steps",
+    notes: "Durable order-facts-sync, order-facts-reconcile and order-facts-history job steps",
+  },
+  {
+    kind: "worker",
+    id: "worker:order-facts-history-state",
+    path: "app/lib/order-facts/sync/history-state.ts",
+    symbol: "readOrderHistoryState",
+    notes: "Reads one shop's install time, history cursor and first import, each by shopId",
   },
   {
     kind: "worker",

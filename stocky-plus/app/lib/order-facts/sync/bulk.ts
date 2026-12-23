@@ -1,4 +1,3 @@
-import { ORDER_FACTS_D_BULK_A_ORDERS_LINES } from "./bulk-a-query";
 import {
   BULK_B_PRODUCTION_ENABLED,
   ORDER_FACTS_BULK_C_AGREEMENTS_SALES_ILLEGAL,
@@ -60,14 +59,14 @@ export function assertBulkCRejected(innerQuery: string): void {
  */
 export async function submitOrderFactsBulkA(
   admin: CatalogAdminReadClient,
-  input: { shopId: string; fenceGeneration: bigint; innerQuery?: string },
+  input: { shopId: string; fenceGeneration: bigint; innerQuery: string },
 ): Promise<{ id: string; status: string; intent: BulkSubmitIntent }> {
   if (BULK_B_PRODUCTION_ENABLED) {
     throw new OrderFactsBulkDisabledError(
       "Bulk B production is disabled and must remain false",
     );
   }
-  const innerQuery = input.innerQuery ?? ORDER_FACTS_D_BULK_A_ORDERS_LINES;
+  const { innerQuery } = input;
   assertBulkCRejected(innerQuery);
   const gates = evaluateOrderFactsBulkAGates(innerQuery);
   if (!gates.schemaGatePassed || !gates.bulkRuleGatePassed) {

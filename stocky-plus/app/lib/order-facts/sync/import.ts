@@ -31,7 +31,7 @@ import {
 import { APPLICATION_DIGEST_CONFLICT } from "../../../sync/execution-strategy.server";
 import { SyncControlPlaneError } from "../../../sync/errors";
 import { submitOrderFactsBulkA } from "./bulk";
-import { ORDER_FACTS_D_BULK_A_ORDERS_LINES } from "./bulk-a-query";
+import { recentOrdersBulkAQuery } from "./bulk-a-query";
 import {
   ORDER_FACTS_BULK_POLL_INTERVAL_MS,
   ORDER_FACTS_BULK_POLL_MAX_ATTEMPTS,
@@ -236,8 +236,11 @@ export async function runOrderFactsImportStep(input: {
     source: ORDER_FACTS_SYNC_JOB_TYPE,
     correlationId: input.correlationId,
   });
+  // The run's creation time never changes, so every pass of the run asks for,
+  // and fingerprints, the same export.
+  const bulkQuery = recentOrdersBulkAQuery(syncRun.createdAt);
   const fingerprint = fingerprintBulkQuery({
-    query: ORDER_FACTS_D_BULK_A_ORDERS_LINES,
+    query: bulkQuery,
     shopId: input.shopId,
   });
   if (
@@ -294,6 +297,7 @@ export async function runOrderFactsImportStep(input: {
         {
           shopId: input.shopId,
           fenceGeneration: fence.fenceGeneration,
+          innerQuery: bulkQuery,
         },
       );
       bulkOperationGid = submitted.id;

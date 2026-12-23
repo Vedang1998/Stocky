@@ -719,3 +719,12 @@ Owner product decision by Vedang, given in the project chat on 2026-12-18 at 19:
 2. **Shopify's cost per item is not changed by default.** Sending the average to Shopify's cost per item is built behind `FEATURE_COST_SYNC`, which stays off by default; a shop turns it on for itself only where the flag is on. Turning the flag on anywhere other than local development is the owner's call.
 
 This decision does not authorize a deploy, a Shopify configuration or scope change, or a live-store mutation.
+
+## Owner order-history decision, 2026-12-23
+
+Owner product decision by Vee, given in the project on 2026-12-23 at 03:41 UTC ("If we can go even further then a year then lets go"), answering whether to keep `read_all_orders`, which Shopify had already granted, and import older orders at install. It is an owner product decision and takes no D- number.
+
+1. **The scope stays and the app uses it.** After install ProPo imports the recent orders first, then fills in older ones.
+2. **Two years.** The length was set at 730 days: two of each season, and as long as a worksheet's sales period can be. See `docs/reports/ORDER_HISTORY_IMPORT.md`.
+
+This decision does not authorize a deploy, a Shopify configuration or scope change, or a live-store mutation.

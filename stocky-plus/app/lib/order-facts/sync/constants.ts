@@ -1,17 +1,23 @@
 /**
  * PR6-D orchestration constants. Do not widen catalog resource kinds.
- * Do not add read_all_orders. Do not enable inventory-write flags.
+ * Do not enable inventory-write flags. Only the history import
+ * (`history.ts`) needs `read_all_orders`; without it the rest works as before.
  */
 
 export const ORDER_FACTS_SYNC_JOB_TYPE = "order-facts-sync" as const;
 export const ORDER_FACTS_RECONCILE_JOB_TYPE = "order-facts-reconcile" as const;
+/** Fills in the orders older than the import at install reads. */
+export const ORDER_FACTS_HISTORY_JOB_TYPE = "order-facts-history" as const;
 
 export const ORDER_FACTS_SYNC_SOURCE = "order_facts_sync" as const;
 export const ORDER_FACTS_RECONCILE_SOURCE = "order_facts_reconcile" as const;
+export const ORDER_FACTS_HISTORY_SOURCE = "order_facts_history" as const;
 
 export const ORDER_FACTS_SYNC_SCHEMA_VERSION = "order-facts-sync-v1" as const;
 export const ORDER_FACTS_RECONCILE_SCHEMA_VERSION =
   "order-facts-reconcile-v1" as const;
+export const ORDER_FACTS_HISTORY_SCHEMA_VERSION =
+  "order-facts-history-v1" as const;
 
 export const ORDER_FACTS_CURSOR_INCREMENTAL = "order_facts_incremental" as const;
 export const ORDER_FACTS_CURSOR_SWEEP = "order_facts_window_sweep" as const;
@@ -21,10 +27,15 @@ export const ORDER_FACTS_CURSOR_SWEEP = "order_facts_window_sweep" as const;
  */
 export const ORDER_FACTS_CURSOR_RECONCILE_RESUME =
   "order_facts_reconcile_resume" as const;
+/** A history import pass that failed is tried again after this long. */
+export const ORDER_FACTS_HISTORY_ERROR_RETRY_MS = 10 * 60 * 1000;
+/** How far back the shop's order history goes (`history-state.ts`). */
+export const ORDER_FACTS_CURSOR_HISTORY = "order_facts_history" as const;
 export type OrderFactsCursorDomain =
   | typeof ORDER_FACTS_CURSOR_INCREMENTAL
   | typeof ORDER_FACTS_CURSOR_SWEEP
-  | typeof ORDER_FACTS_CURSOR_RECONCILE_RESUME;
+  | typeof ORDER_FACTS_CURSOR_RECONCILE_RESUME
+  | typeof ORDER_FACTS_CURSOR_HISTORY;
 /**
  * An incremental reconcile reads orders changed since its last watermark less
  * this much, so an order whose change Shopify stamped a little earlier than

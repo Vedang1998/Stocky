@@ -13,7 +13,7 @@ ProPo works inside your Shopify admin. There is no separate ProPo account or pas
 ## 2. Let ProPo sync your catalog and sales
 
 - The catalog sync starts by itself after install. If **Set up ProPo** shows a **Sync catalog** button, click it. On most stores it takes a few minutes, and the page updates on its own.
-- ProPo imports the last 60 days of orders in the background and picks up every new order from then on. Sales-based suggestions need this history.
+- ProPo imports the last 60 days of orders in the background and picks up every new order from then on. It then adds older orders, up to two years back. On a busy store that can take a day or more; Home shows how far back your order history goes. Sales-based suggestions need this history.
 - When the sync is done, **Overview** shows **Variants synced**, and **Check your locations** lists your locations.
 
 ## 3. Add your suppliers

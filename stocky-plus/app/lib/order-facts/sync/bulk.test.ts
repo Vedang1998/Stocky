@@ -4,7 +4,7 @@ import {
   ORDER_FACTS_BULK_A_ORDERS_LINES,
   ORDER_FACTS_BULK_C_AGREEMENTS_SALES_ILLEGAL,
 } from "../admin-read";
-import { ORDER_FACTS_D_BULK_A_ORDERS_LINES } from "./bulk-a-query";
+import { ORDER_FACTS_D_BULK_A_ORDERS_LINES, recentOrdersBulkAQuery } from "./bulk-a-query";
 import { assertBulkCRejected, evaluateOrderFactsBulkAGates } from "./bulk";
 import { OrderFactsBulkDisabledError } from "./errors";
 import { ORDER_FACTS_BULK_SUBMITTER_MODULE } from "./constants";
@@ -35,6 +35,19 @@ describe("PR6-D bulk A/B/C policy", () => {
     expect(ORDER_FACTS_D_BULK_A_ORDERS_LINES).toMatch(/withCodeDiscounts:\s*true/);
     expect(ORDER_FACTS_D_BULK_A_ORDERS_LINES).not.toMatch(/\bagreements\b/);
     expect(ORDER_FACTS_D_BULK_A_ORDERS_LINES).not.toMatch(/\bcancellation\b/);
+  });
+
+  it("asks for the recent orders only, the same way for the same start", () => {
+    const query = recentOrdersBulkAQuery(new Date("2026-12-23T10:00:00Z"));
+    expect(query).toBe(
+      ORDER_FACTS_D_BULK_A_ORDERS_LINES.replace(
+        "orders {",
+        `orders(query: "processed_at:>='2026-10-22T10:00:00.000Z'") {`,
+      ),
+    );
+    expect(query).not.toBe(ORDER_FACTS_D_BULK_A_ORDERS_LINES);
+    const gates = evaluateOrderFactsBulkAGates(query);
+    expect(gates.reasons).toEqual([]);
   });
 
   it("fingerprints the D Bulk A document separately from frozen B", () => {

@@ -2,6 +2,7 @@ import type { TenantAuthority } from "../../../tenant/authority.server";
 import type { OrderAdminReadClient } from "../../../lib/order-facts/admin-read";
 import type { OrderFactsTxnHost } from "../../../lib/order-facts/sync/apply-composition";
 import { runOrderFactsImportStep } from "../../../lib/order-facts/sync/import";
+import { runOrderHistoryStep } from "../../../lib/order-facts/sync/history";
 import { runOrderFactsReconcileStep } from "../../../lib/order-facts/sync/reconcile";
 import {
   ORDER_FACTS_RECONCILE_JOB_TYPE,
@@ -120,4 +121,21 @@ export async function runOrderFactsReconcileJob(input: {
     finalAttempt: input.finalAttempt,
   });
   return jobStepResult(result);
+}
+
+export function runOrderFactsHistoryJob(input: {
+  authority: TenantAuthority;
+  admin: OrderAdminReadClient;
+  db: OrderFactsTxnHost;
+  durableJobId: string;
+  correlationId: string;
+  requestedCanonicalIdentitiesPerTransaction?: number;
+  configuredWorstCaseConcurrentCanonicalTransactions?: number;
+}): Promise<OrderFactsJobStepResult> {
+  const { authority, ...job } = input;
+  return runOrderHistoryStep({
+    ...job,
+    shop: { id: authority.shopId, myshopifyDomain: authority.myshopifyDomain },
+    shopId: authority.shopId,
+  });
 }

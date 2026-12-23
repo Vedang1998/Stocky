@@ -37,6 +37,11 @@ export type NominatedApplyResult =
   | { status: "blocked"; shopifyGid: string; reason: string }
   | { status: "noop"; shopifyGid: string; reason: string };
 
+export type OrderShopReads = {
+  scopes: readonly string[];
+  shopMetadata: { ianaTimezone: string; currencyCode: string };
+};
+
 export async function applyNominatedOrderGid(input: {
   db: OrderFactsTxnHost;
   admin: OrderAdminReadClient;
@@ -58,6 +63,11 @@ export async function applyNominatedOrderGid(input: {
   jobAttemptId?: string | null;
   correlationId?: string | null;
   leaseDurationMs?: number;
+  /**
+   * What the caller already read from Shopify for this pass, so a job that
+   * applies many orders does not read it again for each one.
+   */
+  shopReads?: OrderShopReads;
   requestedCanonicalIdentitiesPerTransaction?: number;
   configuredWorstCaseConcurrentCanonicalTransactions?: number;
 }): Promise<NominatedApplyResult> {
@@ -76,8 +86,11 @@ export async function applyNominatedOrderGid(input: {
     // Import fallback must pass the parent-budget wrapper already applied.
     // This function does not wrap a second Admin client or renew the allowance.
     const context = { admin: input.admin, shop: input.shop };
-    const scopes = await readGrantedAccessScopes(context);
-    const shopMetadata = await readShopTimezoneCurrencyOrThrow(context);
+    const scopes =
+      input.shopReads?.scopes ?? (await readGrantedAccessScopes(context));
+    const shopMetadata =
+      input.shopReads?.shopMetadata ??
+      (await readShopTimezoneCurrencyOrThrow(context));
     await input.db.$transaction((tx) =>
       persistObservationScopesAndShopMetadata({
         db: asApplyDb(tx),

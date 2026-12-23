@@ -67,6 +67,8 @@ export function executionStrategyForJobType(
       return "REBUILDABLE_IDEMPOTENT";
     case "order-facts-reconcile":
       return "REBUILDABLE_IDEMPOTENT";
+    case "order-facts-history":
+      return "REBUILDABLE_IDEMPOTENT";
     case "abc-analysis-shop":
       // Rebuildable: ABC recompute overwrites classification rows.
       return "REBUILDABLE_IDEMPOTENT";

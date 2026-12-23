@@ -34,6 +34,8 @@ import { AppTour, CLOSE_TOUR_INTENT, useAppTour } from "../components/AppTour";
 import { SyncAttentionBanner, SyncStatus } from "../components/SyncStatus";
 import { buildSyncStatusView } from "../lib/sync-status";
 import { useRevalidateWhile } from "../lib/use-revalidate-while";
+import { readOrderHistoryState } from "../lib/order-facts/sync/history-state";
+import { orderHistoryNote } from "../lib/order-history-note";
 import { readCatalogSyncStatus } from "../sync/sync-status.server";
 import { planSummary } from "../billing/plan-display";
 import {
@@ -96,9 +98,10 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   // One clock for the plan card, the gate, the banner and "overdue".
   const now = new Date();
   const range = activityWindow(now);
-  const [setupGuide, syncDomains, today, activity, tour] = await Promise.all([
+  const [setupGuide, syncDomains, history, today, activity, tour] = await Promise.all([
     loadSetupGuide(db),
     readCatalogSyncStatus(tenant),
+    readOrderHistoryState(tenant.shopId),
     readShopToday(tenant, now),
     loadActivitySummary(db, range.since, range.until),
     loadAppTour(db),
@@ -157,6 +160,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
         lastSucceededAt: domain.lastSucceededAt?.toISOString() ?? null,
       })),
     ),
+    orderHistory: orderHistoryNote(history.state),
     // The stored end can pass between plan reads, so it is compared to now.
     // Never next to the plan-ended banner (a stale snapshot can show both).
     trialNotice: planActive
@@ -215,6 +219,7 @@ export default function Dashboard() {
     setupGuide,
     tour,
     syncStatus,
+    orderHistory,
     trialNotice,
     now,
   } = useLoaderData<typeof loader>();
@@ -431,6 +436,7 @@ export default function Dashboard() {
 
       <SyncStatus
         status={syncStatus}
+        orderHistory={orderHistory}
         now={now}
         submitting={syncing}
         locked={!planActive}

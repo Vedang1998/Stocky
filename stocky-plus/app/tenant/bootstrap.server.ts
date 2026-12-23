@@ -11,6 +11,7 @@ import type { SessionStorage } from "@shopify/shopify-app-session-storage";
 import type { Session } from "@shopify/shopify-api";
 import type { ShopProcessingDisabledReason } from "@prisma/client";
 import rawPrisma from "../db.server";
+import { lastInstalledAt } from "../sync/last-installed";
 import { encryptedSessionStorage } from "../lib/session-tokens/encrypted-session-storage.server";
 import {
   SessionTokenError,
@@ -236,7 +237,7 @@ export type ShopReportingProfile = {
   readonly ianaTimezone: string | null;
   /** Shopify `Shop.currencyCode`; null until order-facts sync records it. */
   readonly currencyCode: string | null;
-  /** When the app first created this shop's canonical row (first install). */
+  /** When the shop last installed the app. */
   readonly installedAt: Date;
 };
 
@@ -250,7 +251,12 @@ export async function readShopReportingProfile(
   assertTenantAuthority(tenant);
   const shop = await rawPrisma.shop.findUnique({
     where: { id: tenant.shopId },
-    select: { ianaTimezone: true, currencyCode: true, createdAt: true },
+    select: {
+      ianaTimezone: true,
+      currencyCode: true,
+      createdAt: true,
+      reinstalledAt: true,
+    },
   });
   if (!shop) {
     throw new TenantAuthorityError(
@@ -261,7 +267,7 @@ export async function readShopReportingProfile(
   return {
     ianaTimezone: shop.ianaTimezone,
     currencyCode: shop.currencyCode,
-    installedAt: shop.createdAt,
+    installedAt: lastInstalledAt(shop),
   };
 }
 
