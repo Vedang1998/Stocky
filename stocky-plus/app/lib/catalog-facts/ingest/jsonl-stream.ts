@@ -5,7 +5,9 @@ import {
 import { classifyJsonlGid, UnknownJsonlIdentityError } from "./gid-classifier";
 import type {
   JsonlBulkDomain,
+  JsonlCompletenessFailureCode,
   JsonlResumePoint,
+  JsonlStreamReach,
   JsonlStreamResult,
   ParsedJsonlBatch,
   ParsedJsonlLine,
@@ -54,27 +56,32 @@ async function* chunksOf(
   }
 }
 
+type Counts = {
+  objects: bigint;
+  roots: bigint;
+  parsed: number;
+  applied: number;
+};
+
+function reached(counts: Counts): JsonlStreamReach {
+  return {
+    streamedObjectCount: counts.objects.toString(),
+    streamedRootObjectCount: counts.roots.toString(),
+    lastParsedLineOrdinal: counts.parsed,
+    lastAppliedLineOrdinal: counts.applied,
+  };
+}
+
 function partial(
-  failureCode: Exclude<
-    JsonlStreamResult,
-    { status: "COMPLETE" | "PAUSED" }
-  >["failureCode"],
+  failureCode: JsonlCompletenessFailureCode,
   failureSummary: string,
-  counts: {
-    objects: bigint;
-    roots: bigint;
-    parsed: number;
-    applied: number;
-  },
+  counts: Counts,
 ): JsonlStreamResult {
   return {
     status: "PARTIAL_FAILURE",
     failureCode,
     failureSummary,
-    streamedObjectCount: counts.objects.toString(),
-    streamedRootObjectCount: counts.roots.toString(),
-    lastParsedLineOrdinal: counts.parsed,
-    lastAppliedLineOrdinal: counts.applied,
+    ...reached(counts),
   };
 }
 
@@ -84,7 +91,7 @@ export async function streamJsonlBatches(
   const objectToken = validateUnsignedCountToken(options.expectedObjectCount);
   const rootToken = validateUnsignedCountToken(options.expectedRootObjectCount);
   const start = options.resumeFrom ?? { byteOffset: 0, lines: 0, roots: 0 };
-  const counts = {
+  const counts: Counts = {
     objects: BigInt(start.lines),
     roots: BigInt(start.roots),
     parsed: start.lines,
@@ -211,13 +218,7 @@ export async function streamJsonlBatches(
     if (batch.length < readBatchSize) return null;
     const failed = await flush();
     if (failed || !options.shouldPause?.()) return failed;
-    return {
-      status: "PAUSED",
-      streamedObjectCount: counts.objects.toString(),
-      streamedRootObjectCount: counts.roots.toString(),
-      lastParsedLineOrdinal: counts.parsed,
-      lastAppliedLineOrdinal: counts.applied,
-    };
+    return { status: "PAUSED", ...reached(counts) };
   };
 
   try {
@@ -291,11 +292,5 @@ export async function streamJsonlBatches(
     );
   }
 
-  return {
-    status: "COMPLETE",
-    streamedObjectCount: counts.objects.toString(),
-    streamedRootObjectCount: counts.roots.toString(),
-    lastParsedLineOrdinal: counts.parsed,
-    lastAppliedLineOrdinal: counts.applied,
-  };
+  return { status: "COMPLETE", ...reached(counts) };
 }

@@ -14,7 +14,11 @@ import {
 } from "vitest";
 import type { Job } from "bullmq";
 import { PrismaClient, type DurableJob } from "@prisma/client";
-import { CATALOG_SYNC_MAX_ATTEMPTS } from "../../jobs/queue.server";
+import {
+  CATALOG_SYNC_MAX_ATTEMPTS,
+  enqueueAfterAuthCatalogSync,
+  resetQueueClientsForTests,
+} from "../../jobs/queue.server";
 import { runCatalogFactsSyncStep } from "../../jobs/workers/catalog-facts/catalog-sync";
 import { processCronJob } from "../../jobs/workers/webhook-processor";
 import { resetTenantJobEnvelopeSecretCache } from "../../tenant/job-envelope.server";
@@ -66,6 +70,7 @@ describe("jobs that take many attempts (#352)", () => {
   });
 
   afterAll(async () => {
+    await resetQueueClientsForTests();
     await resetControlPlanePrismaForTests();
     await prisma.$disconnect();
   });
@@ -243,6 +248,30 @@ describe("jobs that take many attempts (#352)", () => {
     });
     await run("SUCCEEDED");
     expect((await computeSyncHealth(shopId, "catalog")).state).toBe("HEALTHY");
+  });
+
+  it("does not queue the sync again at every sign-in after one gave up", async () => {
+    const authority = issueSyncDispatchAuthority({
+      shopId,
+      myshopifyDomain: SHOP,
+      source: "verified_scheduler",
+      correlationId: "sign-in",
+    });
+    const job = await syncJob({ maxAttempts: 1 });
+    await tryAgain(job);
+    expect(await enqueueAfterAuthCatalogSync(authority)).toEqual({
+      enqueued: false,
+      reason: "already_requested",
+    });
+
+    await prisma.$executeRaw`
+      UPDATE "DurableJob"
+      SET "createdAt" = NOW() - INTERVAL '8 hours',
+          "deadLetteredAt" = NOW() - INTERVAL '7 hours'
+      WHERE id = ${job.id}`;
+    expect(await enqueueAfterAuthCatalogSync(authority)).toEqual({
+      enqueued: true,
+    });
   });
 
   it("takes a job over only once its worker stopped renewing the lease", async () => {

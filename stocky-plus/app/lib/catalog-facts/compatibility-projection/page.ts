@@ -7,6 +7,7 @@
  */
 import type { Prisma } from "@prisma/client";
 import type { TenantDb } from "../../../tenant/tenant-db.server";
+import type { ProjectionLevelKey as LevelKey } from "../apply/projection-queue";
 import { queryRows, type CanonicalApplyDb } from "../apply/sql";
 import { classifyProjectionFailure } from "./errors";
 import {
@@ -23,8 +24,6 @@ import type {
   LegacySnapshotFields,
   LegacyVariantCacheFields,
 } from "./types";
-
-type LevelKey = { inventoryItemGid: string; locationGid: string };
 
 export type ProjectedPage<Key> = {
   projected: Key[];
@@ -96,10 +95,8 @@ export async function projectInventoryLevelPage(
   return page;
 }
 
-/**
- * Relations are read a table at a time and joined here. An `include` makes the
- * tenant client confirm the owner of every related row with a query of its own.
- */
+// Relations are read a table at a time and joined below. An `include` makes the
+// tenant client confirm the owner of every related row with a query of its own.
 type GidRow = { shopifyGid: string };
 
 function byGid<Row extends GidRow>(rows: readonly Row[]): Map<string, Row> {

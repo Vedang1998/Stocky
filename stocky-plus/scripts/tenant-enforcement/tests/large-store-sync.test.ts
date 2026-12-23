@@ -422,6 +422,23 @@ describe("catalog sync of a store of any size", () => {
       expect(await prisma.shopifyProductFact.count()).toBe(LINES);
     }, 60_000);
 
+    it("goes on with a sync the app started before it saved where it was in the file", async () => {
+      const shopify = await startReading();
+      await attempt(shopify);
+      await prisma.syncRun.updateMany({
+        where: { syncDomain: "catalog" },
+        data: { cursorAfter: null },
+      });
+
+      await attemptsUntilDoneWithCatalog(shopify);
+
+      expect(shopify.reads.map((read) => read.from)).toEqual([0, 0]);
+      expect(await latestRun("catalog")).toMatchObject({
+        appliedCount: LINES,
+        skippedCount: 0,
+      });
+    }, 60_000);
+
     it("counts nothing twice when the worker stopped before it could note its last batch", async () => {
       const shopify = await startReading();
       await attempt(shopify);

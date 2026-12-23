@@ -71,9 +71,9 @@ export const BULK_POLL_WALL_CLOCK_MAX_MS = 600_000;
 export const SYNC_ATTEMPT_WORK_MS = 30_000;
 
 /**
- * A sync lets waiting webhooks go first for this long after its own last work.
- * Then it works for one attempt anyway, so a store whose webhooks never stop
- * still gets its sync.
+ * A sync that was given a turn lets waiting webhooks go first for this long
+ * after its own last work. Then it works for one attempt anyway, so webhooks
+ * that keep coming cannot make it step aside at every turn.
  */
 export const WEBHOOK_PREFERENCE_MS = 30_000;
 

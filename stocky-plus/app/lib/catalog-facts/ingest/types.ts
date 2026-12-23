@@ -44,31 +44,24 @@ export type JsonlResumePoint = {
   roots: number;
 };
 
-export type JsonlStreamResult =
-  | {
-      status: "COMPLETE";
-      streamedObjectCount: string;
-      streamedRootObjectCount: string;
-      lastParsedLineOrdinal: number;
-      lastAppliedLineOrdinal: number;
-    }
-  | {
-      /** The caller asked to stop between two batches; every batch so far is applied. */
-      status: "PAUSED";
-      streamedObjectCount: string;
-      streamedRootObjectCount: string;
-      lastParsedLineOrdinal: number;
-      lastAppliedLineOrdinal: number;
-    }
-  | {
-      status: "PARTIAL_FAILURE";
-      failureCode: JsonlCompletenessFailureCode;
-      failureSummary: string;
-      streamedObjectCount: string;
-      streamedRootObjectCount: string;
-      lastParsedLineOrdinal: number;
-      lastAppliedLineOrdinal: number;
-    };
+export type JsonlStreamReach = {
+  streamedObjectCount: string;
+  streamedRootObjectCount: string;
+  lastParsedLineOrdinal: number;
+  lastAppliedLineOrdinal: number;
+};
+
+export type JsonlStreamResult = JsonlStreamReach &
+  (
+    | { status: "COMPLETE" }
+    /** The caller asked to stop between two batches; all so far are applied. */
+    | { status: "PAUSED" }
+    | {
+        status: "PARTIAL_FAILURE";
+        failureCode: JsonlCompletenessFailureCode;
+        failureSummary: string;
+      }
+  );
 
 export type MappedJsonlLine = {
   observations: CanonicalObservation[];

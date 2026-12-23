@@ -1,7 +1,6 @@
 import type { TenantAuthority } from "../../../tenant/authority.server";
-import { createTenantDb } from "../../../tenant/tenant-db.server";
+import { createTenantDb, type TenantDb } from "../../../tenant/tenant-db.server";
 import { getControlPlanePrisma } from "../../../sync/control-plane-db.server";
-import type { TenantDb } from "../../../tenant/tenant-db.server";
 import {
   handOverParents,
   lockProjectionPage,
@@ -91,14 +90,16 @@ function count(tally: ProjectionTally, page: ProjectedPage<unknown>): void {
   tally.firstFailure ??= page.failed[0]?.failure ?? null;
 }
 
+type ProjectionTx = TenantDb & CanonicalApplyDb;
+
 async function inProjectionTransaction<T>(
   authority: TenantAuthority,
-  work: (tx: TenantDb & CanonicalApplyDb) => Promise<T>,
+  work: (tx: ProjectionTx) => Promise<T>,
 ): Promise<T> {
   const db = createTenantDb(authority);
   return retryOnWriteConflict(() =>
     db.$transaction(
-      (tx) => work(tx as TenantDb & CanonicalApplyDb),
+      (tx) => work(tx as ProjectionTx),
       PROJECTION_TRANSACTION,
     ),
   );
@@ -109,79 +110,87 @@ function isPast(deadline: number | undefined): boolean {
 }
 
 /**
- * Each returns false when `deadline` came before the last pending row. It is
- * looked at after a page, so every call gets some way.
+ * Copies one kind of row, a page per transaction. Returns false when
+ * `deadline` came before the last pending row. It is looked at after a page,
+ * so every call gets some way.
  */
-async function drainVariants(input: {
+async function drain<Key>(input: {
   authority: TenantAuthority;
-  scope: PendingVariantScope;
-  now: Date;
   tally: ProjectionTally;
   deadline?: number;
+  first: Key;
+  take: (tx: ProjectionTx, after: Key) => Promise<Key[]>;
+  project: (tx: ProjectionTx, keys: Key[]) => Promise<ProjectedPage<Key>>;
+  settle: (
+    tx: ProjectionTx,
+    keys: Key[],
+    state: "HEALTHY" | "DEGRADED",
+  ) => Promise<void>;
 }): Promise<boolean> {
-  const { shopId } = input.authority;
-  let afterGid = "";
+  let after = input.first;
   for (;;) {
     const page = await inProjectionTransaction(input.authority, async (tx) => {
-      await lockProjectionPage(tx, shopId);
-      const gids = await takePendingVariants(tx, {
-        shopId,
-        scope: input.scope,
-        afterGid,
-        limit: PROJECTION_PAGE_ROWS,
-      });
-      if (gids.length === 0) return null;
-      const projected = await projectVariantPage(tx, gids, input.now);
-      await settleVariants(tx, shopId, projected.projected, "HEALTHY");
-      await settleVariants(
+      await lockProjectionPage(tx, input.authority.shopId);
+      const keys = await input.take(tx, after);
+      if (keys.length === 0) return null;
+      const outcome = await input.project(tx, keys);
+      await input.settle(tx, outcome.projected, "HEALTHY");
+      await input.settle(
         tx,
-        shopId,
-        projected.failed.map(({ key }) => key),
+        outcome.failed.map(({ key }) => key),
         "DEGRADED",
       );
-      return { projected, last: gids[gids.length - 1]! };
+      return { outcome, last: keys[keys.length - 1]! };
     });
     if (!page) return true;
-    count(input.tally, page.projected);
-    afterGid = page.last;
+    count(input.tally, page.outcome);
+    after = page.last;
     if (isPast(input.deadline)) return false;
   }
 }
 
-async function drainLevels(input: {
+type DrainInput<Scope> = {
   authority: TenantAuthority;
-  scope: PendingLevelScope;
+  scope: Scope;
   now: Date;
   tally: ProjectionTally;
   deadline?: number;
-}): Promise<boolean> {
+};
+
+function drainVariants(
+  input: DrainInput<PendingVariantScope>,
+): Promise<boolean> {
   const { shopId } = input.authority;
-  let after: ProjectionLevelKey = { inventoryItemGid: "", locationGid: "" };
-  for (;;) {
-    const page = await inProjectionTransaction(input.authority, async (tx) => {
-      await lockProjectionPage(tx, shopId);
-      const levels = await takePendingLevels(tx, {
+  return drain<string>({
+    ...input,
+    first: "",
+    take: (tx, afterGid) =>
+      takePendingVariants(tx, {
+        shopId,
+        scope: input.scope,
+        afterGid,
+        limit: PROJECTION_PAGE_ROWS,
+      }),
+    project: (tx, gids) => projectVariantPage(tx, gids, input.now),
+    settle: (tx, gids, state) => settleVariants(tx, shopId, gids, state),
+  });
+}
+
+function drainLevels(input: DrainInput<PendingLevelScope>): Promise<boolean> {
+  const { shopId } = input.authority;
+  return drain<ProjectionLevelKey>({
+    ...input,
+    first: { inventoryItemGid: "", locationGid: "" },
+    take: (tx, after) =>
+      takePendingLevels(tx, {
         shopId,
         scope: input.scope,
         after,
         limit: PROJECTION_PAGE_ROWS,
-      });
-      if (levels.length === 0) return null;
-      const projected = await projectInventoryLevelPage(tx, levels, input.now);
-      await settleLevels(tx, shopId, projected.projected, "HEALTHY");
-      await settleLevels(
-        tx,
-        shopId,
-        projected.failed.map(({ key }) => key),
-        "DEGRADED",
-      );
-      return { projected, last: levels[levels.length - 1]! };
-    });
-    if (!page) return true;
-    count(input.tally, page.projected);
-    after = page.last;
-    if (isPast(input.deadline)) return false;
-  }
+      }),
+    project: (tx, levels) => projectInventoryLevelPage(tx, levels, input.now),
+    settle: (tx, levels, state) => settleLevels(tx, shopId, levels, state),
+  });
 }
 
 function gidsOf(
