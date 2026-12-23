@@ -329,7 +329,8 @@ describe("readStockyExport limits (R251-3, R251-5)", () => {
     const csv = stockyCsv(PURCHASE_ORDER_ITEM_COLUMNS, rows);
     expect(csv.length).toBeGreaterThan(30_000_000);
     expect(readStockyExport(exportZip({ "purchase_order_items.csv": csv })).purchaseOrders).toHaveLength(1_000);
-  });
+    // Reads 30 MB: about 3 s on a free machine, and over 5 s on a busy CI runner.
+  }, 30_000);
 
   function readOrders(rows: Array<Record<string, string>>) {
     return readStockyExport(
