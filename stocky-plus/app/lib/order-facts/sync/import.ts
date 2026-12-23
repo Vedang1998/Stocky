@@ -291,10 +291,6 @@ export async function runOrderFactsImportStep(input: {
       );
       const submitted = await submitOrderFactsBulkA(
         countRunAdmin as CatalogAdminReadClient,
-        {
-          shopId: input.shopId,
-          fenceGeneration: fence.fenceGeneration,
-        },
       );
       bulkOperationGid = submitted.id;
       await attachBulkOperationGid({

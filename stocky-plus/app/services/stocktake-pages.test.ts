@@ -178,6 +178,10 @@ vi.mock("react-router", async () => {
     // The page sends the next request of a large count itself; rendering to
     // markup runs no effects, so nothing is sent here.
     useSubmit: () => () => undefined,
+    useFetcher: () => ({ state: "idle", data: undefined, submit: vi.fn() }),
+    useLocation: () => ({ pathname: "/app/page", search: "" }),
+    useBlocker: () => ({ state: "unblocked", reset: vi.fn(), proceed: vi.fn() }),
+    useNavigate: () => vi.fn(),
     Form,
   };
 });
