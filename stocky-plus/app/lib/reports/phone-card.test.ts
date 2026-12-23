@@ -122,6 +122,7 @@ describe("phoneCard on the real report columns", () => {
     expect(card.nameKey).toBe("product");
     expect(card.subtitleKeys).toEqual(["variant", "sku", "location"]);
     expect(card.figureKeys).toEqual(["available", "onHand", "committed"]);
+    expect(card.foldedKeys).toEqual(["variant", "sku"]);
   });
 
   it("Inventory changes: the product names it and the date is a figure", () => {
@@ -141,7 +142,9 @@ describe("phoneCard on the real report columns", () => {
 
   it("Purchase orders: named by the PO number, not the date", () => {
     const data = REPORTS.find(([t]) => t === "Purchase orders")![1];
-    expect(phoneCard(data.columns, data.defaultSort).nameKey).toBe("po");
+    const card = phoneCard(data.columns, data.defaultSort);
+    expect(card.nameKey).toBe("po");
+    expect(card.foldedKeys).toEqual([]);
   });
 });
 
