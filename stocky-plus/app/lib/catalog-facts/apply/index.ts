@@ -17,6 +17,7 @@ import {
   decideAttributeClock,
   decideQuantityClock,
   nullableFallbackIntervalFromFullSyncMarker,
+  type AttributeClockDecision,
   type GenerationInterval,
 } from "./clocks";
 import {
@@ -318,6 +319,11 @@ async function persistClockNoop(
   );
 }
 
+/** What is stored now is what this observation says. */
+function storedAgrees(decision: AttributeClockDecision): boolean {
+  return decision.apply || decision.reason === "equal_match";
+}
+
 function attributesMatchFact(
   observation: CanonicalObservation,
   fact: FactSnapshot,
@@ -356,7 +362,8 @@ async function applyAttributes(
   observation: CanonicalObservation,
   fact: FactSnapshot,
   interval: GenerationInterval,
-): Promise<{ applied: boolean; diagnostic: string | null }> {
+  overtaken: boolean,
+): Promise<{ applied: boolean; agrees: boolean; diagnostic: string | null }> {
   const { identity, attributes } = observation;
   if (
     !attributes ||
@@ -365,7 +372,7 @@ async function applyAttributes(
         attributes as unknown as Record<string, unknown>,
       ))
   ) {
-    return { applied: false, diagnostic: null };
+    return { applied: false, agrees: false, diagnostic: null };
   }
   const decision = decideAttributeClock({
     incomingUpdatedAt: observation.shopifyUpdatedAt ?? null,
@@ -373,9 +380,10 @@ async function applyAttributes(
     incomingInterval: interval,
     storedInterval: storedIntervalFromFact(fact),
     attributesEqual: attributesMatchFact(observation, fact),
-    onlyParentTextDiffers:
+    dateMayLag:
       identity.resourceKind === "ProductVariant" &&
       variantOwnAttributesEqual(fact, attributes as VariantAttributes),
+    overtaken,
   });
   if (decision.apply) {
     await store.updateAttributes(
@@ -386,16 +394,14 @@ async function applyAttributes(
       interval,
       decision.freshness,
     );
-    if (
-      decision.freshness === "ORDERED" &&
-      fact.existenceDiagnosticState === DIAGNOSTIC.EQUAL_VERSION
-    ) {
-      await store.updateDiagnostic(identity, fact.id, null);
-    }
   } else {
     await persistClockNoop(store, identity, fact, decision);
   }
-  return { applied: decision.apply, diagnostic: decision.diagnostic };
+  return {
+    applied: decision.apply,
+    agrees: storedAgrees(decision) && decision.freshness !== "DEGRADED",
+    diagnostic: decision.diagnostic,
+  };
 }
 
 async function applyQuantities(
@@ -403,11 +409,15 @@ async function applyQuantities(
   observation: CanonicalObservation,
   fact: FactSnapshot,
   interval: GenerationInterval,
-): Promise<boolean> {
-  if (observation.identity.resourceKind !== "InventoryLevel") return false;
+  overtaken: boolean,
+): Promise<{ applied: boolean; agrees: boolean }> {
+  if (observation.identity.resourceKind !== "InventoryLevel") {
+    return { applied: false, agrees: true };
+  }
   const attrs = (observation.attributes ?? {}) as InventoryLevelAttributes;
   const incoming = attrs.quantities ?? [];
   let applied = false;
+  let agrees = true;
   for (const spec of QUANTITY_COLUMN_SPECS) {
     const qty = incoming.find((item) => item.name === spec.name);
     if (!qty) continue;
@@ -423,7 +433,9 @@ async function applyQuantities(
       storedInterval,
       storedValue: stored?.value ?? null,
       incomingValue: qty.quantity,
+      overtaken,
     });
+    agrees &&= storedAgrees(decision);
     if (decision.apply) {
       await store.updateQuantity(
         observation.identity,
@@ -438,7 +450,7 @@ async function applyQuantities(
       await persistClockNoop(store, observation.identity, fact, decision);
     }
   }
-  return applied;
+  return { applied, agrees };
 }
 
 async function applyOneObservation(
@@ -783,11 +795,13 @@ async function applyOneObservation(
   }
 
   if (allowAttributes && fact) {
+    const overtaken = completedDirectNotSafelyEarlierThanFence.length > 0;
     const attrResult = await applyAttributes(
       store,
       observation,
       fact,
       attributeFallbackInterval,
+      overtaken,
     );
     attributesApplied = attrResult.applied;
     if (attrResult.diagnostic) {
@@ -797,13 +811,27 @@ async function applyOneObservation(
       );
     }
     fact = (await store.lockAndReadFact(identity)) ?? fact;
-    const qtyApplied = await applyQuantities(
+    const qtyResult = await applyQuantities(
       store,
       observation,
       fact,
       attributeFallbackInterval,
+      overtaken,
     );
-    attributesApplied = attributesApplied || qtyApplied;
+    attributesApplied = attributesApplied || qtyResult.applied;
+    if (
+      fact.existenceDiagnosticState === DIAGNOSTIC.EQUAL_VERSION &&
+      attrResult.agrees &&
+      qtyResult.agrees &&
+      !overtaken
+    ) {
+      await store.updateFreshnessAndDiagnostic(
+        identity,
+        fact.id,
+        "ORDERED",
+        null,
+      );
+    }
   }
 
   if (

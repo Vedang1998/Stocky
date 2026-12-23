@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   decideAttributeClock,
+  decideQuantityClock,
   intervalsOverlap,
   isNonOverlappingLater,
 } from "./clocks";
@@ -80,7 +81,7 @@ describe("PR5-F2B clock A / nullable-version rules", () => {
     ["at the same time", later, later, false],
     ["for the first time", later, null, true],
   ])(
-    "orders text from the parent, which has no date, by the read asked for %s",
+    "orders values whose date may lag by the read asked for %s",
     (_asked, incomingInterval, storedInterval, apply) => {
       const updatedAt = new Date("2026-08-01T00:00:00.000Z");
       const decision = decideAttributeClock({
@@ -89,20 +90,50 @@ describe("PR5-F2B clock A / nullable-version rules", () => {
         incomingInterval,
         storedInterval,
         attributesEqual: false,
-        onlyParentTextDiffers: true,
+        dateMayLag: true,
       });
       expect(decision).toMatchObject({ apply, diagnostic: null });
     },
   );
 
-  it("does not let text from the parent decide about an older variant", () => {
+  it("does not let a read that others overtook decide", () => {
+    const updatedAt = new Date("2026-08-01T00:00:00.000Z");
+    const decision = decideAttributeClock({
+      incomingUpdatedAt: updatedAt,
+      storedUpdatedAt: updatedAt,
+      incomingInterval: later,
+      storedInterval: earlier,
+      attributesEqual: false,
+      dateMayLag: true,
+      overtaken: true,
+    });
+    expect(decision).toMatchObject({ apply: false, diagnostic: null });
+  });
+
+  it("never replaces a known quantity with an unknown one of the same date", () => {
+    const updatedAt = new Date("2026-08-01T00:00:00.000Z");
+    const decision = decideQuantityClock({
+      incomingUpdatedAt: updatedAt,
+      storedUpdatedAt: updatedAt,
+      incomingInterval: later,
+      storedInterval: earlier,
+      storedValue: 4,
+      incomingValue: null,
+    });
+    expect(decision).toMatchObject({
+      apply: false,
+      diagnostic: "EQUAL_VERSION_CONFLICT",
+    });
+  });
+
+  it("does not let an older date win, however late the read", () => {
     const decision = decideAttributeClock({
       incomingUpdatedAt: new Date("2026-08-01T00:00:00.000Z"),
       storedUpdatedAt: new Date("2026-08-02T00:00:00.000Z"),
       incomingInterval: later,
       storedInterval: earlier,
       attributesEqual: false,
-      onlyParentTextDiffers: true,
+      dateMayLag: true,
     });
     expect(decision).toMatchObject({ apply: false, reason: "stale_shopify" });
   });

@@ -570,7 +570,7 @@ describe("catalog sync of a store of any size", () => {
     });
   });
 
-  it("brings a product's new name to its variants, which have no newer date", async () => {
+  it("brings new names and stock that Shopify gave no newer date", async () => {
     const shopify = connect({
       products: 2,
       variantsPerProduct: 3,
@@ -582,6 +582,11 @@ describe("catalog sync of a store of any size", () => {
       '"displayName":"Variant',
       '"displayName":"Renamed',
     );
+    shopify.files.inventory_levels.text =
+      shopify.files.inventory_levels.text.replaceAll(
+        '"name":"on_hand","quantity":1',
+        '"name":"on_hand","quantity":42',
+      );
 
     await attemptsUntilDone(shopify);
 
@@ -591,8 +596,12 @@ describe("catalog sync of a store of any size", () => {
     expect(variants.map((variant) => variant.displayName)).toEqual(
       [1001, 1002, 1003, 1004, 1005, 1006].map((id) => `Renamed ${id}`),
     );
-    for (const variant of variants) {
-      expect(variant).toMatchObject({
+    const levels = await prisma.shopifyInventoryLevelFact.findMany();
+    expect(levels.map((level) => level.onHandQuantity)).toEqual(
+      variants.map(() => 42),
+    );
+    for (const fact of [...variants, ...levels]) {
+      expect(fact).toMatchObject({
         attributeFreshnessState: "ORDERED",
         existenceDiagnosticState: null,
       });

@@ -43,12 +43,17 @@ const QUANTITY_NAMES = [
 /**
  * Shopify's answers for one product that a merchant has just created as a
  * draft: one default variant, one tracked inventory item with no cost, stocked
- * at zero in both of the shop's locations. A later name dates the product
- * alone.
+ * at zero in both of the shop's locations. A new name dates the product alone,
+ * and new stock at first only its available number.
  */
 function newDraftProductAdmin(
   queries: string[] = [],
-  product = { title: "E2E Temp Product", updatedAt: CREATED_AT },
+  {
+    title = "E2E Temp Product",
+    productUpdatedAt = CREATED_AT,
+    stock = 0,
+    availableUpdatedAt = CREATED_AT,
+  } = {},
 ): CatalogAdminReadClient {
   return {
     async graphql(query, options) {
@@ -100,7 +105,7 @@ function newDraftProductAdmin(
             id: VARIANT_GID,
             legacyResourceId: "9002",
             title: "Default Title",
-            displayName: `${product.title} - Default Title`,
+            displayName: `${title} - Default Title`,
             sku: null,
             barcode: null,
             position: 1,
@@ -124,7 +129,7 @@ function newDraftProductAdmin(
                 product: {
                   id: PRODUCT_GID,
                   legacyResourceId: "9001",
-                  title: product.title,
+                  title,
                   handle: "e2e-temp-product",
                   vendor: "stocky-test-store",
                   productType: "",
@@ -132,7 +137,7 @@ function newDraftProductAdmin(
                   status: "DRAFT",
                   featuredMedia: null,
                   createdAt: CREATED_AT,
-                  updatedAt: product.updatedAt,
+                  updatedAt: productUpdatedAt,
                 },
               },
             };
@@ -173,8 +178,11 @@ function newDraftProductAdmin(
                     location: { id: locationGid },
                     quantities: QUANTITY_NAMES.map((name) => ({
                       name,
-                      quantity: 0,
-                      updatedAt: CREATED_AT,
+                      quantity: ["available", "on_hand"].includes(name)
+                        ? stock
+                        : 0,
+                      updatedAt:
+                        name === "available" ? availableUpdatedAt : CREATED_AT,
                     })),
                   },
                 },
@@ -369,7 +377,7 @@ describe("webhooks for a product created after install (#94)", () => {
       ...job({ ...PRODUCT_CREATE, topic: "products/update" }, "rename"),
       admin: newDraftProductAdmin([], {
         title: "Better Name",
-        updatedAt: "2026-11-11T09:00:00Z",
+        productUpdatedAt: "2026-11-11T09:00:00Z",
       }),
     });
 
@@ -384,6 +392,31 @@ describe("webhooks for a product created after install (#94)", () => {
       }),
     ).toMatchObject({
       displayName: "Better Name - Default Title",
+      attributeFreshnessState: "ORDERED",
+      existenceDiagnosticState: null,
+    });
+  });
+
+  it("follows a stock change while on hand still has its old date (#374)", async () => {
+    await deliver(LEVEL_CONNECT[0]);
+    await applyCatalogFactWebhookRefetch({
+      ...job(
+        { ...LEVEL_CONNECT[0], topic: "inventory_levels/update" },
+        "stock-change",
+      ),
+      admin: newDraftProductAdmin([], {
+        stock: 15,
+        availableUpdatedAt: "2026-11-11T09:00:00Z",
+      }),
+    });
+
+    expect(
+      await prisma.shopifyInventoryLevelFact.findFirst({
+        where: { inventoryItemGid: ITEM_GID },
+      }),
+    ).toMatchObject({
+      availableQuantity: 15,
+      onHandQuantity: 15,
       attributeFreshnessState: "ORDERED",
       existenceDiagnosticState: null,
     });
