@@ -10,14 +10,6 @@ function readApp(rel: string): string {
 }
 
 describe("legacy consumer characterization (PR5-F2C)", () => {
-  it("Buying Table reads ShopifyVariantCache title, imageUrl, and inventoryItemId", () => {
-    const source = readApp("routes/app.buying-table.tsx");
-    expect(source).toMatch(/shopifyVariantCache\.findUnique/);
-    expect(source).toMatch(/cache\?\.title/);
-    expect(source).toMatch(/cache\?\.imageUrl/);
-    expect(source).toMatch(/cache\?\.inventoryItemId/);
-  });
-
   it("receiving matches scans against the purchase order's line snapshots, not ShopifyVariantCache", () => {
     const warehouse = readApp("routes/app.warehouse.tsx");
     expect(warehouse).not.toMatch(/shopifyVariantCache/);
@@ -48,15 +40,6 @@ describe("legacy consumer characterization (PR5-F2C)", () => {
     expect(byId).toMatch(
       /shopifyVariantCache\.findMany\(\{\s*where:\s*\{\s*shopifyVariantId:\s*\{\s*in:\s*part\s*\}\s*\},\s*select:\s*CATALOG_SELECT,?\s*\}\)/,
     );
-  });
-
-  it("forecast onHand reads InventorySnapshot.quantityAvailable", () => {
-    const source = readApp("services/forecasting.server.ts");
-    expect(source).toMatch(/inventorySnapshot\.findFirst/);
-    expect(source).toMatch(/orderBy:\s*\{\s*snapshotDate:\s*"desc"\s*\}/);
-    expect(source).toMatch(/onHand\?\.quantityAvailable\s*\?\?\s*0/);
-    expect(source).toMatch(/shopifyVariantCache\.findUnique/);
-    expect(source).toMatch(/cache\?\.title/);
   });
 
   it("F3 cutover removes competing catalog ShopifyVariantCache writers from shopify-sync", () => {

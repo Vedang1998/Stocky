@@ -480,6 +480,69 @@ async function assertDestinationOpen(
 }
 
 /**
+ * Refuse a delivery that would put units where Shopify does not stock the
+ * item. Shopify accepts such a change but keeps the units on a level it does
+ * not show as available, so they could be neither sold nor transferred, and
+ * the receipt would still read as received (issue 288).
+ *
+ * Read live, before anything is recorded and outside any transaction. Does
+ * nothing when there is no Admin client to read with, and leaves an order or
+ * destination that cannot be received at all to `recordReceipt`, which says
+ * why.
+ */
+async function assertStockedAtDestination(
+  db: TenantDb,
+  admin: AdminGraphQLClient | null,
+  draft: NormalizedReceipt,
+  options: ReceivingOptions,
+): Promise<void> {
+  const read =
+    options.readAvailable ??
+    (admin ? createAvailableQuantityReader(admin) : null);
+  if (!read) return;
+
+  const po = await loadPurchaseOrder(db, draft.purchaseOrderId);
+  if (receivingDenial(lifecycleStateOf(po))) return;
+  const destination = (await listLocations(db)).find(
+    (location) => location.gid === po.locationId,
+  );
+  if (!destination?.isActive) return;
+
+  const accepted = new Set(
+    draft.lines
+      .filter((line) => line.acceptedQty > 0)
+      .map((line) => line.lineItemId),
+  );
+  const stocked = po.lineItems.filter((line) => accepted.has(line.id));
+  const inventoryItems = await inventoryItemsFor(db, stocked);
+  if (inventoryItems.size === 0) return;
+
+  let available: Map<string, number | null>;
+  try {
+    available = await read(po.locationId, [...inventoryItems.values()]);
+  } catch {
+    throw new PurchasingError(
+      "invalid_state",
+      `Shopify's stock at ${destination.name} could not be read, so nothing was received. Try again in a moment.`,
+    );
+  }
+
+  const fieldErrors: FieldErrors = {};
+  for (const [lineItemId, inventoryItemId] of inventoryItems) {
+    if ((available.get(inventoryItemId) ?? null) === null) {
+      fieldErrors[lineField(lineItemId)] =
+        `Shopify does not stock this item at ${destination.name}, so the units would not become available there. Stock it at that location in Shopify first.`;
+    }
+  }
+  if (Object.keys(fieldErrors).length > 0) {
+    throw invalidInput(
+      `Some items are not stocked at ${destination.name} in Shopify. Nothing was received. Stock them at that location in Shopify, then receive the delivery again.`,
+      fieldErrors,
+    );
+  }
+}
+
+/**
  * Record the receipt and its lines under the purchase order's row lock, so two
  * deliveries are never measured against the same open quantity. Nothing is
  * counted as received here.
@@ -1293,7 +1356,9 @@ function toResult(
  * Returns `complete: false` with a message when receiving is switched off
  * (nothing is recorded), when Shopify has not answered yet (the receipt stays
  * PENDING: call resumePurchaseOrderReceipt), or when Shopify refused lines.
- * Throws PurchasingError for input the merchant can correct.
+ * Throws PurchasingError for input the merchant can correct, and before
+ * anything is recorded when Shopify does not stock an accepted item at the
+ * destination or its stock there cannot be read.
  */
 export async function postPurchaseOrderReceipt(
   db: TenantDb,
@@ -1314,6 +1379,7 @@ export async function postPurchaseOrderReceipt(
       return { complete: false, message: RECEIVING_OFF_MESSAGE, receipt: null };
     }
     assertStaffActor(actor);
+    await assertStockedAtDestination(db, admin, draft, options);
     try {
       receiptId = await recordReceipt(db, actor, draft);
     } catch (error) {

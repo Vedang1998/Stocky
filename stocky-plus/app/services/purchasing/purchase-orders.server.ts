@@ -23,6 +23,7 @@ import {
   PurchaseOrderStateError,
   type PurchaseOrderAction,
 } from "../../lib/purchasing/status";
+import { STOCKY_ORDER_KEY_PREFIX } from "../../lib/purchasing/stocky-orders";
 import {
   ALLOCATION_METHODS,
   CHARGE_KINDS,
@@ -38,6 +39,7 @@ import {
   PurchasingError,
 } from "./errors";
 import { recordPurchasingEvent } from "./events.server";
+import { lockSupplier } from "./supplier-records.server";
 import {
   listLocations,
   pickActiveLocation,
@@ -491,9 +493,22 @@ function newLineData(
   };
 }
 
+/** Outside a transaction: an early check before the slower ones, without a lock. */
 async function requireOrderableSupplier(db: TenantDb, supplierId: string): Promise<Supplier> {
   const supplier: Supplier | null = await db.supplier.findFirst({ where: { id: supplierId } });
   if (!supplier) throw notFound("Supplier");
+  return assertOrderable(supplier);
+}
+
+/**
+ * Checked again under the supplier's lock in the transaction that creates the
+ * order, so a supplier deleted or archived in between is reported as such.
+ */
+async function lockOrderableSupplier(tx: TenantDb, supplierId: string): Promise<Supplier> {
+  return assertOrderable(await lockSupplier(tx, supplierId));
+}
+
+function assertOrderable(supplier: Supplier): Supplier {
   if (supplier.status !== "ACTIVE") {
     throw new PurchasingError(
       "invalid_state",
@@ -535,6 +550,11 @@ export async function createPurchaseOrderDraft(
   if (creationKey !== null && !CREATION_KEY_PATTERN.test(creationKey)) {
     throw invalidInput("The creation key may hold up to 128 letters, digits, dots, colons, dashes or underscores.");
   }
+  // Billing leaves imported Stocky orders out of the plan's monthly count by
+  // this prefix, and the key can come from a form field.
+  if (creationKey?.startsWith(STOCKY_ORDER_KEY_PREFIX)) {
+    throw invalidInput("This creation key is kept for orders imported from Stocky.");
+  }
   const lines = mergeDraftLines(input.lines ?? []);
   if (creationKey !== null) {
     const existing = await findByCreationKey(db, creationKey);
@@ -562,6 +582,7 @@ export async function createPurchaseOrderDraft(
   for (let attempt = 1; attempt <= NUMBERING_ATTEMPTS; attempt++) {
     try {
       return await db.$transaction(async (tx) => {
+        await lockOrderableSupplier(tx, supplier.id);
         const terms = await loadSupplierTerms(tx, supplier.id, variantGids);
         const sequence = await nextSequence(tx);
         const poNumber = `PO-${sequence}`;
@@ -1208,6 +1229,7 @@ export async function duplicatePurchaseOrder(
   for (let attempt = 1; attempt <= NUMBERING_ATTEMPTS; attempt++) {
     try {
       return await db.$transaction(async (tx) => {
+        await lockOrderableSupplier(tx, source.supplierId);
         const sequence = await nextSequence(tx);
         const poNumber = `PO-${sequence}`;
         const po: { id: string } = await tx.purchaseOrder.create({

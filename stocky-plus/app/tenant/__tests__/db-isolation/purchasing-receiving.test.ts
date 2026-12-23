@@ -48,7 +48,7 @@ import {
 } from "../../../services/purchasing/receiving.server";
 import { createSupplier } from "../../../services/purchasing/suppliers.server";
 import { asksForReview } from "../../../services/review-prompt.server";
-import { FakeShopify } from "../../../../scripts/tenant-enforcement/tests/fake-shopify-inventory";
+import { FakeShopify, item } from "../../../../scripts/tenant-enforcement/tests/fake-shopify-inventory";
 import {
   completeInventoryItemData,
   completeInventoryLevelData,
@@ -1138,6 +1138,202 @@ describe("purchase-order receiving", () => {
     });
   });
 
+  describe("an item Shopify does not stock at the destination", () => {
+    /** Inventory items Shopify does not stock at the warehouse. */
+    let notStocked: Set<number>;
+    let liveReads: Array<{ locationId: string; items: string[] }>;
+
+    const checked = (extra: Partial<ReceivingOptions> = {}): ReceivingOptions => ({
+      ...enabled(),
+      readAvailable: async (locationId, inventoryItemIds) => {
+        liveReads.push({ locationId, items: [...inventoryItemIds].sort() });
+        return new Map(
+          inventoryItemIds.map((id) => {
+            const itemNumber = Number(id.split("/").pop());
+            return [id, notStocked.has(itemNumber) ? null : stock(itemNumber)];
+          }),
+        );
+      },
+      ...extra,
+    });
+
+    beforeEach(() => {
+      notStocked = new Set();
+      liveReads = [];
+    });
+
+    it("receives as before when Shopify stocks every item there", async () => {
+      const po = await orderedPo();
+
+      const result = await receive(
+        po.id,
+        [
+          { lineItemId: po.lineId(BLUE), acceptedQty: 10 },
+          { lineItemId: po.lineId(RED), acceptedQty: 6 },
+        ],
+        {},
+        checked(),
+      );
+
+      expect(result.complete).toBe(true);
+      expect(stock(BLUE_ITEM)).toBe(14);
+      expect(stock(RED_ITEM)).toBe(6);
+      expect(liveReads).toEqual([
+        { locationId: WAREHOUSE, items: [item(BLUE_ITEM), item(RED_ITEM)] },
+      ]);
+    });
+
+    it("refuses the whole delivery before anything is recorded or sent, and takes the same form once the item is stocked", async () => {
+      const po = await orderedPo();
+      const lines = [
+        { lineItemId: po.lineId(BLUE), acceptedQty: 10 },
+        { lineItemId: po.lineId(RED), acceptedQty: 6 },
+      ];
+      notStocked.add(RED_ITEM);
+
+      const error = await purchasingError(
+        receive(po.id, lines, { key: "receiving-unstocked-0001" }, checked()),
+      );
+
+      expect(error.code).toBe("invalid_input");
+      expect(error.message).toBe(
+        "Some items are not stocked at Warehouse in Shopify. Nothing was received. Stock them at that location in Shopify, then receive the delivery again.",
+      );
+      expect(error.fieldErrors).toEqual({
+        [`line:${po.lineId(RED)}`]:
+          "Shopify does not stock this item at Warehouse, so the units would not become available there. Stock it at that location in Shopify first.",
+      });
+      expect(await receiptRows()).toBe(0);
+      expect(await ledgerRows()).toBe(0);
+      expect(shopify.requests).toHaveLength(0);
+      expect(stock(BLUE_ITEM)).toBe(4);
+      expect(await received(po.id)).toMatchObject({
+        status: "ORDERED",
+        byVariant: { [BLUE]: 0, [RED]: 0 },
+      });
+
+      notStocked.clear();
+      const result = await receive(po.id, lines, { key: "receiving-unstocked-0001" }, checked());
+
+      expect(result.complete).toBe(true);
+      expect(stock(BLUE_ITEM)).toBe(14);
+      expect(stock(RED_ITEM)).toBe(6);
+      expect((await received(po.id)).status).toBe("RECEIVED");
+    });
+
+    it("lets a delivery through when the item that is not stocked was only rejected", async () => {
+      const po = await orderedPo();
+      notStocked.add(RED_ITEM);
+
+      const result = await receive(
+        po.id,
+        [
+          { lineItemId: po.lineId(BLUE), acceptedQty: 10 },
+          { lineItemId: po.lineId(RED), acceptedQty: 0, rejectedQty: 6 },
+        ],
+        {},
+        checked(),
+      );
+
+      expect(result.complete).toBe(true);
+      expect(stock(BLUE_ITEM)).toBe(14);
+      expect(liveReads).toEqual([{ locationId: WAREHOUSE, items: [item(BLUE_ITEM)] }]);
+      expect((await received(po.id)).byVariant).toEqual({ [BLUE]: 10, [RED]: 0 });
+    });
+
+    it("receives nothing when Shopify's stock cannot be read", async () => {
+      const po = await orderedPo();
+
+      const error = await purchasingError(
+        receive(
+          po.id,
+          [{ lineItemId: po.lineId(BLUE), acceptedQty: 10 }],
+          {},
+          checked({
+            readAvailable: async () => {
+              throw new Error("socket hang up");
+            },
+          }),
+        ),
+      );
+
+      expect(error.code).toBe("invalid_state");
+      expect(error.message).toBe(
+        "Shopify's stock at Warehouse could not be read, so nothing was received. Try again in a moment.",
+      );
+      expect(await receiptRows()).toBe(0);
+      expect(await ledgerRows()).toBe(0);
+      expect(shopify.requests).toHaveLength(0);
+    });
+
+    it("answers a delivery that is already recorded from the record, without reading Shopify again", async () => {
+      const po = await orderedPo();
+      const lines = [{ lineItemId: po.lineId(BLUE), acceptedQty: 4 }];
+      const first = await receive(po.id, lines, { key: "receiving-unstocked-0002" }, checked());
+      expect(liveReads).toHaveLength(1);
+      notStocked.add(BLUE_ITEM);
+
+      const again = await receive(po.id, lines, { key: "receiving-unstocked-0002" }, checked());
+
+      expect(again.receipt!.id).toBe(first.receipt!.id);
+      expect(again.complete).toBe(true);
+      expect(liveReads).toHaveLength(1);
+      expect(await receiptRows()).toBe(1);
+      expect(stock(BLUE_ITEM)).toBe(8);
+    });
+
+    it("leaves an order or a location that cannot be received to its own message, and reads nothing while receiving is switched off", async () => {
+      notStocked.add(BLUE_ITEM);
+      const po = await orderedPo();
+      const lines = [{ lineItemId: po.lineId(BLUE), acceptedQty: 1 }];
+
+      const off = await receive(po.id, lines, {}, { ...checked(), isCapabilityEnabled: () => false });
+      expect(off.complete).toBe(false);
+      expect(off.receipt).toBeNull();
+
+      await prisma.shopifyLocationFact.updateMany({
+        where: { shopifyGid: WAREHOUSE },
+        data: { isActive: false },
+      });
+      const closed = await purchasingError(receive(po.id, lines, {}, checked()));
+      expect(closed.message).toMatch(/^Warehouse is deactivated in Shopify/);
+      await prisma.shopifyLocationFact.updateMany({
+        where: { shopifyGid: WAREHOUSE },
+        data: { isActive: true },
+      });
+
+      await transitionPurchaseOrder(dbA, BUYER, po.id, 1, "cancel");
+      const denied = await purchasingError(receive(po.id, lines, {}, checked()));
+      expect(denied.message).toBe("A cancelled purchase order cannot be received.");
+
+      expect(liveReads).toEqual([]);
+      expect(await receiptRows()).toBe(0);
+    });
+
+    it("still reverses a receipt after Shopify stopped stocking the item there", async () => {
+      const po = await orderedPo();
+      const posted = await receive(
+        po.id,
+        [{ lineItemId: po.lineId(BLUE), acceptedQty: 10 }],
+        {},
+        checked(),
+      );
+      notStocked.add(BLUE_ITEM);
+
+      const reversed = await reversePurchaseOrderReceipt(
+        dbA,
+        null,
+        RECEIVER,
+        { receiptId: posted.receipt!.id },
+        checked(),
+      );
+
+      expect(reversed.complete).toBe(true);
+      expect(stock(BLUE_ITEM)).toBe(4);
+      expect(liveReads).toHaveLength(1);
+    });
+  });
+
   describe("tenant isolation and constraints", () => {
     it("hides one shop's purchase orders and receipts from another", async () => {
       const po = await orderedPo();
@@ -1404,7 +1600,11 @@ describe("purchase-order receiving", () => {
         await stockElsewhere(26);
         await staleWarehouseFact();
         const po = await orderedAt("8");
-        const failing: ReadAvailableQuantities = async () => {
+        // The first read is the stocked check before the delivery, which must
+        // answer. The read after the delivery is the one that fails.
+        let reads = 0;
+        const failing: ReadAvailableQuantities = async (locationGid, itemGids) => {
+          if (reads++ === 0) return liveRead(locationGid, itemGids);
           throw new Error("Throttled");
         };
         const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
@@ -1641,7 +1841,9 @@ describe("purchase-order receiving", () => {
           admin,
           RECEIVER,
           { purchaseOrderId, idempotencyKey: nextKey(), lines: [{ lineItemId, acceptedQty }] },
-          enabled(),
+          // This Admin double answers only the cost update, so the stocked
+          // check before the delivery reads from the Shopify double.
+          { ...enabled(), readAvailable: shopify.readAvailable },
         );
       const row = () => prisma.variantAverageCost.findFirst({ where: { variantGid: BLUE } });
 

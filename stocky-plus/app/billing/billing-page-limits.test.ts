@@ -48,6 +48,18 @@ describe("Billing limit badges", () => {
     expect(html).toContain("49 of 50 created this billing month");
   });
 
+  it("says the purchase order allowance is reached at 50 of 50 (R294-1)", async () => {
+    const html = await render({
+      locations: 1,
+      activeVariants: 100,
+      monthlyPurchaseOrders: 50,
+    });
+
+    expect(html).toContain('<s-badge tone="warning">Limit reached</s-badge>');
+    expect(html).not.toContain("Near limit");
+    expect(html).not.toContain("Over limit");
+  });
+
   it("shows only Over limit once a limit is exceeded", async () => {
     const html = await render({
       locations: 1,
