@@ -27,6 +27,7 @@ import {
 } from "../../billing/save-offer.server";
 import {
   claimDueSaveOffers,
+  processSaveOffer,
   runSaveOfferPass,
   type SaveOfferDeps,
 } from "../../billing/save-offer-credits.server";
@@ -50,7 +51,7 @@ const DAY_MS = 86_400_000;
 const T0 = new Date("2027-01-01T12:00:00Z");
 const day = (days: number) => new Date(T0.getTime() + days * DAY_MS);
 
-type Answer = "yes" | "refused" | "throttled" | "lost";
+type Answer = "yes" | "refused" | "denied" | "lost";
 
 /** Shopify's side: the store's bill, and every credit it was asked for. */
 class FakeShopify {
@@ -90,8 +91,8 @@ class FakeShopify {
       });
       const answer = this.answers.shift() ?? "yes";
       if (answer === "refused") return { created: false, reason: "no funds" };
-      if (answer === "throttled") {
-        throw new PartnerApiError("graphql_error", "Too many requests", true);
+      if (answer === "denied") {
+        throw new PartnerApiError("graphql_error", "Access denied", true);
       }
       if (answer === "lost") {
         throw new PartnerApiError("request_failed", "timed out");
@@ -265,6 +266,14 @@ describe("save offer", () => {
       expect(shopify.requests).toHaveLength(1);
     });
 
+    it("keeps a claimed offer from other workers, and leaves ended ones alone", async () => {
+      expect(await claimDueSaveOffers(day(2))).toHaveLength(1);
+      expect(await claimDueSaveOffers(day(2))).toEqual([]);
+      expect(await claimDueSaveOffers(day(3))).toHaveLength(1);
+      await prisma.saveOffer.updateMany({ data: { endedAt: day(4) } });
+      expect(await claimDueSaveOffers(day(5))).toEqual([]);
+    });
+
     it("gives an offer to one worker at a time", async () => {
       const claims = await Promise.all([
         claimDueSaveOffers(day(2)),
@@ -342,7 +351,7 @@ describe("save offer", () => {
     });
 
     it("tries a refused credit again daily until it goes through", async () => {
-      shopify.answers = ["refused", "throttled"];
+      shopify.answers = ["refused", "denied"];
       await pass(day(21));
       expect((await credits())[0].status).toBe("FAILED");
       await pass(day(22));
@@ -353,6 +362,78 @@ describe("save offer", () => {
       });
       const references = shopify.requests.map((r) => r.description.slice(-3));
       expect(references).toEqual(["-1)", "-2)", "-3)"]);
+    });
+
+    it("finds a credit that was made although the answer read as a refusal", async () => {
+      shopify.answers = ["denied"];
+      await pass(day(21));
+      shopify.record("CREDIT_APPLIED");
+      await pass(day(22));
+      expect((await credits())[0].status).toBe("APPLIED");
+      expect(shopify.requests).toHaveLength(1);
+    });
+
+    it("waits for Shopify's record of a credit it accepted", async () => {
+      await pass(day(21));
+      for (const at of [22, 23, 24]) await pass(day(at));
+      expect((await credits())[0].status).toBe("SENT");
+      expect(shopify.requests).toHaveLength(1);
+    });
+
+    it("gives a lost answer half a day before it counts as missing", async () => {
+      shopify.answers = ["lost"];
+      await pass(day(21));
+      await prisma.saveOffer.updateMany({ data: { nextCheckAt: day(21.1) } });
+      await pass(day(21.1));
+      expect((await credits())[0].status).toBe("SENDING");
+      expect(shopify.requests).toHaveLength(1);
+    });
+
+    it("does not take another credit of the same amount for a missing one", async () => {
+      shopify.answers = ["lost"];
+      await pass(day(21));
+      shopify.record("CREDIT_APPLIED");
+      const [ours] = shopify.events;
+      shopify.events = [
+        { ...ours, description: "Sorry for the trouble" },
+        { ...ours, description: "ProPo: 50% back, bill 1 of 3 (ref other-1)" },
+      ];
+      await pass(day(22));
+      expect(shopify.requests).toHaveLength(2);
+    });
+
+    it("sends the next attempt once when two runs hold the same offer", async () => {
+      shopify.answers = ["refused"];
+      await pass(day(21));
+      const [offer] = await offers();
+      await Promise.all(
+        [1, 2, 3].map(() => processSaveOffer(offer, shopify.deps, day(22))),
+      );
+      expect(shopify.requests).toHaveLength(2);
+    });
+
+    it("does not try again for a store that has cancelled or gone yearly", async () => {
+      const monthly = shopify.bill!;
+      for (const bill of [
+        null,
+        { ...monthly, endsAtPeriodEnd: true },
+        { ...monthly, billingInterval: "ANNUAL" as const },
+      ]) {
+        await prisma.saveOfferCredit.deleteMany();
+        await prisma.saveOffer.updateMany({ data: { nextCheckAt: day(21) } });
+        shopify.requests = [];
+        shopify.answers = ["refused"];
+        shopify.bill = monthly;
+        await pass(day(21));
+        shopify.bill = bill;
+        await pass(day(22));
+        await pass(day(23));
+        expect(shopify.requests).toHaveLength(1);
+        expect((await credits())[0]).toMatchObject({
+          status: "ABANDONED",
+          lastErrorCode: "plan_ended",
+        });
+      }
     });
 
     it("tries again when Shopify accepted a credit and then failed it", async () => {

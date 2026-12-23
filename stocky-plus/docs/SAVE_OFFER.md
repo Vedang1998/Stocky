@@ -18,23 +18,24 @@ Off by default: `FEATURE_SAVE_OFFER`.
 
 ## Why credits follow bills
 
-Shopify App Pricing has no API that lets an app discount a plan. An app credit (`appCreditCreate`, Partner API) is the only automatic way, and Shopify refuses a credit larger than what the store paid for the app in the last 30 days. So three months cannot be credited up front. Each credit is sent after the bill it belongs to.
+Shopify App Pricing has no API that lets an app discount a plan. An app credit (`appCreditCreate`, Partner API) is the only automatic way. Each credit is sent after the bill it belongs to, never up front, so that a store only gets back part of what it was billed.
 
 This also decides the abuse cases. Nothing is paid for accepting, so a store that accepts and cancels gets nothing.
 
 | Case | What happens |
 |---|---|
 | The same offer claimed twice, or by many requests at once | One row per store and offer, and one running offer per store: unique indexes in the database. The other requests find the offer already accepted. |
-| Accept, then cancel | No further credits. The bill paid before accepting is never credited. |
+| Accept, then cancel, or move to yearly billing | No further credits, and a refused one is not tried again. The bill paid before accepting is never credited. |
 | Cancel, come back, cancel again | A running offer continues with the bills it has left. The next offer comes only after it has ended: all bills covered, or 150 days after acceptance. |
 | Switching plans, which starts a new bill at once | Bills less than 28 days apart count as one. |
+| Accept, then move to a dearer plan the same day | The first credit is part of the dearer plan's price, sent at once. The store pays that plan for the whole cycle, because a move back down waits until the cycle ends, so the loss is small. |
 | Uninstall, erasure, reinstall | The erasure ends the offer and keeps the record that it was taken. |
 | Two workers | An offer is leased to one worker (`FOR UPDATE SKIP LOCKED`), and one credit row per bill is committed before Shopify is asked. |
-| Shopify refuses the credit | Tried again once a day, 25 times at most. A bill the store has not paid yet is refused too. |
-| Shopify's answer is lost | `appCreditCreate` has no idempotency key. A day later the credit is looked up in the app's events, by the reference in its description. It is sent again only if Shopify shows no such credit, and only once. |
+| Shopify refuses the credit, or turns the request away (no permission, too many requests, an invalid query) | Tried again once a day, 25 times at most, each time after looking the last one up in the app's events. |
+| Shopify's answer is lost | `appCreditCreate` has no idempotency key. A day later the credit is looked up in the app's events, by the reference in its description. It is sent again only if Shopify shows no such credit, and only once. Only a timeout, a server error or an answer that explains nothing counts as lost. |
 | Shopify's events cannot be read | Nothing is sent; checked again an hour later. |
 
-One gap is accepted: Shopify compares a credit with everything the store paid in the last 30 days, so a store that paid last month's bill and never pays this month's can still get the credit for it. Shopify freezes a store whose bill stays unpaid, so this should not repeat.
+One gap is accepted: ProPo cannot see whether a bill was paid, so a store that never pays this month's bill can still get the credit for it. Shopify freezes a store whose bill stays unpaid, so this should not repeat.
 
 The most one store can ever get is 3 credits of 50% and 3 of 25%.
 
@@ -71,4 +72,5 @@ No credit has been created and no plan cancelled through these calls. To check o
 
 - the store's number is the same in `gid://partners/Shop/…` and `gid://shopify/Shop/…`, and the app's likewise;
 - a credit's events carry the description it was created with. If they do not, a credit of the same amount since the attempt is taken for it, so nothing is paid twice;
-- how a cancellation during a free trial is reported.
+- how a cancellation during a free trial is reported;
+- how large a credit may be. Shopify's current page, [Award app credits](https://shopify.dev/docs/apps/launch/billing/award-app-credits), limits all credits together to the pending payouts in the Partner account. The rule this was built on, that a credit cannot be larger than what the store paid in the last 30 days, is not on the current pages. If the payout rule is the whole rule, a credit can go out before its bill is paid, and with few paying stores one can be refused right after a payout. It is then tried again daily, for 25 days.

@@ -73,10 +73,46 @@ describe("createAppCredit", () => {
   });
 
   it("tells a request that never ran from one that may have", async () => {
-    const throttled = answering({ errors: [{ message: "Too many requests" }] });
-    const refused = answering({}, 401);
+    const turnedAway = [
+      answering({}, 401),
+      ...[
+        { message: "Too many requests" },
+        { message: "Slow down", extensions: { code: "429" } },
+        { message: "Access denied", extensions: { code: "ACCESS_DENIED" } },
+        {
+          message: "Variable $shopId of type ID! was provided invalid value",
+          locations: [{ line: 1, column: 31 }],
+          extensions: { value: "x", problems: [] },
+        },
+      ].map((error) => answering({ errors: [error] })),
+    ];
     const broken = answering({}, 502);
-    const partial = answering({ errors: [{ message: "Internal error" }] });
+    const unexplained = [
+      { errors: "Internal error" },
+      { errors: [] },
+      { errors: [{ message: "Internal error" }] },
+      { errors: [{ message: "Oops", extensions: { code: "500" } }] },
+      {
+        errors: [
+          {
+            message: "Oops",
+            locations: [{ line: 2, column: 3 }],
+            extensions: { code: "INTERNAL_SERVER_ERROR" },
+          },
+        ],
+      },
+      // Raised while the mutation ran: there is data next to it.
+      {
+        data: { appCreditCreate: null },
+        errors: [{ message: "Oops", locations: [{ line: 2, column: 3 }] }],
+      },
+      {
+        errors: [
+          { message: "Access denied", extensions: { code: "ACCESS_DENIED" } },
+          { message: "Internal error" },
+        ],
+      },
+    ].map((body) => answering(body));
     const empty = answering({
       data: { appCreditCreate: { appCredit: null, userErrors: [] } },
     });
@@ -84,11 +120,12 @@ describe("createAppCredit", () => {
       throw new TypeError("socket closed");
     }) as unknown as typeof fetch;
 
-    expect((await failure(create(throttled.fetchImpl))).notRun).toBe(true);
-    expect((await failure(create(refused.fetchImpl))).notRun).toBe(true);
+    for (const { fetchImpl } of turnedAway) {
+      expect((await failure(create(fetchImpl))).notRun).toBe(true);
+    }
     for (const fetchImpl of [
       broken.fetchImpl,
-      partial.fetchImpl,
+      ...unexplained.map((answer) => answer.fetchImpl),
       empty.fetchImpl,
       lost,
     ]) {
@@ -130,6 +167,15 @@ describe("listCreditEvents", () => {
       {},
       { events: null },
       { events: { edges: [{ node: { ...event, money: null } }] } },
+      {
+        events: {
+          edges: [
+            {
+              node: { ...event, money: { amount: null, currencyCode: "USD" } },
+            },
+          ],
+        },
+      },
       { events: { edges: [{ node: event }, { node: { eventType: "NEW" } }] } },
     ]) {
       const { fetchImpl } = answering({ data });

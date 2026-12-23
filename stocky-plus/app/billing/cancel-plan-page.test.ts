@@ -2,6 +2,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { TenantDb } from "../tenant/tenant-db.server";
 
+const offers = vi.hoisted(() => ({ read: vi.fn() }));
+vi.mock("../sync/control-plane-db.server", () => ({
+  getControlPlanePrisma: () => ({ saveOffer: { findMany: offers.read } }),
+}));
 const partner = vi.hoisted(() => ({ cancel: vi.fn() }));
 vi.mock("./partner-credits.server", () => ({
   cancelSubscriptionAtPeriodEnd: partner.cancel,
@@ -22,7 +26,7 @@ vi.mock("../tenant/require-admin-tenant.server", () => ({
   }),
 }));
 
-import Billing from "../routes/app.billing";
+import Billing, { loader as billingLoader } from "../routes/app.billing";
 import CancelPlan, { action, loader } from "../routes/app.billing_.cancel";
 import { renderRoute } from "../test-utils/render-route";
 import { SAVE_OFFERS } from "./save-offer";
@@ -49,6 +53,7 @@ afterEach(() => {
   vi.unstubAllEnvs();
   partner.cancel.mockReset();
   plan.read.mockReset();
+  offers.read.mockReset();
 });
 
 describe("cancelPlan", () => {
@@ -155,6 +160,33 @@ describe("Billing", () => {
     expect(await billing({ runningOffer: null })).toContain(
       'href="/app/billing/cancel"',
     );
+  });
+
+  it("still loads when the save offer cannot be read", async () => {
+    vi.stubEnv("FEATURE_SAVE_OFFER", "true");
+    vi.stubEnv("SHOPIFY_PARTNER_ORG_ID", config.organizationId);
+    vi.stubEnv("SHOPIFY_PARTNER_API_ACCESS_TOKEN", config.accessToken);
+    vi.stubEnv("SHOPIFY_APP_GID", config.appGid);
+    plan.read.mockResolvedValue({
+      state: "unrecognized_plan",
+      subscription: { name: "Old plan", endsAtPeriodEnd: false },
+    });
+    const load = () =>
+      billingLoader({
+        request: new Request("https://app.example.test/app/billing"),
+        params: {},
+        context: {},
+      } as never);
+
+    offers.read.mockResolvedValue([]);
+    expect(await load()).toMatchObject({
+      cancellation: { runningOffer: null },
+    });
+    offers.read.mockRejectedValue(new Error("connection lost"));
+    expect(await load()).toMatchObject({
+      current: { state: "unrecognized_plan" },
+      cancellation: null,
+    });
   });
 
   it("shows how far a running offer is", async () => {

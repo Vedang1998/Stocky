@@ -94,14 +94,41 @@ function graphqlErrorSummary(errors: unknown): string {
     .slice(0, 300);
 }
 
-/** Shopify's documented answer over the rate limit, sent instead of running. */
-function isThrottled(errors: unknown): boolean {
+const NOT_RUN_CODES = new Set([
+  "THROTTLED",
+  "ACCESS_DENIED",
+  "SHOP_INACTIVE",
+  "INVALID_VARIABLE",
+]);
+
+/**
+ * Whether an error object says that Shopify turned the request away: over the
+ * rate limit, not allowed, or a query or variables that fail validation.
+ * Shopify can send any of these with status 200. An error it does not explain
+ * is not one of them, because the request may have run.
+ */
+function isTurnedAway(error: unknown, hasData: boolean): boolean {
+  if (!isRecord(error)) return false;
+  if (error.message === "Too many requests") return true;
+  const code = isRecord(error.extensions) ? error.extensions.code : undefined;
+  if (code !== undefined && /^\d{3}$/.test(String(code))) {
+    return String(code).startsWith("4");
+  }
+  if (typeof code === "string" && NOT_RUN_CODES.has(code)) return true;
+  // A validation error points at the query, and there is no data next to it.
+  return (
+    !hasData &&
+    Array.isArray(error.locations) &&
+    code !== "INTERNAL_SERVER_ERROR"
+  );
+}
+
+function wasTurnedAway(body: Record<string, unknown>): boolean {
+  const { errors } = body;
   return (
     Array.isArray(errors) &&
     errors.length > 0 &&
-    errors.every(
-      (error) => isRecord(error) && error.message === "Too many requests",
-    )
+    errors.every((error) => isTurnedAway(error, "data" in body))
   );
 }
 
@@ -174,7 +201,7 @@ export async function partnerApiRequest({
     throw new PartnerApiError(
       "graphql_error",
       `Partner API returned errors: ${graphqlErrorSummary(body.errors)}`,
-      isThrottled(body.errors),
+      wasTurnedAway(body),
     );
   }
   if (!isRecord(body.data)) {

@@ -5,9 +5,9 @@
  * Nobody checks a credit before it goes out, so the order of writes does:
  * - the row for a bill is committed before Shopify is asked, and the unique
  *   keys allow one row per bill and three per offer;
- * - Shopify's call has no idempotency key. When its answer is lost, the credit
- *   is looked up a day later by the reference in its description. It is asked
- *   for again only if Shopify shows no such credit, and only once.
+ * - Shopify's call has no idempotency key. Before a credit is asked for again,
+ *   it is looked up by the reference in its description, a refused one too.
+ *   When the answer was lost, it is asked for again only once.
  */
 import { Prisma, type SaveOffer, type SaveOfferCredit } from "@prisma/client";
 import { featureFlags } from "../lib/feature-flags.server";
@@ -27,6 +27,7 @@ import {
 } from "./partner-subscription-source.server";
 import {
   billToCredit,
+  keepsMonthlyPlan,
   saveOfferDeadline,
   type BilledSubscription,
 } from "./save-offer";
@@ -43,8 +44,9 @@ const SENT_SETTLES_AFTER_MS = 14 * DAY_MS;
 /** Clock differences between this server and Shopify. */
 const EVENT_CLOCK_MARGIN_MS = HOUR_MS;
 /**
- * One a day. Shopify refuses a credit until the store has paid the bill, which
- * can take most of the 30 days to the next one.
+ * One a day. What makes Shopify refuse a credit, such as a bill that is not
+ * paid yet or a missing permission, can take most of the 30 days to the next
+ * bill to clear.
  */
 const MAX_ATTEMPTS = 25;
 const MAX_UNCONFIRMED = 1;
@@ -110,17 +112,20 @@ function describeCredit(offer: SaveOffer, credit: SaveOfferCredit): string {
 }
 
 /**
- * What Shopify recorded for this attempt. A credit of the same amount without
- * any reference of ours counts too: if Shopify ever shortens or drops the
- * description, the credit must not look missing and be sent a second time.
+ * What Shopify recorded for this attempt. If no event carries a reference of
+ * ours, Shopify may have shortened or dropped the descriptions, so a credit of
+ * the same amount counts: it must not look missing and be sent a second time.
  */
 export function findCreditOutcome(
   credit: SaveOfferCredit,
   events: readonly CreditEvent[],
 ): CreditEvent["type"] | null {
+  const described = events.some((event) =>
+    event.description?.includes("(ref "),
+  );
   const ours = events.filter((event) =>
-    event.description?.includes("(ref ")
-      ? event.description.includes(`(${reference(credit)})`)
+    described
+      ? event.description?.includes(`(${reference(credit)})`)
       : event.money.currencyCode === credit.currencyCode &&
         credit.amount.equals(event.money.amount),
   );
@@ -188,11 +193,14 @@ async function send(
 async function abandon(
   offer: SaveOffer,
   credit: SaveOfferCredit,
-  code: string,
+  code: "refused" | "unconfirmed" | "plan_ended",
 ): Promise<void> {
-  console.error(
-    `[save offer] credit ${credit.id} for ${offer.shopDomain} is given up after ${credit.attempt} attempt(s): ${code}`,
-  );
+  // The store's own choice needs nobody's attention; the others do.
+  if (code !== "plan_ended") {
+    console.error(
+      `[save offer] credit ${credit.id} for ${offer.shopDomain} is given up after ${credit.attempt} attempt(s): ${code}`,
+    );
+  }
   await getControlPlanePrisma().saveOfferCredit.update({
     where: { id: credit.id },
     data: { status: "ABANDONED", lastErrorCode: code },
@@ -210,37 +218,41 @@ async function followUp(
   const credits = getControlPlanePrisma().saveOfferCredit;
   let { unconfirmed } = credit;
 
-  if (credit.status !== "FAILED") {
-    const events = await deps.listCreditEvents(
-      shopifyShopId,
-      new Date(credit.attemptedAt.getTime() - EVENT_CLOCK_MARGIN_MS),
-    );
-    const outcome = findCreditOutcome(credit, events);
-    if (outcome === "CREDIT_APPLIED" || outcome === "CREDIT_PENDING") {
-      await credits.update({
-        where: { id: credit.id },
-        data: {
-          status: outcome === "CREDIT_APPLIED" ? "APPLIED" : "SENT",
-          lastErrorCode: null,
-        },
-      });
+  // A credit marked FAILED is looked up too. Should an answer have been taken
+  // for a refusal although the credit was made, it is found here.
+  const events = await deps.listCreditEvents(
+    shopifyShopId,
+    new Date(credit.attemptedAt.getTime() - EVENT_CLOCK_MARGIN_MS),
+  );
+  const outcome = findCreditOutcome(credit, events);
+  if (outcome === "CREDIT_APPLIED" || outcome === "CREDIT_PENDING") {
+    await credits.update({
+      where: { id: credit.id },
+      data: {
+        status: outcome === "CREDIT_APPLIED" ? "APPLIED" : "SENT",
+        lastErrorCode: null,
+      },
+    });
+    return;
+  }
+  if (outcome === null && credit.status !== "FAILED") {
+    // Shopify said yes, and its record of the credit is still to come.
+    if (credit.status === "SENT") return;
+    // An early look must not take a credit still on its way for a missing one.
+    if (now.getTime() - credit.attemptedAt.getTime() < DAY_MS / 2) return;
+    if (unconfirmed >= MAX_UNCONFIRMED) {
+      await abandon(offer, credit, "unconfirmed");
       return;
     }
-    if (outcome === null) {
-      // Shopify said yes, and its record of the credit is still to come.
-      if (credit.status === "SENT") return;
-      // An early look must not take a credit still on its way for a missing one.
-      if (now.getTime() - credit.attemptedAt.getTime() < DAY_MS / 2) return;
-      if (unconfirmed >= MAX_UNCONFIRMED) {
-        await abandon(offer, credit, "unconfirmed");
-        return;
-      }
-      unconfirmed += 1;
-    }
+    unconfirmed += 1;
   }
 
   if (credit.attempt >= MAX_ATTEMPTS) {
     await abandon(offer, credit, "refused");
+    return;
+  }
+  if (!keepsMonthlyPlan(await deps.readSubscription(shopifyShopId))) {
+    await abandon(offer, credit, "plan_ended");
     return;
   }
   // Conditional on the attempt this run looked at, so that no other run can
@@ -286,13 +298,14 @@ export async function processSaveOffer(
     return endOffer(offer, now);
   }
 
-  const subscription = await deps.readSubscription(shopifyShopId);
-  const bill =
-    subscription &&
-    billToCredit(subscription, {
+  const bill = billToCredit(
+    await deps.readSubscription(shopifyShopId),
+    {
       acceptedAt: offer.acceptedAt,
       lastCycleStartsAt: last?.cycleStartsAt ?? null,
-    });
+    },
+    now,
+  );
   if (!bill) return;
 
   const credit = await getControlPlanePrisma().saveOfferCredit.create({

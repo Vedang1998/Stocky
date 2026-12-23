@@ -124,6 +124,8 @@ export interface CreditEvent {
   money: Money;
 }
 
+const DECIMAL = /^-?\d+(\.\d+)?$/;
+
 function parseCreditEvent(edge: unknown): CreditEvent | null {
   const node = isRecord(edge) ? edge.node : null;
   if (!isRecord(node) || !isRecord(node.money)) return null;
@@ -135,11 +137,14 @@ function parseCreditEvent(edge: unknown): CreditEvent | null {
   ) {
     return null;
   }
-  if (typeof money.currencyCode !== "string") return null;
+  const amount = String(money.amount);
+  if (typeof money.currencyCode !== "string" || !DECIMAL.test(amount)) {
+    return null;
+  }
   return {
     type: eventType,
     description: typeof description === "string" ? description : null,
-    money: { amount: String(money.amount), currencyCode: money.currencyCode },
+    money: { amount, currencyCode: money.currencyCode },
   };
 }
 

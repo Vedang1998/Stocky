@@ -95,10 +95,18 @@ describe("billToCredit", () => {
     cycleStartsAt: "2027-01-10T00:00:00Z",
     ...overrides,
   });
-  const fresh = { acceptedAt, lastCycleStartsAt: null };
+  const credited = (
+    subscription: BilledSubscription | null,
+    lastCycleStartsAt: Date | null = null,
+  ) =>
+    billToCredit(
+      subscription,
+      { acceptedAt, lastCycleStartsAt },
+      new Date("2027-01-11T00:00:00Z"),
+    );
 
   it("credits the first bill after the offer was accepted", () => {
-    expect(billToCredit(bill(), fresh)).toEqual({
+    expect(credited(bill())).toEqual({
       cycleStartsAt: new Date("2027-01-10T00:00:00Z"),
       price: { amount: "79.00", currencyCode: "USD" },
     });
@@ -106,12 +114,13 @@ describe("billToCredit", () => {
 
   it("does not credit the bill that was already paid when it was accepted", () => {
     expect(
-      billToCredit(bill({ cycleStartsAt: "2026-12-11T00:00:00Z" }), fresh),
+      credited(bill({ cycleStartsAt: "2026-12-11T00:00:00Z" })),
     ).toBeNull();
   });
 
   it("stops as soon as the store has cancelled", () => {
-    expect(billToCredit(bill({ endsAtPeriodEnd: true }), fresh)).toBeNull();
+    expect(credited(bill({ endsAtPeriodEnd: true }))).toBeNull();
+    expect(credited(null)).toBeNull();
   });
 
   it("credits no trial, yearly, free or unreadable bill", () => {
@@ -122,18 +131,20 @@ describe("billToCredit", () => {
       { price: { amount: "0", currencyCode: "USD" } },
       { cycleStartsAt: null },
     ]) {
-      expect(billToCredit(bill(overrides), fresh)).toBeNull();
+      expect(credited(bill(overrides))).toBeNull();
     }
   });
 
+  it("credits a bill whose trial is over, if Shopify still states its end", () => {
+    expect(
+      credited(bill({ trialEndsAt: "2027-01-10T00:00:00Z" })),
+    ).not.toBeNull();
+  });
+
   it("credits one bill per cycle, and no extra one for switching plans", () => {
-    const after = (lastCycleStartsAt: string) => ({
-      acceptedAt,
-      lastCycleStartsAt: new Date(lastCycleStartsAt),
-    });
-    expect(billToCredit(bill(), after("2027-01-10T00:00:00Z"))).toBeNull();
-    expect(billToCredit(bill(), after("2027-01-05T00:00:00Z"))).toBeNull();
-    expect(billToCredit(bill(), after("2026-12-11T00:00:00Z"))).not.toBeNull();
+    expect(credited(bill(), new Date("2027-01-10T00:00:00Z"))).toBeNull();
+    expect(credited(bill(), new Date("2027-01-05T00:00:00Z"))).toBeNull();
+    expect(credited(bill(), new Date("2026-12-11T00:00:00Z"))).not.toBeNull();
   });
 });
 

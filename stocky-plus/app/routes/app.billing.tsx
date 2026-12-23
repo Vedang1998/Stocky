@@ -10,8 +10,11 @@ import {
   shopifyGraphQL,
   type AdminGraphQLClient,
 } from "../services/shopify-gql.server";
-import type { PlanUsage } from "../billing/entitlements";
-import { getShopEntitlements } from "../billing/entitlements.server";
+import type { PlanUsage, ShopEntitlements } from "../billing/entitlements";
+import {
+  describeFailure,
+  getShopEntitlements,
+} from "../billing/entitlements.server";
 import {
   annualPriceLabel,
   describeBillingTerms,
@@ -31,6 +34,7 @@ import { saveOfferProgress } from "../billing/save-offer";
 import {
   readSaveOfferState,
   saveOfferConfig,
+  type RunningSaveOffer,
 } from "../billing/save-offer.server";
 import { getPlanUsage } from "../billing/usage.server";
 
@@ -111,20 +115,40 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     };
   }
 
-  // Null when there is no plan to cancel here; Shopify's own page still can.
-  const cancellation =
-    entitlements.state !== "no_subscription" &&
-    !entitlements.subscription.endsAtPeriodEnd &&
-    saveOfferConfig()
-      ? {
-          runningOffer: (
-            await readSaveOfferState(tenant.myshopifyDomain, entitlements)
-          ).running,
-        }
-      : null;
-
-  return { current, planSelectionAvailable, cancellation };
+  return {
+    current,
+    planSelectionAvailable,
+    cancellation: await readCancellation(tenant.myshopifyDomain, entitlements),
+  };
 };
+
+/**
+ * What the page says about cancelling here, or null when there is no plan to
+ * cancel or it cannot be read: Shopify's own page still can, and the rest of
+ * Billing has to load.
+ */
+async function readCancellation(
+  shopDomain: string,
+  entitlements: ShopEntitlements,
+): Promise<{ runningOffer: RunningSaveOffer | null } | null> {
+  if (
+    entitlements.state === "no_subscription" ||
+    entitlements.subscription.endsAtPeriodEnd
+  ) {
+    return null;
+  }
+  try {
+    if (!saveOfferConfig()) return null;
+    const { running } = await readSaveOfferState(shopDomain, entitlements);
+    return { runningOffer: running };
+  } catch (error) {
+    console.error(
+      "[billing] reading the save offer failed:",
+      describeFailure(error),
+    );
+    return null;
+  }
+}
 
 export const action = async ({ request }: ActionFunctionArgs) => {
   const { tenant, redirect } = await requireAdminTenant({ request });

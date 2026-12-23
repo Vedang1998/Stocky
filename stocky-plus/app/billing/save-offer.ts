@@ -27,6 +27,10 @@ export const SAVE_OFFERS: readonly SaveOfferTerms[] = [
   { tier: 2, percentOff: 25, billCount: 3 },
 ];
 
+function isOnTrial(trialEndsAt: string | null, now: Date): boolean {
+  return trialEndsAt !== null && Date.parse(trialEndsAt) > now.getTime();
+}
+
 /** An offer the store has accepted, now or before a reinstall. */
 export interface TakenSaveOffer extends SaveOfferTerms {
   endedAt: Date | null;
@@ -45,11 +49,8 @@ export function nextSaveOffer(
 ): SaveOfferTerms | null {
   if (entitlements.state !== "active") return null;
   const { subscription } = entitlements;
-  const onTrial =
-    subscription.trialEndsAt !== null &&
-    Date.parse(subscription.trialEndsAt) > now.getTime();
   if (
-    onTrial ||
+    isOnTrial(subscription.trialEndsAt, now) ||
     subscription.endsAtPeriodEnd ||
     subscription.billingInterval !== "EVERY_30_DAYS" ||
     !(Number(subscription.price?.amount) > 0)
@@ -82,19 +83,30 @@ export interface CreditableBill {
  */
 const MIN_DAYS_BETWEEN_BILLS = 28;
 
+/** Credits stop when the store cancels or moves to yearly billing. */
+export function keepsMonthlyPlan(
+  subscription: BilledSubscription | null,
+): subscription is BilledSubscription {
+  return (
+    subscription !== null &&
+    subscription.billingInterval === "EVERY_30_DAYS" &&
+    !subscription.endsAtPeriodEnd
+  );
+}
+
 /**
  * The bill the store should get part of back now, or null. A bill counts when
  * its cycle began after the offer was accepted and the store is staying.
  */
 export function billToCredit(
-  subscription: BilledSubscription,
+  subscription: BilledSubscription | null,
   offer: { acceptedAt: Date; lastCycleStartsAt: Date | null },
+  now: Date,
 ): CreditableBill | null {
+  if (!keepsMonthlyPlan(subscription)) return null;
   const { price, cycleStartsAt } = subscription;
   if (
-    subscription.billingInterval !== "EVERY_30_DAYS" ||
-    subscription.trialEndsAt !== null ||
-    subscription.endsAtPeriodEnd ||
+    isOnTrial(subscription.trialEndsAt, now) ||
     price === null ||
     !(Number(price.amount) > 0) ||
     cycleStartsAt === null
