@@ -39,6 +39,7 @@ function page(overrides: Partial<ReportPage> = {}): ReportPage {
     },
     problems: [],
     columns: [{ key: "a", label: "Thing", kind: "text", definition: null }],
+    screenFirst: [],
     facets: [],
     table: {
       rows: [{ key: "r1", cells: ["Row one"] }],
@@ -202,6 +203,28 @@ describe("ReportView table on a phone", () => {
     expect(out).toContain("Revenue, low to high");
     expect(out).toContain("Product, ascending");
     expect(out).not.toContain("A to Z");
+  });
+
+  it("puts the report's headline figures right after the name on screen, and nothing else moves", () => {
+    const base = wide();
+    const heads = (out: string) =>
+      [...out.matchAll(/accessibilityLabel="Sort by ([^,"]+),/g)]
+        .map((m) => m[1])
+        .filter((label) => label !== "Product");
+    expect(heads(html(base)).slice(0, 4)).toEqual([
+      "Units",
+      "Revenue",
+      "Cost",
+      "Margin",
+    ]);
+    const moved = heads(
+      html({ ...base, screenFirst: ["margin", "cost"] }),
+    );
+    expect(moved.slice(0, 4)).toEqual(["Margin", "Cost", "Units", "Revenue"]);
+    // A key the report does not show is ignored.
+    expect(
+      heads(html({ ...base, screenFirst: ["nope"] })).slice(0, 4),
+    ).toEqual(["Units", "Revenue", "Cost", "Margin"]);
   });
 
   it("shows the sorted column and the first two others on each phone row", () => {

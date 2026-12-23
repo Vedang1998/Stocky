@@ -20,6 +20,7 @@ import type {
 } from "../../lib/reports/types";
 
 type Props = Pick<ReportPage, "columns" | "table"> & {
+  screenFirst?: readonly string[];
   basePath: string;
   linkState: ReportLinkState;
   filtered: boolean;
@@ -34,6 +35,7 @@ function headerFormat(kind: ColumnKind): "numeric" | "currency" | "base" {
 
 export function ReportTable({
   columns,
+  screenFirst = [],
   table,
   basePath,
   linkState,
@@ -113,19 +115,27 @@ export function ReportTable({
   const indexOf = (key: string) => columns.findIndex((c) => c.key === key);
   const nameIndex = indexOf(card.nameKey);
   const nameColumn = columns[nameIndex];
-  const lineColumns: LineColumn<(typeof table.rows)[number]>[] = columns
-    .filter(
-      (column) =>
-        column.key !== card.nameKey && !card.foldedKeys.includes(column.key),
-    )
-    .map((column) => ({
-      key: column.key,
-      label: column.label,
-      format: headerFormat(column.kind),
-      sort: sortOf(column),
-      render: (row) => row.cells[indexOf(column.key)],
-      phone: card.figureKeys.includes(column.key) ? "key" : "more",
-    }));
+  // The report's headline figures come right after the name on screen, so they
+  // stay in view on a wide report. Only the on-screen order moves; the CSV
+  // keeps the report's column order.
+  const shown = columns.filter(
+    (column) =>
+      column.key !== card.nameKey && !card.foldedKeys.includes(column.key),
+  );
+  const first = screenFirst.flatMap((key) =>
+    shown.filter((column) => column.key === key),
+  );
+  const lineColumns: LineColumn<(typeof table.rows)[number]>[] = [
+    ...first,
+    ...shown.filter((column) => !first.includes(column)),
+  ].map((column) => ({
+    key: column.key,
+    label: column.label,
+    format: headerFormat(column.kind),
+    sort: sortOf(column),
+    render: (row) => row.cells[indexOf(column.key)],
+    phone: card.figureKeys.includes(column.key) ? "key" : "more",
+  }));
   const subtitleOf = (row: (typeof table.rows)[number], keys: string[]) =>
     keys
       .map((key) => row.cells[indexOf(key)])
