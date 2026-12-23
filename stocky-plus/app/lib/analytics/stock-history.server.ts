@@ -3,13 +3,23 @@
  *
  * Shopify serves no past inventory levels, so the app keeps its own copy of
  * each shop-local day. A day with no snapshot row was not captured; nothing
- * here fills it in or substitutes another day.
+ * here fills it in or substitutes another day. A day is stored as a full copy
+ * or as the rows that changed since the day before; `stock-history/read.server`
+ * puts a day back together, and the readers here never look at a day's own
+ * rows alone.
  */
+import { Prisma } from "@prisma/client";
 import type { TenantDb } from "../../tenant/tenant-db.server";
+import {
+  forEachVariantPage,
+  forVariants,
+  latestLevelsSql,
+  loadHistoryDays,
+  type HistoryDay,
+  type TenantTransaction,
+} from "../stock-history/read.server";
 import { toDecimalOrNull, type Decimal } from "./money";
 import type { LocalDate } from "./shop-calendar";
-
-const PAGE_SIZE = 2000;
 
 export type StockSnapshotDay = {
   localDate: LocalDate;
@@ -52,7 +62,7 @@ export async function loadStockSnapshotDays(
     capturedAt: Date;
     levelCount: number;
   }> = await db.dailyStockSnapshot.findMany({
-    where: { localDate: { gte: start, lte: end } },
+    where: { localDate: { gte: start, lte: end }, partial: false },
     select: {
       localDate: true,
       timeZone: true,
@@ -70,46 +80,53 @@ export async function loadFirstStockSnapshotDate(
 ): Promise<LocalDate | null> {
   const first: { localDate: string } | null =
     await db.dailyStockSnapshot.findFirst({
+      where: { partial: false },
       select: { localDate: true },
       orderBy: { localDate: "asc" },
     });
   return first?.localDate ?? null;
 }
 
-/** One total per captured day in the range, summed by the database. */
+/**
+ * One total per captured day in the range. The totals are worked out when
+ * the day is captured and kept on the day itself, so a year of days is a
+ * year of rows to read, not a year of levels.
+ */
 export async function loadStockDayTotals(
   db: TenantDb,
   start: LocalDate,
   end: LocalDate,
 ): Promise<StockDayTotals[]> {
-  const groups: Array<{
+  const days: Array<{
     localDate: string;
-    _count: { _all: number; onHandQuantity: number };
-    _sum: { onHandQuantity: number | null };
-  }> = await db.dailyStockLevel.groupBy({
-    by: ["localDate"],
-    where: { localDate: { gte: start, lte: end } },
-    _count: { _all: true, onHandQuantity: true },
-    _sum: { onHandQuantity: true },
+    onHandTotal: bigint | null;
+    unreportedLevelCount: number;
+  }> = await db.dailyStockSnapshot.findMany({
+    where: { localDate: { gte: start, lte: end }, partial: false },
+    select: {
+      localDate: true,
+      onHandTotal: true,
+      unreportedLevelCount: true,
+    },
     orderBy: { localDate: "asc" },
   });
-  return groups.map((group) => ({
-    localDate: group.localDate,
-    onHand: group._sum.onHandQuantity,
-    unreportedLevels: group._count._all - group._count.onHandQuantity,
+  return days.map((day) => ({
+    localDate: day.localDate,
+    onHand: day.onHandTotal === null ? null : Number(day.onHandTotal),
+    unreportedLevels: day.unreportedLevelCount,
   }));
 }
 
-/** Every variant-and-location row captured for one day. */
+/** Every variant-and-location row listed on one day; none when it was not captured. */
 export async function loadStockLevelsOn(
   db: TenantDb,
   localDate: LocalDate,
 ): Promise<HistoricalStockLevel[]> {
+  const days = await loadHistoryDays(db, localDate, localDate);
+  const dates = days.map((day) => day.localDate);
   const levels: HistoricalStockLevel[] = [];
-  let afterId: string | null = null;
-  for (;;) {
-    const page: Array<{
-      id: string;
+  await forEachVariantPage(db, days, async (tx, variants) => {
+    const page = await tx.$queryRaw<{
       variantGid: string;
       locationGid: string;
       availableQuantity: number | null;
@@ -118,22 +135,11 @@ export async function loadStockLevelsOn(
       unitCostCurrencyCode: string | null;
       priceAmount: Decimal;
       priceCurrencyCode: string;
-    }> = await db.dailyStockLevel.findMany({
-      where: { localDate, ...(afterId ? { id: { gt: afterId } } : {}) },
-      select: {
-        id: true,
-        variantGid: true,
-        locationGid: true,
-        availableQuantity: true,
-        onHandQuantity: true,
-        unitCostAmount: true,
-        unitCostCurrencyCode: true,
-        priceAmount: true,
-        priceCurrencyCode: true,
-      },
-      orderBy: { id: "asc" },
-      take: PAGE_SIZE,
-    });
+    }>`
+      SELECT level.*
+      FROM (${latestLevelsSql(db.authority.shopId, dates, variants)}) AS level
+      WHERE level."listed"
+    `;
     for (const row of page) {
       levels.push({
         variantGid: row.variantGid,
@@ -146,71 +152,146 @@ export async function loadStockLevelsOn(
         priceCurrencyCode: row.priceCurrencyCode,
       });
     }
-    if (page.length < PAGE_SIZE) break;
-    afterId = page[page.length - 1].id;
-  }
+  });
   return levels;
+}
+
+/**
+ * The variants listed on a day that had no stock at any location
+ * (`out_of_stock`): every location's available quantity is reported and none
+ * is above 0. A negative quantity does not offset a positive one at another
+ * location, and a location Shopify had not reported makes the stock unknown,
+ * not 0. With `in_stock`, the variants that had stock at some location. None
+ * when the day was not captured.
+ */
+export async function loadVariantsByStockOn(
+  db: TenantDb,
+  localDate: LocalDate,
+  stock: "out_of_stock" | "in_stock",
+): Promise<Set<string>> {
+  const days = await loadHistoryDays(db, localDate, localDate);
+  const dates = days.map((day) => day.localDate);
+  const matches =
+    stock === "out_of_stock"
+      ? Prisma.sql`count(*) = count(level."availableQuantity")
+          AND max(level."availableQuantity") <= 0`
+      : Prisma.sql`max(level."availableQuantity") > 0`;
+  const found = new Set<string>();
+  await forEachVariantPage(db, days, async (tx, variants) => {
+    const page = await tx.$queryRaw<{ variantGid: string }>`
+      SELECT level."variantGid"
+      FROM (${latestLevelsSql(db.authority.shopId, dates, variants)}) AS level
+      WHERE level."listed"
+      GROUP BY level."variantGid"
+      HAVING ${matches}
+    `;
+    for (const row of page) found.add(row.variantGid);
+  });
+  return found;
 }
 
 export type OutOfStockDay = { variantGid: string; localDate: LocalDate };
 
-const OUT_OF_STOCK_PAGE = 5000;
-const VARIANT_CHUNK = 500;
+/** Up to this many variants are looked up by id; more are found by reading all. */
+const VARIANT_LOOKUP = 500;
+
+type AvailabilityRow = {
+  variantGid: string;
+  locationGid: string;
+  localDate: string;
+  listed: boolean;
+  availableQuantity: number | null;
+};
+
+/**
+ * Follows the selected variants through `days` and calls `visit` for each
+ * variant on each day from `start` on: whether it was listed anywhere, and
+ * whether it was out of stock (`isOutOfStock`). The days before `start` are
+ * the ones the first day builds on; they are followed and not reported.
+ */
+async function followVariants(
+  tx: TenantTransaction,
+  days: readonly HistoryDay[],
+  start: LocalDate,
+  variants: Prisma.Sql,
+  visit: (
+    variantGid: string,
+    localDate: LocalDate,
+    stock: { tracked: boolean; outOfStock: boolean },
+  ) => void,
+): Promise<void> {
+  const rows = await tx.$queryRaw<AvailabilityRow>`
+    SELECT "variantGid", "locationGid", "localDate", "listed", "availableQuantity"
+    FROM "DailyStockLevel"
+    WHERE "shopId" = ${tx.authority.shopId}
+      AND "localDate" = ANY(${days.map((day) => day.localDate)}::text[])
+      AND ${variants}
+    ORDER BY "variantGid", "localDate"
+  `;
+  let next = 0;
+  while (next < rows.length) {
+    const variantGid = rows[next].variantGid;
+    /** Available quantity by listed location, as of the day being followed. */
+    const available = new Map<string, number | null>();
+    let stock = { tracked: false, outOfStock: false };
+    for (const day of days) {
+      let changed = false;
+      if (day.fullCopy && available.size > 0) {
+        available.clear();
+        changed = true;
+      }
+      for (
+        ;
+        next < rows.length &&
+        rows[next].variantGid === variantGid &&
+        rows[next].localDate === day.localDate;
+        next += 1
+      ) {
+        const row = rows[next];
+        if (row.listed) available.set(row.locationGid, row.availableQuantity);
+        else available.delete(row.locationGid);
+        changed = true;
+      }
+      if (changed) {
+        const quantities = [...available.values()];
+        stock = {
+          tracked: quantities.length > 0,
+          outOfStock:
+            quantities.length > 0 &&
+            quantities.every((quantity) => quantity !== null && quantity <= 0),
+        };
+      }
+      if (day.localDate >= start) visit(variantGid, day.localDate, stock);
+    }
+  }
+}
 
 /**
  * Every variant-and-day in the range with no stock at any location: each
  * location's available quantity was reported and none is above 0 (a negative
  * one does not offset a positive one at another location). A day where any
  * location's quantity was not reported is unknown, not out of stock, and a
- * variant with no rows that day was not tracked. Read in pages by variant
- * (keyset: each page starts after the last whole variant of the one before),
- * so a large catalogue never arrives in one result and later pages do not
- * get slower.
+ * variant listed nowhere that day was not tracked. Read in pages by variant,
+ * so a large catalogue never arrives in one result.
  */
 export async function loadOutOfStockDays(
   db: TenantDb,
   start: LocalDate,
   end: LocalDate,
 ): Promise<OutOfStockDay[]> {
-  const days: OutOfStockDay[] = [];
-  let after: string | null = null;
-  for (;;) {
-    const page: Array<{
-      variantGid: string;
-      localDate: string;
-      _count: { _all: number; availableQuantity: number };
-    }> = await db.dailyStockLevel.groupBy({
-      by: ["variantGid", "localDate"],
-      where: {
-        localDate: { gte: start, lte: end },
-        ...(after ? { variantGid: { gt: after } } : {}),
-      },
-      _count: { _all: true, availableQuantity: true },
-      having: { availableQuantity: { _max: { lte: 0 } } },
-      orderBy: [{ variantGid: "asc" }, { localDate: "asc" }],
-      take: OUT_OF_STOCK_PAGE,
-    });
-    const full = page.length === OUT_OF_STOCK_PAGE;
-    // A full page may end inside a variant: keep only whole variants and read
-    // the cut one again on the next page (unless the page is one variant).
-    const lastVariant: string | undefined = page[page.length - 1]?.variantGid;
-    const complete: typeof page =
-      full && page[0]!.variantGid !== lastVariant
-        ? page.filter((group) => group.variantGid !== lastVariant)
-        : page;
-    for (const group of complete) {
-      if (group._count._all === group._count.availableQuantity) {
-        days.push({ variantGid: group.variantGid, localDate: group.localDate });
-      }
-    }
-    if (!full) return days;
-    after = complete[complete.length - 1]!.variantGid;
-  }
+  const days = await loadHistoryDays(db, start, end);
+  const found: OutOfStockDay[] = [];
+  await forEachVariantPage(db, days, (tx, variants) =>
+    followVariants(tx, days, start, variants, (variantGid, localDate, stock) => {
+      if (stock.outOfStock) found.push({ variantGid, localDate });
+    }),
+  );
+  return found;
 }
 
 /**
- * For each of `variants`, how many days in the range have any saved stock row
- * for it: the days the app tracked the variant.
+ * For each of `variants`, how many days in the range it was listed at some
+ * location: the days the app tracked the variant.
  */
 export async function loadTrackedDayCounts(
   db: TenantDb,
@@ -219,18 +300,18 @@ export async function loadTrackedDayCounts(
   variants: readonly string[],
 ): Promise<Map<string, number>> {
   const counts = new Map<string, number>();
-  for (let i = 0; i < variants.length; i += VARIANT_CHUNK) {
-    const groups: Array<{ variantGid: string }> =
-      await db.dailyStockLevel.groupBy({
-        by: ["variantGid", "localDate"],
-        where: {
-          localDate: { gte: start, lte: end },
-          variantGid: { in: variants.slice(i, i + VARIANT_CHUNK) },
-        },
-      });
-    for (const group of groups) {
-      counts.set(group.variantGid, (counts.get(group.variantGid) ?? 0) + 1);
-    }
-  }
+  if (variants.length === 0) return counts;
+  const days = await loadHistoryDays(db, start, end);
+  if (days.length === 0) return counts;
+
+  const wanted = new Set(variants);
+  const count = (tx: TenantTransaction, selected: Prisma.Sql) =>
+    followVariants(tx, days, start, selected, (variantGid, _day, stock) => {
+      if (stock.tracked && wanted.has(variantGid)) {
+        counts.set(variantGid, (counts.get(variantGid) ?? 0) + 1);
+      }
+    });
+  if (variants.length <= VARIANT_LOOKUP) await forVariants(db, variants, count);
+  else await forEachVariantPage(db, days, count);
   return counts;
 }

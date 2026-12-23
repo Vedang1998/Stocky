@@ -3048,10 +3048,25 @@ model DailyStockSnapshot {
   timeZone   String   @db.VarChar(64)
   /// The instant `localDate` ended in `timeZone`.
   dayEndedAt DateTime
-  /// When the quantities were read; never earlier than `dayEndedAt`.
+  /// When the last quantities were read; never earlier than `dayEndedAt`.
   capturedAt DateTime
+  /// Variant-and-location rows the day lists, whether stored that day or not.
   levelCount Int      @default(0)
   createdAt  DateTime @default(now())
+  /// Null: the day's rows are a full copy. Otherwise the full-copy day that
+  /// the day's rows are changes to; the days in between hold earlier changes.
+  baseLocalDate         String? @db.VarChar(10)
+  /// True while the day is being captured in parts; such a day is not history yet.
+  partial               Boolean @default(false)
+  /// While `partial`: the last variant whose levels are stored.
+  resumeAfterVariantGid String? @db.VarChar(256)
+  /// Level rows stored for the day: every listed row on a full copy, otherwise
+  /// the rows that changed.
+  rowCount              Int     @default(0)
+  /// Sum of the on-hand quantities Shopify had reported; null when none were.
+  onHandTotal           BigInt?
+  /// Listed rows whose on-hand quantity Shopify had not reported.
+  unreportedLevelCount  Int     @default(0)
 
   shop   Shop              @relation(fields: [shopId], references: [id], onDelete: Restrict, onUpdate: NoAction)
   levels DailyStockLevel[]
@@ -3075,6 +3090,9 @@ model DailyStockLevel {
   unitCostCurrencyCode String?  @db.VarChar(8)
   priceAmount          Decimal  @db.Decimal(20, 6)
   priceCurrencyCode    String   @db.VarChar(8)
+  /// False on a day of changes: the variant is no longer listed at the
+  /// location from this day on. The other columns repeat the row it ends.
+  listed               Boolean  @default(true)
 
   shop     Shop               @relation(fields: [shopId], references: [id], onDelete: Restrict, onUpdate: NoAction)
   snapshot DailyStockSnapshot @relation(fields: [shopId, localDate], references: [shopId, localDate], onDelete: Cascade, onUpdate: NoAction)
