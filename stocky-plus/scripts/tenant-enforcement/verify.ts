@@ -30,6 +30,7 @@ import {
   expectedNormalizedTenantPredicate,
   fkActionCode,
   normalizeCatalogExpr,
+  supersededNormalizedTenantPredicate,
 } from "./catalog-expect";
 
 /**
@@ -65,6 +66,13 @@ export type EnforcementVerifyResult = {
   ok: boolean;
   issues: VerifyIssue[];
 };
+
+/**
+ * Not drift: the policy carries the predicate this tooling applied before the
+ * current one. Verify and drift still fail on it; apply rewrites it without
+ * the dangerous-drift acknowledgement.
+ */
+export const SUPERSEDED_POLICY_PREDICATE_CODE = "superseded_policy_predicate";
 
 const CMD_MAP: Record<string, string> = {
   select: "r",
@@ -118,6 +126,25 @@ async function checkRls(
   }
 }
 
+/** Reports a predicate that is not the current one: superseded, or drift. */
+function pushPredicateIssue(
+  issues: VerifyIssue[],
+  table: string,
+  policy: string,
+  clause: "using" | "with_check",
+  normalized: string,
+): void {
+  if (normalized === expectedNormalizedTenantPredicate()) return;
+  issues.push({
+    code:
+      normalized === supersededNormalizedTenantPredicate()
+        ? SUPERSEDED_POLICY_PREDICATE_CODE
+        : `policy_${clause}_drift`,
+    table,
+    detail: `${policy}:got=${normalized}`,
+  });
+}
+
 async function checkPolicies(
   client: Client,
   table: string,
@@ -125,7 +152,6 @@ async function checkPolicies(
   issues: VerifyIssue[],
 ): Promise<void> {
   const expected = ["select", "insert", "update", "delete"] as const;
-  const expectedPred = expectedNormalizedTenantPredicate();
 
   const res = await client.query<{
     polname: string;
@@ -212,12 +238,8 @@ async function checkPolicies(
           table,
           detail: name,
         });
-      } else if (usingNorm !== expectedPred) {
-        issues.push({
-          code: "policy_using_drift",
-          table,
-          detail: `${name}:got=${usingNorm}`,
-        });
+      } else {
+        pushPredicateIssue(issues, table, name, "using", usingNorm);
       }
       if (usingNorm === "true" || usingNorm === "(true)") {
         issues.push({
@@ -255,12 +277,8 @@ async function checkPolicies(
           table,
           detail: name,
         });
-      } else if (checkNorm !== expectedPred) {
-        issues.push({
-          code: "policy_with_check_drift",
-          table,
-          detail: `${name}:got=${checkNorm}`,
-        });
+      } else {
+        pushPredicateIssue(issues, table, name, "with_check", checkNorm);
       }
     }
 
@@ -271,12 +289,8 @@ async function checkPolicies(
           table,
           detail: name,
         });
-      } else if (usingNorm !== expectedPred) {
-        issues.push({
-          code: "policy_using_drift",
-          table,
-          detail: `${name}:got=${usingNorm}`,
-        });
+      } else {
+        pushPredicateIssue(issues, table, name, "using", usingNorm);
       }
       if (checkNorm == null) {
         issues.push({
@@ -284,12 +298,8 @@ async function checkPolicies(
           table,
           detail: name,
         });
-      } else if (checkNorm !== expectedPred) {
-        issues.push({
-          code: "policy_with_check_drift",
-          table,
-          detail: `${name}:got=${checkNorm}`,
-        });
+      } else {
+        pushPredicateIssue(issues, table, name, "with_check", checkNorm);
       }
     }
   }

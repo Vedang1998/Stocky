@@ -57,7 +57,10 @@ describe("app_subscriptions/update webhook route", () => {
     expect(refresh).toHaveBeenCalledWith(
       expect.objectContaining({ verifiedShop: "shop-a.myshopify.com" }),
     );
-    expect(unauthenticatedAdmin).toHaveBeenCalledWith("shop-a.myshopify.com");
+    // Shopify waits only a few seconds for this answer (#371).
+    expect(unauthenticatedAdmin).toHaveBeenCalledWith("shop-a.myshopify.com", {
+      whileRequestWaits: true,
+    });
   });
 
   it("answers 500 when the plan cannot be read, so Shopify delivers again", async () => {

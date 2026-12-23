@@ -11,7 +11,8 @@ export async function offlineAdmin(
   shopDomain: string,
 ): Promise<AdminGraphQLClient> {
   const { unauthenticated } = await import("../../shopify.server");
-  return (await unauthenticated.admin(shopDomain)).admin;
+  return (await unauthenticated.admin(shopDomain, { whileRequestWaits: true }))
+    .admin;
 }
 
 /**
