@@ -24,47 +24,29 @@ import {
   OrderNotices,
   OrderTotals,
 } from "../components/purchasing/OrderPanels";
-import {
-  PurchaseOrderDetailsPanel,
-  useEditedVersion,
-} from "../components/purchasing/PurchaseOrderDetailsForm";
+import { PurchaseOrderDetailsPanel } from "../components/purchasing/PurchaseOrderDetailsForm";
 import { PurchaseOrderLineEditor } from "../components/purchasing/PurchaseOrderLines";
 import { ReceiptsSection } from "../components/purchasing/ReceiptsSection";
 import { formatMoney } from "../lib/decimal-format";
 import { pageActions, pendingConfirmation } from "../lib/purchasing/order-page";
 import { finishingWithoutPlan } from "../lib/purchasing/status";
-import {
-  loadLineSales,
-  loadLineStock,
-} from "../services/purchasing/line-insights.server";
+import { loadLineStock } from "../services/purchasing/line-insights.server";
 import {
   loadPurchaseOrderPage,
   purchaseOrderPageAction,
 } from "../services/purchasing/purchase-order-page.server";
-import { readShopReportingProfile } from "../tenant/bootstrap.server";
 import { requireAdminTenant } from "../tenant/require-admin-tenant.server";
 
-/** Numbers beside the order never stop the order itself from opening. */
-function orNull<T>(what: string, read: Promise<T>): Promise<T | null> {
-  return read.catch((error: unknown) => {
-    console.error(`Purchase order page: ${what} not read`, error);
+export const loader = async ({ request, params }: LoaderFunctionArgs) => {
+  const { admin, db } = await requireAdminTenant({ request, params });
+  const page = await loadPurchaseOrderPage({ admin, db, request, params });
+  // Numbers beside the order never stop the order itself from opening. Recent
+  // sales come from their own request once the page is open (useLineSales).
+  const stock = await loadLineStock(db, page.order).catch((error: unknown) => {
+    console.error("Purchase order page: stock not read", error);
     return null;
   });
-}
-
-export const loader = async ({ request, params }: LoaderFunctionArgs) => {
-  const { admin, tenant, db } = await requireAdminTenant({ request, params });
-  const page = await loadPurchaseOrderPage({ admin, db, request, params });
-  const { order, timeZone } = page;
-  // Started first and not awaited: 90 days of orders must not hold the page.
-  const sales = orNull(
-    "recent sales",
-    readShopReportingProfile(tenant).then(({ installedAt }) =>
-      loadLineSales(db, order, { timeZone, installedAt }),
-    ),
-  );
-  const stock = await orNull("stock", loadLineStock(db, order));
-  return { ...page, stock, sales };
+  return { ...page, stock };
 };
 
 /** Opening a line or a confirmation shows what the page already has. */
@@ -94,7 +76,6 @@ export default function PurchaseOrderPreview() {
   const {
     order,
     stock,
-    sales: salesRead,
     planActive,
     planEnded,
     overLimit,
@@ -113,12 +94,10 @@ export default function PurchaseOrderPreview() {
   // Not from the loader, which does not run again for them (shouldRevalidate).
   const [search] = useSearchParams();
   const confirm = search.get("confirm");
-  const sales = useLineSales(salesRead);
+  const sales = useLineSales(order);
   const failure = actionData && !actionData.ok ? actionData : null;
   const errorsFor = (intent: string) =>
     failure?.intent === intent ? failure.fieldErrors : {};
-  const detailsFailed = failure?.intent === "saveDetails";
-  const details = useEditedVersion(order.version, detailsFailed);
 
   const { editLines } = order.permissions;
   const editedLine = editLines
@@ -239,13 +218,10 @@ export default function PurchaseOrderPreview() {
               <OrderTotals order={order} shopCurrency={shopCurrency} />
             </s-section>
             <PurchaseOrderDetailsPanel
-              key={`details-${details.version}`}
               order={order}
               shopCurrency={shopCurrency}
               fieldErrors={errorsFor("saveDetails")}
-              failed={detailsFailed}
-              editedVersion={details.version}
-              onDiscard={details.release}
+              failed={failure?.intent === "saveDetails"}
             />
             <s-section heading="Documents">
               <OrderDocuments

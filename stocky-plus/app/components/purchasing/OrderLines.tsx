@@ -1,4 +1,5 @@
 import { memo, useEffect, useState } from "react";
+import { useFetcher } from "react-router";
 import { leftOutText } from "../../lib/analytics/recent-sales";
 import { formatMoney, MISSING_VALUE } from "../../lib/decimal-format";
 import { destinationName, formatMoment } from "../../lib/purchasing/display";
@@ -7,6 +8,7 @@ import {
   type LineSalesNumbers,
   type LineSalesRead,
 } from "../../lib/purchasing/line-numbers";
+import type { clientLoader } from "../../routes/app.purchase-orders_.$id_.sales";
 import type { LineStock } from "../../services/purchasing/line-insights.server";
 import type {
   PurchaseOrderLineView,
@@ -29,24 +31,20 @@ const NUMBERS_MODAL_ID = "purchase-order-line-numbers";
 export type LineSalesState = LineSalesRead | "loading" | "failed";
 
 /**
- * The state of sales that are still being read when the page opens. After a
- * change to the order the earlier numbers stay until the new ones arrive.
+ * Recent sales of the order's products, asked for once the page is open and
+ * again only when its products change. The earlier numbers stay until the new
+ * ones arrive.
  */
-export function useLineSales(
-  read: Promise<LineSalesRead | null>,
-): LineSalesState {
-  const [state, setState] = useState<LineSalesState>("loading");
+export function useLineSales(order: PurchaseOrderView): LineSalesState {
+  const { data, load } = useFetcher<typeof clientLoader>();
+  const { id, lines } = order;
+  const products = [...new Set(lines.map((line) => line.variantGid))]
+    .sort()
+    .join();
   useEffect(() => {
-    let current = true;
-    const settle = (sales: LineSalesRead | null) => {
-      if (current) setState(sales ?? "failed");
-    };
-    read.then(settle, () => settle(null));
-    return () => {
-      current = false;
-    };
-  }, [read]);
-  return state;
+    if (products) void load(`/app/purchase-orders/${id}/sales`);
+  }, [id, products, load]);
+  return data === undefined ? "loading" : (data ?? "failed");
 }
 
 type OrderLinesProps = {
@@ -134,7 +132,9 @@ const LinesTable = memo(function LinesTable({
     return { line, stock: lineStock, sales: salesOf(sales, line, lineStock) };
   });
   type Row = (typeof rows)[number];
-  const noSales = sales === "loading" ? "…" : MISSING_VALUE;
+  // A product just added has no numbers until the next read of the sales.
+  const noSales =
+    sales === "failed" || sales === "tooMany" ? MISSING_VALUE : "…";
   const salesText =
     (pick: (numbers: LineSalesNumbers) => string | null) => (row: Row) =>
       row.sales ? (pick(row.sales) ?? MISSING_VALUE) : noSales;
@@ -381,9 +381,7 @@ function LineNumbers({
           </>
         ) : (
           <s-text color="subdued">
-            {typeof sales === "string"
-              ? NO_SALES_TEXT[sales]
-              : "This product was added after the sales were read. Reload the page to see its sales."}
+            {NO_SALES_TEXT[typeof sales === "string" ? sales : "loading"]}
           </s-text>
         )}
       </s-stack>

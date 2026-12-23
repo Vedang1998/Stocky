@@ -84,8 +84,9 @@ function ReadOnlyDetails({ order }: { order: PurchaseOrderView }) {
   );
 }
 
+/** Render it with the edited version as its key. */
 export function PurchaseOrderDetailsForm({
-  order,
+  order: loadedOrder,
   shopCurrency,
   fieldErrors,
   failed,
@@ -102,6 +103,9 @@ export function PurchaseOrderDetailsForm({
   /** The save bar's Discard: start over from the order as loaded. */
   onDiscard?: () => void;
 }) {
+  // The order as this form opened on it. When someone else changed a field
+  // being edited, the reloaded order would put their value over what was typed.
+  const [order] = useState(loadedOrder);
   if (!order.permissions.editHeader) {
     return (
       <s-section heading="Details">
@@ -223,20 +227,35 @@ export function PurchaseOrderDetailsForm({
 }
 
 /**
- * The details as a summary that opens into the form. Render it with the edited
- * version as its key: a saved change is a new version, which closes the form,
- * and a refused save keeps the version and so the form and what was typed.
+ * The details as a summary that opens into the form. The form is open for the
+ * order version it was opened on: a saved change is a new version, which closes
+ * it, and a refused save keeps the version and so the form and what was typed.
  */
 export function PurchaseOrderDetailsPanel(
-  props: Parameters<typeof PurchaseOrderDetailsForm>[0],
+  props: Omit<
+    Parameters<typeof PurchaseOrderDetailsForm>[0],
+    "editedVersion" | "onDiscard"
+  >,
 ) {
-  const { editHeader } = props.order.permissions;
-  const [editing, setEditing] = useState(props.failed);
-  if (editing && editHeader) {
+  const { order, failed } = props;
+  const { editHeader } = order.permissions;
+  const { version, release } = useEditedVersion(order.version, failed);
+  const [openVersion, setOpenVersion] = useState(failed ? version : null);
+  /** Start from the order as loaded, not from the version a save was refused on. */
+  const startOver = (stayOpen: boolean) => {
+    release();
+    setOpenVersion(stayOpen ? order.version : null);
+  };
+  if (openVersion === version && editHeader) {
     return (
       <>
-        <PurchaseOrderDetailsForm {...props} />
-        <s-button variant="tertiary" onClick={() => setEditing(false)}>
+        <PurchaseOrderDetailsForm
+          key={version}
+          {...props}
+          editedVersion={version}
+          onDiscard={() => startOver(true)}
+        />
+        <s-button variant="tertiary" onClick={() => startOver(false)}>
           Close without saving
         </s-button>
       </>
@@ -245,9 +264,9 @@ export function PurchaseOrderDetailsPanel(
   return (
     <s-section heading="Details">
       <s-stack direction="block" gap="base">
-        <ReadOnlyDetails order={props.order} />
+        <ReadOnlyDetails order={order} />
         {editHeader && (
-          <s-button onClick={() => setEditing(true)}>Edit details</s-button>
+          <s-button onClick={() => startOver(true)}>Edit details</s-button>
         )}
       </s-stack>
     </s-section>

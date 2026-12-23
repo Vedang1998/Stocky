@@ -2482,10 +2482,20 @@ describe("purchase-order pages", () => {
     async function load(id: string, search = "") {
       const route =
         await import("../../../routes/app.purchase-orders_.$id_.preview");
-      const { sales, ...page } = await route.loader(
+      const page = await route.loader(
         request(id, search) as unknown as LoaderFunctionArgs,
       );
-      return { route, page, sales: await sales };
+      return { route, page };
+    }
+
+    async function loadSales(id: string) {
+      const route =
+        await import("../../../routes/app.purchase-orders_.$id_.sales");
+      const sales = await route.loader(
+        request(id) as unknown as LoaderFunctionArgs,
+      );
+      if (sales === "tooMany") throw new Error("too many orders to read");
+      return sales;
     }
 
     function renderLines(
@@ -2518,7 +2528,8 @@ describe("purchase-order pages", () => {
         supplier: "Other Supply",
       });
       const po = await purchaseOrder();
-      const { page, sales } = await load(po.id);
+      const { page } = await load(po.id);
+      const sales = await loadSales(po.id);
 
       expect(page.stock?.get(BLUE)).toEqual({
         imageUrl: "https://cdn.example.test/widget.png",
@@ -2526,7 +2537,6 @@ describe("purchase-order pages", () => {
         availableTotal: 12,
         onOtherOrders: 10,
       });
-      if (sales === null || sales === "tooMany") throw new Error("not read");
       expect(sales.byVariant.get(BLUE)).toEqual({ 30: 15, 60: 15, 90: 15 });
 
       const html = await renderLines(page, sales);
@@ -2546,12 +2556,43 @@ describe("purchase-order pages", () => {
       expect(html).toContain('src="https://cdn.example.test/widget.png"');
       expect(html).not.toMatch(/NaN|\[object |undefined/);
 
-      // The page itself opens before the sales have been read.
+      // The page itself opens without the sales, however long they take to
+      // read (R326-1): its own response holds nothing still being worked out.
+      expect(
+        Object.values(page).filter((value) => value instanceof Promise),
+      ).toEqual([]);
       const opening = await render(po.id);
       expect(opening).toContain("0 of 10 units");
       expect(opening).toContain("<s-table-cell>…</s-table-cell>");
       expect(opening).toContain("<s-table-cell>4</s-table-cell>");
       expect(other.id).not.toBe(po.id);
+    });
+
+    it("marks a product added since the sales were read as still loading", async () => {
+      const po = await purchaseOrder();
+      const { page } = await load(po.id);
+      const sales = await loadSales(po.id);
+      const html = await renderLines(page, { ...sales, byVariant: new Map() });
+      expect(html).toContain("<s-table-cell>…</s-table-cell>");
+      expect(html).not.toContain("could not be loaded");
+    });
+
+    it("does not read the sales again after a save that changes no product, and keeps the order open when they cannot be read", async () => {
+      const route =
+        await import("../../../routes/app.purchase-orders_.$id_.sales");
+      expect(route.shouldRevalidate()).toBe(false);
+
+      const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+      const read = (serverLoader: () => Promise<unknown>) =>
+        route.clientLoader({ serverLoader } as unknown as Parameters<
+          typeof route.clientLoader
+        >[0]);
+      expect(await read(async () => "tooMany")).toBe("tooMany");
+      expect(
+        await read(() => Promise.reject(new Error("connection lost"))),
+      ).toBeNull();
+      expect(logged).toHaveBeenCalledOnce();
+      logged.mockRestore();
     });
 
     it("does not count an order's own units as coming on other orders", async () => {
@@ -2708,8 +2749,8 @@ describe("purchase-order pages", () => {
 
     it("says how fresh the sales are and which orders they leave out", async () => {
       const po = await purchaseOrder();
-      const { page, sales } = await load(po.id);
-      if (sales === null || sales === "tooMany") throw new Error("not read");
+      const { page } = await load(po.id);
+      const sales = await loadSales(po.id);
       const complete = await renderLines(page, sales);
       expect(complete).toMatch(/Last order change: \w{3} \d+, \d{4}/);
       expect(complete).not.toContain("left out");
@@ -2725,7 +2766,7 @@ describe("purchase-order pages", () => {
     it("opens the order and says so when there are too many recent orders to count", async () => {
       const po = await purchaseOrder();
       const { page } = await load(po.id);
-      const sales = await loadLineSales(dbA, page.order, {
+      const sales = await loadLineSales(dbA, po.id, {
         timeZone: page.timeZone,
         installedAt: null,
         maxOrders: 0,
@@ -2776,7 +2817,7 @@ describe("purchase-order pages", () => {
       });
     });
 
-    it("answers 404 for a purchase order of another shop", async () => {
+    it("answers 404 for a purchase order of another shop, and for its sales", async () => {
       const po = await purchaseOrder();
       const shopB = await prisma.shop.findUniqueOrThrow({
         where: { myshopifyDomain: SHOP_B_DOMAIN },
@@ -2785,6 +2826,7 @@ describe("purchase-order pages", () => {
         context(shopB.id, dbB, SHOP_B_DOMAIN),
       );
       await expect(load(po.id)).rejects.toMatchObject({ status: 404 });
+      await expect(loadSales(po.id)).rejects.toMatchObject({ status: 404 });
     });
   });
 });

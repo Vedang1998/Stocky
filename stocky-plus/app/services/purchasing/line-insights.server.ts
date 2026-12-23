@@ -15,6 +15,7 @@ import {
   loadStockLevels,
 } from "../../lib/analytics/stock-levels.server";
 import type { LineSalesRead } from "../../lib/purchasing/line-numbers";
+import { notFound } from "./errors";
 import { getIncomingQuantities } from "./planning.server";
 import type { PurchaseOrderView } from "./purchase-order-view.server";
 
@@ -28,16 +29,12 @@ export type LineStock = {
   onOtherOrders: number;
 };
 
-function orderVariantGids(order: PurchaseOrderView): string[] {
-  return [...new Set(order.lines.map((line) => line.variantGid))];
-}
-
 /** Stock and photo per variant GID, for every line of the order. */
 export async function loadLineStock(
   db: TenantDb,
   order: PurchaseOrderView,
 ): Promise<Map<string, LineStock>> {
-  const variantGids = orderVariantGids(order);
+  const variantGids = [...new Set(order.lines.map((line) => line.variantGid))];
   const [catalog, incoming] = await Promise.all([
     // The time zone only dates a variant's creation, which is not read here.
     loadCatalogVariants(db, { timeZone: "UTC", variantGids }),
@@ -83,19 +80,25 @@ export async function loadLineStock(
   );
 }
 
-/** Units sold in the last 30, 60 and 90 days, for every line of the order. */
+/** Units sold in the last 30, 60 and 90 days, for every product on the order. */
 export async function loadLineSales(
   db: TenantDb,
-  order: PurchaseOrderView,
+  purchaseOrderId: string,
   input: {
     timeZone: string | null;
     installedAt: Date | null;
     maxOrders?: number;
   },
 ): Promise<LineSalesRead> {
+  const order: { lineItems: Array<{ shopifyVariantId: string }> } | null =
+    await db.purchaseOrder.findFirst({
+      where: { id: purchaseOrderId },
+      select: { lineItems: { select: { shopifyVariantId: true } } },
+    });
+  if (!order) throw notFound("Purchase order");
   try {
     return await loadRecentVariantSales(db, {
-      variantGids: orderVariantGids(order),
+      variantGids: order.lineItems.map((line) => line.shopifyVariantId),
       ...input,
     });
   } catch (error) {
