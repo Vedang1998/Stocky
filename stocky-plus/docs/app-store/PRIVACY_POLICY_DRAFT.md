@@ -1,7 +1,7 @@
 # ProPo privacy policy — DRAFT
 
 > **DRAFT — NOT FOR PUBLICATION. Requires review by a qualified lawyer before use.**
-> Prepared 2026-11-10 from the code on `main` at `2685081`. Rechecked 2026-12-18 against `main` at `34b09cf`: hosting (Railway), backups, supplier fields, plan end dates, staff IDs on stock records and the web address. It describes what the code stores and does, not what the roadmap plans. To be published at `https://propohq.com/privacy` with the terms (`TERMS_OF_SERVICE_DRAFT.md`). Remove this box and the checklist below before publishing.
+> Prepared 2026-11-10 from the code on `main` at `2685081`. Rechecked 2026-12-18 against `main` at `34b09cf`: hosting (Railway), backups, supplier fields, plan end dates, staff IDs on stock records and the web address. Rechecked 2026-12-23 for a worldwide launch (owner decision) at `b8b10de`: items 5, 6, 8 and 9 to 16 below. It describes what the code stores and does, not what the roadmap plans. To be published at `https://propohq.com/privacy` with the terms (`TERMS_OF_SERVICE_DRAFT.md`). Remove this box and the checklist below before publishing.
 
 ## Before publishing (remove this section from the public page)
 
@@ -13,10 +13,18 @@ Do not publish until each item is done, or the statement is rewritten to match w
 | 2 | Shopper data and deletion requests | Done. Each request is recorded and closed as "no customer data held". Order records named in a deletion request are kept; they carry no shopper details. | Decide with counsel whether the named order records should be deleted instead. Section 6 describes what the code does today. |
 | 3 | Backups expire `6` days after they are taken | Railway documents its scheduled volume backups as: daily kept 6 days, weekly kept 27 days, monthly kept 89 days ([Railway security: backups and recovery](https://docs.railway.com/enterprise/security#backups-and-recovery)). The ProPo Postgres service was set to daily backups only (11 Dec). Manual Railway backups never expire. | Confirm in the Railway Backups tab: daily only, or daily and weekly; no monthly schedule; no manual backups once live. If point-in-time recovery is turned on, confirm its archive window is 30 days or less and add it to section 6. Ask counsel whether "deleted from backups within 6 days of erasure" is enough: when `shop/redact` never arrives, erasure runs at day 28, so the last backup holding the store expires around day 34 after uninstall. Shopify's API Terms 6.2.3 cover all copies. If counsel says no, shorten the retention window (item 1) to 23 days or less. |
 | 4 | Encryption at rest | The app encrypts the Shopify access tokens it stores. Encryption of the rest of the database is not provable from the repository, so the policy does not claim it. | Railway's security page says backups, archives and volume backups are encrypted at rest (AES-256). `OWNER TO CONFIRM` there for the ProPo project, then add it with Railway's wording here and in `PROTECTED_CUSTOMER_DATA_ANSWERS.md` L1.9 and L2.1. |
-| 5 | Service providers and hosting region | Railway hosts the app, the PostgreSQL database and the Redis queue (project "ProPo", created 11 Dec). No other service receives store data: the app calls only Shopify's APIs. | `OWNER TO FILL`: Railway region, the support email provider for `support@propohq.com`, and any provider added before launch (error tracking, email sending). |
-| 6 | Stocky import | Not on `main` yet (#251). When it merges: the merchant uploads a Stocky export file; ProPo reads suppliers, supplier products and planning levels from it into the records listed in 3.3. | When #251 merges, add a line to 3.3 and say whether the uploaded file is kept (check `app/routes/app.stocky-import.tsx`). |
+| 5 | Service providers and hosting region | Railway hosts the app, the PostgreSQL database and the Redis queue (project "ProPo", created 11 Dec) in its California region. Google Workspace runs the support mailbox. No other service receives store data: the app calls only Shopify's APIs. | `OWNER TO CONFIRM`: the region before the first merchant installs, and any provider added before launch (error tracking, email sending). Sign Railway's data processing agreement, which it offers to every customer ([Railway compliance](https://docs.railway.com/enterprise/compliance)), if counsel wants it. |
+| 6 | Stocky import | On `main` since #251. The merchant uploads a Stocky export file; ProPo reads suppliers, supplier products and planning levels from it into the records listed in 3.3. The file is read in memory and not saved (`app/routes/app.stocky-import.tsx`). | Done: line added to 3.3. When #264 (purchase order history) and #260 (average cost) merge, add those records to it. |
 | 7 | Assisted migration (sections 3.10 and 5) | Decided 2026-12-18: any store that asks gets free hands-on migration help. The merchant emails its Stocky export, and staff may use outside AI tools to read and tidy the files before importing them with the merchant or, through Shopify collaborator access, for them. This is a support process, not app code. | **Counsel question:** may store files go to outside AI tools, and on what terms? For example: business or API terms that bar training on the data, a data processing agreement, and each tool named as a sub-processor. Consumer chat accounts are unlikely to qualify. `OWNER TO FILL`: each AI tool and provider actually used, where the files are stored, and how soon after the import they are deleted. Until counsel answers, use no AI tool on merchant files. |
-| 8 | Contact details | `OWNER TO FILL` | Registered address, privacy contact email, and how material changes are announced. |
+| 8 | Contact details | Owner decision 2026-12-23: publish no postal address if the law allows that. Section 12 gives an email address only. | **Counsel question:** may the policy and the terms leave out a postal address in every country where merchants can install ProPo? Shopify's [privacy requirements page](https://shopify.dev/docs/apps/launch/privacy-requirements) says some jurisdictions require one. If one is needed, may it be a registered agent's or a mailbox address? Still to fill: the privacy contact email, and how material changes are announced. |
+| 9 | Worldwide launch: which privacy laws apply | Owner decision 2026-12-23: ProPo launches worldwide. Sections 2, 8 and 9 name the GDPR, the UK and Switzerland without saying which law applies. | **Counsel question:** will EU, UK and Swiss privacy law apply to ProPo at launch? The owner's certification in Google Admin waits for the answer. Which other countries' laws need their own wording? |
+| 10 | EU and UK representatives | None appointed; the policy names none. | **Counsel question:** does IVYY, a US company with no office there, need a representative in the EU, the UK or Switzerland (GDPR and UK GDPR Article 27; Swiss FADP Article 14)? If so, add names and contact details to section 12. |
+| 11 | Data processing agreement for merchants | None exists. Section 2 leaves a slot for the link. Shopify asks whether ProPo makes "privacy and data protection agreements" with merchants (`PROTECTED_CUSTOMER_DATA_ANSWERS.md` L1.7). | **Counsel question:** do merchants need one, in which countries, and can it be part of the terms so that installing accepts it? Counsel to draft it, with the list of sub-processors and how merchants hear about a new one. |
+| 12 | Transfers to the United States | Data is hosted in the United States, where IVYY is based. Section 8 names no transfer mechanism. | **Counsel question:** which mechanism covers merchants in the EEA, the UK and Switzerland, and does it cover Railway and Google too? |
+| 13 | Legal bases, and people the merchant tells us about | Section 4 lists purposes, not legal bases. Supplier contacts and the merchant's staff are people who did not give ProPo their details themselves. | **Counsel question:** what must the policy say about legal bases, data protection officer, and notice to supplier contacts and staff? |
+| 14 | Breach notice | Section 7 promises notice "as the law requires". Shopify's [API Terms](https://www.shopify.com/legal/api-terms) also require notice to Shopify within 24 hours of learning of a breach. There is no written incident plan. | Counsel to give the deadlines for merchants and authorities. The owner names the incident contact. |
+| 15 | Order history imported at install | Today the import reads 60 days. Owner decision 2026-12-23: import more than a year. The length is not settled. | When that change merges, put the length in section 3.4 and here. **Counsel question:** is that much history proportionate, and must section 6 set a maximum kept while installed? |
+| 16 | Languages | English only. | **Counsel question:** must the policy or the terms be offered in other languages for some countries? |
 
 Everything else below matches the code as of `34b09cf`. Re-check this policy whenever the data model, the webhook list, the requested scopes or the hosting change.
 
@@ -36,7 +44,7 @@ ProPo is an inventory and purchasing app for Shopify stores. It is provided by I
 
 ## 2. Our role
 
-For information about a merchant's store, products, orders and suppliers, IVYY acts on the merchant's behalf as a service provider (a "processor" under the GDPR). The merchant decides why that information is processed. For information we hold to run our own business, such as support emails, IVYY decides how it is used. `OWNER TO FILL: confirm roles with counsel; add a data processing agreement link if one will be offered.`
+For information about a merchant's store, products, orders and suppliers, IVYY acts on the merchant's behalf as a service provider (a "processor" under the GDPR). The merchant decides why that information is processed. For information we hold to run our own business, such as support emails, IVYY decides how it is used. `COUNSEL TO CONFIRM: these roles. Add a data processing agreement link if one will be offered (checklist item 11).`
 
 ## 3. Information ProPo collects
 
@@ -64,10 +72,11 @@ ProPo uses store-level ("offline") access only. It does not request per-staff se
 - Supplier SKUs, minimum order quantities, pack sizes and price breaks.
 - Purchase orders: supplier, destination location, lines, quantities, costs, exchange rate, freight, duties and notes.
 - Receipts, transfers, stock counts, inventory adjustments and their reasons, reorder levels (with a history of levels replaced by a bulk change), replenishment worksheets and their settings, bundle component mappings and alert acknowledgements.
+- **Stocky import:** if the merchant uploads the data export Stocky sent it, ProPo reads suppliers and their contact details, the products each supplier sells with codes and costs, and planning levels from the file into the records above. ProPo does not keep the uploaded file.
 
 ### 3.4 Order and sales information
 
-To calculate sales rates, suggested order quantities and reports, ProPo reads orders, refunds and order transactions from Shopify. It keeps only facts about the sale:
+To calculate sales rates, suggested order quantities and reports, ProPo reads orders, refunds and order transactions from Shopify, including orders placed before the app was installed (`TO FILL: how far back, checklist item 15`). It keeps only facts about the sale:
 
 - order number, dates, status, test flag, sales channel name and retail location;
 - currency, totals, subtotals, taxes, discounts, shipping amounts, refunds and net payment;
@@ -122,6 +131,8 @@ If you ask us to help you move from Stocky, you email us your Stocky export. It 
 
 We use information only for these purposes. We do not use one store's information for another store.
 
+`COUNSEL TO DRAFT if needed: the legal basis for each purpose where IVYY decides how information is used (checklist item 13).`
+
 ## 5. Who we share it with
 
 - **Shopify**, to read and update the store through Shopify's APIs.
@@ -129,8 +140,8 @@ We use information only for these purposes. We do not use one store's informatio
 
   | Provider | Service | Location |
   |---|---|---|
-  | Railway Corporation | Application hosting, PostgreSQL database and Redis job queue | `OWNER TO FILL: region` |
-  | `OWNER TO FILL` | Support email (`support@propohq.com`) | `OWNER TO FILL` |
+  | Railway Corporation | Application hosting, PostgreSQL database and Redis job queue | United States (California), `OWNER TO CONFIRM before launch` |
+  | Google (Google Workspace) | Support email (`support@propohq.com`) | `OWNER TO FILL: data region setting, if any` |
   | `OWNER TO FILL` (one row per AI tool, after counsel answers checklist item 7) | Reading and tidying files sent for migration help (3.10) | `OWNER TO FILL` |
 
 - **Authorities**, when the law requires it.
@@ -161,7 +172,7 @@ No system is perfectly secure. If we learn of a breach affecting your informatio
 
 ## 8. International transfers
 
-ProPo's systems are hosted in `OWNER TO FILL: country or region`. If information moves across borders, we use the safeguards the law requires, such as standard contractual clauses. `OWNER TO FILL: confirm with counsel.`
+ProPo's systems are hosted in the United States (`OWNER TO CONFIRM before launch`), so information about stores elsewhere is sent to and kept in the United States. When information moves across borders, we use the safeguards the law requires, such as standard contractual clauses. `COUNSEL TO CONFIRM: the mechanism for the EEA, the UK and Switzerland (checklist item 12).`
 
 ## 9. Your rights
 
@@ -171,7 +182,7 @@ ProPo's systems are hosted in `OWNER TO FILL: country or region`. If information
 
 **Supplier contacts** can ask the merchant who entered their details, or contact us.
 
-Residents of some places, including the EEA, the UK and California, have further rights under local law. We honor them for all users, wherever they live. You may also complain to your local data protection authority.
+Residents of some places, including the EEA, the UK, Switzerland and California, have further rights under local law. We honor them for all users, wherever they live. You may also complain to your local data protection authority.
 
 ## 10. Children
 
@@ -184,6 +195,6 @@ We will post changes on this page and update the date at the top. For material c
 ## 12. Contact
 
 IVYY LLC
-`OWNER TO FILL: registered address`
+`COUNSEL TO CONFIRM: no postal address is given here (checklist item 8). Add EU, UK or Swiss representatives if needed (checklist item 10).`
 Email: `OWNER TO CONFIRM: privacy@propohq.com or support@propohq.com`
 Website: https://propohq.com
