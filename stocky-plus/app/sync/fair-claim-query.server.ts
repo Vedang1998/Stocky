@@ -25,7 +25,9 @@
  *   where repairCapacity = FAIR_CLAIM_MAX_REFILL_ROUNDS × shopCap
  *
  * Approved urgent-arrival anti-reset maximum delay: 1 second
- * (URGENT_ARRIVAL_ANTI_RESET_MAX_DELAY_MS). Fairness floor after service: +1ms.
+ * (URGENT_ARRIVAL_ANTI_RESET_MAX_DELAY_MS). Fairness floor after service: +1ms
+ * for each served shop of a round, in the order they were in. A shop that was
+ * locked with a job due and given none is not served, and keeps its place.
  */
 import { Prisma } from "@prisma/client";
 import { readFileSync } from "node:fs";
@@ -70,7 +72,7 @@ export function maxFairClaimCandidateRows(
  */
 export const FAIR_CLAIM_MAX_REFILL_ROUNDS = 8;
 
-/** Strict fairness floor after a service opportunity (ms past cutoff). */
+/** How far (ms) each served shop goes behind the cutoff, or the shop before it. */
 export const FAIRNESS_FLOOR_OFFSET_MS = 1;
 
 /**
@@ -152,12 +154,16 @@ export function fairClaimLockedPrefixExaminedBound(
 /**
  * A. Production scheduler statement — locks due readiness only.
  * Does NOT delete, reschedule, recompute earliest, or heal.
+ *
+ * `passedOverShopIds` are shops this pass has already looked at and that keep
+ * their turn, so that the next round comes to the shops behind them.
  */
 export function buildFairClaimSchedulerLockSql(params: {
   now: Date;
   shopCap: number;
+  passedOverShopIds?: string[];
 }): Prisma.Sql {
-  const { now, shopCap } = params;
+  const { now, shopCap, passedOverShopIds = [] } = params;
   if (!Number.isInteger(shopCap) || shopCap < 1) {
     throw new Error("fair_claim_shop_cap_invalid");
   }
@@ -172,6 +178,11 @@ WITH due AS MATERIALIZED (
   FROM "DispatchReadyShop" r
   WHERE r."processingEnabled" = true
     AND r."nextDispatchAt" <= ${now}
+    ${
+      passedOverShopIds.length === 0
+        ? Prisma.empty
+        : Prisma.sql`AND r."shopId" <> ALL(${passedOverShopIds}::text[])`
+    }
   ORDER BY r."nextDispatchAt" ASC, r."shopId" ASC
   FOR UPDATE OF r SKIP LOCKED
   LIMIT ${shopCap}
@@ -339,13 +350,19 @@ ORDER BY shop_slot ASC, shop_ord ASC, claim_next_eligible_at ASC, claim_created_
  * future reschedule / fairness advance). Must run as a later statement in the
  * same READ COMMITTED transaction after scheduler/claim so it sees a fresh
  * snapshot of DurableJob truth.
+ *
+ * Only `servedShopIds` (all of them when left out) go to the back of the line,
+ * each one a millisecond behind the one before it. A shop that has a job due
+ * and was given none keeps its place. With one next time for all, the shops
+ * that come first by id would take the places in the queue again and again
+ * when there are fewer places than shops.
  */
 export function buildFairClaimReadinessReconcileSql(params: {
   now: Date;
   shopIds: string[];
+  servedShopIds?: string[];
 }): Prisma.Sql {
-  const { now, shopIds } = params;
-  const fairnessFloor = new Date(now.getTime() + FAIRNESS_FLOOR_OFFSET_MS);
+  const { now, shopIds, servedShopIds = shopIds } = params;
 
   if (shopIds.length === 0) {
     return Prisma.sql`SELECT NULL::text AS "shopId", NULL::text AS action WHERE false`;
@@ -405,11 +422,14 @@ served AS (
   UPDATE "DispatchReadyShop" r
   SET
     "earliestEligibleAt" = t.actual_earliest,
-    "nextDispatchAt" = GREATEST(t.actual_earliest, ${fairnessFloor}::timestamp(3)),
+    "nextDispatchAt" = ${now}::timestamp(3)
+      + array_position(${servedShopIds}::text[], r."shopId")
+        * ${FAIRNESS_FLOOR_OFFSET_MS}::int * interval '1 millisecond',
     "lastServedAt" = ${now},
     "updatedAt" = ${now}
   FROM truth t
   WHERE r."shopId" = t."shopId"
+    AND r."shopId" = ANY(${servedShopIds}::text[])
     AND t.actual_earliest IS NOT NULL
     AND t.actual_earliest <= ${now}
   RETURNING r."shopId", 'served'::text AS action

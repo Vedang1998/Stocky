@@ -12,8 +12,9 @@ export const CATALOG_DIAGNOSTICS_DELAY_MS = 30_000;
  * arrives while the recount runs asks for the next one, so the last change is
  * always counted. Recounts run one at a time.
  *
- * Requests are held in memory. When the worker stops with one waiting, the
- * stored health stays as it was until the next change or sync in that domain.
+ * Requests are held in memory and not tried again. When the worker stops with
+ * one waiting, or a recount fails, the stored health stays as it was until the
+ * next change or sync in that domain.
  */
 export function createDiagnosticRequests(
   recount: (

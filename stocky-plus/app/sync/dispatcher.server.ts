@@ -181,15 +181,18 @@ type ClaimLimits = {
 /**
  * Fair claim (D-050 split protocol, READ COMMITTED):
  *   A. Lock due DispatchReadyShop rows (scheduler) — no reconcile.
- *   B. Lock PENDING/RETRY_WAIT candidates for those shops: webhooks first,
- *      then the other jobs, each with their own slots per shop, so a stream of
- *      webhooks cannot keep a shop's sync waiting.
+ *   B. Lock PENDING/RETRY_WAIT candidates for those shops. Webhooks and the
+ *      other jobs each have their own slots per shop, and the others, which are
+ *      few, go first, so a stream of webhooks cannot keep a sync waiting.
  *   C. Lease CAS → DISPATCH_LEASED.
  *   D. Fresh-snapshot readiness reconciliation (only non-monotonic correction).
+ *      A shop that was given nothing, because the queue has no room for its
+ *      webhooks, keeps its turn for the next pass.
  *
  * Bounded refill: each round locks ≤ shopCap readiness rows; reconciliation may
  * heal stale false positives. Additional rounds while claimed < batchSize and
- * unlocked due shops remain — capped at FAIR_CLAIM_MAX_REFILL_ROUNDS.
+ * due shops remain that this pass has not looked at — capped at
+ * FAIR_CLAIM_MAX_REFILL_ROUNDS.
  */
 async function claimBatchFair(
   prisma: ReturnType<typeof getControlPlanePrisma>,
@@ -206,6 +209,7 @@ async function claimBatchFair(
   return prisma.$transaction(async (tx) => {
     const claimed: ClaimedJobRow[] = [];
     const claimedIds = new Set<string>();
+    const passedOverShopIds: string[] = [];
 
     for (let round = 0; round < FAIR_CLAIM_MAX_REFILL_ROUNDS; round++) {
       const remaining = batchSize - claimed.length;
@@ -213,7 +217,7 @@ async function claimBatchFair(
 
       const shopCap = shopCapForFairClaim(remaining);
       const lockedShops = await tx.$queryRaw<FairClaimSchedulerShop[]>(
-        buildFairClaimSchedulerLockSql({ now, shopCap }),
+        buildFairClaimSchedulerLockSql({ now, shopCap, passedOverShopIds }),
       );
 
       if (lockedShops.length === 0) {
@@ -240,20 +244,21 @@ async function claimBatchFair(
                 jobClass,
               }),
             );
+      const others = await claimCandidates(
+        "other",
+        remaining,
+        limits.maxOthersPerShop,
+      );
       const webhooks = await claimCandidates(
         "webhook",
-        Math.min(remaining, webhookRoom),
+        Math.min(remaining - others.length, webhookRoom),
         limits.maxWebhooksPerShop,
       );
       webhookRoom -= webhooks.length;
-      const others = await claimCandidates(
-        "other",
-        remaining - webhooks.length,
-        limits.maxOthersPerShop,
-      );
-      const rows = [...webhooks, ...others];
+      const rows = [...others, ...webhooks];
 
-      let leasedThisRound = 0;
+      const shopIds = shops.map((shop) => shop.shopId);
+      const servedShopIds = new Set<string>();
       for (const row of rows) {
         if (claimedIds.has(row.id)) continue;
         assertTransition(row.state as DurableJob["state"], "DISPATCH_LEASED");
@@ -271,7 +276,7 @@ async function claimBatchFair(
         if (updated.length === 0) continue;
         claimedIds.add(row.id);
         claimed.push({ ...row, state: "DISPATCH_LEASED" });
-        leasedThisRound += 1;
+        servedShopIds.add(row.shopId);
         if (claimed.length >= batchSize) break;
       }
 
@@ -279,23 +284,11 @@ async function claimBatchFair(
       await tx.$queryRaw(
         buildFairClaimReadinessReconcileSql({
           now,
-          shopIds: lockedShops.map((s) => s.shopId),
+          shopIds,
+          servedShopIds: shopIds.filter((id) => servedShopIds.has(id)),
         }),
       );
-
-      // If this round locked readiness but leased nothing, reconciliation may
-      // have healed stale rows — continue bounded refill while capacity remains.
-      if (leasedThisRound === 0) {
-        const moreDue = await tx.$queryRaw<Array<{ ok: number }>>`
-          SELECT 1 AS ok
-          FROM "DispatchReadyShop"
-          WHERE "processingEnabled" = true
-            AND "nextDispatchAt" <= ${now}
-          LIMIT 1
-        `;
-        if (moreDue.length === 0) break;
-        continue;
-      }
+      passedOverShopIds.push(...shopIds.filter((id) => !servedShopIds.has(id)));
     }
 
     return claimed;

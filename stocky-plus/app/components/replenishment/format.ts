@@ -25,6 +25,11 @@ export function percent(value: string | null): string {
   return value == null ? MISSING_VALUE : `${formatDecimal(value)}%`;
 }
 
+/** A count with its noun, such as "1 row" or "12 rows". */
+export function plural(count: number, one: string, many: string): string {
+  return `${count.toLocaleString("en-US")} ${count === 1 ? one : many}`;
+}
+
 /** A decimal count of units, such as a forecast. */
 export function units(value: string | null): string {
   return value == null ? MISSING_VALUE : formatDecimal(value);

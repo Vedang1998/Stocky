@@ -42,16 +42,19 @@ export async function readBoundedBytes(
     throw new RangeError(`maxBytes must be a non-negative safe integer, got ${maxBytes}`);
   }
 
+  // No body to measure. A page loader that runs after a form post is given
+  // the post's headers, Content-Length included, and no body: the declared
+  // length says nothing about this request.
+  if (request.body === null) {
+    return new Uint8Array(0);
+  }
+
   const declared = request.headers.get("content-length");
   if (declared !== null) {
     const declaredBytes = Number(declared);
     if (Number.isFinite(declaredBytes) && declaredBytes > maxBytes) {
       return null;
     }
-  }
-
-  if (request.body === null) {
-    return new Uint8Array(0);
   }
 
   const reader = request.body.getReader();

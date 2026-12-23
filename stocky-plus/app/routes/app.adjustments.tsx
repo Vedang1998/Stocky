@@ -13,6 +13,7 @@ import {
 } from "react-router";
 import { boundary } from "@shopify/shopify-app-react-router/server";
 import { ActionFeedback } from "../components/ActionFeedback";
+import { AdjustmentItemSearch } from "../components/adjustments/ItemSearch";
 import { PlanRequiredBanner } from "../components/PlanRequiredBanner";
 import { chosen } from "../lib/chosen-option";
 import { isInventoryWriteEnabled } from "../lib/feature-flags.server";
@@ -58,7 +59,7 @@ import type {
   InventoryOperationLineStatus,
   InventoryOperationStatus,
 } from "../services/inventory-writes/types";
-import { fetchLocations } from "../services/shopify-gql.server";
+import { listSyncedLocations } from "../services/inventory-writes/locations.server";
 import { SYNC_CATALOG_HINT } from "../lib/sync-copy";
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
@@ -70,9 +71,11 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     timeZone,
   );
 
-  const [locations, { planActive, planEnded, overLimit }, ownReasons, entries] =
+  const [synced, { planActive, planEnded, overLimit }, ownReasons, entries] =
     await Promise.all([
-      fetchLocations(admin),
+      // The shop's stored locations, all of them, deactivated ones included
+      // so that older adjustments keep the name of their location.
+      listSyncedLocations(db),
       readPlanAccess(db, admin),
       listOwnAdjustmentReasons(db),
       // One more than a page, to know whether an older page exists.
@@ -85,6 +88,11 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     ]);
   const history = entries.slice(0, ADJUSTMENT_HISTORY_PAGE_SIZE);
   const last = history.at(-1);
+  const locations = synced.map(({ id, name, isActive }) => ({
+    id,
+    name,
+    isActive,
+  }));
 
   return {
     // Identifies the adjustment the form on this page will record, so that
@@ -414,6 +422,9 @@ export default function Adjustments() {
   } = useLoaderData<typeof loader>();
   const actionData = useActionData<typeof action>();
   const navigation = useNavigation();
+  // Names of products picked in the search, kept here because the form is
+  // rebuilt after each answer and would lose them.
+  const [pickedNames, setPickedNames] = useState<Record<string, string>>({});
   // Nothing is submitted twice, and without an active plan nothing but
   // "Finish applying" on an adjustment that stopped partway.
   const busy = navigation.state !== "idle";
@@ -422,6 +433,8 @@ export default function Adjustments() {
   const values: Partial<FormValues> =
     (actionData && "values" in actionData ? actionData.values : undefined) ??
     {};
+  // Only active locations can take an adjustment; the others only name history.
+  const activeLocations = locations.filter((l) => l.isActive);
   const locationName = (id: string | null) =>
     id ? (locations.find((l) => l.id === id)?.name ?? id) : "Unknown location";
   const filtered = Boolean(filter.from || filter.to);
@@ -452,7 +465,7 @@ export default function Adjustments() {
       <ActionFeedback data={actionData} errorHeading="Adjustment issue" />
 
       <s-section heading="New adjustment">
-        {locations.length === 0 ? (
+        {activeLocations.length === 0 ? (
           <s-paragraph>
             No Shopify locations were found for this shop. Add a location in
             Shopify admin. {SYNC_CATALOG_HINT}, then come back.
@@ -466,7 +479,7 @@ export default function Adjustments() {
             <s-stack direction="block" gap="base">
               <s-stack direction="inline" gap="base">
                 <s-select label="Location" name="locationId" required>
-                  {locations.map((l) => (
+                  {activeLocations.map((l) => (
                     <s-option
                       key={l.id}
                       value={l.id}
@@ -508,6 +521,13 @@ export default function Adjustments() {
                   ))}
                 </s-select>
               </s-stack>
+              <AdjustmentItemSearch
+                textareaName="lines"
+                names={pickedNames}
+                onPick={(code, name) =>
+                  setPickedNames((known) => ({ ...known, [code]: name }))
+                }
+              />
               <s-text-area
                 label="Items"
                 name="lines"

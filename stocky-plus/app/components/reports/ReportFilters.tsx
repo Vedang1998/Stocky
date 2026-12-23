@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { Form } from "react-router";
 
 import { FACET_ALL } from "../../lib/reports/params";
+import { CUT_LIST_NOTE } from "../../lib/list-cut-note";
 import {
   CUSTOM_RANGE_PRESET,
   RANGE_PRESETS,
@@ -122,6 +123,7 @@ export function ReportFilters({
                   label={facet.label}
                   name={facet.key}
                   value={facet.selected}
+                  {...(facet.cut ? { details: CUT_LIST_NOTE } : {})}
                 >
                   <s-option value={FACET_ALL}>All</s-option>
                   {facet.choices.map((choice) => (
