@@ -103,7 +103,7 @@ export function StockHealth(props: StockHealthProps) {
           </s-grid>
         </s-query-container>
         <s-text color="subdued">
-          From the replenishment worksheet created {props.age}. Overstocked
+          From the forecast run {props.age}. Overstocked
           means more than {props.overstockDays} days of stock at the current
           pace.
           {props.notSelling > 0 &&

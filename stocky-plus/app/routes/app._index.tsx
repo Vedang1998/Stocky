@@ -296,14 +296,14 @@ export default function Dashboard() {
           </s-paragraph>
         ) : lowStock.lines.length === 0 ? (
           <s-paragraph>
-            Nothing is low or out of stock on the worksheet from{" "}
+            Nothing is low or out of stock in the forecast from{" "}
             {formatAge(lowStock.generatedAt, now) ?? "earlier"}.
           </s-paragraph>
         ) : (
           <>
             <s-paragraph>
               {lowStock.outOfStockCount} out of stock, {lowStock.lowCount} low,
-              from the replenishment worksheet created{" "}
+              from the forecast run{" "}
               {formatAge(lowStock.generatedAt, now) ?? "earlier"}.
             </s-paragraph>
             <s-table>
