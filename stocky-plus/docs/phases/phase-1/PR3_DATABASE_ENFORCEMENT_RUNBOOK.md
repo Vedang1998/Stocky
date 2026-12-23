@@ -120,6 +120,33 @@ Tooling from before SEC-22 refuses step 2 with `repair_authorization_required` a
 
 **Write-once tables.** The manifest gives the runtime role no `DELETE` on the tables the app only adds rows to: `InventoryOperation`, `InventoryOperationLine`, `PurchasingEvent`, `PurchaseOrderReceipt`, `PurchaseOrderReceiptLine`, `StocktakeRecountEvent` and `DailyStockLevel` (SEC156-N1), `ReplenishmentLevelChange` (the level history of bulk "Set levels" saves), and `AverageCostEvent` (the history of average unit costs). Rows there still go with their parent row, by the foreign key's cascade, and with the shop, by the erasure function; neither uses the runtime role's own privilege. A database whose last apply was before this rule still holds the old grant. Until the next apply, `tenant:roles:verify` and `tenant:enforcement:verify` fail with `withheld_priv_granted:<table>:DELETE`. Preflight does not class that as dangerous drift, so the apply needs no acknowledgement flag, and it takes the grant away at `runtime_grants_applied`. An apply that stops before that step leaves the runtime role's access as it was when this is the only thing verify reports. To make another table write-once, change its `expectedRuntimePrivileges` in the manifest, regenerate the inventory, and check first that no code path of the app deletes from it.
 
+## The policy predicate, and a database still on the one before it
+
+Every merchant policy tests rows with one predicate (`tenantPredicateSql` in `scripts/tenant-enforcement/sql.ts`):
+
+```sql
+"shopId" IS NOT NULL AND "shopId" = (
+  SELECT CASE
+    WHEN stocky_current_tenant_context_version() = 'phase1-db-tenant-context-v1'
+     AND stocky_shop_processing_enabled(stocky_current_tenant_id())
+    THEN stocky_current_tenant_id()
+  END)
+```
+
+The sub-select names no column of the table, so PostgreSQL runs it once per statement and compares each row's `shopId` with its result. A missing or wrong context, or a shop whose processing is stopped, gives NULL, which matches no row. The predicate before it (issue 356) allowed exactly the same rows but called the three functions for every row a statement looked at, and the planner could only guess what they would return:
+
+```sql
+"shopId" IS NOT NULL AND "shopId" = stocky_current_tenant_id()
+  AND stocky_current_tenant_context_version() = 'phase1-db-tenant-context-v1'
+  AND stocky_shop_processing_enabled("shopId")
+```
+
+A database whose last apply was before this change still carries the old predicate. Until the next apply, `tenant:rls:verify`, `tenant:enforcement:verify` and `tenant:enforcement:drift` fail with `superseded_policy_predicate`. Preflight reports `driftClass: "policy_upgrade_pending"` and does not class it as dangerous drift, so the apply needs no acknowledgement flag, and every release runs it. An apply that stops halfway leaves some tables on each predicate; run it again. Any other predicate, including the old one with a part left out, is still dangerous drift.
+
+Going back to tooling from before this change is different: it does not know the new predicate, calls it drift and refuses to apply without `--acknowledge-dangerous-drift-repair`. With the flag it puts the old predicate back, which is as safe and as slow as it was.
+
+When the predicate changes again, keep the one it replaces in `supersededTenantPredicateSql` (`scripts/tenant-enforcement/catalog-expect.ts`) only if it allows no row the new one refuses, and prove that the way `policy-once-per-query.test.ts` does.
+
 ## Migration owner that is not a superuser
 
 Precondition 6 holds for the whole release sequence, the sync role step included: every step and every verifier runs as an owner that is not a superuser, on PostgreSQL 16 or later. `scripts/tenant-enforcement/tests/non-superuser-owner-release.test.ts` runs the sequence twice as such an owner on every CI run.
