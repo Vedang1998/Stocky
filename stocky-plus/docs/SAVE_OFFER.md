@@ -1,6 +1,6 @@
 # Save offer
 
-What a store that is about to cancel is offered to stay, and how the credits are paid. Owner decisions: 2026-12-18 (amounts, limit per store) and 2026-12-23 (an automatic app credit, no manual review).
+What a store that is about to cancel is offered to stay, and how the credits are paid. Owner decisions: 2026-12-18 (amounts, limit per store) and 2026-12-23 (an automatic app credit, no manual review; the 25% offer also covers 3 monthly bills).
 
 Off by default: `FEATURE_SAVE_OFFER`.
 
@@ -9,7 +9,7 @@ Off by default: `FEATURE_SAVE_OFFER`.
 | Time | Store gets | On |
 |---|---|---|
 | First | 50% back | its next 3 monthly bills |
-| Second | 25% back | its next 3 monthly bills (length proposed here; the owner gave none) |
+| Second | 25% back | its next 3 monthly bills |
 | Third and later | nothing | |
 
 - It is shown on **Plans & Billing > Cancel plan**, above the **Cancel plan** button on the same page. Declining takes no extra step. Uninstalling, and changing the plan on Shopify's own page, are not touched.

@@ -726,6 +726,6 @@ Owner product decision by the owner (Vee), given in the project chat on 2026-12-
 
 1. A store that starts to cancel is offered 50% for 3 months the first time and 25% the second time. There is no third offer. The count is per store and survives a reinstall.
 2. It is paid as an automatic Shopify app credit, with nobody checking it first.
-3. Proposed in the implementing pull request, for the owner to change: the 25% offer also covers 3 monthly bills.
+3. The 25% offer also covers 3 monthly bills (owner, 2026-12-23).
 
 Rules, abuse cases and the steps to turn it on: `SAVE_OFFER.md`. It is off until the owner grants the Partner API permission it needs.
