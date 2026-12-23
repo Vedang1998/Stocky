@@ -226,7 +226,8 @@ No customer data is read or shown.
 
 **Sales by vendor** groups the same events by the vendor on the variant's
 catalog entry today (the vendor recorded on the order line when the variant has
-left the catalog); sales with no vendor are grouped as "No vendor". Net units,
+left the catalog); names that differ only in capital letters or end spaces are one
+vendor; sales with no vendor are grouped as "No vendor". Net units,
 net revenue and share of revenue are as above; **Products sold** and **Variants
 sold** count those with at least one sale or return in the range; **Orders**
 counts orders in which the vendor's net units are above zero, so an order with
@@ -654,6 +655,14 @@ the report cannot disagree with the purchase order screen or its PDF.
   not been taken back); *stock counts completed* (counts with status Completed
   and a completion time in the window). The card is left out when all three are
   0. It counts the merchant's own records and changes nothing.
+- **Trial-end reminder on Home** is an info banner shown only while the free
+  trial's stored end date is later than now and at most 3 days (72 hours) away;
+  the stored date is compared with the clock at each page load because it can
+  pass between plan reads. It says how many whole days are left (rounded up;
+  "within a day" on the last day), repeats the last-30-days activity of the
+  card above in words when there is any, and links to Billing. With no trial,
+  an ended trial, no plan or a plan whose recorded end has passed it is not
+  shown. In app only; nothing is stored or sent.
 - Tiles: purchase orders listed; units ordered; units outstanding; value
   ordered. Drafts and cancelled orders count in the first tile only. Archived
   orders are left out of units outstanding.

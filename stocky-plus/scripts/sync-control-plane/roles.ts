@@ -12,6 +12,16 @@ import {
 import { createLoginRoleSql } from "../tenant-enforcement/role-password";
 import { quoteIdent } from "../tenant-enforcement/sql";
 import {
+  ensureFunctionOwnerRole,
+  grantSchemaUsage,
+  holdsSchemaCreate,
+  lacksSchemaUsage,
+  revokeSchemaCreate,
+  transferFunctionOwnership,
+  unapprovedMemberships,
+  withPrivilegesOfRole,
+} from "./owner-role";
+import {
   provisionPrivacyErasureOwner,
   verifyPrivacyErasure,
 } from "./privacy-erasure";
@@ -20,6 +30,8 @@ export const DEFAULT_CONTROL_PLANE_ROLE = "stocky_control_plane";
 export const DEFAULT_RUNTIME_ROLE = "stocky_runtime";
 /** Dedicated least-privilege owner for stocky_has_application_receipt (NEW-PR4-C08). */
 export const DEFAULT_RECEIPT_PROBE_OWNER_ROLE = "stocky_receipt_probe_owner";
+const RECEIPT_PROBE_SIGNATURE =
+  "public.stocky_has_application_receipt(text, text)";
 
 /**
  * Shop columns the control-plane role may SELECT and UPDATE for lifecycle only.
@@ -167,6 +179,7 @@ export async function provisionControlPlaneRole(
   }
 
   if (options.apply) {
+    await grantSchemaUsage(client, role);
     for (const table of [...MERCHANT_SQL_TABLES, "Session"]) {
       await client.query(
         `REVOKE ALL ON TABLE ${quoteIdent(table)} FROM ${quoteIdent(role)}`,
@@ -496,6 +509,10 @@ export async function verifyControlPlaneRole(
     }
   }
 
+  if (await lacksSchemaUsage(client, role)) {
+    errors.push("control_plane_missing_schema_usage");
+  }
+
   // Schema CREATE
   const schemaCreate = await client.query(
     `SELECT has_schema_privilege($1, 'public', 'CREATE') AS can_create`,
@@ -625,19 +642,10 @@ export async function provisionReceiptProbeOwner(
     return { ok: true, errors };
   }
 
-  const existing = await client.query(
-    `SELECT 1 FROM pg_roles WHERE rolname = $1`,
-    [owner],
-  );
-  if ((existing.rowCount ?? 0) === 0) {
-    await client.query(
-      `CREATE ROLE ${quoteIdent(owner)} NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS`,
-    );
-  } else {
-    await client.query(
-      `ALTER ROLE ${quoteIdent(owner)} NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS`,
-    );
-  }
+  await ensureFunctionOwnerRole(client, owner);
+  // The probe runs as this role and reads a table in schema public.
+  await grantSchemaUsage(client, owner);
+  await revokeSchemaCreate(client, owner);
 
   // No membership bridges.
   await client
@@ -695,33 +703,34 @@ export async function provisionReceiptProbeOwner(
        AND oidvectortypes(p.proargtypes) = 'text, text'`,
   );
   if ((fnExists.rowCount ?? 0) > 0) {
-    await client.query(
-      `REVOKE ALL ON FUNCTION public.stocky_has_application_receipt(text, text) FROM PUBLIC`,
-    );
-    await client
-      .query(
-        `REVOKE ALL ON FUNCTION public.stocky_has_application_receipt(text, text) FROM ${quoteIdent(runtime)}`,
-      )
-      .catch(() => undefined);
-    await client
-      .query(
-        `REVOKE ALL ON FUNCTION public.stocky_has_application_receipt(text, text) FROM ${quoteIdent(cp)}`,
-      )
-      .catch(() => undefined);
+    // On a second run the function already belongs to the probe owner, so
+    // every statement on it needs that role's privileges.
+    await withPrivilegesOfRole(client, owner, async () => {
+      await client.query(
+        `REVOKE ALL ON FUNCTION ${RECEIPT_PROBE_SIGNATURE} FROM PUBLIC`,
+      );
+      await client
+        .query(
+          `REVOKE ALL ON FUNCTION ${RECEIPT_PROBE_SIGNATURE} FROM ${quoteIdent(runtime)}`,
+        )
+        .catch(() => undefined);
+      await client
+        .query(
+          `REVOKE ALL ON FUNCTION ${RECEIPT_PROBE_SIGNATURE} FROM ${quoteIdent(cp)}`,
+        )
+        .catch(() => undefined);
 
-    // Transfer ownership while migration role still owns the function.
-    await client.query(
-      `ALTER FUNCTION public.stocky_has_application_receipt(text, text) OWNER TO ${quoteIdent(owner)}`,
-    );
-    await client.query(
-      `ALTER FUNCTION public.stocky_has_application_receipt(text, text)
-       SET search_path = pg_catalog, pg_temp`,
-    );
+      await transferFunctionOwnership(client, RECEIPT_PROBE_SIGNATURE, owner);
+      await client.query(
+        `ALTER FUNCTION ${RECEIPT_PROBE_SIGNATURE}
+         SET search_path = pg_catalog, pg_temp`,
+      );
 
-    // Only after ownership transfer may control-plane EXECUTE.
-    await client.query(
-      `GRANT EXECUTE ON FUNCTION public.stocky_has_application_receipt(text, text) TO ${quoteIdent(cp)}`,
-    );
+      // Only after ownership transfer may control-plane EXECUTE.
+      await client.query(
+        `GRANT EXECUTE ON FUNCTION ${RECEIPT_PROBE_SIGNATURE} TO ${quoteIdent(cp)}`,
+      );
+    });
   }
 
   return { ok: errors.length === 0, errors };
@@ -786,6 +795,16 @@ async function verifyReceiptProbeFunction(
     if (a.rolinherit) errors.push("receipt_probe_owner_has_inherit");
     if (a.rolcreaterole) errors.push("receipt_probe_owner_has_createrole");
     if (a.rolcreatedb) errors.push("receipt_probe_owner_has_createdb");
+    if (await lacksSchemaUsage(client, ownerName)) {
+      errors.push("receipt_probe_owner_missing_schema_usage");
+    }
+    if (await holdsSchemaCreate(client, ownerName)) {
+      errors.push("receipt_probe_owner_has_schema_create");
+    }
+  }
+
+  for (const membership of await unapprovedMemberships(client, ownerName)) {
+    errors.push(`receipt_probe_owner_membership:${membership}`);
   }
 
   // Control-plane must not be a member of the probe owner.

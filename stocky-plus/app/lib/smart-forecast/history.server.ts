@@ -2,8 +2,8 @@
  * One variant's daily demand for Smart Forecast, from the same sales history
  * the reports and the parity worksheet read.
  */
-import { loadSalesHistory, ordersHoldingVariants } from "../analytics/sales-history.server";
-import { enumerateLocalDates, localRangeToUtc } from "../analytics/shop-calendar";
+import { loadSalesHistory, requireOrdersWithin } from "../analytics/sales-history.server";
+import { enumerateLocalDates } from "../analytics/shop-calendar";
 import { addDays, compareLocalDates, type LocalDate } from "../replenishment/local-date";
 import type { TenantDb } from "../../tenant/tenant-db.server";
 import { MAX_ORIGINS, ORIGIN_STEP_DAYS } from "./backtest";
@@ -26,16 +26,6 @@ export type DemandHistoryResult = {
   /** Null when the app has no order history for the shop yet. */
   startLocalDate: LocalDate | null;
 };
-
-/** The history window holds more orders than the caller allowed reading. */
-export class DemandHistoryTooLargeError extends Error {
-  constructor(readonly orders: number, readonly maxOrders: number) {
-    super(
-      `The requested variants are on ${orders} orders in the history window; at most ${maxOrders} are read here.`,
-    );
-    this.name = "DemandHistoryTooLargeError";
-  }
-}
 
 type HistoryWindow = {
   endLocalDate: LocalDate;
@@ -60,7 +50,7 @@ export async function loadDemandHistories(
     /**
      * The read scans only orders in the window that hold a requested
      * variant. When set, a window with more such orders than this is refused
-     * with `DemandHistoryTooLargeError` after one count.
+     * with `SalesHistoryTooLargeError` after one count.
      */
     maxOrders?: number;
   },
@@ -72,23 +62,13 @@ export async function loadDemandHistories(
   const wanted = demandHistoryDays(input.horizonDays, input.averageDays);
   const requestedStart = addDays(input.endLocalDate, -(wanted - 1));
   if (input.maxOrders != null) {
-    const { startUtc, endUtcExclusive } = localRangeToUtc(
-      requestedStart,
-      input.endLocalDate,
-      input.timeZone,
-    );
-    // Must count the same orders the scan below reads: live orders holding
-    // a requested variant, by processedAt over the same local-date window
-    // (see loadSalesHistory). If the scan's filter or timestamp changes,
-    // change this count with it.
-    const orders: number = await db.shopifyOrderFact.count({
-      where: {
-        existenceState: "LIVE",
-        ...ordersHoldingVariants(variantGids),
-        processedAt: { gte: startUtc, lt: endUtcExclusive },
-      },
+    await requireOrdersWithin(db, {
+      startLocalDate: requestedStart,
+      endLocalDate: input.endLocalDate,
+      timeZone: input.timeZone,
+      variantGids,
+      maxOrders: input.maxOrders,
     });
-    if (orders > input.maxOrders) throw new DemandHistoryTooLargeError(orders, input.maxOrders);
   }
   const history = await loadSalesHistory(db, {
     startLocalDate: requestedStart,

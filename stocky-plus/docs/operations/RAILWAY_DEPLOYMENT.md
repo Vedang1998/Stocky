@@ -24,7 +24,7 @@ Names and where each value comes from. Values are entered in Railway by the owne
 
 Shared by the environment (generate each with `openssl rand -hex 32`, which is safe inside a URL):
 
-- `STOCKY_RUNTIME_ROLE_PASSWORD`, `STOCKY_CONTROL_PLANE_ROLE_PASSWORD`: the passwords the release step gives the two app roles.
+- `STOCKY_RUNTIME_ROLE_PASSWORD`, `STOCKY_CONTROL_PLANE_ROLE_PASSWORD`: the passwords the two app roles are created with. The release reads them only when it creates a role, which is the first release on a database. Changing one here later does not change the role; see "Changing a role password".
 
 `release`:
 
@@ -32,7 +32,7 @@ Shared by the environment (generate each with `openssl rand -hex 32`, which is s
 |---|---|
 | `DATABASE_MIGRATION_URL` | The migration owner's direct connection, in the URL form below. See "Migration owner". |
 | `STOCKY_RUNTIME_ROLE_PASSWORD`, `STOCKY_CONTROL_PLANE_ROLE_PASSWORD` | References to the shared variables. |
-| `STOCKY_REQUIRE_NONSUPERUSER_OWNER` | `1` once the migration owner is no longer a superuser. Unset until then. |
+| `STOCKY_REQUIRE_NONSUPERUSER_OWNER` | `1`. The verifiers then fail if the migration owner is a superuser. |
 
 `web` and `worker`:
 
@@ -91,7 +91,9 @@ The first deploy is the same without step 1. Before it: the variables above are 
 
 `npm run release` (`scripts/release/`) runs `prisma migrate deploy`, `tenant:indexes:apply`, `tenant:indexes:verify`, `tenant:roles:provision`, `tenant:enforcement:preflight`, `tenant:enforcement:apply`, `sync:roles:provision`, then the six verifiers (`tenant:roles:verify`, `tenant:rls:verify`, `tenant:immutability:verify`, `tenant:enforcement:verify`, `tenant:enforcement:drift`, `sync:roles:verify`). The steps that change the database are in the order CI runs them on every push. The verifiers differ from CI in one way: CI runs the tenant verifiers before `sync:roles:provision`, the release runs all six after it, so they judge the database the app is about to use. It stops at the first step that fails and exits 1. Every step is safe to repeat, so after a failure fix the cause and run the whole step again.
 
-It refuses to start, and refuses to reach enforcement apply, while a session of `stocky_runtime` or `stocky_control_plane` is connected to the database. It waits up to 30 seconds for connections that are still closing, then exits 1 with `release_blocked_app_connected` and has changed nothing. If that happens, a web or worker deployment is still running.
+It refuses to start, and refuses to reach enforcement apply, while a session of `stocky_runtime` or `stocky_control_plane` is connected to the database. It waits up to 30 seconds for connections that are still closing, then exits 1 with `release_blocked_app_connected`. If that happens, a web or worker deployment is still running. A refusal at the first step has changed nothing. A refusal at enforcement apply leaves the migrations, indexes and role grants before it applied; stop the app and run the release again, which is safe.
+
+The check is a look, not a lock: nothing stops a web or worker deployment that starts after the second look, so the order in "Deploying" is what protects. That is enough while a person runs each deploy. Before deploys are automated, the release has to hold the app out itself, for example by taking away the two roles' right to connect while it runs.
 
 Deploy notes that say "run `tenant:enforcement:apply` and `sync:roles:provision` after migration X" need nothing extra: every release runs both.
 
@@ -103,15 +105,27 @@ Deploy notes that say "run `tenant:enforcement:apply` and `sync:roles:provision`
 
 ## Migration owner
 
-The release step is written for a migration owner that is not a superuser (`STOCKY_REQUIRE_NONSUPERUSER_OWNER=1`), as `../phases/phase-1/PR3_DATABASE_ENFORCEMENT_RUNBOOK.md` requires. On `main` today that owner cannot finish the release once the sync roles own functions: `tenant:enforcement:apply` fails at `roles_prepared` with `permission denied to change default privileges`. The security lane has the fix.
+The release runs as a migration owner that is not a superuser, as `../phases/phase-1/PR3_DATABASE_ENFORCEMENT_RUNBOOK.md` requires; its section "Migration owner that is not a superuser" has the detail. CI runs `npm run release` twice as such an owner on every full run (`non-superuser-owner-release.test.ts`).
 
-Until it lands, the only route that passes is the stopgap: `DATABASE_MIGRATION_URL` is Railway's `postgres` superuser and `STOCKY_REQUIRE_NONSUPERUSER_OWNER` stays unset. This is an open risk, not the intended setup. After the fix: create the owner role, move the database and schema to it, point `DATABASE_MIGRATION_URL` at it and set the flag. Nothing in the release command changes.
+Set the owner up once, before the first release, while the database is still empty. Connected with `psql` as Railway's `postgres` superuser:
 
-A migration that replaces a function owned by `stocky_privacy_erasure_owner` or `stocky_receipt_probe_owner` has to run as that owner or a superuser. Check this before the first release under the narrower owner.
+```sql
+CREATE ROLE stocky_migration LOGIN NOSUPERUSER NOCREATEDB CREATEROLE NOBYPASSRLS NOINHERIT;
+\password stocky_migration
+ALTER DATABASE railway OWNER TO stocky_migration;
+```
+
+`\password` asks for the password (`openssl rand -hex 32`) and sends only its hash. `railway` is the database name in `${{Postgres.PGDATABASE}}`. Schema `public` belongs to whoever owns the database, so it needs no statement of its own.
+
+Then, on `release`: `DATABASE_MIGRATION_URL` is `stocky_migration` with that password, in the URL form above, and `STOCKY_REQUIRE_NONSUPERUSER_OWNER=1`. Nothing in the release command changes. The first release creates `stocky_runtime`, `stocky_control_plane` and the two function-owner roles as that owner. The `postgres` superuser is not used again and its URL is on no service.
+
+A database that a superuser has already released holds tables, functions and roles the new owner neither owns nor administers. Moving it is a longer job than the three statements above (every object changes owner, and each of the four roles needs the one-time grant in the PR3 runbook). Do not start the first production release as `postgres` and plan to narrow it later.
+
+A migration that replaces `stocky_privacy_erase_shop_batch` or `stocky_has_application_receipt` after the first release wraps its statements in the two blocks the PR3 runbook gives under "A later migration that changes a handed-over function".
 
 ## PostgreSQL 18
 
-CI runs PostgreSQL 16; Railway runs 18. Checked by hand against a local PostgreSQL 18.7 (2026-12-22):
+Railway runs PostgreSQL 18 and Redis 8. CI runs its jobs on PostgreSQL 16 and Redis 7, and two more jobs that CI Gate requires on PostgreSQL 18 and Redis 8.2: they apply the release's steps, run its verifiers and run the four database suites whole. Also checked by hand against a local PostgreSQL 18.7 (2026-12-22):
 
 - The release step passes on an empty database and again on the result, over TLS, from the `Dockerfile.release` image.
 - `connection_limit` in the URL caps Prisma's pool alongside the TLS parameters (12 concurrent statements: 9 sessions on a 4-CPU machine without it, 3 with `connection_limit=3`).
@@ -120,7 +134,7 @@ CI runs PostgreSQL 16; Railway runs 18. Checked by hand against a local PostgreS
 - `test:db-isolation` 379 of 379, `test:tenant-access` 835 of 835, `test:migrations` 1,279 passed and 2 skipped.
 - `test:sync-integration` found one defect: shop data erasure failed on 18 because it reports a refused `ON DELETE RESTRICT` delete as `restrict_violation` (23001), not `foreign_key_violation` (23503). Fixed by migration `20261222060000_privacy_erasure_restrict_violation`; do not deploy a commit without it.
 
-Until CI has a PostgreSQL 18 job, repeat the suites on 18 before a deploy that changes migrations or database functions.
+CI repeats the suites on 18 on every full run, so a deploy needs no repeat by hand. CI does not build the release image or connect over TLS: repeat the first check when `Dockerfile.release` or the database URL form changes.
 
 ## Backups and retention
 
@@ -132,6 +146,17 @@ Until CI has a PostgreSQL 18 job, repeat the suites on 18 before a deploy that c
 ## Outbound IPs and the Shopify allowlist
 
 Shopify requires an IP allowlist for the app, and it is enforced. Turn Static Outbound IPs on for `web` and `worker` (service Settings, Networking; Pro plan), redeploy both, and put the addresses shown there on the allowlist in the Dev Dashboard before removing the temporary entries. The addresses belong to the region: moving a service to another region changes them.
+
+## Changing a role password
+
+The release never changes the password of a role that exists, so a new value in the shared variable alone does nothing to the database: web and worker would be redeployed with a password the role does not have, and neither could sign in. Change the role first:
+
+1. Generate the new password (`openssl rand -hex 32`).
+2. Connect with `psql` as the migration owner and run `\password stocky_runtime` (or `\password stocky_control_plane`). It asks for the password twice and sends only its hash, so the password does not reach the database log. Sessions that are already open stay open; new ones need the new password from this moment.
+3. Put the same value in the shared variable in Railway.
+4. Redeploy `worker`, then `web`.
+
+Between steps 2 and 4 the running app can lose the ability to open new connections, so do the four steps together. To check afterwards: the worker log shows `Workers running`, and neither log shows a password authentication failure (PostgreSQL error `28P01`).
 
 ## Session token key rotation
 

@@ -300,7 +300,7 @@ describe("inventory adjustments on the inventory ledger", () => {
         alreadySubmitted: false,
       });
       expect(levels()).toEqual({ red: 7, white: 24 });
-      expect(liveReads).toBe(0);
+      expect(liveReads).toBe(1);
 
       const [operation, ...rest] = await operations();
       expect(rest).toEqual([]);
@@ -352,6 +352,8 @@ describe("inventory adjustments on the inventory ledger", () => {
       expect(shopify.level(101)).toBe(7);
       expect(shopify.requests).toHaveLength(1);
       expect(await operations()).toHaveLength(1);
+      // The recorded adjustment answers; Shopify's levels are not read again.
+      expect(liveReads).toBe(1);
     });
 
     it("keeps the first adjustment when the same form comes back with other lines", async () => {
@@ -420,6 +422,44 @@ describe("inventory adjustments on the inventory ledger", () => {
 
       expect(shopify.level(101)).toBe(4);
       expect(await operations()).toHaveLength(2);
+    });
+
+    it("refuses an item that is not stocked at the location, and changes none of the others", async () => {
+      notStocked.add(item(102));
+
+      const failure = failed(await submit("RED-75, -3\nWHT-75, 4"));
+
+      expect(failure.recorded).toBe(false);
+      expect(failure.error).toBe(
+        "Some quantities could not be changed. Nothing was changed.",
+      );
+      expect(failure.details).toEqual([
+        "White wine is not stocked at this location in Shopify. Stock it there first, or adjust it at another location.",
+      ]);
+      expect(await prisma.inventoryOperation.count()).toBe(0);
+      expect(shopify.requests).toEqual([]);
+      expect(levels()).toEqual({ red: 10, white: 20 });
+    });
+
+    it("changes nothing when Shopify's quantities cannot be read", async () => {
+      const failure = failed(
+        await submit(
+          "RED-75, -3",
+          {},
+          enabled({
+            readAvailable: async () => {
+              throw new Error("socket hang up");
+            },
+          }),
+        ),
+      );
+
+      expect(failure.recorded).toBe(false);
+      expect(failure.error).toBe(
+        "Shopify's current quantities could not be read. Nothing was changed. Try again in a moment.",
+      );
+      expect(await prisma.inventoryOperation.count()).toBe(0);
+      expect(shopify.requests).toEqual([]);
     });
   });
 

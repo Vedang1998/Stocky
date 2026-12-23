@@ -14,11 +14,11 @@ import { aggregateVariantWindow } from "../../analytics/net-units";
 import { loadSalesHistory } from "../../analytics/sales-history.server";
 import { localDateOf, requireShopTimeZone } from "../../analytics/shop-calendar";
 import type { TenantDb } from "../../../tenant/tenant-db.server";
-import { addDays, compareLocalDates, inclusiveDayCount, type LocalDate } from "../local-date";
+import { addDays, type LocalDate } from "../local-date";
 import { loadEffectiveRules } from "../rules.server";
 import { isVariantGid, SHOP_SCOPE } from "../scope";
 import type { HistoryCoverage, SampleWindow } from "../types";
-import { sampleWindowFor, validateMethodParameters } from "../windows";
+import { coverageForWindow, sampleWindowFor, validateMethodParameters } from "../windows";
 import {
   buildWorksheetLine,
   type LineContext,
@@ -92,18 +92,6 @@ function chunk<T>(items: readonly T[], size: number): T[][] {
   const chunks: T[][] = [];
   for (let i = 0; i < items.length; i += size) chunks.push(items.slice(i, i + size));
   return chunks;
-}
-
-/** How much of a sales window the stored order history covers. */
-export function coverageForWindow(
-  window: SampleWindow,
-  historyStart: LocalDate | null,
-): HistoryCoverage {
-  if (historyStart == null || compareLocalDates(historyStart, window.end) > 0) {
-    return { kind: "NONE" };
-  }
-  if (compareLocalDates(historyStart, window.start) <= 0) return { kind: "FULL" };
-  return { kind: "PARTIAL", coveredDays: inclusiveDayCount(historyStart, window.end) };
 }
 
 function tooManyVariants(): WorksheetError {
