@@ -2105,8 +2105,8 @@ describe("stocktake workflow", () => {
         ok: false,
         error:
           problems.length === 1
-            ? "1 item on this count is not stocked at this location in Shopify. Nothing was sent to Shopify and the count stays open. Stock it at the location in Shopify, or clear its count, then complete the count again."
-            : `${problems.length} items on this count are not stocked at this location in Shopify. Nothing was sent to Shopify and the count stays open. Stock them at the location in Shopify, or clear their counts, then complete the count again.`,
+            ? "1 item on this count is not stocked at this location in Shopify. Nothing more was sent to Shopify and the count stays open. Stock it at the location in Shopify, or clear its count, then complete the count again."
+            : `${problems.length} items on this count are not stocked at this location in Shopify. Nothing more was sent to Shopify and the count stays open. Stock them at the location in Shopify, or clear their counts, then complete the count again.`,
         problems: problems.map(([shopifyVariantId, title]) => ({
           shopifyVariantId,
           title,
@@ -2382,6 +2382,34 @@ describe("stocktake workflow", () => {
         });
         expect(new Set(shopify.keys()).size).toBe(1);
         expect(shopify.level(101)).toBe(7);
+      });
+
+      it("refuses a further difference for an item whose earlier change Shopify had not answered (R375-1)", async () => {
+        const { id, lineFor } = await startCount();
+        await count(lineFor(RED), 7);
+        await count(lineFor(WHITE), 20);
+        shopify.loseNextResponse();
+        expect(await complete(id)).toMatchObject({ ok: false });
+        // Recounted before the first change was confirmed, then unstocked.
+        await count(lineFor(RED), 5);
+        stockedInShopify.delete(101);
+        const sent = shopify.requests.length;
+
+        expect(await complete(id)).toEqual(refusedFor([RED, "Red wine"]));
+        expect(shopify.requests).toHaveLength(sent);
+        expect(await operations(id)).toHaveLength(1);
+        expect(await status(id)).toBe("IN_PROGRESS");
+
+        // Clearing the count finishes the unanswered change and puts it back.
+        await count(lineFor(RED), null);
+        expect(await complete(id, { acceptUncounted: true })).toEqual({
+          ok: true,
+          alreadyCompleted: false,
+        });
+        expect({ red: shopify.level(101), white: shopify.level(102) }).toEqual({
+          red: 10,
+          white: 20,
+        });
       });
     });
 

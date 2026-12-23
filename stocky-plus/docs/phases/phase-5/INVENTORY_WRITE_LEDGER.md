@@ -282,7 +282,7 @@ each difference to Shopify through `settleInventoryDocument`.
   the merchant sees no stock (issue 288). After the movement check and
   before anything is recorded, every difference still to be sent is
   therefore checked (`findUnstockedDifferences`). If Shopify does not stock
-  one of those items at the location, nothing is sent for any line, no
+  one of those items at the location, nothing more is sent for any line, no
   operation is recorded and the count stays open; the message says how many
   items, and up to 50 are named. The merchant stocks the item at the
   location in Shopify, or clears its count and completes leaving it
@@ -291,7 +291,9 @@ each difference to Shopify through `settleInventoryDocument`.
   beyond that an item counts as stocked while its synced level is active.
   Not checked, on purpose: a difference Shopify has already confirmed; an
   operation Shopify has not finished answering, which is resumed as
-  recorded; a line whose count matches or that has no count, which sends
+  recorded (an item of it is left out only when that operation holds its
+  whole difference; if the count changed since, the rest is a new change
+  and is checked); a line whose count matches or that has no count, which sends
   nothing; and a change that only puts an earlier difference back, which
   restores what Shopify held before the count (as reversing a receipt does)
   and keeps a corrected count from getting stuck. If Shopify cannot be read,

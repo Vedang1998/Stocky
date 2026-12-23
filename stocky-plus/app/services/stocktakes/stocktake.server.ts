@@ -1756,9 +1756,11 @@ async function checkAgainstShopify(
  * the merchant sees no stock (issue 288).
  *
  * Only a difference that is still to be sent is checked. One that Shopify
- * has confirmed is not sent again, an operation Shopify has not finished
- * answering is resumed as it was recorded, and a change that only puts an
- * earlier difference back restores what Shopify held before the count.
+ * has confirmed is not sent again, and a change that only puts an earlier
+ * difference back restores what Shopify held before the count. An operation
+ * Shopify has not finished answering is resumed as it was recorded, so an
+ * item is left out when that operation already holds its whole difference;
+ * if the count changed since, the rest is a new change and is checked.
  *
  * `read` is what the movement check read live in this request. Items it did
  * not read are read now, as long as the request stays within
@@ -1782,19 +1784,24 @@ async function findUnstockedDifferences(
   if (!readLive) return none;
 
   const ledger = await readDocumentLedgerState(db, built.document);
-  const resumed = ledger.unfinishedOperationId
-    ? new Set(
-        (
-          (await db.inventoryOperationLine.findMany({
-            where: { operationId: ledger.unfinishedOperationId },
-            select: { inventoryItemGid: true },
-          })) as Array<{ inventoryItemGid: string }>
-        ).map((line) => line.inventoryItemGid),
-      )
-    : new Set<string>();
+  const inFlight = new Map<string, number>();
+  if (ledger.unfinishedOperationId) {
+    const lines = (await db.inventoryOperationLine.findMany({
+      where: {
+        operationId: ledger.unfinishedOperationId,
+        status: { not: "APPLIED" },
+      },
+      select: { inventoryItemGid: true, delta: true },
+    })) as Array<{ inventoryItemGid: string; delta: number }>;
+    for (const line of lines) inFlight.set(line.inventoryItemGid, line.delta);
+  }
   const toSend = ledger.outstanding
-    .map((change) => change.inventoryItemId)
-    .filter((itemId) => built.lineByItem.has(itemId) && !resumed.has(itemId));
+    .filter(
+      (change) =>
+        built.lineByItem.has(change.inventoryItemId) &&
+        change.delta !== (inFlight.get(change.inventoryItemId) ?? 0),
+    )
+    .map((change) => change.inventoryItemId);
 
   const unread = toSend.filter((itemId) => !read.has(itemId));
   const readNow = unread.slice(
@@ -2024,7 +2031,7 @@ export async function completeStocktake(
   if (unstocked.total > 0) {
     const one = unstocked.total === 1;
     return fail(
-      `${itemsText(unstocked.total)} on this count ${one ? "is" : "are"} not stocked at this location in Shopify. Nothing was sent to Shopify and the count stays open. Stock ${one ? "it" : "them"} at the location in Shopify, or clear ${one ? "its count" : "their counts"}, then complete the count again.`,
+      `${itemsText(unstocked.total)} on this count ${one ? "is" : "are"} not stocked at this location in Shopify. Nothing more was sent to Shopify and the count stays open. Stock ${one ? "it" : "them"} at the location in Shopify, or clear ${one ? "its count" : "their counts"}, then complete the count again.`,
       { problems: unstocked.problems },
     );
   }
