@@ -8,9 +8,19 @@ import {
 /** Where a column shows on a phone: in the compact row, or behind the tap. */
 export type PhonePlacement = "key" | "more";
 
+/** A header that sorts the table: the caller owns the link and the state. */
+export type ColumnSort = {
+  href: string;
+  /** How the table is sorted by this column now, or null when it is not. */
+  state: "asc" | "desc" | null;
+  accessibilityLabel: string;
+};
+
 export type LineColumn<Row> = {
   key: string;
   label: string;
+  /** Makes the computer header a sort link. Phones sort with `phoneToolbar`. */
+  sort?: ColumnSort;
   format?: "base" | "numeric" | "currency";
   render: (row: Row) => ReactNode;
   /** Defaults to "more". Keep "key" to four or five columns. */
@@ -21,6 +31,8 @@ export type LineProduct = {
   name: string;
   /** Variant title, SKU or other codes under the name. */
   subtitle?: string | null;
+  /** Under the name on a phone row only, such as a variant and SKU the computer table has as columns. */
+  phoneSubtitle?: string | null;
   imageUrl?: string | null;
   /** Badges or warnings shown beside the name. */
   badges?: ReactNode;
@@ -52,6 +64,16 @@ export type LineTableProps<Row> = {
   phoneBelow?: number;
   /** Shown instead of the table when there are no rows. */
   empty?: ReactNode;
+  /** Heading of the name column on a computer. Defaults to "Product". */
+  productLabel?: string;
+  /** Makes the name column's computer header a sort link. */
+  productSort?: ColumnSort;
+  /** Least width of the name column on a computer. Defaults to 240px. */
+  productMinWidth?: `${number}px`;
+  /** False leaves out the photo, for lines that are not products. Defaults to true. */
+  showPhoto?: boolean;
+  /** Shown above the phone rows, such as a sort control. Not on a computer. */
+  phoneToolbar?: ReactNode;
 };
 
 const PRODUCT_MIN_WIDTH = "240px";
@@ -76,6 +98,11 @@ export function LineTable<Row>({
   onOpen,
   phoneBelow = 600,
   empty,
+  productLabel = "Product",
+  productSort,
+  showPhoto = true,
+  productMinWidth = PRODUCT_MIN_WIDTH,
+  phoneToolbar,
 }: LineTableProps<Row>) {
   const [container, setContainer] = useState<HTMLElement | null>(null);
   const layout = useMeasuredLayout(container, phoneBelow);
@@ -92,6 +119,10 @@ export function LineTable<Row>({
             product={product}
             columns={columns}
             selection={selection}
+            productLabel={productLabel}
+            productSort={productSort}
+            showPhoto={showPhoto}
+            productMinWidth={productMinWidth}
           />
         </s-box>
       )}
@@ -100,6 +131,7 @@ export function LineTable<Row>({
           display={`@container (inline-size >= ${phoneBelow}px) none, auto`}
         >
           <s-stack direction="block" gap="small-200">
+            {phoneToolbar}
             {rows.map((row) => (
               <PhoneLineRow
                 key={rowKey(row)}
@@ -109,6 +141,7 @@ export function LineTable<Row>({
                 columns={columns}
                 selection={selection}
                 onOpen={onOpen}
+                showPhoto={showPhoto}
               />
             ))}
           </s-stack>
@@ -164,10 +197,19 @@ function DesktopTable<Row>({
   product,
   columns,
   selection,
+  productLabel,
+  productSort,
+  showPhoto,
+  productMinWidth,
 }: Pick<
   LineTableProps<Row>,
   "rows" | "rowKey" | "product" | "columns" | "selection"
->) {
+> & {
+  productLabel: string;
+  productSort?: ColumnSort;
+  showPhoto: boolean;
+  productMinWidth: `${number}px`;
+}) {
   return (
     <s-table>
       <s-table-header-row>
@@ -176,10 +218,12 @@ function DesktopTable<Row>({
             <s-text accessibilityVisibility="exclusive">Select</s-text>
           </s-table-header>
         )}
-        <s-table-header listSlot="primary">Product</s-table-header>
+        <s-table-header listSlot="primary">
+          <HeaderLabel label={productLabel} sort={productSort} />
+        </s-table-header>
         {columns.map((column) => (
           <s-table-header key={column.key} format={column.format ?? "base"}>
-            {column.label}
+            <HeaderLabel label={column.label} sort={column.sort} />
           </s-table-header>
         ))}
       </s-table-header-row>
@@ -194,8 +238,8 @@ function DesktopTable<Row>({
                 </s-table-cell>
               )}
               <s-table-cell>
-                <s-box minInlineSize={PRODUCT_MIN_WIDTH}>
-                  <ProductCell product={product(row)} />
+                <s-box minInlineSize={productMinWidth}>
+                  <ProductCell product={product(row)} showPhoto={showPhoto} />
                 </s-box>
               </s-table-cell>
               {columns.map((column) => (
@@ -211,19 +255,43 @@ function DesktopTable<Row>({
   );
 }
 
+function HeaderLabel({ label, sort }: { label: string; sort?: ColumnSort }) {
+  if (!sort) return <>{label}</>;
+  const arrow = sort.state === "asc" ? " ↑" : sort.state === "desc" ? " ↓" : "";
+  return (
+    <s-link href={sort.href} accessibilityLabel={sort.accessibilityLabel}>
+      {label}
+      {arrow}
+    </s-link>
+  );
+}
+
 export function ProductThumb({ imageUrl }: { imageUrl?: string | null }) {
   return <s-thumbnail size="small" src={imageUrl ?? undefined} alt="" />;
 }
 
-function ProductCell({ product }: { product: LineProduct }) {
+function ProductCell({
+  product,
+  showPhoto = true,
+  phone = false,
+}: {
+  product: LineProduct;
+  showPhoto?: boolean;
+  phone?: boolean;
+}) {
+  const subtitle = [product.subtitle, phone ? product.phoneSubtitle : null]
+    .filter(Boolean)
+    .join(" · ");
   return (
-    <s-grid gridTemplateColumns="auto 1fr" gap="small-200" alignItems="center">
-      <ProductThumb imageUrl={product.imageUrl} />
+    <s-grid
+      gridTemplateColumns={showPhoto ? "auto 1fr" : "1fr"}
+      gap="small-200"
+      alignItems="center"
+    >
+      {showPhoto && <ProductThumb imageUrl={product.imageUrl} />}
       <s-stack direction="block" gap="small-400">
         <s-text type="strong">{product.name}</s-text>
-        {product.subtitle && (
-          <s-text color="subdued">{product.subtitle}</s-text>
-        )}
+        {subtitle && <s-text color="subdued">{subtitle}</s-text>}
         {product.badges}
       </s-stack>
     </s-grid>
@@ -287,6 +355,7 @@ function PhoneLineRow<Row>({
   columns,
   selection,
   onOpen,
+  showPhoto,
 }: {
   row: Row;
   rowKey: string;
@@ -294,6 +363,7 @@ function PhoneLineRow<Row>({
   columns: readonly LineColumn<Row>[];
   selection?: LineSelection<Row>;
   onOpen?: (row: Row) => void;
+  showPhoto: boolean;
 }) {
   const [expanded, setExpanded] = useState(false);
   const keyColumns = columns.filter((column) => column.phone === "key");
@@ -317,7 +387,7 @@ function PhoneLineRow<Row>({
           {selection && (
             <SelectBox rowKey={rowKey} row={row} selection={selection} />
           )}
-          <ProductCell product={product} />
+          <ProductCell product={product} showPhoto={showPhoto} phone />
         </s-grid>
         {keyColumns.length > 0 && (
           <s-grid gridTemplateColumns="1fr 1fr 1fr" gap="small-200">

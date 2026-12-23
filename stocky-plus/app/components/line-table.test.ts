@@ -145,6 +145,50 @@ describe("LineTable", () => {
     expect(count(html, 'checked="true"')).toBe(2);
   });
 
+  it("leaves the computer headers plain, with a Product heading and a photo, by default", () => {
+    const html = render();
+    expect(html).toContain(">Product</s-table-header>");
+    expect(html).not.toContain("<s-link");
+    expect(html).toContain("<s-thumbnail");
+  });
+
+  it("makes headers sort links when given one, with the current direction", () => {
+    const sort = (state: "asc" | "desc" | null) => ({
+      href: "/sorted",
+      state,
+      accessibilityLabel: "Sort by Ordered",
+    });
+    const html = render({
+      productLabel: "Item",
+      productSort: sort(null),
+      columns: [{ ...columns[0], sort: sort("desc") }, columns[1]],
+    });
+    expect(html).toContain(
+      '<s-link href="/sorted" accessibilityLabel="Sort by Ordered">Item</s-link>',
+    );
+    expect(html).toContain(">Ordered ↓</s-link>");
+    expect(html).not.toContain(">Sold 30 days</s-link>");
+  });
+
+  it("leaves out the photo when asked, and shows a toolbar only on a phone", () => {
+    const html = render({
+      showPhoto: false,
+      phoneToolbar: createElement("s-select", { label: "Sort rows by" }),
+    });
+    expect(html).not.toContain("<s-thumbnail");
+    expect(count(html, 'label="Sort rows by"')).toBe(1);
+    expect(html.indexOf('label="Sort rows by"')).toBeGreaterThan(
+      html.indexOf("none, auto"),
+    );
+  });
+
+  it("keeps the name column at least 240px wide unless told otherwise", () => {
+    expect(render()).toContain('minInlineSize="240px"');
+    expect(render({ productMinWidth: "120px" })).toContain(
+      'minInlineSize="120px"',
+    );
+  });
+
   it("shows the empty state instead of an empty table", () => {
     const html = render({
       rows: [],
