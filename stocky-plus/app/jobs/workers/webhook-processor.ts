@@ -33,6 +33,7 @@ import {
 import { SyncControlPlaneError } from "../../sync/errors";
 import type { TenantDb } from "../../tenant/tenant-db.server";
 import { TenantAuthorityError } from "../../tenant/errors";
+import { keepAttemptLease } from "./attempt-lease";
 import {
   CATALOG_REFETCH_LEASE_MS,
   CatalogFactNotStoredError,
@@ -606,6 +607,11 @@ export async function processWebhookJob(
       idempotencyKey: durable.idempotencyKey,
     });
     let expectedApplicationDigest = durable.payloadDigest;
+    const releaseLease = keepAttemptLease({
+      attemptId: attempt.id,
+      shopId: durable.shopId,
+      workerId,
+    });
 
     try {
       const handlerPayload =
@@ -790,6 +796,8 @@ export async function processWebhookJob(
         });
       }
       throw err;
+    } finally {
+      releaseLease();
     }
     return;
   }
@@ -872,6 +880,11 @@ export async function processWebhookJob(
       jobType: durable.jobType,
       webhookDeliveryId: durable.webhookDeliveryId,
       idempotencyKey: durable.idempotencyKey,
+    });
+    const releaseLease = keepAttemptLease({
+      attemptId: attempt.id,
+      shopId: durable.shopId,
+      workerId,
     });
 
     try {
@@ -983,6 +996,8 @@ export async function processWebhookJob(
         });
       }
       throw err;
+    } finally {
+      releaseLease();
     }
     return;
   }
@@ -1085,6 +1100,11 @@ export async function processCronJob(job: Job, token?: string) {
         },
       );
 
+      const releaseLease = keepAttemptLease({
+        attemptId: attempt.id,
+        shopId: durable.shopId,
+        workerId,
+      });
       try {
         if (
           job.name === "catalog-sync" &&
@@ -1117,6 +1137,9 @@ export async function processCronJob(job: Job, token?: string) {
           ctx.tenant.myshopifyDomain,
         );
         const writerConfig = await assertCanonicalWriterCapacityAtStartup();
+        const boundsOwnPasses =
+          job.name === "catalog-sync" ||
+          job.name === "inventory-state-reconcile";
         // On a job's last attempt an order job cannot ask to continue later,
         // so it records where it stopped instead.
         const finalAttempt = claimedJob.attemptCount >= claimedJob.maxAttempts;
@@ -1127,7 +1150,6 @@ export async function processCronJob(job: Job, token?: string) {
                 admin,
                 durableJobId: durable.id,
                 correlationId: durable.correlationId,
-                durableAttemptCount: claimedJob.attemptCount,
                 canonicalBatchSize:
                   writerConfig.effectiveCanonicalIdentitiesPerTransaction,
                 canonicalConcurrency:
@@ -1190,8 +1212,19 @@ export async function processCronJob(job: Job, token?: string) {
                 ? "catalog_domain_partial_failure"
                 : "catalog_continuation",
             failureSummary: result.reason,
-            backoffMs: result.status === "CONTINUE" ? result.backoffMs : 5_000,
+            backoffMs:
+              result.status === "CONTINUE"
+                ? result.backoffMs
+                : boundsOwnPasses
+                  ? undefined
+                  : 5_000,
             retryClassification: result.status.toLowerCase(),
+            // The next page of a large store is progress. Only a failure costs
+            // one of the job's attempts.
+            freeRetryLimit:
+              result.status === "CONTINUE" && boundsOwnPasses
+                ? "unlimited"
+                : undefined,
           });
         }
       } catch (err) {
@@ -1205,6 +1238,8 @@ export async function processCronJob(job: Job, token?: string) {
           failureSummary: message,
         });
         throw err;
+      } finally {
+        releaseLease();
       }
       return;
     }

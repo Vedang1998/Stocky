@@ -65,7 +65,10 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   // of an empty table.
   const firstSteps =
     list.counts.all === 0 && !search
-      ? { hasSuppliers: (await db.supplier.count({ where: { status: "ACTIVE" } })) > 0 }
+      ? {
+          hasSuppliers:
+            (await db.supplier.count({ where: { status: "ACTIVE" } })) > 0,
+        }
       : null;
 
   return {
@@ -138,11 +141,16 @@ function listHref(view: string, search: string, page = 1): string {
 }
 
 export default function PurchaseOrders() {
-  const { list, firstSteps, search, viewLabel, views, locationNames, exportLimit } =
-    useLoaderData<typeof loader>();
+  const {
+    list,
+    firstSteps,
+    search,
+    viewLabel,
+    views,
+    locationNames,
+    exportLimit,
+  } = useLoaderData<typeof loader>();
   const actionData = useActionData<typeof action>();
-  const fileError =
-    actionData && !actionData.ok ? actionData.fieldErrors.ordersFile : undefined;
   const exportParams = new URLSearchParams({ view: list.view });
   if (search) exportParams.set("q", search);
 
@@ -158,8 +166,6 @@ export default function PurchaseOrders() {
       <s-button slot="secondary-actions" href="/app/average-costs">
         Average costs
       </s-button>
-
-      <ActionFeedback data={actionData} errorHeading="Purchase orders not imported" />
 
       {!firstSteps && (
         <s-box paddingBlockEnd="base">
@@ -322,14 +328,18 @@ export default function PurchaseOrders() {
         </s-stack>
       </s-section>
       <s-section heading="Import purchase orders">
+        <ActionFeedback
+          data={actionData}
+          errorHeading="Purchase orders not imported"
+        />
         <Form method="post" encType="multipart/form-data">
           <s-stack direction="block" gap="small-200">
             <s-paragraph>
               One row per line, with PO number, Supplier, Quantity and a SKU,
               Barcode or Variant ID column. Rows with the same PO number become
-              one draft, which keeps the PO number as its supplier order
-              number. Suppliers must already be in ProPo. If any row has a
-              problem, nothing is created.
+              one draft, which keeps the PO number as its supplier order number.
+              Suppliers must already be in ProPo. If any row has a problem,
+              nothing is created.
             </s-paragraph>
             <s-text color="subdued">
               Optional columns: Destination (needed with more than one
@@ -349,7 +359,6 @@ export default function PurchaseOrders() {
                 Import purchase orders
               </s-button>
             </s-stack>
-            {fileError && <s-text tone="critical">{fileError}</s-text>}
           </s-stack>
         </Form>
       </s-section>
@@ -364,11 +373,11 @@ export const headers: HeadersFunction = (headersArgs) => {
 function FirstPurchaseOrder({ hasSuppliers }: { hasSuppliers: boolean }) {
   const [explanation, primary] = hasSuppliers
     ? [
-        "Start from a replenishment worksheet to order what is running low, with quantities already worked out, or create a purchase order and add products yourself.",
-        { label: "Open replenishment worksheet", href: "/app/replenishment" },
+        "Start from replenishment to order what is running low, with quantities already worked out, or create a purchase order and add products yourself.",
+        { label: "Open replenishment", href: "/app/replenishment/live" },
       ]
     : [
-        "A purchase order is sent to one supplier. Add your first supplier, then start from a replenishment worksheet or create the order yourself.",
+        "A purchase order is sent to one supplier. Add your first supplier, then start from replenishment or create the order yourself.",
         { label: "Add a supplier", href: "/app/suppliers/new" },
       ];
   return (

@@ -180,6 +180,8 @@ const ENFORCEMENT_FILES = [
   "scripts/tenant-enforcement/tests/pr5-f3-projection-health.test.ts",
   "scripts/tenant-enforcement/tests/pr5-f3-scale-completeness.test.ts",
   "scripts/tenant-enforcement/tests/pr5-f3-webhook-refetch.test.ts",
+  "scripts/tenant-enforcement/tests/large-store-projection.test.ts",
+  "scripts/tenant-enforcement/tests/large-store-sync.test.ts",
   "scripts/tenant-enforcement/tests/pr6-a-order-fact-foundation.test.ts",
   "scripts/tenant-enforcement/tests/pr6-d-observation-wait.test.ts",
   "scripts/tenant-enforcement/tests/inventory-operation-ledger.test.ts",
@@ -498,6 +500,21 @@ export const ACCESS_EXCEPTIONS: AccessException[] = [
     category: "migration_tests",
     reason:
       "Issue #122 early-delivery and stranded-job regression test on the disposable PostgreSQL/Redis harness",
+    permittedModelsOrOperations: [
+      "PrismaClient construction for test DB lifecycle",
+      "TRUNCATE via raw SQL in beforeEach",
+    ],
+    productionRuntime: "no",
+    owner: "phase-1-pr4-sync-control-plane",
+    expirationPhaseOrRemovalCondition:
+      "Retain while the sync-integration suite requires disposable fixtures",
+  },
+  {
+    id: "EX-SYNC-TEST-LONG-RUNNING-001",
+    path: "app/sync/__tests__/sync-long-running-jobs.test.ts",
+    category: "migration_tests",
+    reason:
+      "Issue #352 attempt-budget, abandoned-worker and give-up regression test on the disposable PostgreSQL harness",
     permittedModelsOrOperations: [
       "PrismaClient construction for test DB lifecycle",
       "TRUNCATE via raw SQL in beforeEach",

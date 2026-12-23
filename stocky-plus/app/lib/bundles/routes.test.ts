@@ -11,6 +11,7 @@ const db = vi.hoisted(() => ({
   authority: { shopId: "shop-a", myshopifyDomain: "shop-a.myshopify.com" },
   bomComponent: { findMany: vi.fn(), upsert: vi.fn(), deleteMany: vi.fn() },
   shopifyVariantCache: { findMany: vi.fn() },
+  shopifyVariantFact: { findMany: vi.fn() },
   shopSettings: { findUnique: vi.fn() },
 }));
 
@@ -42,6 +43,7 @@ beforeEach(() => {
   db.shopifyVariantCache.findMany
     .mockReset()
     .mockResolvedValue([{ shopifyVariantId: "v-box" }, { shopifyVariantId: "v-part" }]);
+  db.shopifyVariantFact.findMany.mockReset().mockResolvedValue([]);
   db.shopSettings.findUnique.mockReset().mockResolvedValue({ subscriptionActive: true });
 });
 
@@ -71,6 +73,43 @@ describe("bundles loader", () => {
       { id: "c1", bundleVariantId: "v-box", componentVariantId: "v-part", quantity: "2" },
     ]);
     expect(data.variants).toEqual([{ shopifyVariantId: "v-box", title: "Gift box" }]);
+  });
+
+  it("reads names only for the variants the mapped bundles name, so none past the first 250 lose theirs", async () => {
+    db.bomComponent.findMany.mockResolvedValue([
+      {
+        id: "c1",
+        bundleVariantId: "v-box-9001",
+        componentVariantId: "v-part-9002",
+        quantity: new Prisma.Decimal("1"),
+      },
+    ]);
+    db.shopifyVariantCache.findMany.mockResolvedValue([
+      { shopifyVariantId: "v-box-9001", title: "Default Title" },
+      { shopifyVariantId: "v-part-9002", title: "Large" },
+    ]);
+    db.shopifyVariantFact.findMany.mockResolvedValue([
+      { shopifyGid: "v-box-9001", displayName: "Gift box" },
+      { shopifyGid: "v-part-9002", displayName: null },
+    ]);
+
+    const data = await load();
+
+    expect(db.shopifyVariantCache.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { shopifyVariantId: { in: ["v-box-9001", "v-part-9002"] } },
+      }),
+    );
+    expect(data.variants).toEqual([
+      { shopifyVariantId: "v-box-9001", title: "Gift box" },
+      { shopifyVariantId: "v-part-9002", title: "Large" },
+    ]);
+  });
+
+  it("asks for no names at all when nothing is mapped yet", async () => {
+    const data = await load();
+    expect(data.variants).toEqual([]);
+    expect(db.shopifyVariantCache.findMany).not.toHaveBeenCalled();
   });
 
   it("tells the page whether the plan allows changes (SEC-18)", async () => {

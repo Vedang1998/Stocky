@@ -48,7 +48,8 @@ describe("StockHealth", () => {
 
   it("offers a first worksheet when there is none", () => {
     const html = render({ hasWorksheet: false });
-    expect(html).toContain("Make a replenishment worksheet");
+    expect(html).toContain("Run a replenishment forecast");
+    expect(html).toContain('href="/app/replenishment/live"');
     expect(html).toContain("Open replenishment");
     expect(html).not.toContain("View products to reorder");
   });
@@ -60,7 +61,7 @@ describe("StockHealth", () => {
 
   it("says how old the worksheet is and that products without sales are left out", () => {
     const html = render({ notSelling: 12 });
-    expect(html).toContain("created 2 days ago");
+    expect(html).toContain("From the forecast run 2 days ago");
     expect(html).toContain("12 stocked products have no recent sales and are not counted");
     expect(render({ notSelling: 1 })).toContain("1 stocked product has no recent sales and is not counted");
     expect(render()).not.toContain("no recent sales");
@@ -70,6 +71,7 @@ describe("StockHealth", () => {
     const html = render({ limits: ["Main street only", "vendor Acme"] });
     expect(html).toContain("covers only part of your catalogue");
     expect(html).toContain("Main street only; vendor Acme");
+    expect(html).toContain('href="/app/replenishment/live?scope=SHOP"');
     expect(render()).not.toContain("covers only part");
   });
 });

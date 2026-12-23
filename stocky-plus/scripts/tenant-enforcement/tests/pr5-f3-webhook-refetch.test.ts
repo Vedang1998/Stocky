@@ -769,7 +769,6 @@ describe("PR5-F3 authoritative webhook refetch and R-165", () => {
       }),
       durableJobId: "catalog-job",
       correlationId: "catalog-job",
-      durableAttemptCount: 0,
       canonicalBatchSize: 32,
       canonicalConcurrency: 50,
     });

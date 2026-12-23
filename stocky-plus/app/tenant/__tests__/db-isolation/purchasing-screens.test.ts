@@ -1457,8 +1457,8 @@ describe("purchase-order pages", () => {
       expect(noSupplier).toContain("Make your first purchase order");
       expect(noSupplier).not.toContain("Overdue purchase orders");
       expect(noSupplier).toContain('href="/app/suppliers/new"');
-      expect(noSupplier).not.toContain('href="/app/replenishment"');
-      expect(withSupplier).toContain('href="/app/replenishment"');
+      expect(noSupplier).not.toContain('href="/app/replenishment/live"');
+      expect(withSupplier).toContain('href="/app/replenishment/live"');
       expect(withSupplier).not.toContain('href="/app/suppliers/new"');
       expect(searched).not.toContain("Make your first purchase order");
       expect(searched).toContain("No open purchase orders match “acme”.");
@@ -1475,6 +1475,21 @@ describe("purchase-order pages", () => {
 
       expect(cancelledView).not.toContain("Make your first purchase order");
       expect(cancelledView).toContain("No cancelled purchase orders.");
+    });
+
+    it("shows the result of an import next to the import form, not at the top of the page", async () => {
+      await purchaseOrder();
+      const route = await import("../../../routes/app.purchase-orders");
+
+      const html = await renderRoute(
+        route.default,
+        await route.loader(loaderArgs("/app/purchase-orders")),
+        { ok: true, notice: "1 draft purchase order created: PO-1001 (A-1)." },
+      );
+
+      const notice = html.indexOf("1 draft purchase order created");
+      expect(notice).toBeGreaterThan(html.indexOf("Import purchase orders"));
+      expect(notice).toBeLessThan(html.indexOf("Purchase orders file"));
     });
 
     it("warns on a draft when its products are already on another open order", async () => {
