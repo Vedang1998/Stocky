@@ -402,7 +402,7 @@ describe("PR5-F2A readInventoryLevelById identity (NEW-CLAUDE-PR5F2A-S01)", () =
   });
 });
 
-describe("a direct read whose answer lacks the resource", () => {
+describe("a direct read whose answer is not about the resource", () => {
   const id = "gid://shopify/Product/1";
   const level = { inventoryItemGid: id, locationGid: id };
 
@@ -429,6 +429,10 @@ describe("a direct read whose answer lacks the resource", () => {
           `has no ${field}`,
         );
       }
+      const other = { id: "gid://shopify/Product/2", inventoryLevel: null };
+      await expect(
+        read(createMockAdmin(() => ({ data: { [field]: other } }))),
+      ).rejects.toThrow(/^resource returned identity/);
       await expect(
         read(createMockAdmin(() => ({ data: { [field]: null } }))),
       ).resolves.toBeNull();

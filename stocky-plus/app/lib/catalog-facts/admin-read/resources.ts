@@ -298,9 +298,12 @@ export function answeredField<T, K extends keyof T & string>(
 
 /** Refuses an answer about another resource than the one asked for. */
 function assertRequested(id: string, node: { id?: unknown } | null): void {
-  if (node && node.id !== id) {
-    throw new CanonicalAdminReadError(
-      "Shopify returned another resource than the one requested",
+  if (node) {
+    assertReturnedGidMatches(
+      id,
+      node.id,
+      (message) => new CanonicalAdminReadError(message),
+      "resource",
     );
   }
 }
@@ -446,6 +449,7 @@ export async function readInventoryLevelByPair(
     quantityNames: INVENTORY_QUANTITY_NAMES_ARGUMENT,
   });
   const item = answeredField(result.data, "inventoryItem");
+  assertRequested(identity.inventoryItemGid, item);
   const level = item && answeredField(item, "inventoryLevel");
   if (!level) return null;
   assertInventoryLevelPairMatchesRequest(identity, level);
