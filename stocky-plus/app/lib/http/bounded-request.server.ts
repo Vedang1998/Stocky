@@ -24,7 +24,8 @@ function payloadTooLarge(maxBytes: number): Response {
 
 /**
  * Read the request body, or return `null` when it is larger than `maxBytes`.
- * A request without a body gives an empty array.
+ * A request without a body gives an empty array. A response another server
+ * sent is read the same way.
  *
  * The declared Content-Length is checked before any byte is read, and reading
  * stops as soon as the limit is crossed, so a client that lies about
@@ -35,7 +36,7 @@ function payloadTooLarge(maxBytes: number): Response {
  * enqueueing after a cancel and takes the process down.
  */
 export async function readBoundedBytes(
-  request: Request,
+  request: Pick<Request, "body" | "headers">,
   maxBytes: number,
 ): Promise<Uint8Array<ArrayBuffer> | null> {
   if (!Number.isSafeInteger(maxBytes) || maxBytes < 0) {

@@ -46,6 +46,4 @@ When every shipped unit is received, click **Finish transfer**. If units will ne
 
 ## At Shopify POS (Growth and Pro plans)
 
-`OWNER TO CONFIRM: plan, see Plans and billing.`
-
 Tap the **ProPo** tile, then **Receive a transfer**, to receive at the location you are in.

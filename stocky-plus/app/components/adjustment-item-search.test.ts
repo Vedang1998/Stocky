@@ -22,6 +22,21 @@ describe("showVariantTitle", () => {
     ).toBe(false);
   });
 
+  it("still adds the line when the variant title only appears inside the name", () => {
+    expect(
+      showVariantTitle({ displayName: "Snowboard", variantTitle: "S" }),
+    ).toBe(true);
+    expect(
+      showVariantTitle({
+        displayName: "Snowboard - Medium",
+        variantTitle: "S",
+      }),
+    ).toBe(true);
+    expect(
+      showVariantTitle({ displayName: "Snowboard - S", variantTitle: "S" }),
+    ).toBe(false);
+  });
+
   it("adds nothing for a product with a single default variant", () => {
     expect(
       showVariantTitle({

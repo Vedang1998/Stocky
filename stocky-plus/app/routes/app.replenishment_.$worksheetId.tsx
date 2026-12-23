@@ -56,7 +56,7 @@ export const action = async ({
   const entitlements = await getShopEntitlements({ admin: context.admin, db: context.db });
   await requireCapabilityToStart(context.db, entitlements, "core.replenishment");
   const worksheet = await requireWorksheet(context.db, params.worksheetId);
-  return worksheetAction({ ...context, entitlements, worksheet, form: await request.formData() });
+  return worksheetAction({ ...context, worksheet, form: await request.formData() });
 };
 
 const DETAIL_MODAL_ID = "worksheet-line-detail";
@@ -105,7 +105,7 @@ function WorksheetPage() {
   return (
     <s-page heading="Replenishment worksheet" inlineSize="large">
       <s-link slot="breadcrumb-actions" href="/app/replenishment">
-        Replenishment
+        Custom worksheet
       </s-link>
       <s-button
         slot="secondary-actions"

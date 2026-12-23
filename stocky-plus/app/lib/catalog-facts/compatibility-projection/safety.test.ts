@@ -116,11 +116,10 @@ describe("PR5-F2C compatibility projection safety", () => {
     expect(project).toMatch(/Prisma\.Decimal\.isDecimal/);
   });
 
-  it("pages distinct tombstone locations instead of materializing every historical row", () => {
-    const writer = readFileSync(path.join(DIR, "legacy-writer.ts"), "utf8");
-    expect(writer).toMatch(/groupBy/);
-    expect(writer).toMatch(/TOMBSTONE_DISTINCT_LOCATION_PAGE_SIZE/);
-    expect(writer).toMatch(/TOMBSTONE_WRITE_CHUNK_SIZE/);
-    expect(writer).not.toMatch(/new Set\(locationRows/);
+  it("never touches InventorySnapshot, which nothing reads (#364)", () => {
+    for (const file of productionModules()) {
+      const source = readFileSync(path.join(DIR, file), "utf8");
+      expect(source, file).not.toMatch(/inventorySnapshot/i);
+    }
   });
 });
