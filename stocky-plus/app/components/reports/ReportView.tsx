@@ -115,6 +115,7 @@ export function ReportView({ page }: { page: ReportPage }) {
           )}
           <ReportTable
             columns={page.columns}
+            screenFirst={page.screenFirst}
             table={table}
             basePath={basePath}
             linkState={linkState}

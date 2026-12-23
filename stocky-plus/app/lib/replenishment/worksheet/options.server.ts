@@ -26,7 +26,8 @@ async function distinctProductValues(
     where: {
       existenceState: LIVE,
       status: { not: "ARCHIVED" },
-      [column]: { not: null },
+      // Rows with no value, or a blank one, are not choices.
+      [column]: { not: null, notIn: [""] },
     },
     orderBy: { [column]: "asc" },
     // One more than the limit, to know whether the list is cut.

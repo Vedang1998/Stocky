@@ -40,6 +40,18 @@ describe("loadSetupOptions", () => {
     expect(options.vendorsCut).toBe(false);
   });
 
+  it("leaves blank vendors out in the query, so they never count toward the limit", async () => {
+    const { db, groupBy } = fakeDb(3, 2);
+    await loadSetupOptions(db);
+    expect(groupBy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          vendor: { not: null, notIn: [""] },
+        }),
+      }),
+    );
+  });
+
   it("shows the first 1,000 of 1,001 vendors and says the list is cut", async () => {
     const { db } = fakeDb(1001, 5);
     const options = await loadSetupOptions(db);

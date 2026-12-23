@@ -292,6 +292,8 @@ export type ReportPage = {
     kind: ColumnKind;
     definition: string | null;
   }>;
+  /** Column keys shown right after the name column on screen; the CSV order is unchanged. */
+  screenFirst: string[];
   facets: Array<{
     key: string;
     label: string;
@@ -405,6 +407,7 @@ function register<Row>(definition: ReportDefinition<Row>): RegisteredReport {
           kind: column.kind,
           definition: column.definition ?? null,
         })),
+        screenFirst: [...(data.screenFirst ?? [])],
         facets: data.facets.map((facet) => {
           const { choices, cut } = facetChoiceList(facet, data.rows);
           return {
