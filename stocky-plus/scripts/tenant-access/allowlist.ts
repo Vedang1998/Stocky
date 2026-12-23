@@ -180,6 +180,8 @@ const ENFORCEMENT_FILES = [
   "scripts/tenant-enforcement/tests/pr5-f3-projection-health.test.ts",
   "scripts/tenant-enforcement/tests/pr5-f3-scale-completeness.test.ts",
   "scripts/tenant-enforcement/tests/pr5-f3-webhook-refetch.test.ts",
+  "scripts/tenant-enforcement/tests/large-store-projection.test.ts",
+  "scripts/tenant-enforcement/tests/large-store-sync.test.ts",
   "scripts/tenant-enforcement/tests/pr6-a-order-fact-foundation.test.ts",
   "scripts/tenant-enforcement/tests/pr6-d-observation-wait.test.ts",
   "scripts/tenant-enforcement/tests/inventory-operation-ledger.test.ts",
@@ -485,6 +487,37 @@ export const ACCESS_EXCEPTIONS: AccessException[] = [
     permittedModelsOrOperations: [
       "PrismaClient construction for test DB lifecycle",
       "TRUNCATE via raw SQL in beforeEach",
+    ],
+    productionRuntime: "no",
+    owner: "phase-1-pr4-sync-control-plane",
+    expirationPhaseOrRemovalCondition:
+      "Retain while the sync-integration suite requires disposable fixtures",
+  },
+  {
+    id: "EX-SYNC-TEST-LONG-RUNNING-001",
+    path: "app/sync/__tests__/sync-long-running-jobs.test.ts",
+    category: "migration_tests",
+    reason:
+      "Issue #352 attempt-budget, abandoned-worker and give-up regression test on the disposable PostgreSQL harness",
+    permittedModelsOrOperations: [
+      "PrismaClient construction for test DB lifecycle",
+      "TRUNCATE via raw SQL in beforeEach",
+    ],
+    productionRuntime: "no",
+    owner: "phase-1-pr4-sync-control-plane",
+    expirationPhaseOrRemovalCondition:
+      "Retain while the sync-integration suite requires disposable fixtures",
+  },
+  {
+    id: "EX-SYNC-TEST-WEBHOOK-BACKLOG-001",
+    path: "app/sync/__tests__/webhook-backlog.test.ts",
+    category: "migration_tests",
+    reason:
+      "Issue #363 webhook backlog dispatch and claim plan regression test on the disposable PostgreSQL harness",
+    permittedModelsOrOperations: [
+      "PrismaClient construction for test DB lifecycle",
+      "TRUNCATE via raw SQL in beforeEach",
+      "ANALYZE and EXPLAIN of the fair-claim statement via raw SQL",
     ],
     productionRuntime: "no",
     owner: "phase-1-pr4-sync-control-plane",
@@ -813,6 +846,21 @@ export const ACCESS_EXCEPTIONS: AccessException[] = [
     ],
     productionRuntime: "no",
     owner: "app-store-readiness",
+    expirationPhaseOrRemovalCondition:
+      "Retain while the sync-integration suite requires disposable fixtures",
+  },
+  {
+    id: "EX-SYNC-TEST-TOKEN-RENEWAL-001",
+    path: "app/sync/__tests__/offline-token-renewal.test.ts",
+    category: "migration_tests",
+    reason:
+      "#371 access token renewal test reads Session rows as stored on the disposable PostgreSQL harness",
+    permittedModelsOrOperations: [
+      "PrismaClient construction for test DB lifecycle",
+      "Session read and delete for the test shops",
+    ],
+    productionRuntime: "no",
+    owner: "platform-db",
     expirationPhaseOrRemovalCondition:
       "Retain while the sync-integration suite requires disposable fixtures",
   },

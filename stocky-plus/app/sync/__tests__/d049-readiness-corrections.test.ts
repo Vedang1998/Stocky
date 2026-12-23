@@ -12,6 +12,7 @@ import {
   fairClaimStarvationBoundCycles,
   URGENT_ARRIVAL_ANTI_RESET_MAX_DELAY_MS,
 } from "../fair-claim-query.server";
+import { getWebhookQueue } from "../../jobs/queue.server";
 import { dispatchPendingJobs } from "../dispatcher.server";
 import { resetControlPlanePrismaForTests } from "../control-plane-db.server";
 import { resetTenantJobEnvelopeSecretCache } from "../../tenant/job-envelope.server";
@@ -532,6 +533,8 @@ describe("D-049 readiness concurrency / heal / immutability", () => {
           await prisma.jobDispatch.groupBy({ by: ["shopId"], _count: true })
         ).map((r) => [r.shopId, r._count]),
       );
+      // No worker runs here, so empty the queue as one would.
+      await getWebhookQueue().drain();
       await dispatchPendingJobs({
         batchSize,
         maxPerShop: 1,

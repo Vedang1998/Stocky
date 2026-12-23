@@ -83,7 +83,6 @@ export type CompatibilityProjectionRequest = {
    * not read Shop / control-plane.
    */
   processingEnabled: boolean;
-  now?: Date;
   limit?: number;
   writer?: LegacyCompatibilityWriter;
 } & (
@@ -113,29 +112,12 @@ export type LegacyVariantCacheFields = {
   weightUnit: string | null;
 };
 
-export type LegacySnapshotFields = {
-  shopifyVariantId: string;
-  locationId: string;
-  snapshotDate: Date;
-  quantityAvailable: number;
-};
-
 export type VariantProjectionPlan =
   | { action: "upsert"; fields: LegacyVariantCacheFields }
-  | {
-      action: "tombstone";
-      shopifyVariantId: string;
-      snapshotDate: Date;
-    };
-
-export type SnapshotProjectionPlan = {
-  action: "upsert";
-  fields: LegacySnapshotFields;
-};
+  | { action: "tombstone"; shopifyVariantId: string };
 
 export interface LegacyCompatibilityWriter {
   applyVariantPlan(plan: VariantProjectionPlan): Promise<void>;
-  applySnapshotPlan(plan: SnapshotProjectionPlan): Promise<void>;
 }
 
 export type CanonicalExistenceState = "LIVE" | "ABSENT";

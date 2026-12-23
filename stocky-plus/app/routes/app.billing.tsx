@@ -100,7 +100,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     const now = new Date();
     const [timeZone, usage] = await Promise.all([
       fetchShopTimeZone(admin),
-      getPlanUsage(db, entitlements.subscription, now),
+      getPlanUsage(db),
     ]);
     current = {
       state: "active",
@@ -208,9 +208,6 @@ function CurrentPlanDetails({
                   <s-text>{row.value}</s-text>
                   {row.overLimit && (
                     <s-badge tone="critical">Over limit</s-badge>
-                  )}
-                  {row.limitReached && (
-                    <s-badge tone="warning">Limit reached</s-badge>
                   )}
                   {row.nearLimit && (
                     <s-badge tone="warning">Near limit</s-badge>

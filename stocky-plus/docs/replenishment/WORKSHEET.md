@@ -158,10 +158,6 @@ and the page says so.
 A worksheet for one location delivers there. A worksheet for all locations
 asks which location the orders are for.
 
-On a plan with a monthly purchase-order limit, the orders a request would
-create are counted against it first and the request is refused whole if they
-do not fit.
-
 ## Access
 
 Both screens and the export need the `core.replenishment` capability, which

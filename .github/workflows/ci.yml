@@ -35,6 +35,10 @@ jobs:
         working-directory: ${{ github.workspace }}
         run: bash .github/scripts/classify-ci-change-set.test.sh
 
+      - name: Database container start self-test
+        working-directory: ${{ github.workspace }}
+        run: bash .github/scripts/start-ci-services.test.sh
+
       - name: Classify change set
         id: classify
         working-directory: ${{ github.workspace }}
@@ -83,34 +87,6 @@ jobs:
       run:
         working-directory: stocky-plus
 
-    # Both service images are the Docker Official Images, taken from Docker's
-    # mirror on Amazon ECR Public instead of Docker Hub: same repositories,
-    # same tags, same digests. Docker Hub refused anonymous pulls from the
-    # runners on 2026-12-16 and every database job failed before its tests.
-    services: &ci_services
-      postgres:
-        image: public.ecr.aws/docker/library/postgres:16-alpine
-        env: &ci_postgres_env
-          POSTGRES_USER: stocky
-          POSTGRES_PASSWORD: stocky
-          POSTGRES_DB: stocky_plus_ci
-        ports: &ci_postgres_ports
-          - 5432:5432
-        options: &ci_postgres_options >-
-          --health-cmd "pg_isready -U stocky -d stocky_plus_ci"
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 5
-      redis:
-        image: public.ecr.aws/docker/library/redis:7-alpine
-        ports: &ci_redis_ports
-          - 6379:6379
-        options: &ci_redis_options >-
-          --health-cmd "redis-cli ping"
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 5
-
     env: &ci_env
       # Test-only placeholders — no real Shopify credentials or merchant data.
       NODE_ENV: test
@@ -145,6 +121,20 @@ jobs:
       - &checkout
         name: Checkout
         uses: actions/checkout@v4
+
+      # The database jobs start their own containers instead of declaring
+      # services, so a registry that refuses the pull is retried and then
+      # replaced by the next one rather than failing the job before its tests.
+      # See .github/scripts/start-ci-services.sh. Images are pinned by tag and
+      # digest; stocky-plus/docs/CI_POLICY.md (Database images) says how to
+      # refresh the digests.
+      - &start_ci_services
+        name: Start PostgreSQL 16 and Redis 7
+        working-directory: .
+        env:
+          POSTGRES_IMAGE: postgres:16-alpine@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93
+          REDIS_IMAGE: redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+        run: bash .github/scripts/start-ci-services.sh "${POSTGRES_IMAGE}" "${REDIS_IMAGE}"
 
       - &setup_node
         name: Setup Node.js
@@ -347,6 +337,11 @@ jobs:
       - name: Build
         run: npm run build
 
+      # A page script that imports Prisma builds without an error, then fails
+      # to load in every browser.
+      - name: Browser scripts hold no database client
+        run: npm run build:check-browser
+
   tenant_enforcement:
     name: Tenant enforcement tests
     needs: classify
@@ -354,13 +349,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     defaults: *ci_defaults
-    services: *ci_services
     env: *ci_env
 
     steps:
       # Runs before sync control-plane role provisioning, as it did in the
       # single job.
       - *checkout
+      - *start_ci_services
       - *setup_node
       - *pin_npm
       - *verify_versions
@@ -544,11 +539,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     defaults: *ci_defaults
-    services: *ci_services
     env: *ci_env
 
     steps:
       - *checkout
+      - *start_ci_services
       - *setup_node
       - *pin_npm
       - *verify_versions
@@ -697,11 +692,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     defaults: *ci_defaults
-    services: *ci_services
     env: *ci_env
 
     steps:
       - *checkout
+      - *start_ci_services
       - *setup_node
       - *pin_npm
       - *verify_versions
@@ -828,13 +823,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     defaults: *ci_defaults
-    services: *ci_services
     env: *ci_env
 
     steps:
       # The full migration suite loads the generated Admin schema artifact
       # (pr6-d-integration), so codegen runs first.
       - *checkout
+      - *start_ci_services
       - *setup_node
       - *pin_npm
       - *verify_versions
@@ -874,20 +869,18 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     defaults: *ci_defaults
-    services: &production_services
-      postgres:
-        image: public.ecr.aws/docker/library/postgres:18-alpine
-        env: *ci_postgres_env
-        ports: *ci_postgres_ports
-        options: *ci_postgres_options
-      redis:
-        image: public.ecr.aws/docker/library/redis:8.2-alpine
-        ports: *ci_redis_ports
-        options: *ci_redis_options
     env: *ci_env
 
     steps:
       - *checkout
+      - &start_production_services
+        name: Start PostgreSQL 18 and Redis 8
+        working-directory: .
+        env:
+          POSTGRES_IMAGE: postgres:18-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5
+          REDIS_IMAGE: redis:8.2-alpine@sha256:c2f846a0f0768d6b8049518442de3de14b71e07e12a1450fcb2573602ac0dcf3
+        run: bash .github/scripts/start-ci-services.sh "${POSTGRES_IMAGE}" "${REDIS_IMAGE}"
+
       - *setup_node
       - *pin_npm
       - *verify_versions
@@ -897,12 +890,10 @@ jobs:
       # A wrong image tag would leave this job green on the old versions.
       - &verify_production_versions
         name: Verify PostgreSQL 18 and Redis 8 are the servers under test
-        env:
-          REDIS_CONTAINER: ${{ job.services.redis.id }}
         run: |
           set -euo pipefail
           postgres_version="$(psql "${DATABASE_URL}" -Atc 'SHOW server_version')"
-          redis_version="$(docker exec "${REDIS_CONTAINER}" redis-server --version)"
+          redis_version="$(docker exec redis redis-server --version)"
           echo "postgres=${postgres_version}"
           echo "redis=${redis_version}"
           case "${postgres_version}" in
@@ -949,11 +940,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     defaults: *ci_defaults
-    services: *production_services
     env: *ci_env
 
     steps:
       - *checkout
+      - *start_production_services
       - *setup_node
       - *pin_npm
       - *verify_versions

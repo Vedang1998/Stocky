@@ -4,7 +4,8 @@
  */
 import { Prisma } from "@prisma/client";
 import { describe, expect, it } from "vitest";
-import { rowWithChosenSupplier, supplierChoice } from "./choose-supplier";
+import { rowWithChosenSupplier } from "./choose-supplier";
+import { supplierChoice } from "./supplier-choice";
 import type { WorksheetSummary } from "./generate.server";
 import { buildWorksheetLine, type LineContext, type LineFacts, type WorksheetLineRecord } from "./line";
 import type { WorksheetSettings } from "./settings";

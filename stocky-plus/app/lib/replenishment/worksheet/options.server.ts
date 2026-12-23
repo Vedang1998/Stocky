@@ -12,26 +12,35 @@ export type SetupOptions = {
   locations: Array<{ gid: string; name: string }>;
   vendors: string[];
   productTypes: string[];
+  /** The vendor or product type list stops at the limit; some are not offered. */
+  vendorsCut: boolean;
+  productTypesCut: boolean;
 };
 
 async function distinctProductValues(
   db: TenantDb,
   column: "vendor" | "productType",
-): Promise<string[]> {
+): Promise<{ values: string[]; cut: boolean }> {
   const rows: Array<Record<string, string | null>> = await db.shopifyProductFact.groupBy({
     by: [column],
     where: {
       existenceState: LIVE,
       status: { not: "ARCHIVED" },
-      [column]: { not: null },
+      // Rows with no value, or a blank one, are not choices.
+      [column]: { not: null, notIn: [""] },
     },
     orderBy: { [column]: "asc" },
-    take: MAX_OPTIONS,
+    // One more than the limit, to know whether the list is cut.
+    take: MAX_OPTIONS + 1,
   });
-  return rows.flatMap((row) => {
+  const values = rows.flatMap((row) => {
     const value = row[column];
     return value ? [value] : [];
   });
+  return {
+    values: values.slice(0, MAX_OPTIONS),
+    cut: rows.length > MAX_OPTIONS,
+  };
 }
 
 export async function loadSetupOptions(db: TenantDb): Promise<SetupOptions> {
@@ -49,7 +58,9 @@ export async function loadSetupOptions(db: TenantDb): Promise<SetupOptions> {
       gid: location.shopifyGid,
       name: location.name,
     })),
-    vendors,
-    productTypes,
+    vendors: vendors.values,
+    productTypes: productTypes.values,
+    vendorsCut: vendors.cut,
+    productTypesCut: productTypes.cut,
   };
 }

@@ -64,6 +64,8 @@ export type StockResponse = {
   stock: VariantStock | null;
 };
 
+export type AccessResponse = { included: true };
+
 export type ApiErrorBody = {
   error: { code: string; message: string };
 };

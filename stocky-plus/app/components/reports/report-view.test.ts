@@ -39,6 +39,7 @@ function page(overrides: Partial<ReportPage> = {}): ReportPage {
     },
     problems: [],
     columns: [{ key: "a", label: "Thing", kind: "text", definition: null }],
+    screenFirst: [],
     facets: [],
     table: {
       rows: [{ key: "r1", cells: ["Row one"] }],
@@ -204,6 +205,28 @@ describe("ReportView table on a phone", () => {
     expect(out).not.toContain("A to Z");
   });
 
+  it("puts the report's headline figures right after the name on screen, and nothing else moves", () => {
+    const base = wide();
+    const heads = (out: string) =>
+      [...out.matchAll(/accessibilityLabel="Sort by ([^,"]+),/g)]
+        .map((m) => m[1])
+        .filter((label) => label !== "Product");
+    expect(heads(html(base)).slice(0, 4)).toEqual([
+      "Units",
+      "Revenue",
+      "Cost",
+      "Margin",
+    ]);
+    const moved = heads(
+      html({ ...base, screenFirst: ["margin", "cost"] }),
+    );
+    expect(moved.slice(0, 4)).toEqual(["Margin", "Cost", "Units", "Revenue"]);
+    // A key the report does not show is ignored.
+    expect(
+      heads(html({ ...base, screenFirst: ["nope"] })).slice(0, 4),
+    ).toEqual(["Units", "Revenue", "Cost", "Margin"]);
+  });
+
   it("shows the sorted column and the first two others on each phone row", () => {
     const out = html(wide());
     const phone = out.slice(out.indexOf("none, auto"));
@@ -238,13 +261,19 @@ describe("ReportView table on a phone", () => {
     expect(out).toContain("Date, newest first");
   });
 
-  it("writes variant and SKU under the name on a phone card only", () => {
+  it("writes variant and SKU under the name on every screen, and the location on a phone only", () => {
     const out = html(
       page({
         columns: [
           { key: "product", label: "Product", kind: "text", definition: null },
           { key: "variant", label: "Variant", kind: "text", definition: null },
           { key: "sku", label: "SKU", kind: "text", definition: null },
+          {
+            key: "location",
+            label: "Location",
+            kind: "text",
+            definition: null,
+          },
           {
             key: "onHand",
             label: "On hand",
@@ -255,18 +284,57 @@ describe("ReportView table on a phone", () => {
         table: {
           ...wide().table,
           sort: { key: "product", direction: "asc" },
-          rows: [{ key: "r", cells: ["Trail Shoe", "Blue / 9", "TS-9", "14"] }],
+          rows: [
+            {
+              key: "r",
+              cells: ["Trail Shoe", "Blue / 9", "TS-9", "Main shop", "14"],
+            },
+          ],
         },
       }),
     );
     const computer = out.slice(0, out.indexOf("none, auto"));
     const phone = out.slice(out.indexOf("none, auto"));
-    expect(phone).toContain("Blue / 9 · TS-9");
-    expect(computer).not.toContain("Blue / 9 · TS-9");
-    expect(computer).toContain(">Variant</s-link>");
+    // Folded under the name, so no Variant or SKU column on a computer.
+    expect(computer).toContain("Blue / 9 · TS-9");
+    expect(computer).not.toContain(">Variant</s-link>");
+    expect(computer).not.toContain(">SKU</s-link>");
+    // Sorting by them is still possible: the pick list is above the table on a computer too.
+    expect(computer).toContain('label="Sort rows by"');
+    expect(computer).toContain("SKU, ascending");
+    // The location keeps its column on a computer and joins the subtitle on a phone.
+    expect(computer).toContain(">Location</s-link>");
+    expect(computer).not.toContain("Blue / 9 · TS-9 · Main shop");
+    expect(phone).toContain("Blue / 9 · TS-9 · Main shop");
     expect(phone.slice(0, phone.indexOf("More details"))).toContain(
       ">On hand<",
     );
+  });
+
+  it("keeps variant and SKU as columns when the card is not named by a product", () => {
+    const out = html(
+      page({
+        columns: [
+          {
+            key: "po",
+            label: "Purchase order",
+            kind: "text",
+            definition: null,
+          },
+          { key: "sku", label: "SKU", kind: "text", definition: null },
+          { key: "units", label: "Units", kind: "integer", definition: null },
+        ],
+        table: {
+          ...wide().table,
+          sort: { key: "po", direction: "asc" },
+          rows: [{ key: "r", cells: ["PO-1", "TS-9", "5"] }],
+        },
+      }),
+    );
+    const computer = out.slice(0, out.indexOf("none, auto"));
+    expect(computer).toContain(">SKU</s-link>");
+    // A PO number is short, so the name column gets no extra width.
+    expect(computer).toContain('minInlineSize="0px"');
   });
 
   it("leaves blank variant and SKU cells out of the subtitle", () => {

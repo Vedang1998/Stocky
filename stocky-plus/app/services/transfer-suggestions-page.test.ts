@@ -556,7 +556,7 @@ describe("Suggested transfers: what the page shows", () => {
 
     expect(html).toContain("No location can spare these");
     expect(html).toContain("No other location can spare any of them.");
-    expect(html).toContain('href="/app/replenishment"');
+    expect(html).toContain('href="/app/replenishment/live"');
     expect(html).not.toContain("Start a draft transfer");
     expect(html).not.toContain("Spare there");
   });

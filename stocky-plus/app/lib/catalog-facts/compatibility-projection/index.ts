@@ -5,8 +5,6 @@ export {
   COMPATIBILITY_PROJECTION_MAX_BATCH_SIZE,
   LEGACY_VARIANT_TITLE_SEPARATOR,
   LEGACY_WEIGHT_DECIMAL_PLACES,
-  TOMBSTONE_DISTINCT_LOCATION_PAGE_SIZE,
-  TOMBSTONE_WRITE_CHUNK_SIZE,
 } from "./constants";
 export { normalizeRebuildCursor } from "./cursor";
 export {
@@ -15,12 +13,13 @@ export {
   RETRYABLE_PRISMA_ERROR_CODES,
 } from "./errors";
 export { createTenantDbLegacyWriter } from "./legacy-writer";
-export type { TombstoneLocationObserver } from "./legacy-writer";
+export { projectInventoryLevelPage, projectVariantPage } from "./page";
+export type { ProjectedPage } from "./page";
 export {
-  mapInventoryLevelToLegacySnapshot,
   mapLegacyVariantTitle,
   mapLegacyWeight,
   mapVariantToLegacyCache,
+  requireKnownInventoryLevel,
   selectLiveInventoryItem,
 } from "./mapping";
 export {
@@ -28,7 +27,6 @@ export {
   coerceCanonicalVariant,
   projectCompatibilityFromCanonicalFacts,
 } from "./project";
-export { legacySnapshotDate } from "./snapshot-date";
 export type {
   CompatibilityProjectionIdentity,
   CompatibilityProjectionRequest,
@@ -37,6 +35,5 @@ export type {
   LegacyCompatibilityWriter,
   PoisonHaltDisposition,
   ShopRebuildCursor,
-  SnapshotProjectionPlan,
   VariantProjectionPlan,
 } from "./types";

@@ -10,6 +10,10 @@ const countAtPos = vi.fn();
 vi.mock("../../tenant/require-pos-tenant.server", () => ({
   requirePosTenant: (...args: unknown[]) => requirePosTenant(...args),
 }));
+vi.mock("./pos-access.server", async (original) => ({
+  ...(await original<typeof import("./pos-access.server")>()),
+  planLeavesOutPos: async () => false,
+}));
 vi.mock("./pos-rate-limit.server", () => ({
   checkPosRateLimit: (...args: unknown[]) => checkPosRateLimit(...args),
 }));

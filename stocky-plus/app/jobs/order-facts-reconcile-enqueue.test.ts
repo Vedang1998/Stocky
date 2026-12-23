@@ -109,6 +109,10 @@ describe("enqueueOrderFactsReconcile with a nightly key", () => {
       reason: "already_pending",
       pending: { jobId: "job-2", state: "RUNNING", createdAt },
     });
+    // With two in the way, the oldest: its age says whether the shop is stuck.
+    expect(findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({ orderBy: { createdAt: "asc" } }),
+    );
     expect(createDurableJob).not.toHaveBeenCalled();
   });
 

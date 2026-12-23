@@ -157,6 +157,36 @@ export const CATALOG_FACT_PRODUCT_VARIANT_QUERY = `#graphql
   }
 `;
 
+export const CATALOG_FACT_PRODUCT_VARIANTS_QUERY = `#graphql
+  query CatalogFactProductVariants($ids: [ID!]!) {
+    nodes(ids: $ids) {
+      ... on ProductVariant {
+        id
+        legacyResourceId
+        title
+        displayName
+        sku
+        barcode
+        position
+        price
+        compareAtPrice
+        selectedOptions {
+          name
+          value
+        }
+        product {
+          id
+        }
+        inventoryItem {
+          id
+        }
+        createdAt
+        updatedAt
+      }
+    }
+  }
+`;
+
 export const CATALOG_FACT_INVENTORY_ITEM_QUERY = `#graphql
   query CatalogFactInventoryItem($id: ID!, $includeUnitCost: Boolean!) {
     inventoryItem(id: $id) {
@@ -280,6 +310,7 @@ export const CANONICAL_ADMIN_READ_QUERY_DOCUMENTS = [
   CATALOG_FACT_PRODUCT_QUERY,
   CATALOG_FACT_PRODUCT_COLLECTIONS_QUERY,
   CATALOG_FACT_PRODUCT_VARIANT_QUERY,
+  CATALOG_FACT_PRODUCT_VARIANTS_QUERY,
   CATALOG_FACT_INVENTORY_ITEM_QUERY,
   CATALOG_FACT_UNIT_COST_PREFLIGHT_QUERY,
   CATALOG_FACT_INVENTORY_LEVEL_BY_PAIR_QUERY,

@@ -19,6 +19,15 @@ export function LookupError({
   );
 }
 
+/** Not an error: the store's plan leaves ProPo in POS out. */
+export function NotIncluded({ message }: { message: string }) {
+  return (
+    <s-banner heading="Not part of this store’s plan" tone="info">
+      <s-text>{message}</s-text>
+    </s-banner>
+  );
+}
+
 export function identifiers(variant: ResolvedVariant): string {
   const parts = [];
   if (variant.sku) parts.push(`SKU ${variant.sku}`);
