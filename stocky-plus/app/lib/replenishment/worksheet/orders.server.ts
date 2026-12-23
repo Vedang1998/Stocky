@@ -65,29 +65,94 @@ type PendingLine = {
   supplierCostCurrencyCode: string | null;
 };
 
+const PENDING_LINE_SELECT = {
+  id: true,
+  variantGid: true,
+  orderQuantity: true,
+  supplierId: true,
+  supplierName: true,
+  supplierCostAmount: true,
+  supplierCostCurrencyCode: true,
+} as const;
+
+/** Most ticked rows one request may turn into orders: a few pages of rows. */
+export const MAX_TICKED_LINES = 500;
+
+/**
+ * Which unordered rows go on orders: every row of the chosen suppliers, or
+ * only the rows the merchant ticked, each on its own supplier's order.
+ */
+export type OrderSelection =
+  | { kind: "suppliers"; supplierIds: readonly string[] }
+  | { kind: "lines"; lineIds: readonly string[] };
+
 async function loadPendingLines(
   db: TenantDb,
   worksheetId: string,
-  supplierId?: string,
+  filter: { supplierId?: string; lineIds?: readonly string[] } = {},
 ): Promise<PendingLine[]> {
   return db.replenishmentWorksheetLine.findMany({
     where: {
       worksheetId,
       orderQuantity: { gt: 0 },
       purchaseOrderId: null,
-      ...(supplierId ? { supplierId } : {}),
+      ...(filter.supplierId ? { supplierId: filter.supplierId } : {}),
+      ...(filter.lineIds ? { id: { in: [...filter.lineIds] } } : {}),
     },
-    select: {
-      id: true,
-      variantGid: true,
-      orderQuantity: true,
-      supplierId: true,
-      supplierName: true,
-      supplierCostAmount: true,
-      supplierCostCurrencyCode: true,
-    },
+    select: PENDING_LINE_SELECT,
     orderBy: [{ productTitle: "asc" }, { variantTitle: "asc" }, { id: "asc" }],
   });
+}
+
+export type PendingSelection = {
+  /** Unordered rows with a quantity, by supplier, in worksheet order. */
+  bySupplier: Map<string, PendingLine[]>;
+  /** Selected rows with a quantity to order but no supplier to order from. */
+  withoutSupplier: number;
+};
+
+/** The unordered rows a selection would put on purchase orders. */
+export async function loadPendingSelection(
+  db: TenantDb,
+  worksheetId: string,
+  selection: OrderSelection,
+): Promise<PendingSelection> {
+  const bySupplier = new Map<string, PendingLine[]>();
+  if (selection.kind === "suppliers") {
+    for (const supplierId of new Set(selection.supplierIds)) {
+      const lines = await loadPendingLines(db, worksheetId, { supplierId });
+      if (lines.length > 0) bySupplier.set(supplierId, lines);
+    }
+    return { bySupplier, withoutSupplier: 0 };
+  }
+
+  const lineIds = [...new Set(selection.lineIds)];
+  if (lineIds.length > MAX_TICKED_LINES) {
+    throw new WorksheetError(
+      "invalid_settings",
+      `Tick up to ${MAX_TICKED_LINES.toLocaleString("en-US")} rows at a time.`,
+    );
+  }
+  let withoutSupplier = 0;
+  for (const line of await loadPendingLines(db, worksheetId, { lineIds })) {
+    if (!line.supplierId) {
+      withoutSupplier += 1;
+      continue;
+    }
+    const lines = bySupplier.get(line.supplierId);
+    if (lines) lines.push(line);
+    else bySupplier.set(line.supplierId, [line]);
+  }
+  return { bySupplier, withoutSupplier };
+}
+
+/** Draft orders a selection makes, counting suppliers too big for one order. */
+export function draftOrderCount(selection: PendingSelection, maxLinesPerOrder: number): number {
+  let orders = 0;
+  for (const lines of selection.bySupplier.values()) {
+    orders += Math.ceil(lines.length / maxLinesPerOrder);
+  }
+  return orders;
 }
 
 /** What creating purchase orders from the worksheet would produce right now. */
@@ -240,20 +305,21 @@ function creationKey(
 }
 
 /**
- * Creates draft purchase orders for the chosen suppliers from the
- * worksheet's unordered rows, then links each row to its order. A supplier
+ * Creates draft purchase orders from the worksheet's unordered rows in the
+ * selection, one per supplier, then links each row to its order. A supplier
  * with more rows than one order holds gets several orders.
  *
- * Safe to repeat: if a request fails after an order was created but before
- * its rows were linked, the next attempt gets the same order back from
- * purchasing and finishes the links.
+ * Safe to repeat with the same rows: if a request fails after an order was
+ * created but before its rows were linked, the next attempt gets the same
+ * order back from purchasing and finishes the links. A next attempt with
+ * other rows ticked makes a new order, and the first draft stays.
  */
 export async function createDraftOrders(
   db: TenantDb,
   purchasing: DraftOrderPort,
   input: {
     worksheet: { id: string; scopeKey: string };
-    supplierIds: readonly string[];
+    selection: PendingSelection;
     locationGid: string | null;
   },
 ): Promise<CreatedOrder[]> {
@@ -261,8 +327,7 @@ export async function createDraftOrders(
   const locationGid = await resolveDestination(db, worksheet.scopeKey, input.locationGid);
   const created: CreatedOrder[] = [];
 
-  for (const supplierId of new Set(input.supplierIds)) {
-    const pending = await loadPendingLines(db, worksheet.id, supplierId);
+  for (const [supplierId, pending] of input.selection.bySupplier) {
     for (let start = 0; start < pending.length; start += purchasing.maxLinesPerOrder) {
       const lines = pending.slice(start, start + purchasing.maxLinesPerOrder);
       const order = await purchasing.create({

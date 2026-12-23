@@ -1107,6 +1107,17 @@ export const TRANSITION_EVENTS: Record<Exclude<PurchaseOrderAction, "delete">, s
   unarchive: "purchase_order.unarchived",
 };
 
+/**
+ * Opens the forecast rows that went on an order which no longer stands, so
+ * they can be ordered again and never name a later order given its number.
+ */
+async function releaseForecastRows(tx: TenantDb, purchaseOrderId: string): Promise<void> {
+  await tx.replenishmentWorksheetLine.updateMany({
+    where: { purchaseOrderId },
+    data: { purchaseOrderId: null, purchaseOrderNumber: null },
+  });
+}
+
 function toStateError(error: unknown): never {
   if (error instanceof PurchaseOrderStateError) {
     throw new PurchasingError("invalid_state", error.message);
@@ -1159,7 +1170,12 @@ export async function transitionPurchaseOrder(
       data.sentVersion = po.version;
     }
     if (action === "markOrdered") data.orderedAt = now;
-    if (action === "cancel") data.cancelledAt = now;
+    if (action === "cancel") {
+      data.cancelledAt = now;
+      await releaseForecastRows(tx, po.id);
+      // Ordering the same rows again must make a new order, not find this one.
+      if (po.creationKey?.startsWith("replenishment:")) data.creationKey = null;
+    }
     if (action === "close") data.closedAt = now;
     if (action === "archive") data.archivedAt = now;
     if (action === "unarchive") data.archivedAt = null;
@@ -1196,6 +1212,7 @@ export async function deletePurchaseOrderDraft(
     } catch (error) {
       toStateError(error);
     }
+    await releaseForecastRows(tx, po.id);
     await tx.purchaseOrder.delete({ where: { id: po.id } });
     await recordPurchasingEvent(tx, {
       subjectType: "PURCHASE_ORDER",

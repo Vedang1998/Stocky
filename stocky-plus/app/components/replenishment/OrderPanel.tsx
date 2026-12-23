@@ -2,12 +2,9 @@ import { useState } from "react";
 import { useFetcher } from "react-router";
 import { useChangesLocked } from "./changes-locked";
 import { formatMoney } from "../../lib/decimal-format";
+import { plural } from "./format";
 import type { OrderGroup } from "../../lib/replenishment/worksheet/orders.server";
 import type { WorksheetActionResult } from "./types";
-
-function plural(count: number, one: string, many: string): string {
-  return `${count.toLocaleString("en-US")} ${count === 1 ? one : many}`;
-}
 
 function estimatedCost(group: OrderGroup): string {
   if (group.costByCurrency.length === 0) return "No supplier costs";
@@ -17,6 +14,103 @@ function estimatedCost(group: OrderGroup): string {
   return group.linesWithoutCost > 0
     ? `${totals}, plus ${plural(group.linesWithoutCost, "row", "rows")} without a cost`
     : totals;
+}
+
+type CreateOrdersResult = Extract<WorksheetActionResult, { intent: "createOrders" }>;
+
+/** What creating draft purchase orders did, or why nothing was created. */
+export function OrderResult({ result }: { result: CreateOrdersResult | null }) {
+  if (!result) return null;
+  const changedLines = result.ok
+    ? result.orders.reduce((count, order) => count + order.changedLines, 0)
+    : 0;
+  return (
+    <>
+      {result.ok && result.orders.length > 0 && (
+        <s-banner
+          tone="success"
+          heading={
+            result.orders.length === 1
+              ? `Draft purchase order ${result.orders[0].purchaseOrderNumber} created`
+              : `${result.orders.length} draft purchase orders created`
+          }
+        >
+          <s-stack direction="block" gap="small-200">
+            <s-unordered-list>
+              {result.orders.map((order) => (
+                <s-list-item key={order.purchaseOrderId}>
+                  {order.purchaseOrderNumber} for {order.supplierName},{" "}
+                  {plural(order.lines, "row", "rows")}
+                </s-list-item>
+              ))}
+            </s-unordered-list>
+            <s-link href="/app/purchase-orders">Review and send them in Purchase orders</s-link>
+          </s-stack>
+        </s-banner>
+      )}
+      {changedLines > 0 && (
+        <s-banner tone="warning" heading="Some rows changed while the order was being created">
+          <s-paragraph>
+            {plural(changedLines, "row is", "rows are")} on a new draft at the earlier quantity
+            but still open here. Check the draft before ordering{" "}
+            {changedLines === 1 ? "it" : "them"} again.
+          </s-paragraph>
+        </s-banner>
+      )}
+      {result.ok && result.orders.length === 0 && (
+        <s-banner tone="info">
+          <s-paragraph>
+            Those rows were already on a purchase order, so nothing new was created.
+          </s-paragraph>
+        </s-banner>
+      )}
+      {!result.ok && (
+        <s-banner tone="critical" heading="No purchase order was created">
+          <s-paragraph>{result.message}</s-paragraph>
+        </s-banner>
+      )}
+    </>
+  );
+}
+
+type Location = { gid: string; name: string };
+
+/**
+ * Where new drafts are delivered: fixed for a one-location worksheet,
+ * otherwise chosen from the store's active locations.
+ */
+export function DeliveryLocation({
+  destination,
+  locations,
+  value,
+  onChange,
+}: {
+  destination: Location | null;
+  locations: Location[];
+  value: string;
+  onChange: (locationGid: string) => void;
+}) {
+  if (destination) return <s-text>Deliver to {destination.name}.</s-text>;
+  return locations.length === 0 ? (
+    <s-banner tone="warning">
+      <s-paragraph>
+        Your store has no active location to deliver to. Purchase orders can be created
+        once locations have synced from Shopify.
+      </s-paragraph>
+    </s-banner>
+  ) : (
+    <s-select
+      label="Deliver to"
+      value={value}
+      onChange={(event) => onChange(event.currentTarget.value)}
+    >
+      {locations.map((location) => (
+        <s-option key={location.gid} value={location.gid}>
+          {location.name}
+        </s-option>
+      ))}
+    </s-select>
+  );
 }
 
 /**
@@ -41,9 +135,6 @@ export function OrderPanel({
   const result = fetcher.data?.intent === "createOrders" ? fetcher.data : null;
   const busy = fetcher.state !== "idle";
   const locked = useChangesLocked();
-  const changedLines = result?.ok
-    ? result.orders.reduce((count, order) => count + order.changedLines, 0)
-    : 0;
   const submitted = fetcher.formData?.getAll("supplierId") ?? [];
 
   const create = (supplierIds: string[]) => {
@@ -57,49 +148,7 @@ export function OrderPanel({
   return (
     <s-section heading="Purchase orders">
       <s-stack direction="block" gap="base">
-        {result?.ok && result.orders.length > 0 && (
-          <s-banner
-            tone="success"
-            heading={
-              result.orders.length === 1
-                ? `Draft purchase order ${result.orders[0].purchaseOrderNumber} created`
-                : `${result.orders.length} draft purchase orders created`
-            }
-          >
-            <s-stack direction="block" gap="small-200">
-              <s-unordered-list>
-                {result.orders.map((order) => (
-                  <s-list-item key={order.purchaseOrderId}>
-                    {order.purchaseOrderNumber} for {order.supplierName},{" "}
-                    {plural(order.lines, "row", "rows")}
-                  </s-list-item>
-                ))}
-              </s-unordered-list>
-              <s-link href="/app/purchase-orders">Review and send them in Purchase orders</s-link>
-            </s-stack>
-          </s-banner>
-        )}
-        {changedLines > 0 && (
-          <s-banner tone="warning" heading="Some rows changed while the order was being created">
-            <s-paragraph>
-              {plural(changedLines, "row is", "rows are")} on a new draft at the earlier quantity
-              but still open here. Check the draft before ordering{" "}
-              {changedLines === 1 ? "it" : "them"} again.
-            </s-paragraph>
-          </s-banner>
-        )}
-        {result?.ok && result.orders.length === 0 && (
-          <s-banner tone="info">
-            <s-paragraph>
-              Those rows were already on a purchase order, so nothing new was created.
-            </s-paragraph>
-          </s-banner>
-        )}
-        {result && !result.ok && (
-          <s-banner tone="critical" heading="No purchase order was created">
-            <s-paragraph>{result.message}</s-paragraph>
-          </s-banner>
-        )}
+        <OrderResult result={result} />
 
         {groups.length === 0 ? (
           <s-paragraph>
@@ -109,28 +158,12 @@ export function OrderPanel({
           </s-paragraph>
         ) : (
           <>
-            {destination ? (
-              <s-text>Deliver to {destination.name}.</s-text>
-            ) : locations.length === 0 ? (
-              <s-banner tone="warning">
-                <s-paragraph>
-                  Your store has no active location to deliver to. Purchase orders can be created
-                  once locations have synced from Shopify.
-                </s-paragraph>
-              </s-banner>
-            ) : (
-              <s-select
-                label="Deliver to"
-                value={locationGid}
-                onChange={(event) => setLocationGid(event.currentTarget.value)}
-              >
-                {locations.map((location) => (
-                  <s-option key={location.gid} value={location.gid}>
-                    {location.name}
-                  </s-option>
-                ))}
-              </s-select>
-            )}
+            <DeliveryLocation
+              destination={destination}
+              locations={locations}
+              value={locationGid}
+              onChange={setLocationGid}
+            />
 
             <s-table>
               <s-table-header-row>
