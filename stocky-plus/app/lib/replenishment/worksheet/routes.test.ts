@@ -18,7 +18,6 @@ const mocks = vi.hoisted(() => ({
   streamWorksheetLines: vi.fn(),
   getOrderGroups: vi.fn(),
   createDraftOrders: vi.fn(),
-  checkPurchaseOrderAllowance: vi.fn(),
   previewLineSuggestion: vi.fn(),
   draftOrderPort: vi.fn(),
   saveWorksheetColumns: vi.fn(),
@@ -80,9 +79,6 @@ vi.mock("../rules.server", async (original) => ({
 vi.mock("./orders.server", () => ({
   getOrderGroups: mocks.getOrderGroups,
   createDraftOrders: mocks.createDraftOrders,
-}));
-vi.mock("./order-limit.server", () => ({
-  checkPurchaseOrderAllowance: mocks.checkPurchaseOrderAllowance,
 }));
 vi.mock("./preview.server", () => ({ previewLineSuggestion: mocks.previewLineSuggestion }));
 vi.mock("../settings.server", async (original) => ({
@@ -172,7 +168,6 @@ beforeEach(() => {
   mocks.entitlements.mockResolvedValue(ACTIVE);
   mocks.getWorksheet.mockResolvedValue(WORKSHEET);
   mocks.draftOrderPort.mockReturnValue({ maxLinesPerOrder: 1000, create: vi.fn() });
-  mocks.checkPurchaseOrderAllowance.mockResolvedValue({ allowed: true });
 });
 
 describe("worksheet page loader", () => {
@@ -466,20 +461,7 @@ describe("worksheet page action", () => {
   });
 
   describe("createOrders", () => {
-    const groups = (lines: number[]) => ({
-      groups: lines.map((count, index) => ({
-        supplierId: `sup_${index + 1}`,
-        supplierName: `Supplier ${index + 1}`,
-        lines: count,
-        units: count,
-        costByCurrency: [],
-        linesWithoutCost: count,
-      })),
-      linesWithoutSupplier: 0,
-    });
-
     it("creates orders for the chosen suppliers at the chosen location", async () => {
-      mocks.getOrderGroups.mockResolvedValue(groups([3, 2]));
       mocks.createDraftOrders.mockResolvedValue([{ purchaseOrderNumber: "PO-1001" }]);
 
       const result = await action(
@@ -501,33 +483,10 @@ describe("worksheet page action", () => {
       );
     });
 
-    it("counts every order the request would create against the plan allowance", async () => {
-      // 2,500 rows for one supplier need three orders; the unchosen supplier needs none.
-      mocks.getOrderGroups.mockResolvedValue(groups([2500, 10, 1]));
-      mocks.createDraftOrders.mockResolvedValue([]);
-      await action(post({ intent: "createOrders", supplierId: ["sup_1", "sup_3"], locationGid: "gid://shopify/Location/1" }));
-      expect(mocks.checkPurchaseOrderAllowance).toHaveBeenCalledWith(
-        context.db,
-        ACTIVE,
-        4,
-        expect.any(Date),
-      );
-    });
-
-    it("creates nothing when the allowance would be passed", async () => {
-      mocks.getOrderGroups.mockResolvedValue(groups([1]));
-      mocks.checkPurchaseOrderAllowance.mockResolvedValue({ allowed: false, message: "None are left." });
-      await expect(
-        action(post({ intent: "createOrders", supplierId: "sup_1" })),
-      ).resolves.toEqual({ intent: "createOrders", ok: false, message: "None are left." });
-      expect(mocks.createDraftOrders).not.toHaveBeenCalled();
-    });
-
     it.each([
       new WorksheetError("location_not_found", "Choose the location the stock will be delivered to."),
       new PurchasingError("invalid_state", "This supplier is archived. Restore it before creating purchase orders."),
     ])("reports a problem the merchant can fix: $message", async (error) => {
-      mocks.getOrderGroups.mockResolvedValue(groups([1]));
       mocks.createDraftOrders.mockRejectedValue(error);
       await expect(
         action(post({ intent: "createOrders", supplierId: "sup_1" })),
@@ -535,7 +494,6 @@ describe("worksheet page action", () => {
     });
 
     it("lets an unexpected failure reach the error boundary", async () => {
-      mocks.getOrderGroups.mockResolvedValue(groups([1]));
       mocks.createDraftOrders.mockRejectedValue(new Error("database unavailable"));
       await expect(action(post({ intent: "createOrders", supplierId: "sup_1" }))).rejects.toThrow(
         "database unavailable",

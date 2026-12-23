@@ -5,6 +5,7 @@ import {
 } from "../../services/inventory-writes/plan-access.server";
 import type { AdminGraphQLClient } from "../../services/shopify-gql.server";
 import type { TenantDb } from "../../tenant/tenant-db.server";
+import { offlineAdmin } from "./pos-access.server";
 import { PosApiError } from "./pos-api.server";
 
 export const POS_NO_PLAN_MESSAGE =
@@ -52,9 +53,4 @@ export async function requirePosPlanFor(
     }
     throw error;
   }
-}
-
-async function offlineAdmin(shopDomain: string): Promise<AdminGraphQLClient> {
-  const { unauthenticated } = await import("../../shopify.server");
-  return (await unauthenticated.admin(shopDomain)).admin;
 }

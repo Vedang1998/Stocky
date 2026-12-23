@@ -50,7 +50,6 @@ import {
 } from "../lib/replenishment/worksheet/describe";
 import { WorksheetError } from "../lib/replenishment/worksheet/generate.server";
 import { loadSetupOptions } from "../lib/replenishment/worksheet/options.server";
-import { checkPurchaseOrderAllowance } from "../lib/replenishment/worksheet/order-limit.server";
 import { createDraftOrders, getOrderGroups } from "../lib/replenishment/worksheet/orders.server";
 import { previewLineSuggestion } from "../lib/replenishment/worksheet/preview.server";
 import {
@@ -382,14 +381,6 @@ export const action = async ({
         admin,
         today: localDateOf(now, worksheet.timeZone),
       });
-      const { groups } = await getOrderGroups(db, worksheet.id);
-      const requested = groups
-        .filter((group) => supplierIds.includes(group.supplierId))
-        .reduce((count, group) => count + Math.ceil(group.lines / port.maxLinesPerOrder), 0);
-      if (requested > 0) {
-        const allowance = await checkPurchaseOrderAllowance(db, entitlements, requested, now);
-        if (!allowance.allowed) return { intent, ok: false, message: allowance.message };
-      }
       const orders = await createDraftOrders(db, port, {
         worksheet: { id: worksheet.id, scopeKey: worksheet.scopeKey },
         supplierIds,

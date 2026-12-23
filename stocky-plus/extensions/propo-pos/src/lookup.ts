@@ -1,4 +1,5 @@
 import type {
+  AccessResponse,
   ApiErrorBody,
   ResolvedVariant,
   ScanMatchField,
@@ -11,6 +12,8 @@ export type LookupView =
   | { kind: "idle" }
   | { kind: "loading"; label: string }
   | { kind: "error"; message: string }
+  /** The store's plan leaves ProPo in POS out; trying again changes nothing. */
+  | { kind: "not_included"; message: string }
   | { kind: "invalid" }
   | { kind: "unknown"; code: string }
   | {
@@ -29,7 +32,7 @@ export type LookupView =
       loadedAt: number;
     };
 
-export type ErrorView = Extract<LookupView, { kind: "error" }>;
+export type ErrorView = Extract<LookupView, { kind: "error" | "not_included" }>;
 export type StockView = Extract<LookupView, { kind: "stock" }>;
 
 type FetchLike = (
@@ -80,7 +83,7 @@ async function errorView(
   if (response.status === 403) {
     const body = (await response.json().catch(() => null)) as ApiErrorBody | null;
     return {
-      kind: "error",
+      kind: body?.error?.code === "plan_not_included" ? "not_included" : "error",
       message: body?.error?.message || MESSAGES.unavailable,
     };
   }
@@ -110,6 +113,16 @@ async function request<T>(
     if (isAbort(error)) return null;
     return { ok: false, view: { kind: "error", message: MESSAGES.failed } };
   }
+}
+
+/**
+ * Why the store's plan leaves ProPo in POS out, or null when it does not. Any
+ * other failure is null too: the screen staff open next reports it.
+ */
+export async function planRefusal(fetchImpl: FetchLike): Promise<string | null> {
+  const result = await request<AccessResponse>(fetchImpl, "/api/pos/access", undefined);
+  if (result === null || result.ok) return null;
+  return result.view.kind === "not_included" ? result.view.message : null;
 }
 
 export async function lookupCode(

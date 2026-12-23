@@ -4,6 +4,7 @@ import type { LoaderFunctionArgs } from "react-router";
 import type { PrismaClient } from "@prisma/client";
 import type { JwtPayload } from "@shopify/shopify-api";
 import IORedis from "ioredis";
+import { persistEntitlementSnapshot } from "../../billing/entitlements.server";
 import { requireRedisUrl } from "../../jobs/queue.server";
 import {
   POS_STAFF_LIMIT,
@@ -462,6 +463,49 @@ describe("POS tenant authority", () => {
       expect(response.status).toBe(403);
       expect(response.headers.get("Access-Control-Allow-Origin")).toBe("*");
       expect((await response.json()).error.code).toBe("forbidden");
+    });
+
+    it("closes POS to a shop that moves down to Essentials, keeps its records, and opens it again on Growth", async () => {
+      await seedCatalogVariant(prisma, shopAId, "1001", BARCODE);
+      await seedCatalogVariant(prisma, shopBId, "2001", BARCODE);
+      const { db } = await requirePosTenant({
+        request: posRequest(),
+        authenticatePos: posAuth(),
+        apiKey: API_KEY,
+      });
+      const move = (subscriptionPlan: string) =>
+        persistEntitlementSnapshot(db, {
+          subscriptionActive: true,
+          subscriptionPlan,
+          subscriptionEndsAt: null,
+          trialEndsAt: null,
+        });
+      const scanAs = (shopDomain: string) =>
+        scan(signedRequest(`/api/pos/scan?code=${BARCODE}`, signSessionToken(shopDomain)));
+      const count = await prisma.stocktake.create({
+        data: { shop: SHOP_A_DOMAIN, shopId: shopAId, locationId: "1001", name: "Shelf count" },
+      });
+      try {
+        await move("growth");
+        expect((await scanAs(SHOP_A_DOMAIN)).status).toBe(200);
+
+        await move("essentials");
+        const refused = await scanAs(SHOP_A_DOMAIN);
+        expect(refused.status).toBe(403);
+        expect(refused.headers.get("Access-Control-Allow-Origin")).toBe("*");
+        expect((await refused.json()).error.code).toBe("plan_not_included");
+        // One shop's plan never decides for another.
+        expect((await scanAs(SHOP_B_DOMAIN)).status).toBe(200);
+        expect(await db.stocktake.findUnique({ where: { id: count.id } })).toMatchObject({
+          name: "Shelf count",
+        });
+
+        await move("growth");
+        expect((await scanAs(SHOP_A_DOMAIN)).status).toBe(200);
+      } finally {
+        await prisma.stocktake.deleteMany({ where: { id: count.id } });
+        await prisma.shopSettings.deleteMany({ where: { shopId: shopAId } });
+      }
     });
 
     it("refuses an uninstalled shop even with a still-valid token", async () => {
