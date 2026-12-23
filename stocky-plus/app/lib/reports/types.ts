@@ -89,6 +89,13 @@ export type ReportData<Row> = {
   facets: ReadonlyArray<ReportFacet<Row>>;
   /** Column keys the free-text search matches against. */
   searchKeys: readonly string[];
+  /**
+   * Column keys to show right after the name column on screen, in the order
+   * the columns have here. Only the on-screen table moves: the CSV keeps the
+   * column order above. For the figures a report is opened for, so they stay
+   * in view on a wide report.
+   */
+  screenFirst?: readonly string[];
   /** Headline figures for the rows on screen, after filters and search. */
   summarize: (rows: readonly Row[]) => ReportTile[];
   notices: ReportNotice[];
@@ -102,7 +109,19 @@ export type ReportData<Row> = {
   dataAsOf: Date | "live" | null;
 };
 
-export type ReportGroup = "Sales" | "Inventory";
+export type ReportGroup =
+  | "Sales"
+  | "Stock"
+  | "Purchasing and suppliers"
+  | "Counts and movements"
+  | "Data quality";
+
+/** What an empty report tells the merchant, for the few reports where the usual advice is wrong. */
+export type ReportEmptyState = {
+  text: string;
+  /** False when a longer date range cannot help, such as a report on one day. Defaults to true. */
+  widenRange?: boolean;
+};
 
 export type ReportDefinition<Row> = {
   id: string;
@@ -110,6 +129,7 @@ export type ReportDefinition<Row> = {
   description: string;
   group: ReportGroup;
   usesDateRange: boolean;
+  empty?: ReportEmptyState;
   /** Reads imported order history, so it warns while that is missing or arriving. */
   usesOrderHistory?: boolean;
   /** Range shown until the merchant picks one; the last 30 complete days when unset. */

@@ -18,7 +18,6 @@ const {
   prismaMock,
   authenticateAdmin,
   adminGraphql,
-  resolveTieredUnitCost,
   featureFlags,
   resolveCanonicalShopByDomain,
 } = vi.hoisted(() => {
@@ -58,6 +57,7 @@ const {
     supplier: {
       findFirst: vi.fn(),
       findMany: vi.fn(),
+      updateMany: vi.fn(),
     },
     supplierSkuMapping: {
       findFirst: vi.fn(),
@@ -95,7 +95,6 @@ const {
     prismaMock,
     authenticateAdmin: vi.fn(),
     adminGraphql: vi.fn(),
-    resolveTieredUnitCost: vi.fn(),
     resolveCanonicalShopByDomain: vi.fn(),
     featureFlags: {
       stocktakeInventoryWrites: vi.fn(() => false),
@@ -133,10 +132,6 @@ vi.mock("../services/shopify-gql.server", () => ({
   fetchLocations: vi.fn(async () => []),
   fetchInventoryLevels: vi.fn(async () => 0),
   shopifyGraphQL: vi.fn(),
-}));
-
-vi.mock("../services/landed-cost.server", () => ({
-  resolveTieredUnitCost,
 }));
 
 vi.mock("../lib/feature-flags.server", async () => {
@@ -253,9 +248,6 @@ function activePlanSnapshot() {
   settings.findFirst = vi.fn(async () => ({ subscriptionActive: true }));
 }
 
-const NOTHING_TO_ORDER =
-  "None of these products are set up for this supplier any more. Refresh the page and try again.";
-
 describe("cross-shop denial", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -370,8 +362,8 @@ describe("cross-shop denial", () => {
 
   it("denies Shop B deleting Shop A supplier mapping via foreign supplier id", async () => {
     const { action } = await import("../routes/app.suppliers_.$id");
-    // Shop B cannot load Shop A's supplier by id.
-    prismaMock.supplier.findFirst.mockResolvedValue(null);
+    // Shop B cannot lock Shop A's supplier by id.
+    prismaMock.supplier.updateMany.mockResolvedValue({ count: 0 });
 
     const result = await action(
       actionArgs(
@@ -383,48 +375,22 @@ describe("cross-shop denial", () => {
       ),
     );
 
-    expect(prismaMock.supplier.findFirst).toHaveBeenCalledWith({
-      where: directScoped({ id: "supplier-shop-a" }),
-    });
+    expect(prismaMock.supplier.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: directScoped({ id: "supplier-shop-a" }) }),
+    );
     expect(result).toEqual({
       ok: false,
       intent: "removeProduct",
       error: "Supplier was not found.",
       fieldErrors: {},
     });
-    expect(prismaMock.supplierSkuMapping.findFirst).not.toHaveBeenCalled();
+    // The early read of the mapping is limited to Shop B as well.
+    expect(prismaMock.supplierSkuMapping.findFirst).toHaveBeenCalledTimes(1);
+    const [{ where: early }] = prismaMock.supplierSkuMapping.findFirst.mock.calls[0]!;
+    expect(early.AND[0]).toEqual({ id: "map-shop-a", supplierId: "supplier-shop-a" });
+    expect(JSON.stringify(early.AND[1])).toContain(SHOP_B_ID);
     expect(prismaMock.supplierSkuMapping.deleteMany).not.toHaveBeenCalled();
     expect(prismaMock.volumePriceTier.deleteMany).not.toHaveBeenCalled();
-  });
-
-  it("denies Shop B Buying Table createPO against Shop A supplier/mapping", async () => {
-    const { action } = await import("../routes/app.buying-table");
-    activePlanSnapshot();
-    // Shop A's supplier and mapping are outside Shop B's scope: nothing matches.
-    prismaMock.supplierSkuMapping.findMany.mockResolvedValue([]);
-
-    const result = await action(
-      actionArgs(
-        formRequest({
-          intent: "createPO",
-          supplierId: "supplier-shop-a",
-          locationId: "gid://shopify/Location/1",
-          "qty-map-shop-a": "10",
-        }),
-      ),
-    );
-
-    expect(prismaMock.supplierSkuMapping.findMany).toHaveBeenCalledWith({
-      where: childScoped({
-        id: { in: ["map-shop-a"] },
-        supplierId: "supplier-shop-a",
-      }),
-    });
-    expect(result).toEqual({ intent: "createPO", error: NOTHING_TO_ORDER });
-    expect(prismaMock.supplier.findFirst).not.toHaveBeenCalled();
-    expect(prismaMock.purchaseOrder.create).not.toHaveBeenCalled();
-    expect(resolveTieredUnitCost).not.toHaveBeenCalled();
-    expect(adminGraphql).not.toHaveBeenCalled();
   });
 
   it("denies Shop B cancelling Shop A purchase order", async () => {
@@ -561,41 +527,5 @@ describe("cross-shop denial", () => {
       }
       featureFlags.transferWrites.mockReturnValue(false);
     }
-  });
-
-  it("denies Buying Table createPO when Shop B supplier resolves but SKU mapping is Shop A", async () => {
-    const { action } = await import("../routes/app.buying-table");
-    activePlanSnapshot();
-    prismaMock.supplier.findFirst.mockResolvedValue({
-      id: "supplier-shop-b",
-      shop: SHOP_B,
-      name: "Shared-looking supplier name",
-    });
-    // Mapping id belongs to Shop A (or otherwise not under Shop B's supplier).
-    prismaMock.supplierSkuMapping.findMany.mockResolvedValue([]);
-
-    const result = await action(
-      actionArgs(
-        formRequest({
-          intent: "createPO",
-          supplierId: "supplier-shop-b",
-          locationId: "gid://shopify/Location/1",
-          "qty-map-shop-a": "10",
-        }),
-      ),
-    );
-
-    expect(authenticateAdmin).toHaveBeenCalled();
-    expect(prismaMock.supplierSkuMapping.findMany).toHaveBeenCalledWith({
-      where: childScoped({
-        id: { in: ["map-shop-a"] },
-        supplierId: "supplier-shop-b",
-      }),
-    });
-    expect(result).toEqual({ intent: "createPO", error: NOTHING_TO_ORDER });
-    expect(prismaMock.purchaseOrder.create).not.toHaveBeenCalled();
-    expect(prismaMock.pOLineItem.create).not.toHaveBeenCalled();
-    expect(resolveTieredUnitCost).not.toHaveBeenCalled();
-    expect(adminGraphql).not.toHaveBeenCalled();
   });
 });

@@ -19,7 +19,7 @@ const STAFF = { shopifyUserId: "42", displayName: null, channel: "ADMIN" };
 const UUID =
   /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
-const { service, context, fetchLocations, isInventoryWriteEnabled, page } =
+const { service, context, listSyncedLocations, isInventoryWriteEnabled, page } =
   vi.hoisted(() => ({
     service: {
       submitAdjustment: vi.fn(),
@@ -37,7 +37,7 @@ const { service, context, fetchLocations, isInventoryWriteEnabled, page } =
       },
       admin: { graphql: () => undefined },
     },
-    fetchLocations: vi.fn(),
+    listSyncedLocations: vi.fn(),
     isInventoryWriteEnabled: vi.fn(),
     page: { loaderData: {} as unknown, actionData: undefined as unknown },
   }));
@@ -85,7 +85,7 @@ vi.mock("./adjustments/adjustment-reasons.server", () => ownReasons);
 const shopClock = vi.hoisted(() => ({ readShopTimeZone: vi.fn() }));
 vi.mock("./inventory-writes/shop-clock.server", () => shopClock);
 
-vi.mock("./shopify-gql.server", () => ({ fetchLocations }));
+vi.mock("./inventory-writes/locations.server", () => ({ listSyncedLocations }));
 
 vi.mock("../lib/feature-flags.server", () => ({ isInventoryWriteEnabled }));
 
@@ -184,7 +184,7 @@ const LOADER_DATA = {
   submissionId: SUBMISSION,
   planActive: true,
   writesEnabled: true,
-  locations: [{ id: LOCATION, name: "Shop floor" }],
+  locations: [{ id: LOCATION, name: "Shop floor", isActive: true }],
   ownReasons: [] as Array<{ id: string; name: string; shopifyReason: string }>,
   history: [] as AdjustmentHistoryEntry[],
   olderCursor: null as string | null,
@@ -223,7 +223,9 @@ beforeEach(() => {
   context.db.shopSettings.findUnique.mockResolvedValue({
     subscriptionActive: true,
   });
-  fetchLocations.mockResolvedValue(LOADER_DATA.locations);
+  listSyncedLocations.mockResolvedValue(
+    LOADER_DATA.locations.map((l) => ({ ...l, countryCode: null })),
+  );
   isInventoryWriteEnabled.mockReturnValue(false);
   service.listAdjustments.mockResolvedValue([]);
   ownReasons.listOwnAdjustmentReasons.mockResolvedValue([]);
@@ -496,6 +498,25 @@ describe("Adjustments page loader", () => {
     expect(data.ownReasons).toEqual(reasons);
   });
 
+  it("hands over every stored location, not only the first 50", async () => {
+    const stored = Array.from({ length: 51 }, (_, n) => ({
+      id: `gid://shopify/Location/${n + 1}`,
+      name: `Place ${n + 1}`,
+      isActive: true,
+      countryCode: null,
+    }));
+    listSyncedLocations.mockResolvedValue(stored);
+
+    const { locations } = await route.loader(get("/app/adjustments"));
+
+    expect(locations).toHaveLength(51);
+    expect(locations.at(-1)).toEqual({
+      id: "gid://shopify/Location/51",
+      name: "Place 51",
+      isActive: true,
+    });
+  });
+
   it("reports whether adjustments are switched on", async () => {
     expect((await route.loader(get("/app/adjustments"))).writesEnabled).toBe(
       false,
@@ -552,6 +573,13 @@ describe("Adjustments page", () => {
     const off = render({ writesEnabled: false });
     expect(off).toContain('heading="Adjustments are switched off"');
     expect(off).not.toMatch(/FEATURE_/);
+    // The form still shows, but its button cannot be pressed.
+    expect(off).toMatch(
+      /<s-button[^>]*type="submit"[^>]*disabled[^>]*>Apply adjustment/,
+    );
+    expect(render({ writesEnabled: true })).not.toMatch(
+      /<s-button[^>]*disabled[^>]*>Apply adjustment/,
+    );
 
     expect(render({ writesEnabled: true })).not.toContain(
       "Adjustments are switched off",
@@ -623,6 +651,20 @@ describe("Adjustments page", () => {
     expect(html).toContain("In Shopify: Other");
     // A built-in reason needs no second name.
     expect(render({ history: [entry()] })).not.toContain("In Shopify:");
+  });
+
+  it("offers only active locations in the form but still names a deactivated one in the history", () => {
+    const html = render({
+      locations: [
+        { id: LOCATION, name: "Shop floor", isActive: true },
+        { id: "gid://shopify/Location/12", name: "Old depot", isActive: false },
+      ],
+      history: [entry({ locationId: "gid://shopify/Location/12" })],
+    });
+
+    expect(html).toContain("Shop floor");
+    expect(html.match(/Old depot/g)).toHaveLength(1);
+    expect(html).not.toMatch(/<s-option[^>]*>Old depot/);
   });
 
   it("explains what to do when the shop has no locations instead of showing a form", () => {
@@ -1039,7 +1081,8 @@ describe("Adjustments without an active plan", () => {
     const data = await route.loader(get("/app/adjustments"));
     expect(data).toMatchObject({ planActive: true });
 
-    page.loaderData = data;
+    // Adjustments themselves are switched on here, so only the plan decides.
+    page.loaderData = { ...data, writesEnabled: true };
     page.actionData = undefined;
     const html = renderToStaticMarkup(createElement(route.default));
 

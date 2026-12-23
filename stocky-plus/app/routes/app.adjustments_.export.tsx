@@ -17,7 +17,7 @@ import {
   shopTimeCell,
   timeColumn,
 } from "../services/inventory-writes/shop-time";
-import { fetchLocations } from "../services/shopify-gql.server";
+import { listSyncedLocations } from "../services/inventory-writes/locations.server";
 
 /** The time is on the shop's clock when its time zone is known; the heading says which clock. */
 const headers = (timeZone: string | null) => [
@@ -59,7 +59,7 @@ const LINE_TEXT: Record<InventoryOperationLineStatus, string> = {
 
 /** The adjustment report: one row per item of every adjustment and reversal in the period. */
 export const loader = async ({ request }: LoaderFunctionArgs) => {
-  const { admin, db, tenant } = await requireAdminTenant({ request });
+  const { db, tenant } = await requireAdminTenant({ request });
   // The period's days are days on the shop's clock, as on the page.
   const timeZone = await readShopTimeZone(tenant);
   const query = readAdjustmentHistoryQuery(
@@ -69,7 +69,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
 
   const [{ entries, truncated }, locations] = await Promise.all([
     listAdjustmentsForExport(db, { from: query.from, to: query.to }),
-    fetchLocations(admin),
+    listSyncedLocations(db),
   ]);
   if (truncated) {
     // A file that silently stops part-way would be read as the whole period.
