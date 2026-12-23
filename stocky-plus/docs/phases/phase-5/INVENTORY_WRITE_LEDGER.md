@@ -841,8 +841,9 @@ those buttons open, so the two cannot disagree:
   changes of a recorded adjustment that Shopify has not confirmed. A new
   adjustment and a reversal need a plan.
 - **Purchase order page:** finishing a receipt Shopify has not confirmed
-  (`resumeReceipt`), closing a received order short (`close`) and `cancel`
-  (only while nothing was received). Receiving a delivery, on its own page,
+  (`resumeReceipt`), approving an order (`approve`; one raised after it was
+  placed is not received until someone does), closing a received order short
+  (`close`) and `cancel` (only while nothing was received). Receiving a delivery, on its own page,
   is always a finishing step. Editing, sending, ordering, duplicating,
   archiving and reversing a receipt need a plan.
 - **POS:** counting a count already started, receiving a transfer in transit
