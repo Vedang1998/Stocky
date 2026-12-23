@@ -304,11 +304,17 @@ export async function extractClientShopHints(
     }
   }
 
-  const contentType = request.headers.get("content-type") ?? "";
-  if (
-    contentType.includes("application/json") ||
-    contentType.includes("+json")
-  ) {
+  // What is inspected is decided broadly: any header that names a JSON or a
+  // form type, in any letter case. `request.formData()` also accepts a list
+  // (`text/plain, application/x-www-form-urlencoded`) and reads its last usable
+  // entry, so an exact comparison would skip bodies the route still parses.
+  const contentType = (request.headers.get("content-type") ?? "").toLowerCase();
+  // The larger upload ceiling is decided narrowly: only a header that is one
+  // media type, `multipart/form-data`, with or without parameters. A header
+  // that merely mentions it keeps the ordinary ceiling.
+  const isMultipart =
+    contentType.split(";", 1)[0].trim() === "multipart/form-data";
+  if (contentType.includes("application/json") || contentType.includes("+json")) {
     const buffer = await readBodyBytes(request);
     if (buffer.byteLength === 0) return hints;
     let raw: string;
@@ -338,9 +344,7 @@ export async function extractClientShopHints(
     // before parsing. Do not sum fields independently as a substitute.
     await readBodyBytes(
       request,
-      contentType.includes("multipart/form-data")
-        ? (limits.maxMultipartBytes ?? MAX_BODY_BYTES)
-        : MAX_BODY_BYTES,
+      isMultipart ? (limits.maxMultipartBytes ?? MAX_BODY_BYTES) : MAX_BODY_BYTES,
     );
     try {
       const form = await request.clone().formData();

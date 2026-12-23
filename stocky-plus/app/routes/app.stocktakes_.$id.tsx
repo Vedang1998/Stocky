@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import type {
   ActionFunctionArgs,
   HeadersFunction,
@@ -12,6 +12,7 @@ import {
 } from "react-router";
 import { boundary } from "@shopify/shopify-app-react-router/server";
 import { ActionFeedback } from "../components/ActionFeedback";
+import { ScanResults } from "../components/ScanResults";
 import { PlanRequiredBanner } from "../components/PlanRequiredBanner";
 import { isInventoryWriteEnabled } from "../lib/feature-flags.server";
 import {
@@ -21,6 +22,7 @@ import {
   pdfPartCount,
 } from "../lib/pdf/parts";
 import { submitOnEnter } from "../lib/submit-on-enter";
+import { useScanQueue } from "../lib/use-scan-queue";
 import { requireAdminTenant } from "../tenant/require-admin-tenant.server";
 import {
   requireAdminTenantWithActor,
@@ -62,6 +64,8 @@ import {
   withdrawStocktakeRecount,
   zeroFillUncounted,
 } from "../services/stocktakes/stocktake.server";
+import { completionProgressText } from "../services/stocktakes/completion-progress";
+import { useCarryOnCompleting } from "../services/stocktakes/use-carry-on-completing";
 import {
   MAX_ADDED_ITEMS,
   MAX_COUNTED_QUANTITY,
@@ -341,14 +345,19 @@ export const action = async ({ request, params }: ActionFunctionArgs) => {
   }
 
   if (intent === "complete") {
+    const acceptUncounted = form.get("acceptUncounted") === "1";
     const result = await completeStocktake(db, admin, actor, stocktakeId, {
-      acceptUncounted: form.get("acceptUncounted") === "1",
+      acceptUncounted,
     });
     if (!result.ok) {
       return {
         error: result.error,
         problems: result.problems,
         blocker: result.blocker,
+        // The page completes again by itself with the same choice.
+        ...(result.continues
+          ? { continues: result.continues, acceptUncounted }
+          : {}),
       };
     }
     return {
@@ -525,7 +534,12 @@ export default function StocktakeCount() {
   // every step of this page finishes a count already started, which a shop
   // may still do without one (owner decision 2026-12-11). Starting a count
   // is on the list page and needs a plan.
-  const locked = useNavigation().state !== "idle";
+  const scan = useScanQueue();
+  const navigating = useNavigation().state !== "idle";
+  // The page's other buttons wait for the scans being saved; the scan form
+  // itself keeps taking codes.
+  const locked = navigating || scan.busy;
+  const completing = useCarryOnCompleting(actionData);
   const [confirmingCancel, setConfirmingCancel] = useState(false);
 
   const open = stocktake.status === "IN_PROGRESS";
@@ -546,17 +560,8 @@ export default function StocktakeCount() {
         );
   const sheetHref = (part: number) =>
     `/app/stocktakes/${stocktake.id}/count-sheet${partQuery(part, sheetParts.length)}`;
-  const scannedAt =
-    actionData && "scannedAt" in actionData ? actionData.scannedAt : undefined;
   const pastedCodes =
     actionData && "codes" in actionData ? (actionData.codes ?? "") : "";
-
-  // A scanner sends one code after another: the field is emptied and focused
-  // again after every scan so the next code lands in it.
-  const scanField = useRef<HTMLElementTagNameMap["s-text-field"]>(null);
-  useEffect(() => {
-    if (scannedAt !== undefined) scanField.current?.focus();
-  }, [scannedAt]);
 
   const view = (
     change: Partial<{
@@ -654,7 +659,30 @@ export default function StocktakeCount() {
           </s-paragraph>
         </s-banner>
       )}
-      <ActionFeedback data={actionData} errorHeading="Stocktake issue" />
+      {completing.left ? (
+        <s-banner tone="info" heading="Completing the count">
+          <s-paragraph>
+            {completionProgressText(completing.left)} Keep this page open: it
+            carries on by itself until the count is completed.
+          </s-paragraph>
+          <s-button variant="secondary" onClick={completing.pause}>
+            Pause
+          </s-button>
+        </s-banner>
+      ) : (
+        <ActionFeedback data={actionData} errorHeading="Stocktake issue" />
+      )}
+      {!open && (
+        <ScanResults
+          pending={scan.pending}
+          refused={scan.shown.refused}
+          last={scan.shown.last}
+          onClear={scan.clearRefused}
+          leftOver={scan.leftOver}
+          onClearLeftOver={scan.clearLeftOver}
+          leaving={scan.leaving}
+        />
+      )}
 
       <s-section heading="Count">
         <s-stack direction="block" gap="small">
@@ -750,11 +778,10 @@ export default function StocktakeCount() {
       {open && (
         <s-section heading="Scan or enter items">
           <s-stack direction="block" gap="base">
-            <Form method="post" onKeyDown={submitOnEnter} key={scannedAt ?? 0}>
+            <Form method="post" onKeyDown={submitOnEnter} onSubmit={scan.onSubmit}>
               <input type="hidden" name="intent" value="scan" />
               <s-stack direction="inline" gap="base" alignItems="end">
                 <s-text-field
-                  ref={scanField}
                   label="Barcode or SKU"
                   name="code"
                   autocomplete="off"
@@ -769,12 +796,21 @@ export default function StocktakeCount() {
                 <s-button
                   type="submit"
                   variant="primary"
-                  {...disabledWhen(locked)}
+                  {...disabledWhen(navigating)}
                 >
                   Count
                 </s-button>
               </s-stack>
             </Form>
+            <ScanResults
+              pending={scan.pending}
+              refused={scan.shown.refused}
+              last={scan.shown.last}
+              onClear={scan.clearRefused}
+              leftOver={scan.leftOver}
+              onClearLeftOver={scan.clearLeftOver}
+              leaving={scan.leaving}
+            />
             <s-text color="subdued">
               Each scan adds its units to the item&apos;s count. An item that is
               not on the count yet is added to it.
@@ -1046,7 +1082,7 @@ export default function StocktakeCount() {
                       zero
                     </s-button>
                   </Form>
-                  <Form method="post">
+                  <Form method="post" onSubmit={completing.pressed}>
                     <input type="hidden" name="intent" value="complete" />
                     <input type="hidden" name="acceptUncounted" value="1" />
                     <s-button
@@ -1063,7 +1099,7 @@ export default function StocktakeCount() {
                 </s-stack>
               </s-stack>
             ) : (
-              <Form method="post">
+              <Form method="post" onSubmit={completing.pressed}>
                 <input type="hidden" name="intent" value="complete" />
                 <s-stack direction="inline" gap="small" alignItems="center">
                   <s-button

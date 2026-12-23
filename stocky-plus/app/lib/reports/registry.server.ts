@@ -82,11 +82,8 @@ import { buildLeadTimeReport } from "./lead-time-report";
 import { buildCountAccuracyReport } from "./count-accuracy-report";
 import { buildInventoryTurnsReport } from "./inventory-turns-report";
 import { buildStockoutDaysReport } from "./stockout-days-report";
-import {
-  DEFAULT_OVERSTOCK_COVER_DAYS,
-  OVERSTOCK_COVER_DAYS,
-  buildOverstockReport,
-} from "./overstock-report";
+import { DEFAULT_OVERSTOCK_COVER_DAYS, OVERSTOCK_COVER_DAYS } from "./overstock-days";
+import { buildOverstockReport } from "./overstock-report";
 import { buildCostChangeReport } from "./cost-change-report";
 import { buildVendorSalesReport } from "./vendor-sales-report";
 import { buildDataQualityReport } from "./data-quality-report";

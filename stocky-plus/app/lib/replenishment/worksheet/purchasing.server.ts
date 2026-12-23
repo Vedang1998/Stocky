@@ -7,9 +7,14 @@ import type { AdminGraphQLClient } from "../../../services/shopify-gql.server";
 import type { PurchasingActor } from "../../../services/purchasing/actor.server";
 import {
   getIncomingQuantities,
+  getOpenOrderNumbers,
   getSupplierTerms,
   listSupplierVariantGids,
 } from "../../../services/purchasing/planning.server";
+import {
+  holdStandingOrder,
+  PURCHASE_ORDER_TRANSACTION,
+} from "../../../services/purchasing/purchase-order-records.server";
 import {
   createPurchaseOrderDraft,
   MAX_LINES_PER_ORDER,
@@ -19,6 +24,8 @@ import type { TenantDb } from "../../../tenant/tenant-db.server";
 import type { LocalDate } from "../local-date";
 import type { DraftOrderPort } from "./orders.server";
 import type { WorksheetSources } from "./sources";
+
+export { getOpenOrderNumbers };
 
 export const purchasingSources: WorksheetSources = {
   getIncomingQuantities,
@@ -44,6 +51,12 @@ export function draftOrderPort(
         today: context.today,
       });
       return { id: order.id, poNumber: order.poNumber, created: order.created };
+    },
+    whileStanding(orderId, run) {
+      return db.$transaction(
+        async (tx) => ((await holdStandingOrder(tx, orderId)) ? run(tx) : null),
+        PURCHASE_ORDER_TRANSACTION,
+      );
     },
   };
 }

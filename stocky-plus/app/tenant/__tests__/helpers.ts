@@ -150,6 +150,19 @@ export async function seedTwoShops(prisma: PrismaClient) {
   return { shopA, shopB };
 }
 
+/** The sync cache row an adjustment line resolves a code against. */
+export async function seedVariantCacheRow(
+  prisma: PrismaClient,
+  shopId: string,
+  shop: string,
+  shopifyVariantId: string,
+  sku: string | null,
+): Promise<void> {
+  await prisma.shopifyVariantCache.create({
+    data: { shop, shopId, shopifyVariantId, title: "Item", sku },
+  });
+}
+
 const CATALOG_OBSERVED_AT = new Date("2026-11-01T12:00:00.000Z");
 
 /** Remove catalog facts and shops, children first. */
@@ -159,6 +172,7 @@ export async function clearCatalogFacts(prisma: PrismaClient): Promise<void> {
   await prisma.shopifyInventoryItemFact.deleteMany();
   await prisma.shopifyVariantFact.deleteMany();
   await prisma.shopifyProductFact.deleteMany();
+  await prisma.shopifyVariantCache.deleteMany();
   await prisma.shop.deleteMany();
 }
 
@@ -170,12 +184,12 @@ export async function seedCatalogVariant(
   prisma: PrismaClient,
   shopId: string,
   suffix: string,
-  barcode: string,
+  barcode: string | null,
   options: {
     absent?: boolean;
     available?: number;
     productTitle?: string;
-    sku?: string;
+    sku?: string | null;
   } = {},
 ) {
   const productGid = `gid://shopify/Product/${suffix}`;
@@ -209,7 +223,7 @@ export async function seedCatalogVariant(
       title: "Default Title",
       displayName: productTitle,
       selectedOptions: [],
-      sku: options.sku ?? `SKU-${suffix}`,
+      sku: options.sku === undefined ? `SKU-${suffix}` : options.sku,
       barcode,
       priceAmount: "10.00",
       currencyCode: "USD",

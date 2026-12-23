@@ -9,6 +9,7 @@ import {
   MERCHANT_SQL_TABLES,
   PLATFORM_CONTROL_PLANE_SQL_TABLES,
 } from "../tenant-enforcement/manifest";
+import { createLoginRoleSql } from "../tenant-enforcement/role-password";
 import { quoteIdent } from "../tenant-enforcement/sql";
 import {
   ensureFunctionOwnerRole,
@@ -173,9 +174,7 @@ export async function provisionControlPlaneRole(
         "STOCKY_CONTROL_PLANE_ROLE_PASSWORD is required to create control-plane role",
       );
     }
-    await client.query(
-      `CREATE ROLE ${quoteIdent(role)} LOGIN PASSWORD '${password.replace(/'/g, "''")}' NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS`,
-    );
+    await client.query(createLoginRoleSql(role, password));
     created = true;
   }
 

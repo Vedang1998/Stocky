@@ -13,7 +13,6 @@ import { isInventoryWriteEnabled } from "../../lib/feature-flags.server";
 import { RECEIVING_OFF_MESSAGE } from "../../lib/po-display";
 import {
   firstPlacedAt,
-  receivingDenial,
   statusAfterReceiving,
   STATUS_LABELS,
   type PurchaseOrderStatus,
@@ -44,6 +43,7 @@ import {
 } from "../inventory-writes/shopify-levels.server";
 import type { AdminGraphQLClient } from "../shopify-gql.server";
 import type { PurchasingActor } from "./actor.server";
+import { receivingBlockedReason } from "./approvals.server";
 import { applyAverageCosts, type CostMovement } from "./average-cost.server";
 import { pushAverageCosts } from "./average-cost-sync.server";
 import {
@@ -55,7 +55,6 @@ import {
 import { recordPurchasingEvent } from "./events.server";
 import { listLocations } from "./locations.server";
 import {
-  lifecycleStateOf,
   loadPurchaseOrder,
   lockPurchaseOrder,
   remainingQuantity,
@@ -502,7 +501,7 @@ async function assertStockedAtDestination(
   if (!read) return;
 
   const po = await loadPurchaseOrder(db, draft.purchaseOrderId);
-  if (receivingDenial(lifecycleStateOf(po))) return;
+  if (await receivingBlockedReason(db, po)) return;
   const destination = (await listLocations(db)).find(
     (location) => location.gid === po.locationId,
   );
@@ -561,7 +560,7 @@ async function recordReceipt(
       assertSameSubmission(duplicate, draft);
       return duplicate.id;
     }
-    const denial = receivingDenial(lifecycleStateOf(po));
+    const denial = await receivingBlockedReason(tx, po);
     if (denial) throw new PurchasingError("invalid_state", denial);
     if (draft.lines.some((line) => line.acceptedQty > 0)) {
       await assertDestinationOpen(tx, po.locationId);
@@ -1517,7 +1516,7 @@ export async function getReceivingWorksheet(
     purchaseOrderId: po.id,
     status: po.status,
     locationGid: po.locationId,
-    denial: receivingDenial(lifecycleStateOf(po)),
+    denial: await receivingBlockedReason(db, po),
     lines: po.lineItems.map((line) => {
       const pendingQty = pending.get(line.id) ?? 0;
       return {
