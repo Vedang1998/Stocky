@@ -42,8 +42,8 @@ reviewed and completed in the admin; completing is what changes stock.
 (`pos.receiving` in `app/billing/plans.ts`). On Essentials the app refuses
 every POS request with `403 plan_not_included`, and the menu and the product
 block show the app's message, which names the plans, instead of an error. A
-shop without an active plan is not refused here: staff can still finish a
-document already in progress.
+shop without an active plan can still finish a document already in progress,
+but looking up stock and starting new work are refused.
 
 Looking up stock and browsing orders change nothing. Receiving changes stock
 in Shopify; counting changes only the stocktake until it is completed.
