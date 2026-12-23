@@ -36,6 +36,29 @@ export type ChargeView = {
   allocate: boolean;
 };
 
+/** Header fields printed on supplier documents; changing one bumps the version. */
+const DOCUMENT_HEADER_FIELDS = new Set<string>([
+  "locationId",
+  "currency",
+  "issuedOn",
+  "expectedOn",
+  "shipOn",
+  "cancelOn",
+  "paymentTerms",
+  "shippingTerms",
+  "shipToAddress",
+  "billToAddress",
+  "buyerName",
+  "supplierNotes",
+]);
+
+export const headerEditBumpsVersion = (fields: readonly string[]): boolean =>
+  fields.some((field) => DOCUMENT_HEADER_FIELDS.has(field));
+
+/** Editing only a line's note leaves the version, and so the approval, as it is. */
+export const lineEditBumpsVersion = (fields: readonly string[]): boolean =>
+  fields.some((field) => field !== "note");
+
 export const STALE_VERSION_MESSAGE =
   "This purchase order was changed by someone else. Reload the page to see the latest version, then try again.";
 

@@ -5,6 +5,7 @@
  */
 import {
   afterAll,
+  afterEach,
   beforeAll,
   beforeEach,
   describe,
@@ -22,7 +23,12 @@ import {
   todayInTimeZone,
 } from "../../../lib/purchasing/form-input";
 import { STAFF_REQUIRED_MESSAGE } from "../../../services/inventory-writes/actor.server";
-import type { ReceivingOptions } from "../../../services/purchasing/receiving.server";
+import { resolveEntitlements } from "../../../billing/entitlements";
+import * as entitlements from "../../../billing/entitlements.server";
+import {
+  getReceivingWorksheet,
+  type ReceivingOptions,
+} from "../../../services/purchasing/receiving.server";
 import type { InventoryActor } from "../../../services/inventory-writes/types";
 import {
   STALE_PAGE_MESSAGE,
@@ -32,6 +38,7 @@ import type { PurchasingActor } from "../../../services/purchasing/actor.server"
 import {
   getApprovalPolicy,
   NEEDS_APPROVAL_MESSAGE,
+  RECEIVING_NEEDS_APPROVAL_MESSAGE,
   saveApprovalPolicy,
 } from "../../../services/purchasing/approvals.server";
 import {
@@ -55,6 +62,8 @@ import { getPurchasingProgress } from "../../../services/purchasing/progress.ser
 import {
   createPurchaseOrderDraft,
   transitionPurchaseOrder,
+  updatePurchaseOrderHeader,
+  type HeaderInput,
 } from "../../../services/purchasing/purchase-orders.server";
 import { saveCostSyncSetting } from "../../../lib/replenishment/settings.server";
 import { readCostSyncState } from "../../../services/purchasing/average-cost-sync.server";
@@ -194,10 +203,10 @@ describe("purchase-order pages", () => {
   let shopAId: string;
   let shopify: FakeShopify;
 
-  const shopA = () => ({
+  const shopA = (actor: PurchasingActor = BUYER) => ({
     admin,
     db: dbA,
-    actor: BUYER,
+    actor,
     inventoryActor: RECEIVER,
   });
   const shopB = () => ({
@@ -685,9 +694,9 @@ describe("purchase-order pages", () => {
 
   describe("approvals", () => {
     const MANAGER: PurchasingActor = { type: "STAFF", id: "77" };
-    const asManager = () => ({ ...shopA(), actor: MANAGER });
+    const asManager = () => shopA(MANAGER);
     const requireApproval = (minimum: string | null = null) =>
-      saveApprovalPolicy(dbA, {
+      saveApprovalPolicy(dbA, BUYER, {
         required: true,
         minimum: minimum === null ? null : new Prisma.Decimal(minimum),
         currency: minimum === null ? null : "USD",
@@ -763,6 +772,263 @@ describe("purchase-order pages", () => {
       succeeded(await submit(po.id, { intent: "markOrdered", version: changed.version }));
     });
 
+    const saveLine = (po: Awaited<ReturnType<typeof current>>, quantity: string, context = shopA()) =>
+      submit(
+        po.id,
+        { intent: "saveLine", version: po.version, lineId: po.blueLineId, quantity, unitCost: "2.50" },
+        context,
+      );
+    const approve = async (id: string, context = asManager()) =>
+      submit(id, { intent: "approve", version: (await current(id)).version }, context);
+    const deliver = (po: { id: string; blueLineId: string }, key: string) =>
+      receive(po.id, { idempotencyKey: key, [`accepted-${po.blueLineId}`]: "1" });
+    const editHeader = async (id: string, changes: Partial<HeaderInput>, actor = BUYER) => {
+      const po = await loadPurchaseOrder(dbA, id);
+      const header: HeaderInput = {
+        supplierOrderNumber: po.supplierOrderNumber,
+        invoiceNumber: po.invoiceNumber,
+        issuedOn: po.issuedOn,
+        expectedOn: po.expectedOn,
+        shipOn: po.shipOn,
+        cancelOn: po.cancelOn,
+        invoiceOn: po.invoiceOn,
+        paymentDueOn: po.paymentDueOn,
+        paymentTerms: po.paymentTerms,
+        shippingTerms: po.shippingTerms,
+        shipToAddress: po.shipToAddress,
+        billToAddress: po.billToAddress,
+        buyerName: po.buyerName,
+        notes: po.notes,
+        supplierNotes: po.supplierNotes,
+      };
+      await updatePurchaseOrderHeader(dbA, actor, id, po.version, { ...header, ...changes });
+    };
+    const setRate = (id: string, exchangeRate: string | null) =>
+      editHeader(id, { exchangeRate: exchangeRate === null ? null : new Prisma.Decimal(exchangeRate) });
+
+    it.each(["markSent", "markOrdered"])(
+      "holds back receiving when the order is raised after %s, until it is approved again (R266-1)",
+      async (placed) => {
+        await requireApproval();
+        const po = await purchaseOrder();
+        succeeded(await approve(po.id));
+        succeeded(await submit(po.id, { intent: placed, version: po.version }));
+
+        succeeded(await saveLine(po, "5000"));
+        const raised = await current(po.id);
+        expect(await deliver(po, "raised-1")).toMatchObject({
+          ok: false,
+          error: RECEIVING_NEEDS_APPROVAL_MESSAGE,
+        });
+        expect((await getReceivingWorksheet(dbA, po.id)).denial).toBe(RECEIVING_NEEDS_APPROVAL_MESSAGE);
+        expect(await prisma.purchaseOrderReceipt.count()).toBe(0);
+        expect(
+          failed(await submit(po.id, { intent: "markSent", version: raised.version })).error,
+        ).toBe(NEEDS_APPROVAL_MESSAGE);
+        expect(failed(await approve(po.id, shopA())).error).toMatch(/^You created/);
+
+        succeeded(await approve(po.id));
+        expect(await deliver(po, "raised-2")).toMatchObject({ ok: true });
+      },
+    );
+
+    it("holds back an order placed under the minimum and raised over it (R266-1)", async () => {
+      await requireApproval("25.00");
+      const po = await purchaseOrder();
+      succeeded(await saveLine(po, "1"));
+      succeeded(await submit(po.id, { intent: "markOrdered", version: "2" }));
+
+      succeeded(await saveLine(await current(po.id), "2"));
+      expect(await deliver(po, "minimum-1")).toMatchObject({ ok: true });
+      succeeded(await saveLine(await current(po.id), "5000"));
+      expect(await deliver(po, "minimum-2")).toMatchObject({
+        ok: false,
+        error: RECEIVING_NEEDS_APPROVAL_MESSAGE,
+      });
+      succeeded(await saveLine(await current(po.id), "3"));
+      expect(await deliver(po, "minimum-3")).toMatchObject({ ok: false });
+    });
+
+    it("keeps the approval when units are cancelled or a date moves, but not when units come back", async () => {
+      await requireApproval();
+      const po = await purchaseOrder();
+      succeeded(await approve(po.id));
+      succeeded(await submit(po.id, { intent: "markOrdered", version: po.version }));
+      const cancelUnits = async (cancelledQty: string) =>
+        succeeded(
+          await submit(po.id, {
+            intent: "cancelUnits",
+            version: (await current(po.id)).version,
+            lineId: po.blueLineId,
+            cancelledQty,
+          }),
+        );
+
+      await cancelUnits("4");
+      await editHeader(po.id, { expectedOn: new Date("2026-12-01") });
+      expect(await prisma.purchaseOrder.findUniqueOrThrow({ where: { id: po.id } })).toMatchObject({
+        version: 3,
+        approvedVersion: 3,
+        approvedByUserId: "77",
+        approvalRequired: false,
+      });
+      expect(await deliver(po, "cancelled-1")).toMatchObject({ ok: true });
+
+      await cancelUnits("0");
+      expect(await deliver(po, "cancelled-2")).toMatchObject({
+        ok: false,
+        error: RECEIVING_NEEDS_APPROVAL_MESSAGE,
+      });
+    });
+
+    it("leaves an order placed before approvals were turned on alone until it is raised", async () => {
+      const po = await purchaseOrder({ ordered: true });
+      await requireApproval();
+      expect(await deliver(po, "earlier-1")).toMatchObject({ ok: true });
+      succeeded(await saveLine(po, "11"));
+      expect(await deliver(po, "earlier-2")).toMatchObject({ ok: false });
+      // Turning approvals off always frees the order.
+      await saveApprovalPolicy(dbA, BUYER, { required: false, minimum: null, currency: null });
+      expect(await deliver(po, "earlier-3")).toMatchObject({ ok: true });
+    });
+
+    it.each([["0.01"], [null]])(
+      "keeps asking when the exchange rate is changed to get under the minimum, via %s (R266-2)",
+      async (first) => {
+        await requireApproval("25.00");
+        const po = await purchaseOrder();
+        await editHeader(po.id, {
+          currency: "EUR",
+          exchangeRate: new Prisma.Decimal("1.10"),
+        });
+        await setRate(po.id, first);
+        await setRate(po.id, "0.01");
+        const { version } = await current(po.id);
+        expect(failed(await submit(po.id, { intent: "markOrdered", version })).error).toBe(
+          NEEDS_APPROVAL_MESSAGE,
+        );
+      },
+    );
+
+    it("asks again when the exchange rate of an approved or placed order goes up (R266-2)", async () => {
+      await requireApproval("25.00");
+      const po = await purchaseOrder();
+      await editHeader(po.id, {
+        currency: "EUR",
+        exchangeRate: new Prisma.Decimal("1.10"),
+      });
+      succeeded(await approve(po.id));
+      await setRate(po.id, "1.20");
+      expect(failed(await submit(po.id, { intent: "markOrdered", version: "2" })).error).toBe(
+        NEEDS_APPROVAL_MESSAGE,
+      );
+      succeeded(await approve(po.id));
+      succeeded(await submit(po.id, { intent: "markOrdered", version: "2" }));
+      await setRate(po.id, "1.15");
+      expect((await getReceivingWorksheet(dbA, po.id)).denial).toBeNull();
+      await setRate(po.id, "1.30");
+      expect((await getReceivingWorksheet(dbA, po.id)).denial).toBe(RECEIVING_NEEDS_APPROVAL_MESSAGE);
+    });
+
+    it("refuses an approver who changed the order, and lets the creator check a later change (R266-3)", async () => {
+      await requireApproval();
+      const po = await purchaseOrder();
+      succeeded(await saveLine(po, "5000", asManager()));
+      expect(failed(await approve(po.id)).error).toMatch(/^You changed this purchase order/);
+      expect(failed(await approve(po.id, shopA())).error).toMatch(/^You created/);
+
+      const THIRD: PurchasingActor = { type: "STAFF", id: "88" };
+      succeeded(await approve(po.id, shopA(THIRD)));
+      // Approved once, so only the people behind the next change are ruled out.
+      succeeded(await saveLine(await current(po.id), "5001", asManager()));
+      expect(failed(await approve(po.id)).error).toMatch(/^You changed/);
+      succeeded(await approve(po.id, shopA()));
+    });
+
+    it("lets someone who only wrote an internal note approve", async () => {
+      await requireApproval();
+      const po = await purchaseOrder();
+      await editHeader(po.id, { notes: "Checked with the shop floor" }, MANAGER);
+      succeeded(await approve(po.id));
+    });
+
+    it("asks for a copy when a draft has no recorded creator (R266-6)", async () => {
+      await requireApproval();
+      const po = await purchaseOrder();
+      await prisma.purchaseOrder.update({ where: { id: po.id }, data: { createdByUserId: null } });
+      expect(failed(await approve(po.id)).error).toMatch(/^ProPo has no record of who made/);
+    });
+
+    describe("settings page", () => {
+      const settings = () => import("../../../routes/app.purchase-orders_.settings");
+      const args = (fields?: Record<string, string>) =>
+        ({
+          request: new Request("https://app.example.test/app/purchase-orders/settings", {
+            ...(fields ? { method: "POST", body: formData(fields) } : {}),
+          }),
+          params: {},
+          context: {},
+        }) as unknown as LoaderFunctionArgs & ActionFunctionArgs;
+      const save = async (fields: Record<string, string>) => (await settings()).action(args(fields));
+      const onPlan = (planHandle: string) =>
+        vi.spyOn(entitlements, "getShopEntitlements").mockResolvedValue(
+          resolveEntitlements([
+            {
+              id: "gid://shopify/AppSubscription/1",
+              name: planHandle,
+              status: "ACTIVE",
+              planHandle,
+              createdAt: null,
+              trialEndsAt: null,
+              currentPeriodEnd: null,
+              endsAtPeriodEnd: false,
+              billingInterval: null,
+              price: null,
+            },
+          ]),
+        );
+      afterEach(() => vi.restoreAllMocks());
+      const events = () =>
+        prisma.purchasingEvent.findMany({
+          where: { subjectType: "SETTINGS" },
+          orderBy: { createdAt: "asc" },
+          select: { shopId: true, actorId: true, action: true, details: true },
+        });
+
+      it("records who changed the setting and from what, and shows the last change (R266-4)", async () => {
+        onPlan("growth");
+        await save({ approvalRequired: "on", approvalMinimum: "500" });
+        await save({ approvalRequired: "on", approvalMinimum: "500.00" });
+        requirePurchasingContext.mockResolvedValue(asManager());
+        await save({});
+
+        const off = { required: false, minimum: null, currency: null };
+        const on = { required: true, minimum: "500.00", currency: "USD" };
+        expect(await events()).toEqual([
+          { shopId: shopAId, actorId: "42", action: "approvals.changed", details: { from: off, to: on } },
+          { shopId: shopAId, actorId: "77", action: "approvals.changed", details: { from: on, to: off } },
+        ]);
+
+        requirePurchasingContext.mockResolvedValue(shopA());
+        const route = await settings();
+        const html = (await renderRoute(route.default, await route.loader(args()))).replaceAll("<!-- -->", "");
+        expect(html).toContain("by staff member 77.");
+        expect(html).toContain("Changed from on for orders of 500.00 USD or more to off.");
+      });
+
+      it("needs the plan to turn approvals on, not to change or turn them off (R266-7)", async () => {
+        onPlan("essentials");
+        await expect(save({ approvalRequired: "on" })).rejects.toBeDefined();
+        expect((await getApprovalPolicy(dbA)).required).toBe(false);
+
+        await requireApproval();
+        expect(await save({ approvalRequired: "on", approvalMinimum: "100" })).toEqual({ ok: true });
+        expect((await getApprovalPolicy(dbA)).minimum?.toFixed(2)).toBe("100.00");
+        expect(await save({})).toEqual({ ok: true });
+        expect((await getApprovalPolicy(dbA)).required).toBe(false);
+      });
+    });
+
     it("refuses an approval of a version the approver did not see", async () => {
       await requireApproval();
       const po = await purchaseOrder();
@@ -818,6 +1084,10 @@ describe("purchase-order pages", () => {
       );
       expect(creatorHtml).not.toContain("Mark as ordered");
       expect(creatorHtml).not.toContain('value="approve"');
+      // The PDF stays for whoever checks the order; the offer to email it does not (R266-5).
+      expect(creatorHtml).not.toContain("mailto:");
+      expect(creatorHtml).toContain("can be emailed to the supplier once it is approved");
+      expect(creatorHtml).toContain(`/app/purchase-orders/${po.id}/pdf`);
       expect(managerHtml).toContain('value="approve"');
       expect(managerHtml).toContain("Approve version 1");
     });

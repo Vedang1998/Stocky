@@ -1,12 +1,13 @@
--- Purchase order approvals (F-053). Additive: nullable columns and a setting
--- that is off by default, so existing orders and shops behave as before.
--- Rollback: drop the six columns and the two constraints; no data depends on
+-- Purchase order approvals (F-053). Additive: nullable columns, a flag that
+-- starts false and a setting that is off by default, so existing orders and shops behave as before.
+-- Rollback: drop the seven columns and the two constraints; no data depends on
 -- them while approvals are off.
 
 ALTER TABLE "PurchaseOrder"
   ADD COLUMN "approvedVersion" INTEGER,
   ADD COLUMN "approvedAt" TIMESTAMP(3),
-  ADD COLUMN "approvedByUserId" VARCHAR(64);
+  ADD COLUMN "approvedByUserId" VARCHAR(64),
+  ADD COLUMN "approvalRequired" BOOLEAN NOT NULL DEFAULT false;
 
 ALTER TABLE "PurchaseOrder"
   ADD CONSTRAINT "PurchaseOrder_approval_check" CHECK (

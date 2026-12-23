@@ -93,6 +93,7 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
         : { variants: [], hasMore: false },
     ]);
   const onOrder = new Set(order.lines.map((line) => line.variantGid));
+  const awaitingApproval = order.approval !== null && !order.approval.approved;
 
   return {
     order,
@@ -120,8 +121,9 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
     confirm: url.searchParams.get("confirm"),
     timeZone: profile.ianaTimezone,
     shopCurrency: profile.currencyCode,
+    awaitingApproval,
     emailHref:
-      order.status === "CANCELLED"
+      order.status === "CANCELLED" || awaitingApproval
         ? null
         : supplierEmailHref(order, profile.name),
     pdfParts: purchaseOrderPdfParts(order),
@@ -200,6 +202,7 @@ export default function PurchaseOrderDetail() {
     confirm,
     timeZone,
     shopCurrency,
+    awaitingApproval,
     emailHref,
     pdfParts,
     receivingEnabled,
@@ -281,13 +284,13 @@ export default function PurchaseOrderDetail() {
           <s-paragraph>Unarchive it to make changes.</s-paragraph>
         </s-banner>
       )}
-      {order.approval && !order.approval.approved && (
+      {order.approval && awaitingApproval && (
         <s-banner tone="warning" heading="Needs approval">
           <s-stack direction="block" gap="small-200">
             <s-paragraph>
-              Your store asks for a staff member other than the one who created
-              this order to approve it before it is sent or ordered. Any change
-              to the order after approval needs approving again.
+              {order.status === "DRAFT"
+                ? "Your store asks for a staff member who did not create or change this order to approve it before it is sent or ordered."
+                : "This order needs approval from a staff member who did not create or change it. Nothing more is sent to the supplier or marked as ordered until then, and a change that raised its cost also holds back receiving."}
             </s-paragraph>
             {order.approval.denial === null ? (
               <Form method="post">
@@ -307,7 +310,10 @@ export default function PurchaseOrderDetail() {
         <s-banner tone="warning" heading="Changed since it was sent">
           <s-paragraph>
             The supplier has version {order.sentVersion}; this is version{" "}
-            {order.version}. Send the updated order, then mark it as sent again.
+            {order.version}.{" "}
+            {awaitingApproval
+              ? "Once it is approved, send the updated order and mark it as sent again."
+              : "Send the updated order, then mark it as sent again."}
           </s-paragraph>
         </s-banner>
       )}
@@ -548,8 +554,9 @@ export default function PurchaseOrderDetail() {
           ) : (
             order.status !== "CANCELLED" && (
               <s-text color="subdued">
-                Add an email address to the supplier to email this order from
-                here.
+                {awaitingApproval
+                  ? "This order can be emailed to the supplier once it is approved."
+                  : "Add an email address to the supplier to email this order from here."}
               </s-text>
             )
           )}

@@ -6,21 +6,25 @@ import {
   hasCapability,
   requireCapabilityToStart,
 } from "../billing/entitlements.server";
+import { formatMoment } from "../lib/purchasing/display";
 import { FormReader } from "../lib/purchasing/form-input";
+import { describePurchasingEvent } from "../lib/purchasing/history";
+import { requirePurchasingContext } from "../services/purchasing/actor.server";
 import {
   getApprovalPolicy,
+  lastApprovalPolicyChange,
   parseApprovalPolicyForm,
   saveApprovalPolicy,
 } from "../services/purchasing/approvals.server";
 import { readShopProfile } from "../services/purchasing/shop-profile.server";
-import { requireAdminTenant } from "../tenant/require-admin-tenant.server";
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
-  const { admin, db } = await requireAdminTenant({ request });
-  const [entitlements, policy, profile] = await Promise.all([
+  const { admin, db, actor } = await requirePurchasingContext({ request });
+  const [entitlements, policy, profile, lastChange] = await Promise.all([
     getShopEntitlements({ admin, db }),
     getApprovalPolicy(db),
     readShopProfile(admin),
+    lastApprovalPolicyChange(db),
   ]);
   const shopCurrency = profile.currencyCode ?? "USD";
   return {
@@ -30,27 +34,40 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     minimum: policy.minimum?.toFixed(2) ?? "",
     // A minimum entered before the store changed currency is shown as such.
     minimumCurrency: policy.currency,
+    timeZone: profile.ianaTimezone,
+    lastChange: lastChange && {
+      text: describePurchasingEvent(lastChange.action, lastChange.details),
+      at: lastChange.createdAt,
+      // ProPo sees staff IDs, not names.
+      by:
+        lastChange.actorId === null
+          ? "an unknown staff member"
+          : lastChange.actorId === actor.id
+            ? "you"
+            : `staff member ${lastChange.actorId}`,
+    },
   };
 };
 
 type ActionResult = { ok: true } | { ok: false; errors: Record<string, string> };
 
 export const action = async ({ request }: ActionFunctionArgs): Promise<ActionResult> => {
-  const { admin, db } = await requireAdminTenant({ request });
+  const { admin, db, actor } = await requirePurchasingContext({ request });
   const [formData, { currencyCode }] = await Promise.all([request.formData(), readShopProfile(admin)]);
   const form = new FormReader(formData);
   const policy = parseApprovalPolicyForm(form, currencyCode ?? "USD");
   if (!policy) return { ok: false, errors: form.errors };
-  // Turning approvals off, or leaving them off, is always allowed.
-  if (policy.required) {
+  // Only turning approvals on needs the plan: a shop that moved to a smaller
+  // one can still change the minimum or turn them off.
+  if (policy.required && !(await getApprovalPolicy(db)).required) {
     await requireCapabilityToStart(db, await getShopEntitlements({ admin, db }), "workflow.approvals");
   }
-  await saveApprovalPolicy(db, policy);
+  await saveApprovalPolicy(db, actor, policy);
   return { ok: true };
 };
 
 export default function PurchaseOrderSettings() {
-  const { included, shopCurrency, required, minimum, minimumCurrency } =
+  const { included, shopCurrency, required, minimum, minimumCurrency, timeZone, lastChange } =
     useLoaderData<typeof loader>();
   const result = useActionData<typeof action>();
   const navigation = useNavigation();
@@ -74,7 +91,7 @@ export default function PurchaseOrderSettings() {
         <s-banner tone="info" heading="Approvals are part of the Growth plan">
           <s-paragraph>
             Upgrade on the Billing page to ask for approval before purchase orders are sent.
-            {required ? " You can still turn approvals off here." : ""}
+            {required ? " You can still change the minimum or turn approvals off here." : ""}
           </s-paragraph>
         </s-banner>
       )}
@@ -84,9 +101,20 @@ export default function PurchaseOrderSettings() {
           <s-stack direction="block" gap="base">
             <s-paragraph>
               When approvals are on, a purchase order cannot be sent or marked as ordered until a
-              staff member other than the one who created it approves it. A change to the order
-              after approval needs approving again.
+              staff member who did not create or change it approves it.
             </s-paragraph>
+            <s-unordered-list>
+              <s-list-item>Any change to an approved draft needs approving again.</s-list-item>
+              <s-list-item>
+                After an order is sent or ordered, a change that raises a quantity, a cost, the
+                exchange rate or the total, or adds a product, needs approval before anything more
+                is received. Cancelling units does not.
+              </s-list-item>
+              <s-list-item>
+                Any staff member who can open ProPo can change this setting. Each change is
+                recorded with who made it.
+              </s-list-item>
+            </s-unordered-list>
             <s-checkbox
               label="Purchase orders need approval before they are sent or ordered"
               name="approvalRequired"
@@ -108,6 +136,12 @@ export default function PurchaseOrderSettings() {
               value={minimum}
               error={errors.approvalMinimum}
             />
+            {lastChange && (
+              <s-text color="subdued">
+                Last change: {formatMoment(lastChange.at, timeZone)} by {lastChange.by}.{" "}
+                {lastChange.text}
+              </s-text>
+            )}
             <s-stack direction="inline" gap="base">
               <s-button
                 type="submit"

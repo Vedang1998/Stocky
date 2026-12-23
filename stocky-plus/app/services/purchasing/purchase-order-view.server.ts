@@ -21,7 +21,6 @@ import {
   canPerform,
   isIncoming,
   OPEN_STATUSES,
-  receivingDenial,
   type PurchaseOrderAction,
   type PurchaseOrderStatus,
 } from "../../lib/purchasing/status";
@@ -33,7 +32,14 @@ import {
 } from "../../lib/purchasing/totals";
 import type { AdminGraphQLClient } from "../shopify-gql.server";
 import type { PurchasingActor } from "./actor.server";
-import { approvalDenial, getApprovalPolicy, isApproved, needsApproval } from "./approvals.server";
+import {
+  approvalDenial,
+  getApprovalPolicy,
+  isApproved,
+  needsApproval,
+  orderAuthors,
+  receivingBlockedReason,
+} from "./approvals.server";
 import { listLocations, type DestinationLocation } from "./locations.server";
 import {
   effectiveCharges,
@@ -322,12 +328,18 @@ export async function getPurchaseOrderView(
     };
   });
 
+  const approved = isApproved(po);
   const approval =
     policy && options.viewer && needsApproval(po, policy)
       ? {
-          approved: isApproved(po),
-          approvedAt: isApproved(po) ? po.approvedAt : null,
-          denial: approvalDenial(po, policy, options.viewer),
+          approved,
+          approvedAt: approved ? po.approvedAt : null,
+          denial: approvalDenial(
+            po,
+            policy,
+            options.viewer,
+            approved ? new Set() : await orderAuthors(db, po),
+          ),
         }
       : null;
   const awaitingApproval = approval !== null && !approval.approved;
@@ -418,7 +430,7 @@ export async function getPurchaseOrderView(
           canPerform(state, action) &&
           !(awaitingApproval && (action === "markSent" || action === "markOrdered")),
       ),
-      receivingDenial: receivingDenial(state),
+      receivingDenial: await receivingBlockedReason(db, po),
     },
     approval,
   };

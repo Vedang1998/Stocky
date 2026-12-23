@@ -19,6 +19,7 @@ function order(extra: Partial<PurchaseOrderRecord> = {}): PurchaseOrderRecord {
     exchangeRate: null,
     version: 2,
     approvedVersion: null,
+    approvalRequired: false,
     createdByUserId: "42",
     landedCostMethod: "COST",
     freightCost: null,
@@ -57,7 +58,17 @@ describe("needsApproval", () => {
     expect(needsApproval(order(), every)).toBe(true);
     expect(needsApproval(order({ status: "SENT" }), every)).toBe(true);
     expect(needsApproval(order({ status: "ORDERED" }), every)).toBe(false);
+    expect(needsApproval(order({ status: "RECEIVED", approvalRequired: true }), every)).toBe(false);
     expect(needsApproval(order({ archivedAt: new Date() }), every)).toBe(false);
+  });
+
+  it("asks for a placed order whose spend was raised, whatever its total", () => {
+    for (const status of ["SENT", "ORDERED", "PARTIAL"] as const) {
+      const raised = order({ status, approvalRequired: true });
+      expect(needsApproval(raised, every)).toBe(true);
+      expect(needsApproval(raised, from("1000"))).toBe(true);
+      expect(needsApproval(raised, NO_APPROVALS)).toBe(false);
+    }
   });
 
   it("compares the total with the minimum, at the minimum included", () => {
@@ -75,18 +86,30 @@ describe("needsApproval", () => {
 describe("approvalDenial", () => {
   const manager = { type: "STAFF", id: "77" } as const;
 
-  it("lets a staff member other than the creator approve the current version", () => {
-    expect(approvalDenial(order(), every, manager)).toBeNull();
-    expect(approvalDenial(order({ createdByUserId: null }), every, manager)).toBeNull();
+  const byCreator = new Set<string | null>(["42"]);
+
+  it("lets a staff member who neither created nor changed the order approve it", () => {
+    expect(approvalDenial(order(), every, manager, byCreator)).toBeNull();
+  });
+
+  it("refuses someone who changed it, and the creator until another change was theirs to check", () => {
+    const creator = { type: "STAFF", id: "42" } as const;
+    expect(approvalDenial(order(), every, manager, new Set(["42", "77"]))).toMatch(/You changed/);
+    expect(approvalDenial(order(), every, creator, new Set(["77"]))).toBeNull();
+  });
+
+  it("refuses everyone on a draft whose creator was not recorded", () => {
+    const unknown = order({ createdByUserId: null });
+    expect(approvalDenial(unknown, every, manager, new Set([null]))).toMatch(/Duplicate it/);
   });
 
   it("refuses the creator, an unknown staff member, a system actor and an approved order", () => {
-    expect(approvalDenial(order(), every, { type: "STAFF", id: "42" })).toMatch(/You created/);
-    expect(approvalDenial(order(), every, { type: "STAFF", id: null })).toMatch(/signed-in staff/);
-    expect(approvalDenial(order(), every, { type: "SYSTEM", id: "job" })).toMatch(/signed-in staff/);
-    expect(approvalDenial(order({ approvedVersion: 2 }), every, manager)).toMatch(/already approved/);
-    expect(approvalDenial(order({ approvedVersion: 1 }), every, manager)).toBeNull();
-    expect(approvalDenial(order(), NO_APPROVALS, manager)).toMatch(/does not need approval/);
+    expect(approvalDenial(order(), every, { type: "STAFF", id: "42" }, byCreator)).toMatch(/You created/);
+    expect(approvalDenial(order(), every, { type: "STAFF", id: null }, byCreator)).toMatch(/signed-in staff/);
+    expect(approvalDenial(order(), every, { type: "SYSTEM", id: "job" }, byCreator)).toMatch(/signed-in staff/);
+    expect(approvalDenial(order({ approvedVersion: 2 }), every, manager, byCreator)).toMatch(/already approved/);
+    expect(approvalDenial(order({ approvedVersion: 1 }), every, manager, byCreator)).toBeNull();
+    expect(approvalDenial(order(), NO_APPROVALS, manager, byCreator)).toMatch(/does not need approval/);
   });
 });
 

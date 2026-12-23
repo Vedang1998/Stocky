@@ -141,17 +141,27 @@ before an order is sent or marked as ordered, for every order or only for
 orders whose total (in shop currency, through the order's exchange rate) is at
 or above a minimum. An order in another currency with no exchange rate always
 needs approval. Turning approvals on needs a plan with `workflow.approvals`
-(Growth and up); turning them off is always allowed.
+(Growth and up); changing the minimum later or turning them off is always
+allowed.
 
 | Rule | Detail |
 | --- | --- |
-| Who approves | A signed-in staff member other than the one who created the order. Shopify staff IDs only: ProPo has no roles yet. |
-| What is approved | The order's current `version` (`approvedVersion`, `approvedAt`, `approvedByUserId`). Any change that increments `version` needs approving again. |
-| When it is asked | Draft or Sent orders, at Mark sent and Mark ordered (`transitionPurchaseOrder`). Received and later states are not affected. |
-| History | `purchase_order.approved` with the version. |
+| Who approves | A signed-in staff member who neither created the order nor changed it since it was last approved (`orderAuthors`, read from the order's history). Internal notes, invoice details and cancelled units do not count as a change. A draft with no recorded creator cannot be approved; duplicate it. Shopify staff IDs only: ProPo has no roles yet. |
+| What is approved | The order's current `version` (`approvedVersion`, `approvedAt`, `approvedByUserId`). |
+| Changing a draft | Any change that increments `version`, or a higher exchange rate, needs approving again. |
+| Changing a sent or ordered order | A change that raises a line's open quantity or cost, the total or the exchange rate, adds a line, or changes the currency needs approval if the new total is covered by the setting. Bringing cancelled units back counts. Any other change, such as cancelling units or moving a date, carries the approval to the new version. |
+| Exchange rate | Changing or removing the rate of a draft the minimum covers keeps it covered. The first rate typed on an order is taken as entered. |
+| What waits | Mark sent and Mark ordered on a Draft or Sent order (`transitionPurchaseOrder`); for an order raised after it was placed also receiving (`receivingBlockedReason`) and sending the update. `PurchaseOrder.approvalRequired` holds that state: it stays set whatever the total becomes, until the current version is approved or approvals are turned off. |
+| Orders already placed | An order placed before approvals were turned on, or under the minimum, is received as before until its spend is raised. |
+| History | `purchase_order.approved` with the version. Each change of the setting is an `approvals.changed` event (subject `SETTINGS` / `purchase_order_approvals`) with the staff ID and the old and new values; the settings page shows the last one. |
 
-The order page shows "Needs approval" or "Approved" and hides Mark sent and
-Mark ordered until the current version is approved.
+The order page shows "Needs approval" or "Approved", and until the current
+version is approved it hides Mark sent, Mark ordered and the link that emails
+the supplier. The PDF stays available for whoever checks the order.
+
+If everyone who could approve an order has changed it, duplicate the draft (the
+copy's only author is whoever duplicated it) or turn approvals off; both are
+recorded.
 
 ## Receiving
 
