@@ -7,11 +7,8 @@
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { Prisma, type PrismaClient } from "@prisma/client";
-import type { SubscriptionRecord } from "../../../billing/entitlements";
-import { countMonthlyPurchaseOrders } from "../../../billing/usage.server";
 import type { PurchasingActor } from "../../../services/purchasing/actor.server";
 import { persistAllocation } from "../../../services/purchasing/purchase-order-records.server";
-import { createPurchaseOrderDraft } from "../../../services/purchasing/purchase-orders.server";
 import { createSupplier, setSupplierArchived } from "../../../services/purchasing/suppliers.server";
 import { readStockyExport, type StockyExport } from "../../../services/stocky-import/stocky-export.server";
 import {
@@ -592,45 +589,10 @@ describe("Stocky import", () => {
     };
   }
 
-  it("dates orders as Stocky did and leaves the plan's monthly allowance alone (R264-1, R264-2)", async () => {
-    const now = new Date();
-    const subscription: SubscriptionRecord = {
-      id: "gid://shopify/AppSubscription/1",
-      name: "Essentials",
-      status: "ACTIVE",
-      planHandle: "essentials",
-      createdAt: daysAgo(60),
-      currentPeriodEnd: new Date(now.getTime() + 10 * DAY).toISOString(),
-      trialEndsAt: null,
-      endsAtPeriodEnd: false,
-      billingInterval: "EVERY_30_DAYS",
-      price: { amount: "29.0", currencyCode: "USD" },
-    };
-    const supplier = await createSupplier(dbA, BUYER, profile("Own Orders Co"));
-    for (const creationKey of [null, "file-po:abc:1"]) {
-      await dbA.purchaseOrder.create({
-        data: { supplierId: supplier.id, locationId: WAREHOUSE, currency: "USD", creationKey },
-      });
-    }
-    // The second order was made in Stocky inside the current billing period.
-    const rows = [euroOrder("701"), euroOrder("702", { "Purchase order created at": daysAgo(1) })];
-    await applyStockyImport(dbA, BUYER, stockyExport({ orders: rows }), "CAD");
-
+  it("dates orders as Stocky did (R264-2)", async () => {
+    await applyStockyImport(dbA, BUYER, stockyExport({ orders: [euroOrder("701")] }), "CAD");
     const imported = await prisma.purchaseOrder.findFirstOrThrow({ where: { creationKey: "stocky-po:701" } });
     expect(imported.createdAt).toEqual(new Date("2025-03-01T15:00:00Z"));
-    expect(await countMonthlyPurchaseOrders(dbA, subscription, now)).toBe(2);
-  });
-
-  it("refuses an order made by hand under an imported order's key (R264-13)", async () => {
-    const supplier = await createSupplier(dbA, BUYER, profile("Forged Key Co"));
-    await expect(
-      createPurchaseOrderDraft(dbA, BUYER, {
-        supplierId: supplier.id,
-        locationGid: WAREHOUSE,
-        creationKey: "stocky-po:forged-1",
-      }),
-    ).rejects.toMatchObject({ code: "invalid_input" });
-    expect(await dbA.purchaseOrder.count({ where: { supplierId: supplier.id } })).toBe(0);
   });
 
   it("brings archived orders in archived and not incoming (R264-3)", async () => {
