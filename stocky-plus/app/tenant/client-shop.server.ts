@@ -304,11 +304,15 @@ export async function extractClientShopHints(
     }
   }
 
-  const contentType = request.headers.get("content-type") ?? "";
-  if (
-    contentType.includes("application/json") ||
-    contentType.includes("+json")
-  ) {
+  // The media type alone, compared the way `request.formData()` reads it:
+  // without parameters and without regard to case. A substring match would
+  // skip a form sent as `Multipart/Form-Data`, which the route still parses.
+  const mediaType = (request.headers.get("content-type") ?? "")
+    .split(";", 1)[0]
+    .trim()
+    .toLowerCase();
+  const isMultipart = mediaType === "multipart/form-data";
+  if (mediaType === "application/json" || mediaType.endsWith("+json")) {
     const buffer = await readBodyBytes(request);
     if (buffer.byteLength === 0) return hints;
     let raw: string;
@@ -331,16 +335,14 @@ export async function extractClientShopHints(
       );
     }
   } else if (
-    contentType.includes("application/x-www-form-urlencoded") ||
-    contentType.includes("multipart/form-data")
+    mediaType === "application/x-www-form-urlencoded" ||
+    isMultipart
   ) {
     // Measure the complete encoded request body (includes multipart file parts)
     // before parsing. Do not sum fields independently as a substitute.
     await readBodyBytes(
       request,
-      contentType.includes("multipart/form-data")
-        ? (limits.maxMultipartBytes ?? MAX_BODY_BYTES)
-        : MAX_BODY_BYTES,
+      isMultipart ? (limits.maxMultipartBytes ?? MAX_BODY_BYTES) : MAX_BODY_BYTES,
     );
     try {
       const form = await request.clone().formData();

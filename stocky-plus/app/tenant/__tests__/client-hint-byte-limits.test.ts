@@ -386,3 +386,109 @@ describe("a file-upload route's own multipart ceiling", () => {
     }
   });
 });
+
+describe("the content type is read the way the route's formData() reads it (S251-4)", () => {
+  const BOUNDARY = "----stockyboundary";
+  const multipartBody = (shop: string) =>
+    `--${BOUNDARY}\r\nContent-Disposition: form-data; name="shop"\r\n\r\n${shop}\r\n--${BOUNDARY}--\r\n`;
+  const post = (contentType: string, body: string) =>
+    new Request("https://example.com/app/upload", {
+      method: "POST",
+      headers: { "content-type": contentType },
+      body,
+    });
+
+  it("inspects a multipart form whose type is written in another case", async () => {
+    const contentType = `Multipart/Form-Data; boundary=${BOUNDARY}`;
+    // The route parses this body, so its fields must be inspected.
+    const parsed = await post(
+      contentType,
+      multipartBody(SHOP_B_DOMAIN),
+    ).formData();
+    expect(parsed.get("shop")).toBe(SHOP_B_DOMAIN);
+
+    await expect(
+      denyConflictingClientShop(
+        post(contentType, multipartBody(SHOP_B_DOMAIN)),
+        shopA,
+      ),
+    ).rejects.toMatchObject({ code: "client_shop_conflict" });
+    await expect(
+      denyConflictingClientShop(
+        post(contentType, multipartBody(shopA.myshopifyDomain)),
+        shopA,
+      ),
+    ).resolves.toBeUndefined();
+  });
+
+  it.each([
+    [
+      "a URL-encoded form",
+      "Application/X-WWW-Form-Urlencoded",
+      `shop=${SHOP_B_DOMAIN}`,
+    ],
+    [
+      "a JSON body",
+      "Application/JSON; charset=utf-8",
+      JSON.stringify({ shop: SHOP_B_DOMAIN }),
+    ],
+    [
+      "a +json body",
+      "application/vnd.api+JSON",
+      JSON.stringify({ shop: SHOP_B_DOMAIN }),
+    ],
+  ])(
+    "inspects %s whose type is written in another case",
+    async (_label, contentType, body) => {
+      await expect(
+        denyConflictingClientShop(post(contentType, body), shopA),
+      ).rejects.toMatchObject({ code: "client_shop_conflict" });
+    },
+  );
+
+  it("gives the upload ceiling to a multipart form only, not to a type that mentions one", async () => {
+    const big = "x".repeat(1_500_000);
+    const limits = { maxMultipartBytes: 2_000_000 };
+
+    await expect(
+      denyConflictingClientShop(
+        post("text/plain; note=multipart/form-data", big),
+        shopA,
+        undefined,
+        limits,
+      ),
+    ).rejects.toBeInstanceOf(RequestBodyTooLargeError);
+
+    const form = new FormData();
+    form.set("file", new Blob([big]), "file.csv");
+    const upload = new Request("https://example.com/app/upload", {
+      method: "POST",
+      body: form,
+    });
+    const boundary = upload.headers.get("content-type")!.split("boundary=")[1];
+    const upperCased = new Request(upload, {
+      headers: { "content-type": `MULTIPART/FORM-DATA; boundary=${boundary}` },
+    });
+    await expect(
+      denyConflictingClientShop(upperCased, shopA, undefined, limits),
+    ).resolves.toBeUndefined();
+  });
+});
+
+describe("a request without a body (S307-3)", () => {
+  it("is not refused for the length its headers declare: a page loader after an upload carries the upload's headers", async () => {
+    const loader = new Request("https://example.com/app/upload", {
+      method: "GET",
+      headers: {
+        "content-type": "multipart/form-data; boundary=----stockyboundary",
+        "content-length": "25000000",
+      },
+    });
+    expect(loader.body).toBeNull();
+    expect(loader.headers.get("content-length")).toBe("25000000");
+
+    await expect(
+      denyConflictingClientShop(loader, shopA),
+    ).resolves.toBeUndefined();
+  });
+});
