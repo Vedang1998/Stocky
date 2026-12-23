@@ -26,7 +26,7 @@ export const REPORT_EXPORT_ROW_LIMIT = 50_000;
 /** Facet choice standing for rows with no value. */
 export const FACET_NONE = "__none__";
 const FACET_CHOICE_LIMIT = 500;
-const EMPTY_CELL = "—";
+export const EMPTY_CELL = "—";
 
 const integerFormat = new Intl.NumberFormat("en-US", {
   maximumFractionDigits: 0,

@@ -10,6 +10,7 @@ import {
   reportQuery,
   type ReportLinkState,
 } from "../../lib/reports/links";
+import { EMPTY_CELL } from "../../lib/reports/present";
 import { phoneCard } from "../../lib/reports/phone-card";
 import type { ReportPage } from "../../lib/reports/registry.server";
 import type {
@@ -124,7 +125,7 @@ export function ReportTable({
   const subtitleOf = (row: (typeof table.rows)[number]) =>
     card.subtitleKeys
       .map((key) => row.cells[indexOf(key)])
-      .filter((cell) => cell !== "")
+      .filter((cell) => cell !== "" && cell !== EMPTY_CELL)
       .join(" · ") || null;
 
   return (
@@ -139,7 +140,7 @@ export function ReportTable({
         productLabel={nameColumn.label}
         productSort={sortOf(nameColumn)}
         showPhoto={false}
-        productMinWidth="120px"
+        productMinWidth="0px"
         columns={lineColumns}
         phoneToolbar={
           <PhoneSort columns={columns} sort={table.sort} href={href} />

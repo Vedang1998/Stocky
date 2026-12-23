@@ -268,4 +268,29 @@ describe("ReportView table on a phone", () => {
       ">On hand<",
     );
   });
+
+  it("leaves blank variant and SKU cells out of the subtitle", () => {
+    const out = html(
+      page({
+        columns: [
+          { key: "product", label: "Product", kind: "text", definition: null },
+          { key: "variant", label: "Variant", kind: "text", definition: null },
+          { key: "sku", label: "SKU", kind: "text", definition: null },
+          {
+            key: "onHand",
+            label: "On hand",
+            kind: "integer",
+            definition: null,
+          },
+        ],
+        table: {
+          ...wide().table,
+          sort: { key: "product", direction: "asc" },
+          rows: [{ key: "r", cells: ["Gift card", "—", "—", "3"] }],
+        },
+      }),
+    );
+    expect(out).not.toContain("— · —");
+    expect(out).not.toContain('subdued">—');
+  });
 });
