@@ -18,7 +18,10 @@ vi.mock("../../shopify.server", () => ({
 
 const { POS_NOT_IN_PLAN_MESSAGE, planLeavesOutPos } =
   await import("./pos-access.server");
+const { POS_NO_PLAN_MESSAGE } = await import("./pos-plan.server");
 const { loader: accessLoader } = await import("../../routes/api.pos.access");
+const { loader: scanLoader } = await import("../../routes/api.pos.scan");
+const { loader: stockLoader } = await import("../../routes/api.pos.stock");
 
 const findUnique = vi.fn();
 const updateMany = vi.fn();
@@ -168,6 +171,42 @@ describe("a shop on Essentials", () => {
         ),
       );
     expect(users).toEqual(posRoutes);
+  });
+});
+
+describe("a shop without an active plan (R349-1)", () => {
+  const NO_PLAN = stored({ subscriptionActive: false, subscriptionPlan: null });
+  const ENDED = stored({
+    subscriptionPlan: "growth",
+    subscriptionEndsAt: new Date("2026-01-01T00:00:00Z"),
+  });
+
+  it.each([
+    ["a scanned code", "no plan", scanLoader, "/api/pos/scan?code=1", NO_PLAN],
+    ["a scanned code", "no settings yet", scanLoader, "/api/pos/scan?code=1", null],
+    ["a scanned code", "an ended plan", scanLoader, "/api/pos/scan?code=1", ENDED],
+    [
+      "a product",
+      "no plan",
+      stockLoader,
+      "/api/pos/stock?variant=gid://shopify/ProductVariant/11",
+      NO_PLAN,
+    ],
+  ])("gets no stock for %s with %s", async (_what, _plan, loader, path, settings) => {
+    findUnique.mockResolvedValue(settings);
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    const response = await loader(args(path));
+
+    expect(response.status).toBe(403);
+    expect(await response.json()).toEqual({
+      error: { code: "forbidden", message: POS_NO_PLAN_MESSAGE },
+    });
+  });
+
+  it("can still open the menu, to finish a document in progress", async () => {
+    findUnique.mockResolvedValue(NO_PLAN);
+    expect((await accessLoader(args("/api/pos/access"))).status).toBe(200);
   });
 });
 

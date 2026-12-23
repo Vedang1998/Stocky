@@ -36,7 +36,17 @@ const { loader: scanLoader } = await import("../../routes/api.pos.scan");
 const { loader: stockLoader } = await import("../../routes/api.pos.stock");
 
 const POS_ORIGIN = "https://extensions.shopifycdn.com";
-const db = { marker: "tenant-db" };
+const db = {
+  authority: { shopId: "shop-1", myshopifyDomain: "a.myshopify.com" },
+  shopSettings: {
+    findUnique: async () => ({
+      subscriptionActive: true,
+      subscriptionPlan: "growth",
+      subscriptionEndsAt: null,
+      trialEndsAt: null,
+    }),
+  },
+};
 
 function request(path: string) {
   return new Request(`https://app.example.com${path}`, {
