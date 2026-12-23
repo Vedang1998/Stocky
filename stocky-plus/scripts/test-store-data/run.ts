@@ -5,8 +5,9 @@
  *   npx tsx scripts/test-store-data/run.ts sell [--day YYYY-MM-DD | --from D --to D]
  *       [--orders 300] [--max-minutes 720] [--no-restock] [--dry-run]
  *
- * Runs on the owner's Mac through Shopify CLI, signed in once with
- *   shopify store auth --store stocky-test-store.myshopify.com --scopes <STORE_SCOPES>
+ * Runs on the owner's Mac as the "ProPo test data (test store only)" app. Its
+ * client ID and secret are Keychain passwords for service
+ * "propo-test-store-data", accounts "client-id" and "client-secret".
  * With no day given, sell fills the last seven shop-local days up to
  * yesterday, so days the Mac was off are caught up on the next run. daily.sh
  * is the entry point for a daily launchd job.
@@ -32,7 +33,9 @@ import { planDay, weekdayOf } from "./sales-plan";
 import {
   assertTestStore,
   collectAll,
-  createCliClient,
+  createAdminClient,
+  fetchAccessToken,
+  readAppKey,
   sleep,
   UncertainWriteError,
   type AdminClient,
@@ -72,7 +75,7 @@ function positiveInt(name: string, value: string): number {
 }
 
 async function connect(): Promise<{ client: AdminClient; shop: ShopInfo }> {
-  const client = createCliClient();
+  const client = createAdminClient(await fetchAccessToken(await readAppKey()));
   return { client, shop: await assertTestStore(client) };
 }
 
@@ -296,6 +299,11 @@ async function placeOrder(
   return "failed";
 }
 
+/** Orders left uncreated fail the run, so the daily job reports them instead of looking successful. */
+function assertAllCreated(failures: number) {
+  if (failures > 0) throw new Error(`${failures} orders could not be created; the next run tries them again`);
+}
+
 /** The days before `today` that a run with no day given fills. */
 function catchUpDays(today: string): string[] {
   return enumerateLocalDates(addLocalDays(today, -CATCH_UP_DAYS), addLocalDays(today, -1));
@@ -342,6 +350,7 @@ async function sellDays(requestedDays: string[] | null, baseOrders: number, maxM
       if (processedAt.getTime() > Date.now()) continue;
       if (Date.now() > deadline) {
         console.log(`Time budget used up during ${day}; the next run resumes from here`);
+        assertAllCreated(failures);
         return;
       }
 
@@ -387,6 +396,7 @@ async function sellDays(requestedDays: string[] | null, baseOrders: number, maxM
     }
     console.log(`${day}: ${created} orders created, ${done.size} already there, ${lost} lost to stockouts`);
   }
+  assertAllCreated(failures);
 }
 
 async function main() {
