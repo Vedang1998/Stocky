@@ -28,6 +28,7 @@ import {
   MAX_LEAD_TIME_DAYS,
   MAX_QUANTITY,
   MAX_UNIT_COST,
+  lockActiveSupplier,
   requireActiveSupplier,
 } from "./suppliers.server";
 import { chunk } from "./variants.server";
@@ -210,7 +211,7 @@ export async function importSupplierCatalog(
   const variantGids = [...byVariant.keys()];
 
   return db.$transaction(async (tx) => {
-    await requireActiveSupplier(tx, supplierId);
+    await lockActiveSupplier(tx, supplierId);
     const existing: ExistingTerms[] = [];
     for (const part of chunk(variantGids, CHUNK)) {
       existing.push(

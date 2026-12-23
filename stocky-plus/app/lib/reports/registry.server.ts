@@ -57,7 +57,7 @@ import {
   FACET_NONE,
   REPORT_EXPORT_ROW_LIMIT,
   exportTable,
-  facetChoices,
+  facetChoiceList,
   freshnessNote,
   orderHistoryNotices,
   tablePage,
@@ -123,6 +123,7 @@ import type {
   ReportContext,
   ReportData,
   ReportDefinition,
+  ReportEmptyState,
   ReportGroup,
   ReportNotice,
   ReportOption,
@@ -275,6 +276,7 @@ export type ReportSummary = {
   description: string;
   group: ReportGroup;
   usesDateRange: boolean;
+  empty?: ReportEmptyState;
   options: readonly ReportOption[];
 };
 
@@ -290,10 +292,14 @@ export type ReportPage = {
     kind: ColumnKind;
     definition: string | null;
   }>;
+  /** Column keys shown right after the name column on screen; the CSV order is unchanged. */
+  screenFirst: string[];
   facets: Array<{
     key: string;
     label: string;
     choices: FacetChoices;
+    /** The list stops at its limit and leaves some values out. */
+    cut: boolean;
     selected: string;
   }>;
   table: ReportTablePage;
@@ -401,12 +407,17 @@ function register<Row>(definition: ReportDefinition<Row>): RegisteredReport {
           kind: column.kind,
           definition: column.definition ?? null,
         })),
-        facets: data.facets.map((facet) => ({
-          key: facet.key,
-          label: facet.label,
-          choices: facetChoices(facet, data.rows),
-          selected: view.facets[facet.key] ?? FACET_ALL,
-        })),
+        screenFirst: [...(data.screenFirst ?? [])],
+        facets: data.facets.map((facet) => {
+          const { choices, cut } = facetChoiceList(facet, data.rows);
+          return {
+            key: facet.key,
+            label: facet.label,
+            choices,
+            cut,
+            selected: view.facets[facet.key] ?? FACET_ALL,
+          };
+        }),
         table,
         searchLabels: data.columns
           .filter((column) => data.searchKeys.includes(column.key))
@@ -574,7 +585,7 @@ const REPORTS: readonly RegisteredReport[] = [
     title: "ABC analysis",
     description:
       "Grades every variant A, B or C by its share of revenue over the last 56 days.",
-    group: "Inventory",
+    group: "Stock",
     usesDateRange: false,
     usesOrderHistory: true,
     options: [],
@@ -593,7 +604,7 @@ const REPORTS: readonly RegisteredReport[] = [
     title: "Stock on hand",
     description:
       "Current quantities at each location with their cost and retail value.",
-    group: "Inventory",
+    group: "Stock",
     usesDateRange: false,
     options: [STOCK_FILTER_OPTION],
     load: async (context, request) => {
@@ -616,7 +627,7 @@ const REPORTS: readonly RegisteredReport[] = [
     title: "Stock history",
     description:
       "Units on hand at the end of each day, from the daily copies the app keeps. Days it did not capture are marked, not shown as zero.",
-    group: "Inventory",
+    group: "Stock",
     usesDateRange: true,
     options: [],
     load: async (context, request) => {
@@ -642,8 +653,12 @@ const REPORTS: readonly RegisteredReport[] = [
     title: "Stock on a past date",
     description:
       "Quantities, cost and retail value at the end of the last day of the range, as the app saved them that day.",
-    group: "Inventory",
+    group: "Stock",
     usesDateRange: true,
+    empty: {
+      text: "There is no stock to show for that day. Try another day that has already ended.",
+      widenRange: false,
+    },
     options: [],
     load: async (context, request) => {
       const date = request.range.endLocalDate;
@@ -676,7 +691,7 @@ const REPORTS: readonly RegisteredReport[] = [
     title: "Dead stock",
     description:
       "Variants with units on hand that have not been ordered for a while, and the money tied up in them.",
-    group: "Inventory",
+    group: "Stock",
     usesDateRange: false,
     usesOrderHistory: true,
     options: [DEAD_STOCK_OPTION],
@@ -712,7 +727,7 @@ const REPORTS: readonly RegisteredReport[] = [
     title: "Sell-through",
     description:
       "How much of the stock you had was sold: units sold in the range against units on hand now.",
-    group: "Inventory",
+    group: "Stock",
     usesDateRange: true,
     usesOrderHistory: true,
     options: [],
@@ -729,7 +744,7 @@ const REPORTS: readonly RegisteredReport[] = [
     title: "Overstock",
     description:
       "Variants that sell but have far more stock than the range's pace will use in a chosen number of days, and the cost of the excess.",
-    group: "Inventory",
+    group: "Stock",
     usesDateRange: true,
     usesOrderHistory: true,
     defaultRangePreset: "last_90_days",
@@ -752,7 +767,7 @@ const REPORTS: readonly RegisteredReport[] = [
     title: "Transfers",
     description:
       "Units requested, shipped and received on each transfer between locations.",
-    group: "Inventory",
+    group: "Counts and movements",
     usesDateRange: true,
     // Records made today are what a merchant opens these reports to see.
     defaultRangePreset: "month_to_date",
@@ -779,7 +794,7 @@ const REPORTS: readonly RegisteredReport[] = [
     title: "Stocktake variances",
     description:
       "What each completed stocktake counted against what was expected, and the value of the difference.",
-    group: "Inventory",
+    group: "Counts and movements",
     usesDateRange: true,
     // Records made today are what a merchant opens these reports to see.
     defaultRangePreset: "month_to_date",
@@ -811,7 +826,7 @@ const REPORTS: readonly RegisteredReport[] = [
     title: "Inventory adjustments",
     description:
       "Every change this app made to your Shopify inventory: what changed, where, why and who made it.",
-    group: "Inventory",
+    group: "Counts and movements",
     usesDateRange: true,
     // Records made today are what a merchant opens these reports to see.
     defaultRangePreset: "month_to_date",
@@ -842,7 +857,7 @@ const REPORTS: readonly RegisteredReport[] = [
     title: "Purchase orders",
     description:
       "Every purchase order created in the period: supplier, status, expected date, units received and value in your shop currency.",
-    group: "Inventory",
+    group: "Purchasing and suppliers",
     usesDateRange: true,
     defaultRangePreset: "month_to_date",
     options: [],
@@ -862,7 +877,7 @@ const REPORTS: readonly RegisteredReport[] = [
     title: "Purchase order items",
     description:
       "Every line on those purchase orders: what was ordered, received and still outstanding, with unit cost and landed cost.",
-    group: "Inventory",
+    group: "Purchasing and suppliers",
     usesDateRange: true,
     defaultRangePreset: "month_to_date",
     options: [],
@@ -889,7 +904,7 @@ const REPORTS: readonly RegisteredReport[] = [
     title: "Receiving and rejections",
     description:
       "Every delivery received against a purchase order in the period: what was accepted, what was refused at the door and why, and what Shopify confirmed.",
-    group: "Inventory",
+    group: "Purchasing and suppliers",
     usesDateRange: true,
     defaultRangePreset: "month_to_date",
     options: [],
@@ -915,8 +930,11 @@ const REPORTS: readonly RegisteredReport[] = [
     title: "Low stock",
     description:
       "Variants that are low or out of stock, with days of stock, reorder point, suggested order and lost revenue, by variant, product or vendor.",
-    group: "Inventory",
+    group: "Stock",
     usesDateRange: false,
+    empty: {
+      text: "Nothing is low or out of stock in your latest replenishment worksheet. If you have not made one yet, generate it from Replenishment.",
+    },
     options: [LOW_STOCK_VIEW_OPTION],
     load: async (context, request) =>
       buildLowStockReport({
@@ -931,7 +949,7 @@ const REPORTS: readonly RegisteredReport[] = [
     title: "Supplier performance",
     description:
       "For each supplier: spend, fill rate, days to receive, on-time deliveries and orders overdue now.",
-    group: "Inventory",
+    group: "Purchasing and suppliers",
     usesDateRange: true,
     // Delivery performance needs more than a month of orders to mean much.
     defaultRangePreset: "last_90_days",
@@ -952,7 +970,7 @@ const REPORTS: readonly RegisteredReport[] = [
     title: "Delivery lead times",
     description:
       "For each supplier: how many days orders took from being placed to fully received, and how many came late.",
-    group: "Inventory",
+    group: "Purchasing and suppliers",
     usesDateRange: true,
     defaultRangePreset: "last_90_days",
     options: [],
@@ -970,7 +988,7 @@ const REPORTS: readonly RegisteredReport[] = [
     title: "Supplier cost changes",
     description:
       "For each item and supplier: the unit cost on the first and the latest purchase order in the range, and how much it moved.",
-    group: "Inventory",
+    group: "Purchasing and suppliers",
     usesDateRange: true,
     defaultRangePreset: "last_90_days",
     options: [],
@@ -995,7 +1013,7 @@ const REPORTS: readonly RegisteredReport[] = [
     title: "Catalog data quality",
     description:
       "Active variants that are missing a SKU, barcode, vendor or cost, or share a SKU with another variant.",
-    group: "Inventory",
+    group: "Data quality",
     usesDateRange: false,
     options: [],
     load: async (context) =>
@@ -1010,7 +1028,7 @@ const REPORTS: readonly RegisteredReport[] = [
     title: "Count accuracy",
     description:
       "For each completed stocktake: how many counted lines matched what was expected, and the units and cost of stock found short or over.",
-    group: "Inventory",
+    group: "Counts and movements",
     usesDateRange: true,
     defaultRangePreset: "last_90_days",
     options: [],
@@ -1040,7 +1058,7 @@ const REPORTS: readonly RegisteredReport[] = [
     title: "Stockout days",
     description:
       "For each variant, how many saved days in the range it had no stock at any location, how long the longest run was, and whether it is out now.",
-    group: "Inventory",
+    group: "Stock",
     usesDateRange: true,
     defaultRangePreset: "last_90_days",
     options: [],
@@ -1073,7 +1091,7 @@ const REPORTS: readonly RegisteredReport[] = [
     title: "Inventory turns",
     description:
       "How many times each variant's stock was sold through between the first and last day of the range that the app saved stock for.",
-    group: "Inventory",
+    group: "Stock",
     usesDateRange: true,
     usesOrderHistory: true,
     defaultRangePreset: "last_90_days",
@@ -1127,7 +1145,13 @@ const REPORTS: readonly RegisteredReport[] = [
   }),
 ];
 
-export const REPORT_GROUPS: readonly ReportGroup[] = ["Sales", "Inventory"];
+export const REPORT_GROUPS: readonly ReportGroup[] = [
+  "Sales",
+  "Stock",
+  "Purchasing and suppliers",
+  "Counts and movements",
+  "Data quality",
+];
 
 export function listReports(): readonly RegisteredReport[] {
   return REPORTS;

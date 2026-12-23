@@ -61,7 +61,7 @@ export function startNightlyOrderReconcileLoop(
       .then((summary) => {
         if (summary.enqueued > 0 || summary.failed > 0) {
           console.log(
-            `Nightly order reconcile: ${summary.enqueued} shop(s) queued, ${summary.waiting} waiting, ${summary.failed} failed`,
+            `Nightly order reconcile: ${summary.enqueued} shop(s) queued, ${summary.waiting} waiting (${summary.stalled} blocked over a day), ${summary.failed} failed`,
           );
         }
       })

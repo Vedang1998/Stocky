@@ -1,3 +1,6 @@
+import { useEffect, useRef } from "react";
+import { whenSized } from "../lib/when-sized";
+
 export interface ActionProblem {
   title: string;
   message: string;
@@ -28,6 +31,30 @@ export function readActionFeedback(data: unknown): ActionFeedbackData {
   };
 }
 
+interface Revealable {
+  scrollIntoView: (options: ScrollIntoViewOptions) => void;
+  focus: (options: FocusOptions) => void;
+}
+
+/**
+ * Bring a refusal into view and hand it keyboard focus, so a merchant who
+ * pressed a button far down the page, or uses a screen reader, learns that it
+ * was refused. Smooth scrolling is skipped for people who ask for less motion.
+ * A scan form keeps focus (`moveFocus` false): the next code from the scanner
+ * must land in its field, not on the message.
+ */
+export function revealFeedback(
+  element: Revealable,
+  reducedMotion: boolean,
+  moveFocus = true,
+): void {
+  element.scrollIntoView({
+    block: "start",
+    behavior: reducedMotion ? "auto" : "smooth",
+  });
+  if (moveFocus) element.focus({ preventScroll: true });
+}
+
 /**
  * Banner for the result of the last action on a page: what went wrong, with
  * the lines Shopify refused when there are any, or a short confirmation.
@@ -45,30 +72,56 @@ export function ActionFeedback({
     problems = [],
     details = [],
   } = readActionFeedback(data);
+  const errorBox = useRef<HTMLDivElement>(null);
+
+  // Every action response is a new object, so the same refusal twice in a row
+  // is revealed twice. A success, or the first load of the page, never is.
+  useEffect(() => {
+    const box = errorBox.current;
+    if (!error || !box) return;
+    // An answer to a scan carries `scannedAt`; its page focuses the scan field.
+    const fromScan =
+      typeof data === "object" && data !== null && "scannedAt" in data;
+    return whenSized(box, () =>
+      revealFeedback(
+        box,
+        window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+        !fromScan,
+      ),
+    );
+    // Keyed on the response object, not the message, so a repeat refusal counts.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [data]);
 
   if (error) {
     const hidden = details.length - MAX_DETAILS_SHOWN;
     return (
-      <s-banner tone="critical" heading={errorHeading}>
-        <s-paragraph>{error}</s-paragraph>
-        {(problems.length > 0 || details.length > 0) && (
-          <s-unordered-list>
-            {problems.map((problem, index) => (
-              <s-list-item key={`${problem.title}-${index}`}>
-                {problem.title}: {problem.message}
-              </s-list-item>
-            ))}
-            {details.slice(0, MAX_DETAILS_SHOWN).map((detail, index) => (
-              <s-list-item key={`detail-${index}`}>{detail}</s-list-item>
-            ))}
-            {hidden > 0 && (
-              <s-list-item>
-                …and {hidden} more. Fix these first, then submit again.
-              </s-list-item>
-            )}
-          </s-unordered-list>
-        )}
-      </s-banner>
+      <div
+        ref={errorBox}
+        tabIndex={-1}
+        style={{ outline: "none", paddingBlockEnd: "16px" }}
+      >
+        <s-banner tone="critical" heading={errorHeading}>
+          <s-paragraph>{error}</s-paragraph>
+          {(problems.length > 0 || details.length > 0) && (
+            <s-unordered-list>
+              {problems.map((problem, index) => (
+                <s-list-item key={`${problem.title}-${index}`}>
+                  {problem.title}: {problem.message}
+                </s-list-item>
+              ))}
+              {details.slice(0, MAX_DETAILS_SHOWN).map((detail, index) => (
+                <s-list-item key={`detail-${index}`}>{detail}</s-list-item>
+              ))}
+              {hidden > 0 && (
+                <s-list-item>
+                  …and {hidden} more. Fix these first, then submit again.
+                </s-list-item>
+              )}
+            </s-unordered-list>
+          )}
+        </s-banner>
+      </div>
     );
   }
   if (notice) {
