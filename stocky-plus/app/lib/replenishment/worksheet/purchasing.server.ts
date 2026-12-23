@@ -7,6 +7,7 @@ import type { AdminGraphQLClient } from "../../../services/shopify-gql.server";
 import type { PurchasingActor } from "../../../services/purchasing/actor.server";
 import {
   getIncomingQuantities,
+  getOpenOrderNumbers,
   getSupplierTerms,
   listSupplierVariantGids,
 } from "../../../services/purchasing/planning.server";
@@ -19,6 +20,8 @@ import type { TenantDb } from "../../../tenant/tenant-db.server";
 import type { LocalDate } from "../local-date";
 import type { DraftOrderPort } from "./orders.server";
 import type { WorksheetSources } from "./sources";
+
+export { getOpenOrderNumbers };
 
 export const purchasingSources: WorksheetSources = {
   getIncomingQuantities,

@@ -8,6 +8,7 @@ import {
   exportHeader,
   exportTable,
   facetChoices,
+  facetChoiceList,
   filterRows,
   formatCell,
   formatShopInstant,
@@ -198,6 +199,20 @@ describe("filterRows and facetChoices", () => {
         filterRows(data, rows, { search: "", facets: { vendor: FACET_NONE } }),
       ),
     ).toEqual(["c", "d"]);
+  });
+
+  it("says when the list of choices stops at its limit", () => {
+    const many = Array.from({ length: 501 }, (_, n) =>
+      row(`r${n}`, { name: `Item ${n}`, vendor: `Vendor ${String(n).padStart(3, "0")}` }),
+    );
+    const cut = facetChoiceList(report(many).facets[0], many);
+    expect(cut.cut).toBe(true);
+    expect(cut.choices).toHaveLength(500);
+
+    const exact = facetChoiceList(report(many.slice(0, 500)).facets[0], many.slice(0, 500));
+    expect(exact.cut).toBe(false);
+    expect(exact.choices).toHaveLength(500);
+    expect(facetChoiceList(data.facets[0], rows).cut).toBe(false);
   });
 
   it("searches the report's search columns without regard to case", () => {

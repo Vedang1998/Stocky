@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import type {
   ActionFunctionArgs,
   HeadersFunction,
@@ -12,10 +12,12 @@ import {
 } from "react-router";
 import { boundary } from "@shopify/shopify-app-react-router/server";
 import { ActionFeedback } from "../components/ActionFeedback";
+import { ScanResults } from "../components/ScanResults";
 import { PlanRequiredBanner } from "../components/PlanRequiredBanner";
 import { isInventoryWriteEnabled } from "../lib/feature-flags.server";
 import { partLabel, partQuery, pdfPartCount } from "../lib/pdf/parts";
 import { submitOnEnter } from "../lib/submit-on-enter";
+import { useScanQueue } from "../lib/use-scan-queue";
 import { requireAdminTenant } from "../tenant/require-admin-tenant.server";
 import {
   requireAdminTenantWithActor,
@@ -666,7 +668,11 @@ export default function TransferDetail() {
     writesEnabled,
   } = useLoaderData<typeof loader>();
   const actionData = useActionData<typeof action>();
-  const busy = useNavigation().state !== "idle";
+  const scan = useScanQueue();
+  const navigating = useNavigation().state !== "idle";
+  // The page's other buttons wait for the scans being saved; the scan forms
+  // themselves keep taking codes.
+  const busy = navigating || scan.busy;
   // Nothing is submitted twice, and without an active plan nothing new is
   // started. A transfer already under way can still be counted in, closed
   // or cancelled without one (owner decision 2026-12-11): the steps the
@@ -712,17 +718,8 @@ export default function TransferDetail() {
     actionData && "blocker" in actionData
       ? actionData.blocker === "SOURCE_SHORT"
       : false;
-  const scannedAt =
-    actionData && "scannedAt" in actionData ? actionData.scannedAt : undefined;
   const pastedItems =
     actionData && "items" in actionData ? (actionData.items ?? "") : "";
-
-  // A scanner sends one code after another: the field is emptied and focused
-  // again after every scan so the next code lands in it.
-  const scanField = useRef<HTMLElementTagNameMap["s-text-field"]>(null);
-  useEffect(() => {
-    if (scannedAt !== undefined) scanField.current?.focus();
-  }, [scannedAt]);
 
   const view = (
     change: Partial<{ filter: TransferLineFilter; page: number }>,
@@ -860,6 +857,17 @@ export default function TransferDetail() {
         </s-banner>
       )}
       <ActionFeedback data={actionData} errorHeading="Transfer issue" />
+      {!draft && !receivable && (
+        <ScanResults
+          pending={scan.pending}
+          refused={scan.shown.refused}
+          last={scan.shown.last}
+          onClear={scan.clearRefused}
+          leftOver={scan.leftOver}
+          onClearLeftOver={scan.clearLeftOver}
+          leaving={scan.leaving}
+        />
+      )}
 
       <s-section heading="Transfer">
         <s-stack direction="block" gap="small">
@@ -972,11 +980,10 @@ export default function TransferDetail() {
       {draft && (
         <s-section heading="Add items">
           <s-stack direction="block" gap="base">
-            <Form method="post" onKeyDown={onEnter} key={scannedAt ?? 0}>
+            <Form method="post" onKeyDown={onEnter} onSubmit={scan.onSubmit}>
               <input type="hidden" name="intent" value="addItem" />
               <s-stack direction="inline" gap="base" alignItems="end">
                 <s-text-field
-                  ref={scanField}
                   label="Barcode or SKU"
                   name="code"
                   autocomplete="off"
@@ -991,12 +998,21 @@ export default function TransferDetail() {
                 <s-button
                   type="submit"
                   variant="primary"
-                  {...disabledWhen(locked)}
+                  {...disabledWhen(navigating || !planActive)}
                 >
                   Add
                 </s-button>
               </s-stack>
             </Form>
+            <ScanResults
+              pending={scan.pending}
+              refused={scan.shown.refused}
+              last={scan.shown.last}
+              onClear={scan.clearRefused}
+              leftOver={scan.leftOver}
+              onClearLeftOver={scan.clearLeftOver}
+              leaving={scan.leaving}
+            />
             <s-text color="subdued">
               Each scan adds its units to the item&apos;s line on the transfer.
             </s-text>
@@ -1036,12 +1052,11 @@ export default function TransferDetail() {
             <Form
               method="post"
               onKeyDown={enterFor("scan")}
-              key={scannedAt ?? 0}
+              onSubmit={scan.onSubmit}
             >
               <input type="hidden" name="intent" value="scan" />
               <s-stack direction="inline" gap="base" alignItems="end">
                 <s-text-field
-                  ref={scanField}
                   label="Barcode or SKU"
                   name="code"
                   autocomplete="off"
@@ -1056,12 +1071,21 @@ export default function TransferDetail() {
                 <s-button
                   type="submit"
                   variant="primary"
-                  {...disabledWhen(lockedFor("scan"))}
+                  {...disabledWhen(navigating || !stepOpen("scan"))}
                 >
                   Count in
                 </s-button>
               </s-stack>
             </Form>
+            <ScanResults
+              pending={scan.pending}
+              refused={scan.shown.refused}
+              last={scan.shown.last}
+              onClear={scan.clearRefused}
+              leftOver={scan.leftOver}
+              onClearLeftOver={scan.clearLeftOver}
+              leaving={scan.leaving}
+            />
             <s-text color="subdued">
               Scanning counts units in at {destinationName}. Nothing changes in
               Shopify until the receipt is posted.
