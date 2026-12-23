@@ -17,7 +17,7 @@ import { evaluateBulkOperationRules } from "../../../app/lib/order-facts/admin-r
 import { processOrderFactsWebhookJob } from "../../../app/lib/order-facts/sync/webhook";
 import { runOrderFactsImportStep } from "../../../app/lib/order-facts/sync/import";
 import { runOrderFactsReconcileStep } from "../../../app/lib/order-facts/sync/reconcile";
-import { evaluateOrderFactsBulkAGates } from "../../../app/lib/order-facts/sync/bulk";
+import { orderFactsBulkProblems } from "../../../app/lib/order-facts/sync/bulk-gates";
 import { ORDER_FACTS_WINDOW_LISTING_QUERY } from "../../../app/lib/order-facts/sync/window-listing";
 import {
   OrderFactsIdentityError,
@@ -97,9 +97,7 @@ describe("PR6-D complete webhook/import/reconciliation integration", () => {
     assertQuerySchemaValid(schema, ORDER_FACTS_BULK_A_ORDERS_LINES, "ORDER_FACTS_BULK_A");
     const rules = evaluateBulkOperationRules(schema, ORDER_FACTS_BULK_A_ORDERS_LINES);
     expect(rules.eligible).toBe(true);
-    const dGates = evaluateOrderFactsBulkAGates(ORDER_FACTS_D_BULK_A_ORDERS_LINES);
-    expect(dGates.schemaGatePassed).toBe(true);
-    expect(dGates.bulkRuleGatePassed).toBe(true);
+    expect(orderFactsBulkProblems(ORDER_FACTS_D_BULK_A_ORDERS_LINES)).toEqual([]);
     expect(ORDER_FACTS_D_BULK_A_ORDERS_LINES).toMatch(/\bconfirmed\b/);
     expect(ORDER_FACTS_D_BULK_A_ORDERS_LINES).toMatch(/withCodeDiscounts:\s*true/);
     expect(ORDER_FACTS_D_BULK_A_ORDERS_LINES).not.toMatch(/\bcancellation\b/);
