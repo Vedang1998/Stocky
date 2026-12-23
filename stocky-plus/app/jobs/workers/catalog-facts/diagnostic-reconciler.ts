@@ -8,22 +8,47 @@ import {
 import { getControlPlanePrisma } from "../../../sync/control-plane-db.server";
 import type { PresenceAuthorityDomain } from "./absence";
 
-async function countDomainFacts(
+type FactStateGroup = {
+  existenceState: string;
+  compatibilityProjectionState: string;
+  absenceNominationState: string;
+  attributeFreshnessState: string;
+  existenceDiagnosticState: string | null;
+  _count: { _all: number; availableQuantity?: number };
+};
+
+const FACT_STATE_COLUMNS = [
+  "existenceState",
+  "compatibilityProjectionState",
+  "absenceNominationState",
+  "attributeFreshnessState",
+  "existenceDiagnosticState",
+] as const;
+
+/**
+ * How many facts of a domain are in each combination of states. Every number
+ * in the evidence comes out of this one read of each table, because at 750,000
+ * stock levels a separate count for each number takes seconds.
+ */
+async function readFactStateGroups(
   db: ReturnType<typeof createTenantDb>,
   domain: PresenceAuthorityDomain,
-  where: Record<string, unknown>,
-): Promise<number> {
+): Promise<FactStateGroup[]> {
+  const args = { by: [...FACT_STATE_COLUMNS], _count: { _all: true } };
   switch (domain) {
     case "catalog":
-      return (
-        (await db.shopifyProductFact.count({ where })) +
-        (await db.shopifyVariantFact.count({ where })) +
-        (await db.shopifyInventoryItemFact.count({ where }))
-      );
+      return [
+        ...(await db.shopifyProductFact.groupBy(args)),
+        ...(await db.shopifyVariantFact.groupBy(args)),
+        ...(await db.shopifyInventoryItemFact.groupBy(args)),
+      ];
     case "locations":
-      return db.shopifyLocationFact.count({ where });
+      return db.shopifyLocationFact.groupBy(args);
     case "inventory_levels":
-      return db.shopifyInventoryLevelFact.count({ where });
+      return db.shopifyInventoryLevelFact.groupBy({
+        ...args,
+        _count: { _all: true, availableQuantity: true },
+      });
   }
 }
 
@@ -31,39 +56,34 @@ export async function readCatalogHealthEvidence(
   authority: TenantAuthority,
   domain: PresenceAuthorityDomain,
 ): Promise<CatalogHealthEvidence> {
-  const db = createTenantDb(authority);
-  const [
-    projectionPendingCount,
-    projectionFailedCount,
-    absenceCandidateCount,
-    freshnessDegradedCount,
-    diagnosticCount,
-  ] = await Promise.all([
-    countDomainFacts(db, domain, {
-      compatibilityProjectionState: "PROJECTION_PENDING",
-    }),
-    countDomainFacts(db, domain, {
-      compatibilityProjectionState: "DEGRADED",
-    }),
-    countDomainFacts(db, domain, {
-      absenceNominationState: { not: "NONE" },
-    }),
-    countDomainFacts(db, domain, {
-      attributeFreshnessState: "DEGRADED",
-    }),
-    countDomainFacts(db, domain, {
-      existenceDiagnosticState: { not: null },
-    }),
-  ]);
-  const unknownAuthoritativeQuantityCount =
-    domain === "inventory_levels"
-      ? await db.shopifyInventoryLevelFact.count({
-          where: {
-            existenceState: "LIVE",
-            availableQuantity: null,
-          },
-        })
-      : 0;
+  const groups = await readFactStateGroups(createTenantDb(authority), domain);
+  const countWhere = (matches: (group: FactStateGroup) => boolean) =>
+    groups.reduce(
+      (sum, group) => (matches(group) ? sum + group._count._all : sum),
+      0,
+    );
+  const projectionPendingCount = countWhere(
+    (group) => group.compatibilityProjectionState === "PROJECTION_PENDING",
+  );
+  const projectionFailedCount = countWhere(
+    (group) => group.compatibilityProjectionState === "DEGRADED",
+  );
+  const absenceCandidateCount = countWhere(
+    (group) => group.absenceNominationState !== "NONE",
+  );
+  const freshnessDegradedCount = countWhere(
+    (group) => group.attributeFreshnessState === "DEGRADED",
+  );
+  const diagnosticCount = countWhere(
+    (group) => group.existenceDiagnosticState !== null,
+  );
+  const unknownAuthoritativeQuantityCount = groups.reduce(
+    (sum, { existenceState, _count: { _all, availableQuantity } }) =>
+      existenceState === "LIVE" && availableQuantity !== undefined
+        ? sum + _all - availableQuantity
+        : sum,
+    0,
+  );
 
   const control = getControlPlanePrisma();
   const latest = await control.syncRun.findFirst({

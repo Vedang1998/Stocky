@@ -27,6 +27,7 @@ export {
   CATALOG_FACT_LOCATIONS_QUERY,
   CATALOG_FACT_PRODUCT_QUERY,
   CATALOG_FACT_PRODUCT_VARIANT_QUERY,
+  CATALOG_FACT_PRODUCT_VARIANTS_QUERY,
   CATALOG_FACT_UNIT_COST_PREFLIGHT_QUERY,
   INVENTORY_QUANTITY_NAMES_ARGUMENT,
 } from "./documents";
@@ -50,7 +51,9 @@ export {
   readLocation,
   readProduct,
   readProductCollectionMemberships,
+  PRODUCT_VARIANTS_PER_READ,
   readProductVariant,
+  readProductVariants,
   readShopCurrencyCode,
 } from "./resources";
 export { mapInventoryQuantities } from "./quantities";
