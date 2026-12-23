@@ -2068,6 +2068,14 @@ describe("Transfer page", () => {
     expect(html).toContain("Print transfer document, part 3 of 3 (PDF)");
     expect(html).not.toContain("part=4");
     expect(html).not.toContain(`href="/app/transfers/${ID}/document"`);
+    // Three parts are too many for the title bar: they fold into the card,
+    // while the report and labels buttons stay with the page actions.
+    expect(html).toContain("<summary>Print in 3 parts (PDF)</summary>");
+    expect(html).not.toMatch(
+      /<s-button[^>]*slot="secondary-actions"[^>]*part=\d/,
+    );
+    expect(html).toContain("Download transfer report (CSV)");
+    expect(html).toContain("Print labels for these items");
   });
 
   it("offers to ship below zero only after the source was found short", async () => {

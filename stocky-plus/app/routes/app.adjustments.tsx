@@ -497,7 +497,7 @@ export default function Adjustments() {
                     </s-option>
                   ))}
                 </s-select>
-                <s-select label="Quantities below" name="mode" required>
+                <s-select label="Type of change" name="mode" required>
                   {ADJUSTMENT_MODES.map((mode) => (
                     <s-option
                       key={mode}
@@ -532,7 +532,7 @@ export default function Adjustments() {
                   {...(navigation.state === "submitting"
                     ? { loading: true }
                     : {})}
-                  {...(planActive ? {} : { disabled: true })}
+                  {...(planActive && writesEnabled ? {} : { disabled: true })}
                 >
                   Apply adjustment
                 </s-button>

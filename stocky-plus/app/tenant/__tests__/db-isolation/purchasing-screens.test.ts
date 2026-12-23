@@ -1477,6 +1477,21 @@ describe("purchase-order pages", () => {
       expect(cancelledView).toContain("No cancelled purchase orders.");
     });
 
+    it("shows the result of an import next to the import form, not at the top of the page", async () => {
+      await purchaseOrder();
+      const route = await import("../../../routes/app.purchase-orders");
+
+      const html = await renderRoute(
+        route.default,
+        await route.loader(loaderArgs("/app/purchase-orders")),
+        { ok: true, notice: "1 draft purchase order created: PO-1001 (A-1)." },
+      );
+
+      const notice = html.indexOf("1 draft purchase order created");
+      expect(notice).toBeGreaterThan(html.indexOf("Import purchase orders"));
+      expect(notice).toBeLessThan(html.indexOf("Purchase orders file"));
+    });
+
     it("warns on a draft when its products are already on another open order", async () => {
       const ordered = await purchaseOrder({ ordered: true });
       const draft = await purchaseOrder({ supplier: "Draft Supply" });

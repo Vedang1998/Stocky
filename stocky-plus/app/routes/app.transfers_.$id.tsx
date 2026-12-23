@@ -646,6 +646,9 @@ function ItemCell({ line }: { line: TransferLineView }) {
   );
 }
 
+/** Part buttons the title bar holds before the parts fold into the card. */
+const MAX_HEADER_PARTS = 1;
+
 export default function TransferDetail() {
   const {
     transfer,
@@ -729,6 +732,9 @@ export default function TransferDetail() {
   // A long transfer prints as several documents; one button for each.
   const partCount = pdfPartCount(totals.lineCount);
   const paperParts = Array.from({ length: partCount }, (_, index) => index + 1);
+  // A long transfer would fill the title bar with part buttons; its parts are
+  // listed in the Transfer card instead.
+  const foldParts = partCount > MAX_HEADER_PARTS;
 
   const count = (units: number) => units.toLocaleString("en-US");
   // The counts that matter once a transfer has shipped, as tiles; the rarer
@@ -765,6 +771,7 @@ export default function TransferDetail() {
       {totals.lineCount > 0 && (
         <>
           {draft &&
+            !foldParts &&
             paperParts.map((part) => (
               <s-button
                 key={`pick-list-${part}`}
@@ -776,17 +783,18 @@ export default function TransferDetail() {
                 Print pick list{partLabel(part, partCount)} (PDF)
               </s-button>
             ))}
-          {paperParts.map((part) => (
-            <s-button
-              key={`document-${part}`}
-              slot="secondary-actions"
-              href={`/app/transfers/${transfer.id}/document${partQuery(part, partCount)}`}
-              target="_blank"
-              variant="secondary"
-            >
-              Print transfer document{partLabel(part, partCount)} (PDF)
-            </s-button>
-          ))}
+          {!foldParts &&
+            paperParts.map((part) => (
+              <s-button
+                key={`document-${part}`}
+                slot="secondary-actions"
+                href={`/app/transfers/${transfer.id}/document${partQuery(part, partCount)}`}
+                target="_blank"
+                variant="secondary"
+              >
+                Print transfer document{partLabel(part, partCount)} (PDF)
+              </s-button>
+            ))}
           <s-button
             slot="secondary-actions"
             href={`/app/transfers/${transfer.id}/export`}
@@ -931,6 +939,33 @@ export default function TransferDetail() {
             </>
           )}
           {valueLine && <s-text>{valueLine}</s-text>}
+          {foldParts && totals.lineCount > 0 && (
+            <details>
+              <summary>Print in {partCount} parts (PDF)</summary>
+              <s-stack direction="block" gap="small-200">
+                {paperParts.flatMap((part) => [
+                  ...(draft
+                    ? [
+                        <s-link
+                          key={`pick-list-${part}`}
+                          href={`/app/transfers/${transfer.id}/pick-list${partQuery(part, partCount)}`}
+                          target="_blank"
+                        >
+                          Print pick list{partLabel(part, partCount)} (PDF)
+                        </s-link>,
+                      ]
+                    : []),
+                  <s-link
+                    key={`document-${part}`}
+                    href={`/app/transfers/${transfer.id}/document${partQuery(part, partCount)}`}
+                    target="_blank"
+                  >
+                    Print transfer document{partLabel(part, partCount)} (PDF)
+                  </s-link>,
+                ])}
+              </s-stack>
+            </details>
+          )}
         </s-stack>
       </s-section>
 
