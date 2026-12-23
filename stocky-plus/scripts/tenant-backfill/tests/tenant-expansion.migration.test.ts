@@ -70,6 +70,7 @@ const ALL_MIGRATION_NAMES = [
   "20261216090000_replenishment_level_history",
   "20261216150000_shop_last_authorized_at",
   "20261218200000_average_cost",
+  "20261218220000_shop_settings_app_tour",
   "20261218220000_supplier_active_name_unique",
   "20261219020000_shop_settings_trial_ends_at",
   "20261222060000_privacy_erasure_restrict_violation",

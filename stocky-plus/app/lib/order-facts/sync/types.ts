@@ -236,12 +236,4 @@ export type OrderFactsHealthEvidence = {
   scratchOperatorInterventionRequired?: boolean;
 };
 
-export type BulkSubmitIntent = {
-  shopId: string;
-  fenceGeneration: bigint;
-  innerQuery: string;
-  schemaGatePassed: boolean;
-  bulkRuleGatePassed: boolean;
-};
-
 export type OrderFactsReceipt = OrderApplyReceiptInput;

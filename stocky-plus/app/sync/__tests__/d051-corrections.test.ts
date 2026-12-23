@@ -495,7 +495,12 @@ describe("D-051 corrections (F-CLAUDE-D050-01 lock scope)", () => {
       process.env.D051_FULL_BENCH === "1"
         ? [1, 2, 4, 10, 25, 50, 100]
         : [1, 2, 4, 10];
+    // Most levels run a 750 ms burst. The two intake levels the verdict rests on
+    // (1 and 10 writers) run longer, so one database or runner pause of a few
+    // hundred milliseconds (seen on CI: median 2 ms, no lock waits, no deadlocks,
+    // a few writes of 170-390 ms) is a small part of the window, not most of it.
     const burstMs = 750;
+    const VERDICT_BURST_MS = 5000;
     const results: Array<{
       workload: string;
       concurrency: number;
@@ -514,6 +519,7 @@ describe("D-051 corrections (F-CLAUDE-D050-01 lock scope)", () => {
     async function runLevel(
       workload: "control" | "intake" | "retry" | "recovery" | "mixed",
       concurrency: number,
+      windowMs = burstMs,
     ) {
       const shops = await Promise.all(
         Array.from({ length: concurrency }, (_, i) =>
@@ -554,7 +560,7 @@ describe("D-051 corrections (F-CLAUDE-D050-01 lock scope)", () => {
           let n = 0;
           try {
             await c.query(`SET deadlock_timeout = '250ms'`).catch(() => undefined);
-            while (Date.now() - started < burstMs) {
+            while (Date.now() - started < windowMs) {
               const id = `d051_b_${workload}_${concurrency}_${i}_${n++}`;
               const t0 = performance.now();
               try {
@@ -646,7 +652,9 @@ describe("D-051 corrections (F-CLAUDE-D050-01 lock scope)", () => {
         await prisma.shop.deleteMany({
           where: { myshopifyDomain: { startsWith: "pr4-d051-bench-" } },
         });
-        await runLevel(workload, n);
+        const verdictLevel =
+          workload === "intake" && (n === 1 || n === 10);
+        await runLevel(workload, n, verdictLevel ? VERDICT_BURST_MS : burstMs);
       }
     }
 

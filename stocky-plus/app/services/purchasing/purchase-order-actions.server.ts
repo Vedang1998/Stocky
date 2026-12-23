@@ -46,6 +46,7 @@ import {
   resumePurchaseOrderReceipt,
   reversePurchaseOrderReceipt,
   type ReceiptLineInput,
+  type ReceivingOptions,
   type ReceivingResult,
 } from "./receiving.server";
 import { readShopProfile } from "./shop-profile.server";
@@ -376,7 +377,7 @@ export async function receiveDelivery(
   context: ActionContext,
   purchaseOrderId: string,
   formData: FormData,
-  stock: ExecuteInventoryOperationOptions = {},
+  stock: ReceivingOptions = {},
 ): Promise<ReceiveDeliveryResult> {
   const { admin, db } = context;
   const form = new FormReader(formData);

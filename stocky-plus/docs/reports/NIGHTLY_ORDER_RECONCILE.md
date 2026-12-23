@@ -66,5 +66,9 @@ Code: `app/lib/order-facts/sync/nightly.server.ts` (slot and planning),
 - Refunds and edits outside the history window stay unhealed, as the plan
   says.
 - A job left `RUNNING` by a worker that died, or backing off after errors,
-  keeps the shop's later nights waiting (`already_pending`); the loop does not
-  log that yet. See R-196 in `docs/RISK_REGISTER.md`.
+  keeps the shop's later nights waiting (`already_pending`). Once the job in
+  the way is more than a day old, the loop logs a warning once a night naming the shop,
+  the job id, its state and when it was created ("Nightly order reconcile for
+  … is blocked by job …"), and the pass summary counts it as blocked over a
+  day. Clearing the job is an operator step. See R-196 in
+  `docs/RISK_REGISTER.md`.

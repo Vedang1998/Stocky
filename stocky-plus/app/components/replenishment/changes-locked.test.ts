@@ -295,6 +295,7 @@ describe("Replenishment forms over the plan's limits (R228-15)", () => {
       "ColumnsModal.tsx",
       "LevelsBulkModal.tsx",
       "LineDetailModal.tsx",
+      "LiveForecast.tsx",
       "OrderPanel.tsx",
       "SmartForecastPanel.tsx",
       "WorksheetTable.tsx",
@@ -326,19 +327,19 @@ describe("Replenishment forms over the plan's limits (R228-15)", () => {
     }
   });
 
-  it("is provided by the worksheet page from its plan lock (no active plan, or over its limits)", () => {
-    const page = readFileSync(
-      join(
-        __dirname,
-        "..",
-        "..",
-        "routes",
-        "app.replenishment_.$worksheetId.tsx",
-      ),
-      "utf8",
-    );
-    expect(page).toContain(
-      "<ChangesLockedContext.Provider value={locked}>",
-    );
-  });
+  it.each([
+    "app.replenishment_.$worksheetId.tsx",
+    "app.replenishment_.live.$forecastId.tsx",
+  ])(
+    "is provided by %s from its plan lock (no active plan, or over its limits)",
+    (route) => {
+      const page = readFileSync(
+        join(__dirname, "..", "..", "routes", route),
+        "utf8",
+      );
+      expect(page).toContain(
+        "<ChangesLockedContext.Provider value={locked}>",
+      );
+    },
+  );
 });

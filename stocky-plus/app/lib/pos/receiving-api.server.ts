@@ -10,7 +10,6 @@ import { RECEIVING_OFF_MESSAGE } from "../po-display";
 import type { TenantDb } from "../../tenant/tenant-db.server";
 import type { PosTenantContext } from "../../tenant/require-pos-tenant.server";
 import { InventoryOperationValidationError } from "../../services/inventory-writes/errors";
-import type { ExecuteInventoryOperationOptions } from "../../services/inventory-writes/execute.server";
 import { STAFF_REQUIRED_MESSAGE } from "../../services/inventory-writes/actor.server";
 import { PurchasingError } from "../../services/purchasing/errors";
 import { listPurchaseOrders } from "../../services/purchasing/purchase-order-list.server";
@@ -19,6 +18,7 @@ import {
   getReceivingWorksheet,
   postPurchaseOrderReceipt,
   type ReceivableLine,
+  type ReceivingOptions,
 } from "../../services/purchasing/receiving.server";
 import type { AdminGraphQLClient } from "../../services/shopify-gql.server";
 import { requirePosPlanFor } from "./pos-plan.server";
@@ -89,7 +89,7 @@ export type PosReceiptResponse = {
 
 export type ReceivingDeps = {
   adminFor: (shopDomain: string) => Promise<AdminGraphQLClient>;
-  stock?: ExecuteInventoryOperationOptions;
+  stock?: ReceivingOptions;
   receivingEnabled?: () => boolean;
 };
 

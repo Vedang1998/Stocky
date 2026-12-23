@@ -38,6 +38,7 @@ import {
   PurchasingError,
 } from "./errors";
 import { recordPurchasingEvent } from "./events.server";
+import { lockSupplier } from "./supplier-records.server";
 import {
   listLocations,
   pickActiveLocation,
@@ -491,9 +492,22 @@ function newLineData(
   };
 }
 
+/** Outside a transaction: an early check before the slower ones, without a lock. */
 async function requireOrderableSupplier(db: TenantDb, supplierId: string): Promise<Supplier> {
   const supplier: Supplier | null = await db.supplier.findFirst({ where: { id: supplierId } });
   if (!supplier) throw notFound("Supplier");
+  return assertOrderable(supplier);
+}
+
+/**
+ * Checked again under the supplier's lock in the transaction that creates the
+ * order, so a supplier deleted or archived in between is reported as such.
+ */
+async function lockOrderableSupplier(tx: TenantDb, supplierId: string): Promise<Supplier> {
+  return assertOrderable(await lockSupplier(tx, supplierId));
+}
+
+function assertOrderable(supplier: Supplier): Supplier {
   if (supplier.status !== "ACTIVE") {
     throw new PurchasingError(
       "invalid_state",
@@ -562,6 +576,7 @@ export async function createPurchaseOrderDraft(
   for (let attempt = 1; attempt <= NUMBERING_ATTEMPTS; attempt++) {
     try {
       return await db.$transaction(async (tx) => {
+        await lockOrderableSupplier(tx, supplier.id);
         const terms = await loadSupplierTerms(tx, supplier.id, variantGids);
         const sequence = await nextSequence(tx);
         const poNumber = `PO-${sequence}`;
@@ -1090,6 +1105,17 @@ export const TRANSITION_EVENTS: Record<Exclude<PurchaseOrderAction, "delete">, s
   unarchive: "purchase_order.unarchived",
 };
 
+/**
+ * Opens the forecast rows that went on an order which no longer stands, so
+ * they can be ordered again and never name a later order given its number.
+ */
+async function releaseForecastRows(tx: TenantDb, purchaseOrderId: string): Promise<void> {
+  await tx.replenishmentWorksheetLine.updateMany({
+    where: { purchaseOrderId },
+    data: { purchaseOrderId: null, purchaseOrderNumber: null },
+  });
+}
+
 function toStateError(error: unknown): never {
   if (error instanceof PurchaseOrderStateError) {
     throw new PurchasingError("invalid_state", error.message);
@@ -1139,7 +1165,12 @@ export async function transitionPurchaseOrder(
       data.sentVersion = po.version;
     }
     if (action === "markOrdered") data.orderedAt = now;
-    if (action === "cancel") data.cancelledAt = now;
+    if (action === "cancel") {
+      data.cancelledAt = now;
+      await releaseForecastRows(tx, po.id);
+      // Ordering the same rows again must make a new order, not find this one.
+      if (po.creationKey?.startsWith("replenishment:")) data.creationKey = null;
+    }
     if (action === "close") data.closedAt = now;
     if (action === "archive") data.archivedAt = now;
     if (action === "unarchive") data.archivedAt = null;
@@ -1176,6 +1207,7 @@ export async function deletePurchaseOrderDraft(
     } catch (error) {
       toStateError(error);
     }
+    await releaseForecastRows(tx, po.id);
     await tx.purchaseOrder.delete({ where: { id: po.id } });
     await recordPurchasingEvent(tx, {
       subjectType: "PURCHASE_ORDER",
@@ -1208,6 +1240,7 @@ export async function duplicatePurchaseOrder(
   for (let attempt = 1; attempt <= NUMBERING_ATTEMPTS; attempt++) {
     try {
       return await db.$transaction(async (tx) => {
+        await lockOrderableSupplier(tx, source.supplierId);
         const sequence = await nextSequence(tx);
         const poNumber = `PO-${sequence}`;
         const po: { id: string } = await tx.purchaseOrder.create({

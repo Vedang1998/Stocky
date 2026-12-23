@@ -2,6 +2,7 @@ import type { HeadersFunction, LoaderFunctionArgs } from "react-router";
 import { Form, useLoaderData } from "react-router";
 import { boundary } from "@shopify/shopify-app-react-router/server";
 import { submitOnEnter } from "../lib/submit-on-enter";
+import { EmptyState } from "../components/EmptyState";
 import { listSuppliers } from "../services/purchasing/suppliers.server";
 import { requireAdminTenant } from "../tenant/require-admin-tenant.server";
 
@@ -44,16 +45,20 @@ function leadTime(days: number | null, measured: number | null): string {
 export default function Suppliers() {
   const { suppliers, page, hasNextPage, archived, search } =
     useLoaderData<typeof loader>();
+  // The empty state carries its own "Add supplier" button.
+  const firstUse = suppliers.length === 0 && !search && !archived && page === 1;
 
   return (
     <s-page heading="Suppliers">
-      <s-button
-        slot="primary-action"
-        variant="primary"
-        href="/app/suppliers/new"
-      >
-        Add supplier
-      </s-button>
+      {!firstUse && (
+        <s-button
+          slot="primary-action"
+          variant="primary"
+          href="/app/suppliers/new"
+        >
+          Add supplier
+        </s-button>
+      )}
       <s-button slot="secondary-actions" href="/app/stocky-import">
         Import from Stocky
       </s-button>
@@ -95,13 +100,22 @@ export default function Suppliers() {
           </Form>
 
           {suppliers.length === 0 ? (
-            <s-paragraph>
-              {search
-                ? `No ${archived ? "archived" : "active"} suppliers match “${search}”.`
-                : archived
-                  ? "No archived suppliers."
-                  : "No suppliers yet. Add the companies you buy stock from, then create purchase orders for them."}
-            </s-paragraph>
+            !firstUse ? (
+              <s-paragraph>
+                {search
+                  ? `No ${archived ? "archived" : "active"} suppliers match “${search}”.`
+                  : archived
+                    ? "No archived suppliers."
+                    : "No more suppliers."}
+              </s-paragraph>
+            ) : (
+              <EmptyState
+                heading="Add your first supplier"
+                primary={{ label: "Add supplier", href: "/app/suppliers/new" }}
+              >
+                Add the companies you buy stock from, then create purchase orders for them.
+              </EmptyState>
+            )
           ) : (
             <s-table>
               <s-table-header-row>
