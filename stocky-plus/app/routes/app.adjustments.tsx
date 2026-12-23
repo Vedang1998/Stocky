@@ -415,6 +415,9 @@ export default function Adjustments() {
   } = useLoaderData<typeof loader>();
   const actionData = useActionData<typeof action>();
   const navigation = useNavigation();
+  // Names of products picked in the search, kept here because the form is
+  // rebuilt after each answer and would lose them.
+  const [pickedNames, setPickedNames] = useState<Record<string, string>>({});
   // Nothing is submitted twice, and without an active plan nothing but
   // "Finish applying" on an adjustment that stopped partway.
   const busy = navigation.state !== "idle";
@@ -509,7 +512,13 @@ export default function Adjustments() {
                   ))}
                 </s-select>
               </s-stack>
-              <AdjustmentItemSearch textareaName="lines" />
+              <AdjustmentItemSearch
+                textareaName="lines"
+                names={pickedNames}
+                onPick={(code, name) =>
+                  setPickedNames((known) => ({ ...known, [code]: name }))
+                }
+              />
               <s-text-area
                 label="Items"
                 name="lines"

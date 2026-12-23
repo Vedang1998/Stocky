@@ -16,21 +16,51 @@ function addLine(field: ItemsField, code: string) {
   field.dispatchEvent(new Event("input", { bubbles: true }));
 }
 
+/** The codes of picked products still on a line of the Items box, in line order. */
+export function pickedCodes(
+  text: string,
+  names: Record<string, string>,
+): string[] {
+  return text
+    .split("\n")
+    .map((line) => line.slice(0, Math.max(line.lastIndexOf(","), 0)).trim())
+    .filter((code) => Object.hasOwn(names, code));
+}
+
+/** The variant title, when the name shown does not already say it. */
+export function showVariantTitle(item: {
+  displayName: string;
+  variantTitle: string;
+}) {
+  return (
+    item.variantTitle !== "" &&
+    item.variantTitle !== "Default Title" &&
+    !item.displayName.includes(item.variantTitle)
+  );
+}
+
 /**
  * Search box above the Items field. Picking a product adds a line with
  * no quantity, for the merchant to fill in; typing or pasting lines still works.
  */
 export function AdjustmentItemSearch({
   textareaName,
+  names,
+  onPick,
 }: {
   textareaName: string;
+  /**
+   * Names of the products picked so far, by the code written for them. Kept
+   * by the page, because the form around this box is rebuilt after every
+   * answer and anything kept here would be lost with it.
+   */
+  names: Record<string, string>;
+  onPick: (code: string, displayName: string) => void;
 }) {
   const search = useFetcher<typeof searchLoader>();
   const [query, setQuery] = useState("");
   const [searchedFor, setSearchedFor] = useState("");
-  // Names of the products picked so far, by the code written for them, and
-  // the Items box text, so the list below the search follows the box.
-  const [names, setNames] = useState<Record<string, string>>({});
+  // The Items box text, so the list below the search follows the box.
   const [text, setText] = useState("");
   const root = useRef<HTMLDivElement>(null);
 
@@ -43,10 +73,7 @@ export function AdjustmentItemSearch({
     return () => field.removeEventListener("input", read);
   }, [textareaName]);
 
-  const listed = text
-    .split("\n")
-    .map((line) => line.slice(0, Math.max(line.lastIndexOf(","), 0)).trim())
-    .filter((code) => Object.hasOwn(names, code));
+  const listed = pickedCodes(text, names);
   const items = search.data?.items ?? [];
   const searched = search.state === "idle" && search.data !== undefined;
 
@@ -83,20 +110,11 @@ export function AdjustmentItemSearch({
         {items.length > 0 ? (
           <s-stack direction="block" gap="small-200">
             {items.map((item) => (
-              <s-stack key={item.variantGid} direction="block" gap="none">
-                <s-button
-                  onClick={() => {
-                    const field = itemsField(root.current, textareaName);
-                    if (!field) return;
-                    addLine(field, item.code);
-                    setNames((known) => ({
-                      ...known,
-                      [item.code]: item.displayName,
-                    }));
-                  }}
-                >
-                  {item.displayName}
-                </s-button>
+              <s-stack key={item.variantGid} direction="block" gap="small-100">
+                <s-text>{item.displayName}</s-text>
+                {showVariantTitle(item) ? (
+                  <s-text color="subdued">Variant: {item.variantTitle}</s-text>
+                ) : null}
                 {item.sku || item.barcode ? (
                   <s-text color="subdued">
                     {[
@@ -107,6 +125,17 @@ export function AdjustmentItemSearch({
                       .join(" · ")}
                   </s-text>
                 ) : null}
+                <s-button
+                  onClick={() => {
+                    const field = itemsField(root.current, textareaName);
+                    if (!field) return;
+                    addLine(field, item.code);
+                    onPick(item.code, item.displayName);
+                  }}
+                  accessibilityLabel={`Add ${item.displayName}`}
+                >
+                  Add
+                </s-button>
               </s-stack>
             ))}
             {search.data?.truncated ? (

@@ -15,6 +15,7 @@ export type AdjustmentSearchItem = {
    */
   code: string;
   displayName: string;
+  variantTitle: string;
   sku: string | null;
   barcode: string | null;
 };
@@ -38,14 +39,21 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   const catalog =
     candidates.length > 0 ? await findVariantsByCode(db, candidates) : [];
   const items = variants.map(
-    ({ variantGid, displayName, sku, barcode }): AdjustmentSearchItem => {
+    ({ variantGid, displayName, variantTitle, sku, barcode }): AdjustmentSearchItem => {
       const unique = [sku, barcode].find(
         (code): code is string =>
           usable(code) &&
           variantsMatchingCode(catalog, code).length === 1 &&
           variantsMatchingCode(catalog, code)[0].shopifyVariantId === variantGid,
       );
-      return { variantGid, code: unique ?? variantGid, displayName, sku, barcode };
+      return {
+        variantGid,
+        code: unique ?? variantGid,
+        displayName,
+        variantTitle,
+        sku,
+        barcode,
+      };
     },
   );
   return { items, truncated };

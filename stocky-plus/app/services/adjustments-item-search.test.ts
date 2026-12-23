@@ -69,6 +69,7 @@ describe("adjustments product search", () => {
           variantGid: "gid://shopify/ProductVariant/1",
           code: "gid://shopify/ProductVariant/1",
           displayName: "House Red",
+          variantTitle: "Default Title",
           sku: null,
           barcode: null,
         },
