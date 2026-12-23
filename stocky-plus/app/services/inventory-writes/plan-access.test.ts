@@ -387,9 +387,12 @@ describe("actions gated by a capability also check the plan's limits (R228-1)", 
 
   it("are found", () => {
     expect(actions.map(([file]) => file).sort()).toEqual([
+      "app.purchase-orders_.settings.tsx",
       "app.replenishment.tsx",
       "app.replenishment_.$worksheetId.tsx",
       "app.replenishment_.levels.tsx",
+      "app.replenishment_.live.$forecastId.tsx",
+      "app.replenishment_.live._index.tsx",
       "app.replenishment_.settings.tsx",
     ]);
   });

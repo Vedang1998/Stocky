@@ -41,6 +41,7 @@ function stub(counts: Counts) {
   const updates = [...(counts.updated ?? [])];
   const reads = [...(counts.reads ?? [])];
   const tx = {
+    $queryRaw: vi.fn(async () => []),
     shopifyLocationFact: { findFirst: vi.fn(async () => ({ id: "loc" })) },
     shopifyVariantFact: {
       findMany: vi.fn(async () =>

@@ -308,6 +308,8 @@ function buildData(
         value: (r) => dec(r.gmroi, 2),
       },
     ],
+    // The headline figures, kept in view on a wide screen.
+    screenFirst: ["turns", "grossProfit", "gmroi"],
     rows,
     rowKey: (row) => row.info.variantGid,
     defaultSort: { key: "turns", direction: "desc" },

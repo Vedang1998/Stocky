@@ -389,6 +389,7 @@ export async function applyRuleChanges(
       }
     }
 
+    await planEachQueryAfresh(tx);
     for (let start = 0; start < variantGids.length; start += QUERY_CHUNK) {
       const chunk = variantGids.slice(start, start + QUERY_CHUNK);
       const where = { variantGid: { in: chunk }, scopeKey };
@@ -513,6 +514,19 @@ export async function applyRuleChanges(
   }, BULK_RULE_TRANSACTION);
   if (history.length > 0) outcome.batchId = batchId;
   return outcome;
+}
+
+/**
+ * For the rest of the transaction, Postgres plans each query for its own
+ * values. By default it reuses one general plan once a query has run a few
+ * times, and that plan compares every rule it reads with a list of thousands
+ * of variants one by one: seconds a query for a shop with many rules. The
+ * setting is local to the transaction, so the pooled connection drops it.
+ */
+async function planEachQueryAfresh(tx: TenantDb): Promise<void> {
+  // TenantDb offers a tagged $queryRaw only inside an open transaction.
+  await (tx as TenantDb & { $queryRaw: (sql: TemplateStringsArray) => Promise<unknown> })
+    .$queryRaw`SELECT set_config('plan_cache_mode', 'force_custom_plan', true)`;
 }
 
 type StoredRule = VariantRuleValues & { variantGid: string; scopeKey: string };

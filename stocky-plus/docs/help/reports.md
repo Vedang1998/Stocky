@@ -32,7 +32,7 @@ Reports turn your sales, stock, purchasing and stocktake records into tables you
 ### Sales by vendor
 
 **What it shows.** Net units, net revenue, share of revenue and number of orders for each vendor, across all of their products.
-**How it's worked out.** The same net units and net revenue as Sales by variant, added up by the vendor on the product in Shopify today. Sales with no vendor are grouped under "No vendor". An order with items from two vendors counts once for each. A product whose vendor you changed is counted under its current vendor for the whole range.
+**How it's worked out.** The same net units and net revenue as Sales by variant, added up by the vendor on the product in Shopify today. Vendor names that differ only in capital letters are treated as one vendor. Sales with no vendor are grouped under "No vendor". An order with items from two vendors counts once for each. A product whose vendor you changed is counted under its current vendor for the whole range.
 **When to use it.** To see which brands or suppliers carry your sales, for example before negotiating terms.
 
 ### Sale items

@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ComponentRef } from "react";
+import { useEffect, useRef, type ComponentRef, type FormEvent } from "react";
 import type { HeadersFunction, LoaderFunctionArgs } from "react-router";
 import { Form, useLoaderData, useNavigation, useSubmit } from "react-router";
 import { boundary } from "@shopify/shopify-app-react-router/server";
@@ -313,16 +313,32 @@ export default function Inventory() {
     await submit({ q: code }, { method: "get", action: "/app/inventory" });
   }
 
+  // The field is read and emptied the moment Enter is pressed and stays on the
+  // page, so a scanner that sends the next code before the answer is back
+  // types it into the same, empty field. The lookup only reads, so a newer
+  // code simply replaces an older one still loading.
+  function lookUp(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const field = fieldRef.current;
+    const code = field?.value.trim() ?? "";
+    if (field) field.value = "";
+    if (code !== "") {
+      void submit({ q: code }, { method: "get", action: "/app/inventory" });
+    }
+  }
+
   return (
     <s-page heading="Inventory">
       <s-section>
-        <Form method="get" action="/app/inventory" onKeyDown={submitOnEnter}>
+        <Form
+          method="get"
+          action="/app/inventory"
+          onKeyDown={submitOnEnter}
+          onSubmit={lookUp}
+        >
           <s-stack gap="base">
-            {/* Remounted after each lookup so the next scan starts from an
-                empty field instead of appending to the last code. */}
             <s-search-field
               ref={fieldRef}
-              key={now}
               name="q"
               label="Barcode, SKU or product name"
               placeholder="Scan or type a barcode, SKU or product name"

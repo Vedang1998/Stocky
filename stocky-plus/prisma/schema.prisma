@@ -464,6 +464,13 @@ model PurchaseOrder {
   closedAt            DateTime?
   archivedAt          DateTime?
   createdByUserId     String?   @db.VarChar(64)
+  /// The `version` a staff member approved; the approval holds while it equals `version`.
+  approvedVersion     Int?
+  approvedAt          DateTime?
+  approvedByUserId    String?   @db.VarChar(64)
+  /// The spend was raised after the order was sent or ordered, and nobody has
+  /// approved that yet: nothing more is received until someone does.
+  approvalRequired    Boolean   @default(false)
 
   supplier  Supplier               @relation(fields: [supplierId], references: [id])
   lineItems POLineItem[]
@@ -841,6 +848,8 @@ model ShopSettings {
   /// at the end of the cycle; Shopify sends no webhook when it takes effect,
   /// so the stored-plan gate refuses once it has passed. Null: renews or none.
   subscriptionEndsAt  DateTime?
+  /// When someone on the store closed or finished the first-run tour on Home.
+  appTourClosedAt     DateTime?
   /// End of the free trial as of the last plan read, while it is still
   /// running; null once it has ended, or with no plan or no trial.
   trialEndsAt         DateTime?
@@ -2865,6 +2874,12 @@ model ReplenishmentSettings {
   syncAverageCostToShopify  Boolean                     @default(false)
   /// Optional worksheet columns the merchant shows; see `worksheet/columns.ts`.
   worksheetColumns          String[]                    @default(["sku", "supplier", "abc", "available", "incoming", "netUnits", "unitsPerDay", "daysOfStock"])
+  /// Purchase orders need another staff member's approval before they are sent or ordered.
+  purchaseOrderApprovalRequired Boolean                 @default(false)
+  /// Only orders of this total or more need approval; null means every order.
+  purchaseOrderApprovalMinimum  Decimal?                @db.Decimal(12, 2)
+  /// The shop currency the minimum was entered in.
+  purchaseOrderApprovalCurrency String?                 @db.VarChar(3)
   createdAt                 DateTime                    @default(now())
   updatedAt                 DateTime                    @updatedAt
 

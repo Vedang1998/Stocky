@@ -174,11 +174,59 @@ const ORDER_ACTION = { equals: "ORDER", mode: "insensitive" } as const;
  * Callers that count the orders a variant-limited read will scan use this
  * same filter, so the count and the scan stay in step.
  */
-export function ordersHoldingVariants(variantGids: readonly string[]) {
+function ordersHoldingVariants(variantGids: readonly string[]) {
   return {
     lines: { some: { existenceState: LIVE, variantGidAtSale: { in: [...variantGids] } } },
   };
 }
+
+/** The variants are on more orders in the range than the caller allowed reading. */
+export class SalesHistoryTooLargeError extends Error {
+  constructor(
+    readonly orders: number,
+    readonly maxOrders: number,
+  ) {
+    super(
+      `The requested variants are on ${orders} orders in the history window; at most ${maxOrders} are read here.`,
+    );
+    this.name = "SalesHistoryTooLargeError";
+  }
+}
+
+/**
+ * Refuses, after one count, a variant-limited read (`onlyOrdersWithVariants`)
+ * of more than `maxOrders` orders. Counts the orders `loadSalesHistory` scans:
+ * live orders holding a requested variant, by `processedAt` over the same
+ * local-date window. If that scan's filter or timestamp changes, change this
+ * count with it.
+ */
+export async function requireOrdersWithin(
+  db: TenantDb,
+  input: {
+    startLocalDate: LocalDate;
+    endLocalDate: LocalDate;
+    timeZone: string;
+    variantGids: readonly string[];
+    maxOrders: number;
+  },
+): Promise<void> {
+  const { startUtc, endUtcExclusive } = localRangeToUtc(
+    input.startLocalDate,
+    input.endLocalDate,
+    input.timeZone,
+  );
+  const orders: number = await db.shopifyOrderFact.count({
+    where: {
+      existenceState: LIVE,
+      ...ordersHoldingVariants(input.variantGids),
+      processedAt: { gte: startUtc, lt: endUtcExclusive },
+    },
+  });
+  if (orders > input.maxOrders) {
+    throw new SalesHistoryTooLargeError(orders, input.maxOrders);
+  }
+}
+
 const ADDED_ONLY: ReadonlySet<UnitEventKind> = new Set(["ADDED"]);
 /** Sale rows per page when looking for later additions. */
 const LATE_SALE_PAGE = 5000;

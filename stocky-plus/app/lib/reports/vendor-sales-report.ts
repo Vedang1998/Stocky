@@ -175,7 +175,7 @@ export function buildVendorSalesReport(
     notices: salesNotices(input.history),
     dataAsOf: input.history.coverage.latestOrderChangeAt,
     methodNotes: [
-      "The vendor is the one on the product in Shopify today. A product whose vendor was changed is counted under its current vendor for the whole range. A product that is no longer in the catalogue keeps the vendor recorded on its order line. Sales with no vendor are grouped under No vendor.",
+      "The vendor is the one on the product in Shopify today. A product whose vendor was changed is counted under its current vendor for the whole range. A product that is no longer in the catalogue keeps the vendor recorded on its order line. Vendor names that differ only in capital letters or spaces at the ends are one vendor. Sales with no vendor are grouped under No vendor.",
       ...SALES_METHOD_NOTES,
     ],
   };

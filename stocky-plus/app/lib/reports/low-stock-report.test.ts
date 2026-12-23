@@ -159,6 +159,16 @@ describe("buildLowStockReport: variants", () => {
     expect(build([], "variants", null).dataAsOf).toBeNull();
   });
 
+  it("shows Suggested order first on screen in every view, leaving the CSV order alone", () => {
+    for (const view of ["variants", "products", "vendors"]) {
+      const data = build([line("v1")], view);
+      expect(data.screenFirst?.[0]).toBe("suggested");
+      expect(data.columns.map((c) => c.key)).toContain("suggested");
+    }
+    const keys = build([line("v1")]).columns.map((c) => c.key);
+    expect(keys.indexOf("suggested")).toBeGreaterThan(keys.indexOf("incoming"));
+  });
+
   it("treats an unknown view as variants", () => {
     expect(build([line("v1")], "nonsense").columns.map((c) => c.key)).toContain(
       "status",
