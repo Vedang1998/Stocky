@@ -347,6 +347,11 @@ jobs:
       - name: Build
         run: npm run build
 
+      # A page script that imports Prisma builds without an error, then fails
+      # to load in every browser.
+      - name: Browser scripts hold no database client
+        run: npm run build:check-browser
+
   tenant_enforcement:
     name: Tenant enforcement tests
     needs: classify
