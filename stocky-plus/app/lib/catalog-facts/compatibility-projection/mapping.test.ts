@@ -3,20 +3,17 @@ import { describe, expect, it } from "vitest";
 import { LEGACY_VARIANT_TITLE_SEPARATOR } from "./constants";
 import { CompatibilityProjectionError } from "./errors";
 import {
-  mapInventoryLevelToLegacySnapshot,
   mapLegacyVariantTitle,
   mapLegacyWeight,
   mapVariantToLegacyCache,
+  requireKnownInventoryLevel,
   selectLiveInventoryItem,
 } from "./mapping";
-import { legacySnapshotDate } from "./snapshot-date";
 import type {
   CanonicalInventoryItemRead,
   CanonicalInventoryLevelRead,
   CanonicalVariantRead,
 } from "./types";
-
-const NOW = new Date("2026-08-17T15:30:00.000Z");
 
 function liveProduct() {
   return {
@@ -74,15 +71,15 @@ function liveLevel(
   };
 }
 
-function expectInventoryMappingFailure(
+function expectUnknownLevelFailure(
   level: CanonicalInventoryLevelRead,
   code: string,
 ) {
-  expect(() => mapInventoryLevelToLegacySnapshot(level, NOW)).toThrow(
+  expect(() => requireKnownInventoryLevel(level)).toThrow(
     CompatibilityProjectionError,
   );
   try {
-    mapInventoryLevelToLegacySnapshot(level, NOW);
+    requireKnownInventoryLevel(level);
   } catch (error) {
     expect(error).toBeInstanceOf(CompatibilityProjectionError);
     const typed = error as CompatibilityProjectionError;
@@ -101,11 +98,11 @@ function expectVariantMappingFailure(
   code: string,
   retryable: boolean,
 ) {
-  expect(() => mapVariantToLegacyCache(variant, NOW)).toThrow(
+  expect(() => mapVariantToLegacyCache(variant)).toThrow(
     CompatibilityProjectionError,
   );
   try {
-    mapVariantToLegacyCache(variant, NOW);
+    mapVariantToLegacyCache(variant);
   } catch (error) {
     expect(error).toBeInstanceOf(CompatibilityProjectionError);
     const typed = error as CompatibilityProjectionError;
@@ -120,7 +117,7 @@ function expectVariantMappingFailure(
 
 describe("compatibility projection mapping", () => {
   it("maps a live canonical variant onto the legacy cache fields", () => {
-    const plan = mapVariantToLegacyCache(liveVariant(), NOW);
+    const plan = mapVariantToLegacyCache(liveVariant());
     expect(plan.action).toBe("upsert");
     if (plan.action !== "upsert") return;
     expect(plan.fields.shopifyVariantId).toBe("gid://shopify/ProductVariant/1");
@@ -167,12 +164,10 @@ describe("compatibility projection mapping", () => {
   it("tombstones a non-live canonical variant instead of upserting cache", () => {
     const plan = mapVariantToLegacyCache(
       liveVariant({ existenceState: "ABSENT" }),
-      NOW,
     );
     expect(plan).toEqual({
       action: "tombstone",
       shopifyVariantId: "gid://shopify/ProductVariant/1",
-      snapshotDate: legacySnapshotDate(NOW),
     });
   });
 
@@ -247,7 +242,6 @@ describe("compatibility projection mapping", () => {
           }),
         ],
       }),
-      NOW,
     );
     expect(plan.action).toBe("upsert");
     if (plan.action !== "upsert") return;
@@ -255,142 +249,99 @@ describe("compatibility projection mapping", () => {
     expect(plan.fields.weight).toBeNull();
   });
 
-  it("maps live inventory quantities onto today's legacy snapshot", () => {
-    const plan = mapInventoryLevelToLegacySnapshot(liveLevel(), NOW);
-    expect(plan).toEqual({
-      action: "upsert",
-      fields: {
-        shopifyVariantId: "gid://shopify/ProductVariant/1",
-        locationId: "gid://shopify/Location/1",
-        snapshotDate: legacySnapshotDate(NOW),
-        quantityAvailable: 17,
-      },
-    });
-  });
-
-  it("projects canonical availableQuantity 0 as true zero, not unknown", () => {
-    const plan = mapInventoryLevelToLegacySnapshot(
-      liveLevel({ availableQuantity: 0 }),
-      NOW,
-    );
-    expect(plan.fields.quantityAvailable).toBe(0);
-  });
-
-  it("copies negative canonical availableQuantity exactly and does not clamp to zero", () => {
-    const plan = mapInventoryLevelToLegacySnapshot(
-      liveLevel({ availableQuantity: -2 }),
-      NOW,
-    );
-    expect(plan.fields.quantityAvailable).toBe(-2);
-  });
+  it.each([17, 0, -2])(
+    "accepts a LIVE level whose availableQuantity is known to be %i",
+    (availableQuantity) => {
+      expect(() =>
+        requireKnownInventoryLevel(liveLevel({ availableQuantity })),
+      ).not.toThrow();
+    },
+  );
 
   it("fails closed when a LIVE level has unknown availableQuantity", () => {
-    expectInventoryMappingFailure(
+    expectUnknownLevelFailure(
       liveLevel({ availableQuantity: null }),
       "canonical_available_quantity_missing",
     );
   });
 
   it("fails closed when a LIVE level is missing Location state rather than explicit ABSENT", () => {
-    expectInventoryMappingFailure(
+    expectUnknownLevelFailure(
       liveLevel({ location: null, availableQuantity: 17 }),
       "canonical_location_state_missing",
     );
   });
 
   it("does not collapse missing Location state into unknown availableQuantity", () => {
-    expectInventoryMappingFailure(
+    expectUnknownLevelFailure(
       liveLevel({ location: null, availableQuantity: null }),
       "canonical_location_state_missing",
     );
   });
 
   it("fails closed when a LIVE level has unknown variant existence rather than explicit ABSENT", () => {
-    expectInventoryMappingFailure(
+    expectUnknownLevelFailure(
       liveLevel({ variantExistenceState: null, availableQuantity: 17 }),
       "canonical_variant_state_missing",
     );
   });
 
   it("does not collapse unknown variant existence into unknown availableQuantity", () => {
-    expectInventoryMappingFailure(
+    expectUnknownLevelFailure(
       liveLevel({ variantExistenceState: null, availableQuantity: null }),
       "canonical_variant_state_missing",
     );
   });
 
-  it("does not present a tombstoned level as live available quantity", () => {
-    const plan = mapInventoryLevelToLegacySnapshot(
-      liveLevel({ existenceState: "ABSENT", availableQuantity: 44 }),
-      NOW,
-    );
-    expect(plan.fields.quantityAvailable).toBe(0);
-  });
-
-  it("projects zero when a LIVE level has an explicitly ABSENT location", () => {
-    const plan = mapInventoryLevelToLegacySnapshot(
-      liveLevel({
+  it.each<[string, Partial<CanonicalInventoryLevelRead>]>([
+    ["level", { existenceState: "ABSENT" }],
+    [
+      "location",
+      {
         location: {
           shopifyGid: "gid://shopify/Location/1",
           existenceState: "ABSENT",
         },
-        availableQuantity: 9,
-      }),
-      NOW,
-    );
-    expect(plan.fields.quantityAvailable).toBe(0);
-  });
-
-  it("projects zero when a LIVE level has an explicitly ABSENT inventory item with known variant identity", () => {
-    const plan = mapInventoryLevelToLegacySnapshot(
-      liveLevel({
-        inventoryItem: liveItem({ existenceState: "ABSENT" }),
-        availableQuantity: 9,
-      }),
-      NOW,
-    );
-    expect(plan.fields.quantityAvailable).toBe(0);
-  });
-
-  it("does not present available quantity when the variant is tombstoned", () => {
-    const plan = mapInventoryLevelToLegacySnapshot(
-      liveLevel({ variantExistenceState: "ABSENT", availableQuantity: 9 }),
-      NOW,
-    );
-    expect(plan.fields.quantityAvailable).toBe(0);
-  });
-
-  it("still projects zero for an ABSENT level whose availableQuantity is also null", () => {
-    const plan = mapInventoryLevelToLegacySnapshot(
-      liveLevel({ existenceState: "ABSENT", availableQuantity: null }),
-      NOW,
-    );
-    expect(plan.fields.quantityAvailable).toBe(0);
-  });
+      },
+    ],
+    [
+      "inventory item",
+      { inventoryItem: liveItem({ existenceState: "ABSENT" }) },
+    ],
+    ["variant", { variantExistenceState: "ABSENT" }],
+  ])(
+    "accepts an unknown availableQuantity when the %s is explicitly ABSENT",
+    (_absent, overrides) => {
+      expect(() =>
+        requireKnownInventoryLevel(
+          liveLevel({ availableQuantity: null, ...overrides }),
+        ),
+      ).not.toThrow();
+    },
+  );
 
   it("fails closed when the inventory item has no known shopifyVariantGid", () => {
     const level = liveLevel({
       inventoryItem: liveItem({ shopifyVariantGid: null }),
     });
-    expectInventoryMappingFailure(level, "canonical_variant_link_missing");
+    expectUnknownLevelFailure(level, "canonical_variant_link_missing");
   });
 
   it("does not invent a variant GID from SKU, barcode, or title", () => {
     expect(() =>
-      mapInventoryLevelToLegacySnapshot(
+      requireKnownInventoryLevel(
         liveLevel({
           inventoryItem: liveItem({
             shopifyVariantGid: null,
             shopifyGid: "gid://shopify/InventoryItem/sku-trap",
           }),
         }),
-        NOW,
       ),
     ).toThrow(CompatibilityProjectionError);
   });
 
   it("does not treat an ABSENT item without a variant GID as projectable zero", () => {
-    expectInventoryMappingFailure(
+    expectUnknownLevelFailure(
       liveLevel({
         inventoryItem: liveItem({
           existenceState: "ABSENT",
@@ -409,7 +360,6 @@ describe("compatibility projection mapping", () => {
             liveItem({ weightValue: new Prisma.Decimal("1000000.0000") }),
           ],
         }),
-        NOW,
       ),
     ).toThrow(CompatibilityProjectionError);
     try {
@@ -419,7 +369,6 @@ describe("compatibility projection mapping", () => {
             liveItem({ weightValue: new Prisma.Decimal("1000000.0000") }),
           ],
         }),
-        NOW,
       );
     } catch (error) {
       expect(error).toBeInstanceOf(CompatibilityProjectionError);
@@ -482,7 +431,6 @@ describe("compatibility projection mapping", () => {
       liveVariant({
         inventoryItems: [liveItem({ weightValue: null, weightUnit: null })],
       }),
-      NOW,
     );
     expect(plan.action).toBe("upsert");
     if (plan.action !== "upsert") return;
