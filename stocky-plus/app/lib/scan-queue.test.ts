@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   addScanResult,
   groupUnfinished,
+  heldMoveAfterSaving,
   leftOverKey,
   readUnfinished,
   scanStoreKey,
@@ -159,5 +160,16 @@ describe("groupUnfinished", () => {
       { code: "A", units: 5, sent: false },
       { code: "B", units: 1, sent: false },
     ]);
+  });
+});
+
+describe("heldMoveAfterSaving", () => {
+  it("goes on to the clicked page when every code was counted", () => {
+    expect(heldMoveAfterSaving(0)).toBe("go");
+  });
+
+  it("stays on the page when any code was refused, so the refusal is seen", () => {
+    expect(heldMoveAfterSaving(1)).toBe("stay");
+    expect(heldMoveAfterSaving(7)).toBe("stay");
   });
 });

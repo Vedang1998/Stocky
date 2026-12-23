@@ -124,3 +124,12 @@ export function groupUnfinished(scans: UnfinishedScan[]): UnfinishedGroup[] {
   }
   return [...groups.values()];
 }
+
+/**
+ * What to do with a link the merchant clicked while scans were saving, once
+ * saving has ended: go on to that page, unless a code was refused, in which
+ * case stay so the refusal is seen before it is left behind.
+ */
+export function heldMoveAfterSaving(refusedCount: number): "go" | "stay" {
+  return refusedCount === 0 ? "go" : "stay";
+}

@@ -4,6 +4,7 @@ import { readActionFeedback } from "../components/ActionFeedback";
 import {
   addScanResult,
   createScanQueue,
+  heldMoveAfterSaving,
   leftOverKey,
   readUnfinished,
   scanStoreKey,
@@ -112,11 +113,21 @@ export function useScanQueue() {
     ({ currentLocation, nextLocation }) =>
       busy && currentLocation.pathname !== nextLocation.pathname,
   );
-  // When the saving ends the merchant's move goes ahead: the admin's address
+  const stay = () => {
+    if (blocker.state === "blocked") blocker.reset();
+    // The admin's address already names the page that was refused.
+    void navigate(`${pathname}${search}${hash}`, { replace: true });
+  };
+  // When the saving ends the merchant's move goes ahead, unless a code was
+  // refused: then the page stays so the refusal is seen. The admin's address
   // and menu already name the page they asked for.
   useEffect(() => {
-    if (!busy && blocker.state === "blocked") blocker.proceed();
-  }, [busy, blocker]);
+    if (busy || blocker.state !== "blocked") return;
+    if (heldMoveAfterSaving(shown.refused.length) === "go") blocker.proceed();
+    else stay();
+    // `stay` only reads the location and the blocker.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [busy, blocker, shown.refused.length]);
 
   useEffect(() => {
     if (!busy) return;
@@ -171,11 +182,7 @@ export function useScanQueue() {
     leaving:
       blocker.state === "blocked"
         ? {
-            stay: () => {
-              blocker.reset();
-              // The admin's address already names the page that was refused.
-              void navigate(`${pathname}${search}${hash}`, { replace: true });
-            },
+            stay,
             leave: () => blocker.proceed(),
           }
         : null,
