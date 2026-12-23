@@ -21,7 +21,6 @@ import {
   canPerform,
   isIncoming,
   OPEN_STATUSES,
-  receivingDenial,
   type PurchaseOrderAction,
   type PurchaseOrderStatus,
 } from "../../lib/purchasing/status";
@@ -32,6 +31,15 @@ import {
   type ChargeKind,
 } from "../../lib/purchasing/totals";
 import type { AdminGraphQLClient } from "../shopify-gql.server";
+import type { PurchasingActor } from "./actor.server";
+import {
+  approvalDenial,
+  getApprovalPolicy,
+  isApproved,
+  needsApproval,
+  orderAuthors,
+  receivingBlockedReason,
+} from "./approvals.server";
 import { listLocations, type DestinationLocation } from "./locations.server";
 import {
   effectiveCharges,
@@ -177,6 +185,13 @@ export type PurchaseOrderView = {
     /** Why a delivery cannot be received right now; null when it can. */
     receivingDenial: string | null;
   };
+  /** Null when no viewer was given or the shop's approval rules do not apply to this order now. */
+  approval: {
+    approved: boolean;
+    approvedAt: Date | null;
+    /** Why the viewer cannot approve it; null when they can. */
+    denial: string | null;
+  } | null;
 };
 
 /** Other open orders still waiting on any of these products. */
@@ -258,11 +273,14 @@ export async function getPurchaseOrderView(
     /** The merchant's calendar date as YYYY-MM-DD. */
     today?: string | null;
     shopCurrency?: string | null;
+    /** The staff member viewing the order, to say whether they can approve it. */
+    viewer?: PurchasingActor;
   } = {},
 ): Promise<PurchaseOrderView> {
-  const [po, locations] = await Promise.all([
+  const [po, locations, policy] = await Promise.all([
     loadPurchaseOrder(db, purchaseOrderId),
     listLocations(db, options.admin),
+    options.viewer ? getApprovalPolicy(db) : null,
   ]);
   const state = lifecycleStateOf(po);
   const totals = totalsFor(po);
@@ -310,6 +328,21 @@ export async function getPurchaseOrderView(
     };
   });
 
+  const approved = isApproved(po);
+  const approval =
+    policy && options.viewer && needsApproval(po, policy)
+      ? {
+          approved,
+          approvedAt: approved ? po.approvedAt : null,
+          denial: approvalDenial(
+            po,
+            policy,
+            options.viewer,
+            approved ? new Set() : await orderAuthors(db, po),
+          ),
+        }
+      : null;
+  const awaitingApproval = approval !== null && !approval.approved;
   const alsoOnOpenOrders =
     // Only until the order is placed: after that a warning cannot help.
     canPerform(state, "markOrdered")
@@ -391,8 +424,14 @@ export async function getPurchaseOrderView(
       editHeader: canEditHeader(state),
       editTerms: canEditCommercialTerms(state),
       editLines: canEditLines(state),
-      actions: LIFECYCLE_ACTIONS.filter((action) => canPerform(state, action)),
-      receivingDenial: receivingDenial(state),
+      // Sending and ordering wait for approval when the shop asks for one.
+      actions: LIFECYCLE_ACTIONS.filter(
+        (action) =>
+          canPerform(state, action) &&
+          !(awaitingApproval && (action === "markSent" || action === "markOrdered")),
+      ),
+      receivingDenial: await receivingBlockedReason(db, po),
     },
+    approval,
   };
 }
