@@ -33,9 +33,28 @@ export type JsonlCompletenessFailureCode =
   | "root_object_count_mismatch"
   | "batch_apply_failed";
 
+/**
+ * Where a later read of the same export can start: the first byte of a line,
+ * and what came before it. `lines` and `roots` keep the completeness counts
+ * exact although the skipped bytes are never read again.
+ */
+export type JsonlResumePoint = {
+  byteOffset: number;
+  lines: number;
+  roots: number;
+};
+
 export type JsonlStreamResult =
   | {
       status: "COMPLETE";
+      streamedObjectCount: string;
+      streamedRootObjectCount: string;
+      lastParsedLineOrdinal: number;
+      lastAppliedLineOrdinal: number;
+    }
+  | {
+      /** The caller asked to stop between two batches; every batch so far is applied. */
+      status: "PAUSED";
       streamedObjectCount: string;
       streamedRootObjectCount: string;
       lastParsedLineOrdinal: number;

@@ -193,10 +193,17 @@ export async function enqueueWebhook(
 }
 
 /**
+ * Failed attempts before a catalog or inventory sync gives up. Going on to the
+ * next page of a large store costs none. The wait between tries grows to five
+ * minutes, so a sync rides out about an hour of trouble.
+ */
+export const CATALOG_SYNC_MAX_ATTEMPTS = 20;
+
+/**
  * Create durable catalog-sync job; dispatcher enqueues to BullMQ.
  *
  * Merchant-triggered, so it is single-flight per shop: every request used to
- * create its own job with up to 125 attempts, which let one shop queue an
+ * create its own job with many attempts, which let one shop queue an
  * unbounded number of full catalog syncs. A request is skipped while a
  * catalog sync for the shop is queued or running, or when one was requested
  * within CATALOG_SYNC_MIN_ENQUEUE_INTERVAL_MS. The time-bucketed idempotency
@@ -247,7 +254,7 @@ export async function enqueueCatalogSync(
     idempotencyKey: `catalog-sync:${auth.shopId}:${bucket}`,
     correlationId: auth.correlationId,
     causationId: auth.causationId,
-    maxAttempts: 125,
+    maxAttempts: CATALOG_SYNC_MAX_ATTEMPTS,
   });
   await kickDispatcher();
   return { enqueued: true };
@@ -264,7 +271,7 @@ export const AFTER_AUTH_CATALOG_SYNC_MIN_INTERVAL_MS = 6 * 60 * 60 * 1000;
  *
  * afterAuth runs on every token exchange, not only at install: with expiring
  * offline tokens that is about once an hour for a shop in use. Every run used
- * to create its own job with up to 125 attempts, so a request is now skipped
+ * to create its own job with many attempts, so a request is now skipped
  * while a catalog sync for the shop is queued or running, or when one
  * succeeded within AFTER_AUTH_CATALOG_SYNC_MIN_INTERVAL_MS. A sync from before
  * the shop's latest reinstall does not count, because the catalog was not
@@ -321,7 +328,7 @@ export async function enqueueAfterAuthCatalogSync(
     idempotencyKey: `after-auth-catalog-sync:${auth.shopId}:${bucket}`,
     correlationId: auth.correlationId,
     causationId: auth.causationId,
-    maxAttempts: 125,
+    maxAttempts: CATALOG_SYNC_MAX_ATTEMPTS,
   });
   await kickDispatcher();
   return { enqueued: true };
@@ -369,7 +376,7 @@ export async function enqueueInventoryStateReconcile(
     idempotencyKey: `inventory-state-reconcile:${auth.shopId}:${bucket}`,
     correlationId: auth.correlationId,
     causationId: auth.causationId,
-    maxAttempts: 125,
+    maxAttempts: CATALOG_SYNC_MAX_ATTEMPTS,
   });
   await kickDispatcher();
   return { enqueued: true };
