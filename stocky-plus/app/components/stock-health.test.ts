@@ -61,7 +61,7 @@ describe("StockHealth", () => {
 
   it("says how old the worksheet is and that products without sales are left out", () => {
     const html = render({ notSelling: 12 });
-    expect(html).toContain("created 2 days ago");
+    expect(html).toContain("From the forecast run 2 days ago");
     expect(html).toContain("12 stocked products have no recent sales and are not counted");
     expect(render({ notSelling: 1 })).toContain("1 stocked product has no recent sales and is not counted");
     expect(render()).not.toContain("no recent sales");
