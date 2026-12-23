@@ -29,7 +29,7 @@ export type HistoryDay = {
   rowCount: number;
 };
 
-/** Level rows one page reads on the day that has the most of them. */
+/** About this many level rows are read for one page, over all its days. */
 const PAGE_ROWS = 30_000;
 
 /** One page of a large catalog is a fraction of a second; this is the ceiling. */
@@ -112,19 +112,28 @@ export function variantRangeSql(
  * Calls `read` once per page of the history's variants, in the database's
  * order of variant ids, each page in its own transaction: a large catalog
  * never arrives in one result. `read` gets the condition that selects the
- * page's variants. The pages are cut on the day of `days` that has the most
- * rows; another day has about as many rows per page or fewer.
+ * page's variants, and reads their rows on every one of `days`.
+ *
+ * A page is cut by counting rows on the day that has the most of them, and
+ * that day gets its share of `pageRows`: a range with several full copies has
+ * several times the rows per variant, so its pages hold fewer variants.
  */
 export async function forEachVariantPage(
   db: TenantDb,
   days: readonly HistoryDay[],
   read: (tx: TenantTransaction, variants: Prisma.Sql) => Promise<void>,
+  pageRows: number = PAGE_ROWS,
 ): Promise<void> {
   if (days.length === 0) return;
   const shopId = db.authority.shopId;
   const largest = days.reduce((most, day) =>
     day.rowCount > most.rowCount ? day : most,
   );
+  const allRows = days.reduce((sum, day) => sum + day.rowCount, 0);
+  const cutAfter =
+    allRows === 0
+      ? pageRows
+      : Math.max(1, Math.floor((pageRows * largest.rowCount) / allRows));
   let after = "";
   for (;;) {
     const upTo = await db.$transaction(async (tenantTx) => {
@@ -136,7 +145,7 @@ export async function forEachVariantPage(
           AND "localDate" = ${largest.localDate}
           AND "variantGid" > ${after}
         ORDER BY "variantGid"
-        OFFSET ${PAGE_ROWS - 1}
+        OFFSET ${cutAfter - 1}
         LIMIT 1
       `;
       const pageEnd = boundary?.upTo ?? null;

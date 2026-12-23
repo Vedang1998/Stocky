@@ -3048,7 +3048,8 @@ model DailyStockSnapshot {
   timeZone   String   @db.VarChar(64)
   /// The instant `localDate` ended in `timeZone`.
   dayEndedAt DateTime
-  /// When the last quantities were read; never earlier than `dayEndedAt`.
+  /// When the run that stored the day's last part began; the quantities were
+  /// read in the minute or so after. Never earlier than `dayEndedAt`.
   capturedAt DateTime
   /// Variant-and-location rows the day lists, whether stored that day or not.
   levelCount Int      @default(0)

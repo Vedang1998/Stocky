@@ -40,30 +40,65 @@ ALTER TABLE "DailyStockLevel"
   ADD COLUMN "listed" BOOLEAN NOT NULL DEFAULT true;
 
 -- The days already stored are full copies: every listed row is stored, and
--- the day's totals are those of its rows. The guard refuses every UPDATE, so
--- it is off for this one statement; the table stays locked against other
--- writers until the migration commits.
-ALTER TABLE "DailyStockSnapshot" DISABLE TRIGGER trg_DailyStockSnapshot_guard;
+-- the day's totals are those of its rows.
+--
+-- Two things stand in the way of this one statement, and both are put back
+-- before the migration commits. Row security is forced on both tables and
+-- their policies name only the runtime role, so the tables' owner would see
+-- no row and update none, without an error. And the guard refuses every
+-- UPDATE. Both tables stay locked against every other session until the
+-- migration commits, so nobody reads them in between. If the role running
+-- this still cannot see the rows, the migration fails instead of leaving the
+-- stored days without totals.
+DO $totals$
+DECLARE
+  snapshot_forced boolean;
+  level_forced boolean;
+BEGIN
+  SELECT relforcerowsecurity INTO STRICT snapshot_forced
+  FROM pg_class WHERE oid = '"DailyStockSnapshot"'::regclass;
+  SELECT relforcerowsecurity INTO STRICT level_forced
+  FROM pg_class WHERE oid = '"DailyStockLevel"'::regclass;
+  IF snapshot_forced THEN
+    ALTER TABLE "DailyStockSnapshot" NO FORCE ROW LEVEL SECURITY;
+  END IF;
+  IF level_forced THEN
+    ALTER TABLE "DailyStockLevel" NO FORCE ROW LEVEL SECURITY;
+  END IF;
+  IF row_security_active('"DailyStockSnapshot"'::regclass)
+     OR row_security_active('"DailyStockLevel"'::regclass) THEN
+    RAISE EXCEPTION 'daily_stock_history_totals_hidden'
+      USING HINT = 'Run this migration as the owner of the daily stock history tables.';
+  END IF;
+  ALTER TABLE "DailyStockSnapshot" DISABLE TRIGGER trg_DailyStockSnapshot_guard;
 
-UPDATE "DailyStockSnapshot" AS snapshot
-SET "rowCount" = snapshot."levelCount",
-    "onHandTotal" = totals."onHandTotal",
-    "unreportedLevelCount" = COALESCE(totals."unreported", 0)
-FROM "DailyStockSnapshot" AS day
-LEFT JOIN (
-  SELECT
-    "shopId",
-    "localDate",
-    sum("onHandQuantity") AS "onHandTotal",
-    count(*) FILTER (WHERE "onHandQuantity" IS NULL) AS "unreported"
-  FROM "DailyStockLevel"
-  GROUP BY "shopId", "localDate"
-) AS totals
-  ON totals."shopId" = day."shopId"
- AND totals."localDate" = day."localDate"
-WHERE day."id" = snapshot."id";
+  UPDATE "DailyStockSnapshot" AS snapshot
+  SET "rowCount" = snapshot."levelCount",
+      "onHandTotal" = totals."onHandTotal",
+      "unreportedLevelCount" = COALESCE(totals."unreported", 0)
+  FROM "DailyStockSnapshot" AS day
+  LEFT JOIN (
+    SELECT
+      "shopId",
+      "localDate",
+      sum("onHandQuantity") AS "onHandTotal",
+      count(*) FILTER (WHERE "onHandQuantity" IS NULL) AS "unreported"
+    FROM "DailyStockLevel"
+    GROUP BY "shopId", "localDate"
+  ) AS totals
+    ON totals."shopId" = day."shopId"
+   AND totals."localDate" = day."localDate"
+  WHERE day."id" = snapshot."id";
 
-ALTER TABLE "DailyStockSnapshot" ENABLE TRIGGER trg_DailyStockSnapshot_guard;
+  ALTER TABLE "DailyStockSnapshot" ENABLE TRIGGER trg_DailyStockSnapshot_guard;
+  IF snapshot_forced THEN
+    ALTER TABLE "DailyStockSnapshot" FORCE ROW LEVEL SECURITY;
+  END IF;
+  IF level_forced THEN
+    ALTER TABLE "DailyStockLevel" FORCE ROW LEVEL SECURITY;
+  END IF;
+END
+$totals$;
 
 -- History is written once. A level row is never updated. A day's header may
 -- change only while the day is still being written in parts, and never in

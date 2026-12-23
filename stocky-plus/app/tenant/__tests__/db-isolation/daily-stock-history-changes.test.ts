@@ -8,6 +8,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { beforeAll, afterAll, beforeEach, describe, expect, it } from "vitest";
 import type { PrismaClient } from "@prisma/client";
+import type { Client } from "pg";
 import { issueTenantAuthority } from "../../authority.server";
 import { TENANT_DB_CONTEXT_VERSION } from "../../db-context.server";
 import { createTenantDb, type TenantDb } from "../../tenant-db.server";
@@ -32,6 +33,10 @@ import {
   hasStockSnapshot,
   pruneStockSnapshots,
 } from "../../../lib/stock-history/capture.server";
+import {
+  forEachVariantPage,
+  loadHistoryDays,
+} from "../../../lib/stock-history/read.server";
 import {
   FULL_COPY_EVERY_DAYS,
   RETENTION_DAYS,
@@ -869,7 +874,102 @@ describe("daily stock history stored as changes", () => {
     });
   });
 
+  describe("a range with several full copies", () => {
+    it("is read in pages that count the rows of every day, not of one", async () => {
+      const dates = ["2026-03-01", "2026-03-02", "2026-03-03", "2026-03-04", "2026-03-05"];
+      // Every level moves every day, so every other day is a full copy.
+      for (const [index, localDate] of dates.entries()) {
+        for (let n = 1; n <= STOCKED; n += 1) {
+          await setQuantity(shopAId, n, L1, index + 1);
+          await setQuantity(shopAId, n, L2, index + 1);
+        }
+        await capture(dbA(), localDate);
+      }
+      const days = await loadHistoryDays(dbA(), dates[0], dates[4]);
+      expect(days.map((each) => [each.fullCopy, each.rowCount])).toEqual([
+        [true, 20],
+        [false, 20],
+        [true, 20],
+        [false, 20],
+        [true, 20],
+      ]);
+
+      const pageRows = 20;
+      const pages: number[] = [];
+      await forEachVariantPage(
+        dbA(),
+        days,
+        async (tx, variants) => {
+          const [page] = await tx.$queryRaw<{ rows: number }>`
+            SELECT count(*)::int AS "rows"
+            FROM "DailyStockLevel"
+            WHERE "shopId" = ${shopAId}
+              AND "localDate" = ANY(${dates}::text[])
+              AND ${variants}
+          `;
+          pages.push(page.rows);
+        },
+        pageRows,
+      );
+
+      expect(pages.reduce((sum, rows) => sum + rows, 0)).toBe(100);
+      expect(Math.max(...pages)).toBeLessThanOrEqual(pageRows);
+      expect(await loadOutOfStockDays(dbA(), dates[0], dates[4])).toEqual([]);
+      expect(await loadTrackedDayCounts(dbA(), dates[0], dates[4], [variant(1), variant(11)])).toEqual(
+        new Map([[variant(1), 5]]),
+      );
+    });
+  });
+
   describe("days stored before the change", () => {
+    const HISTORY_TABLES = ["DailyStockSnapshot", "DailyStockLevel"];
+    const OWNER = "stocky_history_owner_test";
+
+    const forcedTables = (client: Client) =>
+      client
+        .query<{ relname: string }>(
+          `SELECT relname FROM pg_class
+           WHERE relname = ANY($1) AND relrowsecurity AND relforcerowsecurity
+           ORDER BY relname`,
+          [HISTORY_TABLES],
+        )
+        .then((result) => result.rows.map((row) => row.relname));
+
+    /**
+     * Runs `sql` the way a release does: as the owner of the two tables, a
+     * role that is neither a superuser nor exempt from row security, with
+     * the policies and forced row security of full enforcement in place.
+     */
+    async function asMigrationOwner(sql: string): Promise<void> {
+      await withMigrationPg(async (client) => {
+        const {
+          rows: [{ owner }],
+        } = await client.query<{ owner: string }>(
+          `SELECT pg_get_userbyid(relowner) AS owner FROM pg_class WHERE relname = $1`,
+          [HISTORY_TABLES[0]],
+        );
+        expect(await forcedTables(client)).toEqual(["DailyStockLevel", "DailyStockSnapshot"]);
+        await client.query(`DROP ROLE IF EXISTS ${OWNER}`);
+        await client.query(`CREATE ROLE ${OWNER} NOSUPERUSER NOBYPASSRLS NOLOGIN`);
+        try {
+          for (const table of HISTORY_TABLES) {
+            await client.query(`ALTER TABLE "${table}" OWNER TO ${OWNER}`);
+          }
+          await client.query(`SET ROLE ${OWNER}`);
+          await client.query(sql);
+        } finally {
+          await client.query("ROLLBACK").catch(() => undefined);
+          await client.query("RESET ROLE");
+          for (const table of HISTORY_TABLES) {
+            await client.query(`ALTER TABLE "${table}" OWNER TO "${owner}"`);
+          }
+          await client.query(`DROP ROLE ${OWNER}`);
+        }
+        // Row security is forced again once the statements are through.
+        expect(await forcedTables(client)).toEqual(["DailyStockLevel", "DailyStockSnapshot"]);
+      });
+    }
+
     it("get their totals from the migration and are built on by the days after", async () => {
       // A day as the earlier code stored it: every level, no totals.
       const legacy = "2026-02-27";
@@ -911,7 +1011,7 @@ describe("daily stock history stored as changes", () => {
         ],
       });
 
-      // The statements the migration runs over the days already stored.
+      // What the migration runs over the days already stored.
       const migration = readFileSync(
         join(
           process.cwd(),
@@ -919,16 +1019,11 @@ describe("daily stock history stored as changes", () => {
         ),
         "utf8",
       );
-      const from = migration.indexOf(`ALTER TABLE "DailyStockSnapshot" DISABLE TRIGGER`);
-      const enable = `ALTER TABLE "DailyStockSnapshot" ENABLE TRIGGER trg_DailyStockSnapshot_guard;`;
-      const to = migration.indexOf(enable) + enable.length;
+      const from = migration.indexOf("DO $totals$");
+      const to = migration.indexOf("$totals$;") + "$totals$;".length;
       expect(from).toBeGreaterThan(0);
       expect(to).toBeGreaterThan(from);
-      await withMigrationPg(async (client) => {
-        await client.query("BEGIN");
-        await client.query(migration.slice(from, to));
-        await client.query("COMMIT");
-      });
+      await asMigrationOwner(migration.slice(from, to));
 
       expect(await headerOf(dbA(), legacy)).toEqual({
         baseLocalDate: null,
@@ -958,6 +1053,30 @@ describe("daily stock history stored as changes", () => {
       });
       expect(await stockOn(dbA(), "2026-02-28")).toEqual(await stockNow(shopAId));
       expect(await stockOn(dbA(), legacy)).toHaveLength(21);
+    });
+
+    it("can be gone back to: the documented step removes the days of changes and keeps the full copies", async () => {
+      await capture(dbA(), "2026-03-01");
+      await setQuantity(shopAId, 1, L1, 2);
+      await capture(dbA(), "2026-03-02");
+      await capture(dbB(), "2026-03-01");
+      await setQuantity(shopBId, 1, L1, 2);
+      await capturePart(dbB(), "2026-03-02", 3);
+      const fullCopy = await stockOn(dbA(), "2026-03-01");
+
+      const document = readFileSync(
+        join(process.cwd(), "docs/reports/DAILY_STOCK_SNAPSHOTS.md"),
+        "utf8",
+      );
+      const steps = /## Rolling back[\s\S]*?```sql\n([\s\S]*?)```/.exec(document)?.[1];
+      expect(steps).toContain('DELETE FROM "DailyStockSnapshot"');
+      await asMigrationOwner(steps!);
+
+      expect(await daysOf(dbA())).toEqual(["2026-03-01"]);
+      expect(await daysOf(dbB())).toEqual(["2026-03-01"]);
+      expect(await rowsStoredFor(dbA(), "2026-03-02")).toBe(0);
+      expect(await rowsStoredFor(dbB(), "2026-03-02")).toBe(0);
+      expect(await stockOn(dbA(), "2026-03-01")).toEqual(fullCopy);
     });
   });
 

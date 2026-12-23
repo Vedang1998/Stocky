@@ -103,8 +103,8 @@ the procedure is "A later migration that adds a merchant table" in
   not substitute another day.
 - A row with `partial` true is a day still being written. It is not a
   captured day: filter `partial: false`.
-- `capturedAt − dayEndedAt` is how long after midnight the last of the stock
-  was read.
+- `capturedAt − dayEndedAt` is how long after midnight the run that stored
+  the day's last part began; the stock was read in the minute or so after.
 - Read days through `db.dailyStockSnapshot`. Read levels through the readers
   in `app/lib/analytics/stock-history.server.ts`, or build on
   `read.server.ts`; a day's own `DailyStockLevel` rows are only its changes.
@@ -136,15 +136,24 @@ and the earlier code still runs on them. Once the new code has captured a
 day, the earlier code must not read the history: it would take a day of
 changes for the whole day.
 
-Before the earlier code is put back, remove the days it cannot read, with the
-migration role:
+Before the earlier code is put back, remove the days it cannot read, as the
+owner of the tables (the migration role):
 
 ```sql
+BEGIN;
+ALTER TABLE "DailyStockSnapshot" NO FORCE ROW LEVEL SECURITY;
 DELETE FROM "DailyStockSnapshot" WHERE "baseLocalDate" IS NOT NULL OR "partial";
+ALTER TABLE "DailyStockSnapshot" FORCE ROW LEVEL SECURITY;
+COMMIT;
 ```
 
-Their levels go with them. The full copies stay, and the earlier code reads
-them correctly; the days removed are lost and cannot be captured again.
+Row security is forced on the table and its policies name only the runtime
+role, so without the two `ALTER TABLE` lines the owner sees no row and the
+`DELETE` reports `DELETE 0` without an error. Check that it reports the
+number of days of changes. Their levels go with them. The full copies stay,
+and the earlier code reads them correctly; the days removed are lost and
+cannot be captured again.
+
 Days the earlier code captures after that carry no totals. Before this code
-is deployed again, give them their totals with the UPDATE in the migration,
-between its two trigger statements.
+is deployed again, give them their totals by running the migration's
+`DO $totals$` block once more.
