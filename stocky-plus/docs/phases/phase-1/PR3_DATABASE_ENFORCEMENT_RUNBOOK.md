@@ -141,6 +141,8 @@ The sub-select names no column of the table, so PostgreSQL runs it once per stat
   AND stocky_shop_processing_enabled("shopId")
 ```
 
+Once per statement also means that a statement keeps the tenant it started with. A statement that changes the setting inside itself, and a cursor that is still open when the setting changes, go on with the first value. The app sets the tenant in a statement of its own, once per transaction, and opens no cursors (`app/tenant/db-context.server.ts`). Keep it that way: do not change the tenant while a cursor is open. A prepared statement is not affected; it reads the tenant each time it runs.
+
 A database whose last apply was before this change still carries the old predicate. Until the next apply, `tenant:rls:verify`, `tenant:enforcement:verify` and `tenant:enforcement:drift` fail with `superseded_policy_predicate`. Preflight reports `driftClass: "policy_upgrade_pending"` and does not class it as dangerous drift, so the apply needs no acknowledgement flag, and every release runs it. An apply that stops halfway leaves some tables on each predicate; run it again. Any other predicate, including the old one with a part left out, is still dangerous drift.
 
 Going back to tooling from before this change is different: it does not know the new predicate, calls it drift and refuses to apply without `--acknowledge-dangerous-drift-repair`. With the flag it puts the old predicate back, which is as safe and as slow as it was.

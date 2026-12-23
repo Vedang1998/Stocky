@@ -377,6 +377,40 @@ describe.sequential("merchant policies read the tenant context once per statemen
         await superuser.query("ROLLBACK");
       }
     });
+
+    it.each(["force_generic_plan", "force_custom_plan"])(
+      "a prepared statement follows the tenant of each transaction on one connection (%s)",
+      async (planCacheMode) => {
+        const counted = {
+          name: `suppliers_seen_${planCacheMode}`,
+          text: `SELECT count(*)::int AS n FROM "Supplier"`,
+        };
+        const seenAs = async (
+          tenant: string | null,
+          version: string | null,
+        ): Promise<number> => {
+          await superuser.query("BEGIN");
+          try {
+            await superuser.query(
+              `SET LOCAL plan_cache_mode = ${planCacheMode}`,
+            );
+            await setContext(superuser, tenant, version);
+            const res = await asRuntime(superuser, () =>
+              superuser.query<{ n: number }>(counted),
+            );
+            return res.rows[0].n;
+          } finally {
+            await superuser.query("ROLLBACK");
+          }
+        };
+
+        expect(await seenAs(shopA, ENFORCEMENT_CONTEXT_VERSION)).toBe(400);
+        expect(await seenAs(shopB, ENFORCEMENT_CONTEXT_VERSION)).toBe(20);
+        expect(await seenAs(null, ENFORCEMENT_CONTEXT_VERSION)).toBe(0);
+        expect(await seenAs(shopA, "wrong-version")).toBe(0);
+        expect(await seenAs(shopA, ENFORCEMENT_CONTEXT_VERSION)).toBe(400);
+      },
+    );
   });
 
   describe("the Suppliers list at the Pro plan's size", () => {
