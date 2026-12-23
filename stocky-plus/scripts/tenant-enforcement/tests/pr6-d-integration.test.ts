@@ -13,11 +13,10 @@ import {
   assertQuerySchemaValid,
   loadGeneratedAdmin202607Schema,
 } from "../../../app/lib/order-facts/admin-read/bulk-query-schema";
-import { evaluateBulkOperationRules } from "../../../app/lib/order-facts/admin-read/bulk-operation-rules";
 import { processOrderFactsWebhookJob } from "../../../app/lib/order-facts/sync/webhook";
 import { runOrderFactsImportStep } from "../../../app/lib/order-facts/sync/import";
 import { runOrderFactsReconcileStep } from "../../../app/lib/order-facts/sync/reconcile";
-import { evaluateOrderFactsBulkAGates } from "../../../app/lib/order-facts/sync/bulk";
+import { orderFactsBulkProblems } from "../../../app/lib/order-facts/sync/bulk-gates";
 import { ORDER_FACTS_WINDOW_LISTING_QUERY } from "../../../app/lib/order-facts/sync/window-listing";
 import {
   OrderFactsIdentityError,
@@ -94,12 +93,8 @@ describe("PR6-D complete webhook/import/reconciliation integration", () => {
 
   it("validates Bulk A with both B gates and the D window listing against Admin 2026-07 schema", () => {
     const { schema } = loadGeneratedAdmin202607Schema();
-    assertQuerySchemaValid(schema, ORDER_FACTS_BULK_A_ORDERS_LINES, "ORDER_FACTS_BULK_A");
-    const rules = evaluateBulkOperationRules(schema, ORDER_FACTS_BULK_A_ORDERS_LINES);
-    expect(rules.eligible).toBe(true);
-    const dGates = evaluateOrderFactsBulkAGates(ORDER_FACTS_D_BULK_A_ORDERS_LINES);
-    expect(dGates.schemaGatePassed).toBe(true);
-    expect(dGates.bulkRuleGatePassed).toBe(true);
+    expect(orderFactsBulkProblems(ORDER_FACTS_BULK_A_ORDERS_LINES)).toEqual([]);
+    expect(orderFactsBulkProblems(ORDER_FACTS_D_BULK_A_ORDERS_LINES)).toEqual([]);
     expect(ORDER_FACTS_D_BULK_A_ORDERS_LINES).toMatch(/\bconfirmed\b/);
     expect(ORDER_FACTS_D_BULK_A_ORDERS_LINES).toMatch(/withCodeDiscounts:\s*true/);
     expect(ORDER_FACTS_D_BULK_A_ORDERS_LINES).not.toMatch(/\bcancellation\b/);
@@ -111,11 +106,9 @@ describe("PR6-D complete webhook/import/reconciliation integration", () => {
       ORDER_FACTS_WINDOW_LISTING_QUERY,
       "OrderFactsWindowListing",
     );
-    const bulkC = evaluateBulkOperationRules(
-      schema,
-      ORDER_FACTS_BULK_C_AGREEMENTS_SALES_ILLEGAL,
-    );
-    expect(bulkC.eligible).toBe(false);
+    expect(
+      orderFactsBulkProblems(ORDER_FACTS_BULK_C_AGREEMENTS_SALES_ILLEGAL),
+    ).not.toEqual([]);
   });
 
   it("applies all six topics through merged B → D mapper → C", async () => {

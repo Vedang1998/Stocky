@@ -5,6 +5,9 @@ import {
 import { classifyJsonlGid, UnknownJsonlIdentityError } from "./gid-classifier";
 import type {
   JsonlBulkDomain,
+  JsonlCompletenessFailureCode,
+  JsonlResumePoint,
+  JsonlStreamReach,
   JsonlStreamResult,
   ParsedJsonlBatch,
   ParsedJsonlLine,
@@ -21,8 +24,18 @@ type StreamOptions = {
   readBatchSize?: number;
   maxLineBytes?: number;
   signal?: AbortSignal;
-  onBatch: (batch: ParsedJsonlBatch) => Promise<void>;
+  /** `source` starts at this point of the export instead of its first byte. */
+  resumeFrom?: JsonlResumePoint;
+  /** Asked after every full batch; the last lines are always finished. */
+  shouldPause?: () => boolean;
+  onBatch: (
+    batch: ParsedJsonlBatch,
+    /** Reading from here covers everything after this batch. */
+    resumePoint: JsonlResumePoint,
+  ) => Promise<void>;
 };
+
+const NEWLINE = 0x0a;
 
 async function* chunksOf(
   source: JsonlByteSource,
@@ -43,27 +56,32 @@ async function* chunksOf(
   }
 }
 
+type Counts = {
+  objects: bigint;
+  roots: bigint;
+  parsed: number;
+  applied: number;
+};
+
+function reached(counts: Counts): JsonlStreamReach {
+  return {
+    streamedObjectCount: counts.objects.toString(),
+    streamedRootObjectCount: counts.roots.toString(),
+    lastParsedLineOrdinal: counts.parsed,
+    lastAppliedLineOrdinal: counts.applied,
+  };
+}
+
 function partial(
-  failureCode: Exclude<
-    JsonlStreamResult,
-    { status: "COMPLETE" }
-  >["failureCode"],
+  failureCode: JsonlCompletenessFailureCode,
   failureSummary: string,
-  counts: {
-    objects: bigint;
-    roots: bigint;
-    parsed: number;
-    applied: number;
-  },
+  counts: Counts,
 ): JsonlStreamResult {
   return {
     status: "PARTIAL_FAILURE",
     failureCode,
     failureSummary,
-    streamedObjectCount: counts.objects.toString(),
-    streamedRootObjectCount: counts.roots.toString(),
-    lastParsedLineOrdinal: counts.parsed,
-    lastAppliedLineOrdinal: counts.applied,
+    ...reached(counts),
   };
 }
 
@@ -72,7 +90,13 @@ export async function streamJsonlBatches(
 ): Promise<JsonlStreamResult> {
   const objectToken = validateUnsignedCountToken(options.expectedObjectCount);
   const rootToken = validateUnsignedCountToken(options.expectedRootObjectCount);
-  const counts = { objects: 0n, roots: 0n, parsed: 0, applied: 0 };
+  const start = options.resumeFrom ?? { byteOffset: 0, lines: 0, roots: 0 };
+  const counts: Counts = {
+    objects: BigInt(start.lines),
+    roots: BigInt(start.roots),
+    parsed: start.lines,
+    applied: start.lines,
+  };
   if (!objectToken.ok || !rootToken.ok) {
     return partial(
       "count_token_missing_or_malformed",
@@ -91,8 +115,13 @@ export async function streamJsonlBatches(
   }
 
   const decoder = new TextDecoder();
-  let buffered = "";
+  let buffered: Buffer = Buffer.alloc(0);
   let batch: ParsedJsonlLine[] = [];
+  /** First byte of the line now being read. */
+  let lineStart = start.byteOffset;
+  // A product's lines belong together, so a catalog can only be picked up again
+  // at a product. Levels stand on their own.
+  let resumePoint = start;
 
   const flush = async (): Promise<JsonlStreamResult | null> => {
     if (batch.length === 0) return null;
@@ -104,9 +133,8 @@ export async function streamJsonlBatches(
       lines: current,
     };
     try {
-      await options.onBatch(parsedBatch);
+      await options.onBatch(parsedBatch, resumePoint);
       counts.applied = parsedBatch.endLineOrdinal;
-      return null;
     } catch (error) {
       return partial(
         "batch_apply_failed",
@@ -114,14 +142,19 @@ export async function streamJsonlBatches(
         counts,
       );
     }
+    return null;
   };
 
   const acceptLine = async (
-    rawLine: string,
+    rawLine: Buffer,
+    nextLineStart: number,
   ): Promise<JsonlStreamResult | null> => {
-    const line = rawLine.endsWith("\r") ? rawLine.slice(0, -1) : rawLine;
+    const thisLineStart = lineStart;
+    lineStart = nextLineStart;
+    const text = decoder.decode(rawLine);
+    const line = text.endsWith("\r") ? text.slice(0, -1) : text;
     if (line.length === 0) return null;
-    if (Buffer.byteLength(line, "utf8") > maxLineBytes) {
+    if (rawLine.length > maxLineBytes) {
       return partial(
         "stream_truncated",
         `JSONL line exceeded ${maxLineBytes} bytes`,
@@ -152,9 +185,23 @@ export async function streamJsonlBatches(
         (value as Record<string, unknown>).id,
         options.domain,
       );
+      if (classified.root && options.domain === "catalog") {
+        resumePoint = {
+          byteOffset: thisLineStart,
+          lines: counts.parsed,
+          roots: Number(counts.roots),
+        };
+      }
       counts.objects += 1n;
       if (classified.root) counts.roots += 1n;
       counts.parsed += 1;
+      if (options.domain === "inventory_levels") {
+        resumePoint = {
+          byteOffset: nextLineStart,
+          lines: counts.parsed,
+          roots: Number(counts.roots),
+        };
+      }
       batch.push({
         ordinal: counts.parsed,
         resourceKind: classified.resourceKind,
@@ -168,7 +215,10 @@ export async function streamJsonlBatches(
       throw error;
     }
 
-    return batch.length >= readBatchSize ? flush() : null;
+    if (batch.length < readBatchSize) return null;
+    const failed = await flush();
+    if (failed || !options.shouldPause?.()) return failed;
+    return { status: "PAUSED", ...reached(counts) };
   };
 
   try {
@@ -176,26 +226,31 @@ export async function streamJsonlBatches(
       if (options.signal?.aborted) {
         return partial("stream_aborted", "JSONL transfer was aborted", counts);
       }
-      buffered +=
-        typeof chunk === "string"
-          ? chunk
-          : decoder.decode(chunk, { stream: true });
-      if (Buffer.byteLength(buffered, "utf8") > maxLineBytes * 2) {
+      const bytes = Buffer.from(chunk);
+      let searchFrom = buffered.length;
+      buffered =
+        buffered.length === 0 ? bytes : Buffer.concat([buffered, bytes]);
+      if (buffered.length > maxLineBytes * 2) {
         return partial(
           "stream_truncated",
           "JSONL parser buffer exceeded the bounded line envelope",
           counts,
         );
       }
-      let newline = buffered.indexOf("\n");
-      while (newline >= 0) {
-        const accepted = await acceptLine(buffered.slice(0, newline));
-        buffered = buffered.slice(newline + 1);
+      let lineFrom = 0;
+      for (;;) {
+        const newline = buffered.indexOf(NEWLINE, searchFrom);
+        if (newline < 0) break;
+        const accepted = await acceptLine(
+          buffered.subarray(lineFrom, newline),
+          lineStart + (newline + 1 - lineFrom),
+        );
         if (accepted) return accepted;
-        newline = buffered.indexOf("\n");
+        lineFrom = newline + 1;
+        searchFrom = lineFrom;
       }
+      buffered = buffered.subarray(lineFrom);
     }
-    buffered += decoder.decode();
   } catch (error) {
     return partial(
       "stream_aborted",
@@ -208,7 +263,7 @@ export async function streamJsonlBatches(
     return partial("stream_aborted", "JSONL transfer was aborted", counts);
   }
   if (buffered.length > 0) {
-    const accepted = await acceptLine(buffered);
+    const accepted = await acceptLine(buffered, lineStart + buffered.length);
     if (accepted) return accepted;
   }
   const flushed = await flush();
@@ -237,11 +292,5 @@ export async function streamJsonlBatches(
     );
   }
 
-  return {
-    status: "COMPLETE",
-    streamedObjectCount: counts.objects.toString(),
-    streamedRootObjectCount: counts.roots.toString(),
-    lastParsedLineOrdinal: counts.parsed,
-    lastAppliedLineOrdinal: counts.applied,
-  };
+  return { status: "COMPLETE", ...reached(counts) };
 }

@@ -9,7 +9,7 @@ import { requireAdminTenant } from "../tenant/require-admin-tenant.server";
 import { AnalyticsPrerequisiteError } from "../lib/analytics/errors";
 import { loadLowStockPreview } from "../lib/analytics/low-stock.server";
 import { describeWorksheetLimits } from "../lib/analytics/worksheet-limits";
-import { DEFAULT_OVERSTOCK_COVER_DAYS } from "../lib/reports/overstock-report";
+import { DEFAULT_OVERSTOCK_COVER_DAYS } from "../lib/reports/overstock-days";
 import { loadOverdueOrdersPreview } from "../lib/analytics/overdue-orders.server";
 import {
   activityWindow,

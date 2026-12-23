@@ -10,7 +10,6 @@ export { processOrderFactsWebhookJob } from "./webhook";
 export { runOrderFactsImportStep } from "./import";
 export { runOrderFactsReconcileStep } from "./reconcile";
 export { assembleOrderFactsJsonl } from "./jsonl";
-export { submitOrderFactsBulkA, evaluateOrderFactsBulkAGates } from "./bulk";
 export { mapBOrderReadResult, mapBRefundReadResult } from "./mapper";
 export { adjudicateNullObserved } from "./existence-adjudication";
 export { dispatchOrderFactsSchema } from "./schema-dispatch";

@@ -35,6 +35,9 @@ import {
 } from "./queue.server";
 
 const NOW = Date.parse("2026-11-14T10:00:30.000Z");
+const recently = {
+  gte: new Date(NOW - AFTER_AUTH_CATALOG_SYNC_MIN_INTERVAL_MS),
+};
 
 function authority(correlationId: string): TenantAuthority {
   return {
@@ -103,11 +106,10 @@ describe("enqueueAfterAuthCatalogSync", () => {
               ],
             },
           },
+          // Ended either way: a sync that gave up has had its tries (#352).
           {
-            state: "SUCCEEDED",
-            createdAt: {
-              gte: new Date(NOW - AFTER_AUTH_CATALOG_SYNC_MIN_INTERVAL_MS),
-            },
+            createdAt: { gte: new Date(0) },
+            OR: [{ completedAt: recently }, { deadLetteredAt: recently }],
           },
         ],
       },
@@ -115,7 +117,7 @@ describe("enqueueAfterAuthCatalogSync", () => {
     });
   });
 
-  it("does not count a sync that succeeded before the shop was reinstalled", async () => {
+  it("does not count a sync from before the shop was reinstalled", async () => {
     const reinstalledAt = new Date(NOW - 30 * 60 * 1000);
     findShop.mockResolvedValue({ reinstalledAt });
 
@@ -125,17 +127,16 @@ describe("enqueueAfterAuthCatalogSync", () => {
       { where: { OR: unknown[] } },
     ];
     expect(where.OR[1]).toEqual({
-      state: "SUCCEEDED",
       createdAt: { gte: reinstalledAt },
+      OR: [{ completedAt: recently }, { deadLetteredAt: recently }],
     });
   });
 
   it("keeps the interval when the reinstall is older than it", async () => {
-    findShop.mockResolvedValue({
-      reinstalledAt: new Date(
-        NOW - 2 * AFTER_AUTH_CATALOG_SYNC_MIN_INTERVAL_MS,
-      ),
-    });
+    const reinstalledAt = new Date(
+      NOW - 2 * AFTER_AUTH_CATALOG_SYNC_MIN_INTERVAL_MS,
+    );
+    findShop.mockResolvedValue({ reinstalledAt });
 
     await enqueueAfterAuthCatalogSync(authority("auth-1"));
 
@@ -143,10 +144,8 @@ describe("enqueueAfterAuthCatalogSync", () => {
       { where: { OR: unknown[] } },
     ];
     expect(where.OR[1]).toEqual({
-      state: "SUCCEEDED",
-      createdAt: {
-        gte: new Date(NOW - AFTER_AUTH_CATALOG_SYNC_MIN_INTERVAL_MS),
-      },
+      createdAt: { gte: reinstalledAt },
+      OR: [{ completedAt: recently }, { deadLetteredAt: recently }],
     });
   });
 
@@ -173,7 +172,7 @@ describe("enqueueAfterAuthCatalogSync", () => {
     expect(keys[0]).toMatch(/^after-auth-catalog-sync:shop-a:\d+$/);
   });
 
-  it("uses a new idempotency key a minute later, so a failed sync can be retried", async () => {
+  it("uses a new idempotency key a minute later, so a later request is not taken for the same one", async () => {
     await enqueueAfterAuthCatalogSync(authority("auth-1"));
     vi.setSystemTime(NOW + 60_000);
     await enqueueAfterAuthCatalogSync(authority("auth-2"));

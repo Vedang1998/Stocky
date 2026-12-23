@@ -681,6 +681,12 @@ function coerceLevel(raw: unknown): CanonicalInventoryLevelRead {
   };
 }
 
+export function coerceCanonicalInventoryLevel(
+  raw: unknown,
+): CanonicalInventoryLevelRead {
+  return coerceLevel(raw);
+}
+
 function identitiesEqual(
   left?: CompatibilityProjectionIdentity,
   right?: CompatibilityProjectionIdentity,
