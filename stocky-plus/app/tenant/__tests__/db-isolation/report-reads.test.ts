@@ -3,11 +3,13 @@
  *
  * First: each one returns this shop's rows and no other's even on a connection
  * that skips row security, so the shop named in the statement holds by itself.
+ * That connection is also set to another time zone than UTC, which must not
+ * move a single order.
  * Then: the reports open at the Pro plan's limits, 50,000 variants at 15
  * locations, within a time and a memory limit.
  */
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import type { PrismaClient } from "@prisma/client";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import type { Prisma, PrismaClient } from "@prisma/client";
 import { loadCatalogVariants } from "../../../lib/analytics/catalog.server";
 import { loadSalesHistory } from "../../../lib/analytics/sales-history.server";
 import {
@@ -58,13 +60,15 @@ const LIVE_VALUES = `'LIVE', 'LIVE_FULL_SYNC_PRESENT', now(), 'FULL_SYNC', now()
 
 /**
  * Fills a shop: four variants to a product, every variant at every location,
- * and orders spread over the last 30 days. Shopify GIDs are the same in every
+ * and orders spread over the last 30 days, at 3 in the morning in the shop's
+ * time zone, so a range that is off by its hours misses them. Shopify GIDs are the same in every
  * shop on purpose, so only the shop tells two shops' rows apart.
  */
 async function seedStore(store: Store): Promise<void> {
   const { shopId, variants, locations, orders, linesPerOrder, onHand, sold } = store;
   await withMigrationPg(async (client) => {
     await client.query("SET synchronous_commit = off");
+    await client.query("SET TIME ZONE 'UTC'");
     // Every row is written here, so its references need no checking.
     await client.query("SET session_replication_role = replica");
     await client.query(
@@ -119,7 +123,7 @@ async function seedStore(store: Store): Promise<void> {
     await client.query(
       `CREATE TEMP TABLE sold_line AS
        SELECT o, k, (o * 7 + k * 13) % $1::int + 1 AS n,
-              timestamp '2026-11-09 12:00:00' - (o % 30) * interval '1 day' AS at
+              timestamp '2026-11-09 08:00:00' - (o % 30) * interval '1 day' AS at
        FROM generate_series(1, $2::int) o, generate_series(1, $3::int) k`,
       [variants, orders, linesPerOrder],
     );
@@ -218,7 +222,7 @@ describe("whole-shop report reads", () => {
 
   describe("two shops holding the same Shopify ids", () => {
     let guarded: TenantDb;
-    /** Shop A's reads, with raw statements sent past row security. */
+    /** Shop A's reads, with raw statements sent past row security, from New York. */
     let unguarded: TenantDb;
     let unguardedReads = 0;
 
@@ -232,7 +236,11 @@ describe("whole-shop report reads", () => {
         get: (target, key) => {
           if (key !== "$transaction") return Reflect.get(target, key);
           unguardedReads += 1;
-          return migrationPrisma.$transaction.bind(migrationPrisma);
+          return (read: (tx: Prisma.TransactionClient) => Promise<unknown>) =>
+            migrationPrisma.$transaction(async (tx) => {
+              await tx.$executeRaw`SET LOCAL TIME ZONE 'America/New_York'`;
+              return read(tx);
+            });
         },
       });
     });
@@ -244,12 +252,14 @@ describe("whole-shop report reads", () => {
       return result;
     }
 
-    it("really skips row security on the second connection", async () => {
+    it("really skips row security, away from UTC, on the second connection", async () => {
       const shops = await readShopRows(
         unguarded,
         (reader) => reader.$queryRaw`SELECT DISTINCT "shopId" FROM "ShopifyVariantFact"`,
       );
       expect(shops).toHaveLength(2);
+      const zone = await readShopRows(unguarded, (reader) => reader.$queryRaw`SHOW TIME ZONE`);
+      expect(zone).toEqual([{ TimeZone: TIME_ZONE }]);
     });
 
     it("reads every live variant once, with its own product, item and cost", async () => {
@@ -361,6 +371,25 @@ describe("whole-shop report reads", () => {
         loadSalesHistory(db, { ...RANGE, orderBatchSize: 1 }),
       );
       expect(paged.events).toEqual(history.events);
+
+      const oneDay = await readBothWays((db) =>
+        loadSalesHistory(db, {
+          ...RANGE,
+          startLocalDate: "2026-11-05",
+          endLocalDate: "2026-11-05",
+        }),
+      );
+      expect(oneDay.events.map((event) => event.orderGid)).toEqual([order(4)]);
+    });
+
+    it("leaves out a sale Shopify no longer reports", async () => {
+      const sale = { shopId: shopAId, shopifyOrderGid: order(1) };
+      const facts = migrationPrisma.shopifyOrderAgreementSaleFact;
+      const { quantity } = await facts.findFirstOrThrow({ where: sale });
+      await facts.updateMany({ where: sale, data: ABSENT });
+      const history = await readBothWays((db) => loadSalesHistory(db, RANGE));
+      expect(quantity).toBe(2);
+      expect(history.events.map((event) => event.orderGid)).toEqual([order(4), order(3), order(2)]);
     });
 
     it("dates a sale by this shop's own agreement", async () => {
@@ -371,16 +400,16 @@ describe("whole-shop report reads", () => {
         data: ABSENT,
       });
       const history = await readBothWays((db) => loadSalesHistory(db, RANGE));
-      expect(history.events.map((event) => event.orderGid)).toEqual([order(4), order(3), order(1)]);
+      expect(history.events.map((event) => event.orderGid)).toEqual([order(4), order(3)]);
     });
 
     it("finds a unit added in the range to one of this shop's earlier orders only", async () => {
       // Order 4 is from 5 November in both shops; a unit is added on the 9th.
-      const addUnits = async (shopId: string, quantity: number) => {
-        const agreement = "gid://shopify/OrderEditAgreement/4";
+      const addUnits = async (shopId: string, n: number, quantity: number) => {
+        const agreement = `gid://shopify/OrderEditAgreement/${n}`;
         const facts = {
           shopId,
-          shopifyOrderGid: order(4),
+          shopifyOrderGid: order(n),
           existenceState: "LIVE",
           existenceKind: "LIVE_FULL_SYNC_PRESENT",
           existenceObservedAt: NOW,
@@ -400,7 +429,7 @@ describe("whole-shop report reads", () => {
             ...facts,
             shopifyGid: `${agreement}/sale`,
             shopifyAgreementGid: agreement,
-            shopifyLineItemGid: "gid://shopify/LineItem/401",
+            shopifyLineItemGid: `gid://shopify/LineItem/${n}01`,
             lineType: "PRODUCT",
             actionType: "ORDER",
             saleTypename: "ProductSale",
@@ -410,22 +439,53 @@ describe("whole-shop report reads", () => {
       };
       const thatDay = { ...RANGE, startLocalDate: "2026-11-09", endLocalDate: "2026-11-09" };
 
-      await addUnits(shopBId, 33);
+      await addUnits(shopBId, 4, 33);
+      // Gone from this shop, still there in the other.
+      await addUnits(shopAId, 3, 5);
+      await migrationPrisma.shopifyOrderFact.updateMany({
+        where: { shopId: shopAId, shopifyGid: order(3) },
+        data: ABSENT,
+      });
+      const lookedUp = vi.spyOn(guarded.shopifyOrderFact, "findMany");
       unguardedReads = 0;
       const before = await readBothWays((db) => loadSalesHistory(db, thatDay));
       expect(before.events).toEqual([]);
       // The day's orders and the orders added to; none found, so nothing more.
       expect(unguardedReads).toBe(2);
+      expect(lookedUp).not.toHaveBeenCalled();
+      lookedUp.mockRestore();
 
-      await addUnits(shopAId, 1);
+      await addUnits(shopAId, 4, 1);
       const after = await readBothWays((db) => loadSalesHistory(db, thatDay));
       expect(after.events.map((e) => [e.orderGid, e.kind, e.units])).toEqual([
+        [order(4), "ADDED", 1],
+      ]);
+
+      // In a range that holds the order itself, the addition counts once.
+      const both = await readBothWays((db) =>
+        loadSalesHistory(db, { ...thatDay, startLocalDate: "2026-11-05" }),
+      );
+      expect(both.events.map((e) => [e.orderGid, e.kind, e.units])).toEqual([
+        [order(4), "ORDERED", 2],
         [order(4), "ADDED", 1],
       ]);
     });
 
     it("dates the last order from this shop's orders Shopify still reports", async () => {
       const variants = [1, 2, 3, 4].map(variant);
+      // Order 3 went from Shopify in the test before.
+      await migrationPrisma.shopifyOrderFact.updateMany({
+        where: { shopId: shopAId, shopifyGid: order(3) },
+        data: {
+          existenceState: "LIVE",
+          existenceKind: "LIVE_FULL_SYNC_PRESENT",
+          sourceKind: "FULL_SYNC",
+          existenceRequestGen: null,
+          existenceResponseGen: null,
+          deletedAt: null,
+          deletionSource: null,
+        },
+      });
       const all = await readBothWays((db) => loadLastOrderedAt(db, variants));
       expect(all.size).toBe(4);
 
@@ -448,6 +508,12 @@ describe("whole-shop report reads", () => {
       const left = await readBothWays((db) => loadLastOrderedAt(db, variants));
       expect(left.size).toBe(3);
       expect(left.has(line.variantGidAtSale!)).toBe(false);
+
+      await migrationPrisma.shopifyOrderLineFact.updateMany({
+        where: { shopId: shopAId, shopifyOrderGid: order(2) },
+        data: { orderTest: true },
+      });
+      expect((await readBothWays((db) => loadLastOrderedAt(db, variants))).size).toBe(2);
     });
   });
 

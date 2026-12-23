@@ -3,7 +3,7 @@
  * pipeline with a stubbed tenant database. Covers the spreadsheet-formula
  * findings on the export this route replaces (#79).
  */
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { LoaderFunctionArgs } from "react-router";
 import { AnalyticsPrerequisiteError } from "../analytics/errors";
 import { Decimal } from "../analytics/money";
@@ -66,6 +66,7 @@ const queryRaw = vi.fn(async (strings: TemplateStringsArray) => {
   const sql = strings.join("?");
   if (sql.includes('FROM "ShopifyVariantFact"')) return [CATALOG_ROW];
   if (sql.includes('FROM "ShopifyInventoryLevelFact"')) return [LEVEL_ROW];
+  if (sql.includes('FROM "ShopifyOrderLineFact"')) return [];
   throw new Error(`Unexpected statement: ${sql}`);
 });
 
@@ -76,6 +77,12 @@ const db = {
   shopifyInventoryLevelFact: {
     aggregate: vi.fn(async () => ({
       _max: { shopifyUpdatedAt: new Date("2026-11-09T15:00:00Z") },
+    })),
+  },
+  shopifyOrderFact: {
+    aggregate: vi.fn(async () => ({
+      _min: { processedAt: null },
+      _max: { processedAt: null, shopifyUpdatedAt: null },
     })),
   },
   shopifyLocationFact: {
@@ -256,43 +263,70 @@ describe("report page route", () => {
     expect(JSON.parse(JSON.stringify(data))).toEqual(data);
   });
 
-  it("reuses a slow report's figures for the next page, and says so", async () => {
-    // Every look at the clock is two seconds later, so any report is slow.
-    let clock = 0;
-    const now = vi
-      .spyOn(performance, "now")
-      .mockImplementation(() => (clock += 2_000));
-    const open = async (query: string, shopId: string) => {
+  describe("a report that is slow to work out", () => {
+    beforeEach(() => {
+      // Every look at the clock is two seconds later, so any report is slow.
+      let clock = 0;
+      vi.spyOn(performance, "now").mockImplementation(() => (clock += 2_000));
+      queryRaw.mockClear();
+    });
+    afterEach(() => {
+      vi.mocked(performance.now).mockRestore();
+    });
+
+    async function open(
+      path: string,
+      shopId: string,
+      changed: Partial<ReportContext> = {},
+    ) {
       loadReportContext.mockResolvedValue({
         ...context,
         db: { ...db, authority: { shopId } },
+        ...changed,
       });
-      const data = await pageLoader(
-        args(`/app/reports/stock-on-hand${query}`, "stock-on-hand"),
-      );
+      const [reportId] = path.split("?");
+      const data = await pageLoader(args(`/app/reports/${path}`, reportId));
       if (!data.ready) throw new Error("Expected a ready report");
       return data.page;
-    };
-    queryRaw.mockClear();
+    }
 
-    const first = await open("", "slow-shop");
-    expect(first.freshness).toBe(
-      "Includes Shopify changes up to Nov 9, 2026, 10:00 AM EST.",
-    );
-    const reads = queryRaw.mock.calls.length;
-    const sorted = await open("?sort=onHand&dir=desc", "slow-shop");
-    expect(queryRaw).toHaveBeenCalledTimes(reads);
-    expect(sorted.table.rows).toEqual(first.table.rows);
-    expect(sorted.freshness).toMatch(
-      /up to Nov 9, 2026, 10:00 AM EST\. These figures were worked out at .+ and are kept for 5 minutes/,
-    );
+    it("reuses its figures for the next page, and says so", async () => {
+      const first = await open("stock-on-hand", "slow-shop");
+      expect(first.freshness).toBe(
+        "Includes Shopify changes up to Nov 9, 2026, 10:00 AM EST.",
+      );
+      const reads = queryRaw.mock.calls.length;
+      const sorted = await open("stock-on-hand?sort=onHand&dir=desc", "slow-shop");
+      expect(queryRaw).toHaveBeenCalledTimes(reads);
+      expect(sorted.table.rows).toEqual(first.table.rows);
+      expect(sorted.freshness).toMatch(
+        /up to Nov 9, 2026, 10:00 AM EST\. These figures were worked out at .+ and are kept for 5 minutes/,
+      );
 
-    // Another option is another report, and another shop reads its own stock.
-    await open("?stock=all", "slow-shop");
-    expect(queryRaw).toHaveBeenCalledTimes(reads * 2);
-    await open("", "other-shop");
-    expect(queryRaw).toHaveBeenCalledTimes(reads * 3);
-    now.mockRestore();
+      // Another option is another report, another shop reads its own stock,
+      // and so does this shop on its next day.
+      await open("stock-on-hand?stock=all", "slow-shop");
+      expect(queryRaw).toHaveBeenCalledTimes(reads * 2);
+      await open("stock-on-hand", "other-shop");
+      expect(queryRaw).toHaveBeenCalledTimes(reads * 3);
+      await open("stock-on-hand", "slow-shop", { today: "2026-11-11" });
+      expect(queryRaw).toHaveBeenCalledTimes(reads * 4);
+    });
+
+    it("works out again what was read before the order history was in", async () => {
+      const early = await open("dead-stock", "importing-shop", {
+        orderHistory: async () => "importing",
+      });
+      expect(early.notices[0].heading).toMatch(/still being imported/);
+      const reads = queryRaw.mock.calls.length;
+
+      const ready = { orderHistory: async () => "ready" as const };
+      const complete = await open("dead-stock", "importing-shop", ready);
+      expect(queryRaw).toHaveBeenCalledTimes(reads * 2);
+      expect(complete.freshness).not.toMatch(/worked out at/);
+      await open("dead-stock", "importing-shop", ready);
+      expect(queryRaw).toHaveBeenCalledTimes(reads * 2);
+    });
   });
 
   it("passes route params to the tenant check", async () => {

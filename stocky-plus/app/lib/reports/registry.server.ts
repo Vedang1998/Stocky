@@ -361,14 +361,14 @@ export function ignoredFilterNotices(
 }
 
 /** A failed status lookup only costs the warning; the report itself still renders. */
-async function orderHistoryNoticesOrNone(
+async function orderHistoryOrNull(
   context: ReportContext,
-): Promise<ReportNotice[]> {
+): Promise<OrderHistoryStatus | null> {
   try {
-    return orderHistoryNotices(await context.orderHistory());
+    return await context.orderHistory();
   } catch (err) {
     console.warn("Order history status unavailable for report notice:", err);
-    return [];
+    return null;
   }
 }
 
@@ -392,14 +392,20 @@ function register<Row>(definition: ReportDefinition<Row>): RegisteredReport {
   const { load, keepWhenSlow, ...report } = definition;
   const keptResults = keepWhenSlow ? new KeptResults<Row>() : null;
 
-  async function compute(context: ReportContext, request: ReportRequest) {
+  async function compute(
+    context: ReportContext,
+    request: ReportRequest,
+    orderHistory: OrderHistoryStatus | null,
+  ) {
     if (!keptResults) {
       return { data: await load(context, request), keptFrom: null };
     }
     const { db, timeZone, currencyCode, installedAt, today } = context;
     const { data, computedAt, reused } = await keptResults.computeOrReuse(
       db.authority.shopId,
-      { request, timeZone, currencyCode, installedAt, today },
+      // With the import's status, so that figures from the middle of an import
+      // are not shown without its warning once it has finished.
+      { request, timeZone, currencyCode, installedAt, today, orderHistory },
       () => load(context, request),
     );
     return { data, keptFrom: reused ? computedAt : null };
@@ -413,22 +419,27 @@ function register<Row>(definition: ReportDefinition<Row>): RegisteredReport {
       options: report.options,
       today: context.today,
     });
-    const { data, keptFrom } = await compute(context, parsed.request);
+    const orderHistory = report.usesOrderHistory
+      ? await orderHistoryOrNull(context)
+      : null;
+    const { data, keptFrom } = await compute(
+      context,
+      parsed.request,
+      orderHistory,
+    );
     const requested = parseReportView(
       searchParams,
       data.facets.map((facet) => facet.key),
     );
     const { view, ignored } = dropUnknownFacetValues(data, requested);
-    return { parsed, data, keptFrom, view, ignored };
+    return { parsed, orderHistory, data, keptFrom, view, ignored };
   }
 
   return {
     ...report,
     async page(context, searchParams) {
-      const { parsed, data, keptFrom, view, ignored } = await run(
-        context,
-        searchParams,
-      );
+      const { parsed, orderHistory, data, keptFrom, view, ignored } =
+        await run(context, searchParams);
       const table = tablePage(data, view, context.currencyCode);
       return {
         report,
@@ -457,9 +468,7 @@ function register<Row>(definition: ReportDefinition<Row>): RegisteredReport {
           .filter((column) => data.searchKeys.includes(column.key))
           .map((column) => column.label),
         notices: [
-          ...(report.usesOrderHistory
-            ? await orderHistoryNoticesOrNone(context)
-            : []),
+          ...(orderHistory ? orderHistoryNotices(orderHistory) : []),
           ...ignoredFilterNotices(ignored),
           ...data.notices,
         ],

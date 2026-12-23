@@ -290,10 +290,10 @@ async function readOrderPage(
       FROM "ShopifyOrderFact"
       WHERE "shopId" = ${shopId}
         AND "existenceState" = 'LIVE'
-        AND "processedAt" >= ${from.toISOString()}::timestamptz AT TIME ZONE 'UTC'
-        AND "processedAt" < ${until.toISOString()}::timestamptz AT TIME ZONE 'UTC'
+        AND "processedAt" >= ${from.toISOString()}::timestamptz
+        AND "processedAt" < ${until.toISOString()}::timestamptz
         AND NOT (
-          "processedAt" = ${from.toISOString()}::timestamptz AT TIME ZONE 'UTC'
+          "processedAt" = ${from.toISOString()}::timestamptz
           AND "id" <= ${cursor?.id ?? ""}
         )
       ORDER BY "processedAt", "id"
@@ -423,6 +423,8 @@ async function ordersAddedToInRange(
 ): Promise<string[]> {
   const from = startUtc.toISOString();
   const until = endUtcExclusive.toISOString();
+  // `processedAt` has a time zone and `happenedAt` is UTC without one, so only
+  // the second is compared with a UTC wall time.
   const rows = await readShopRows<{ orderGid: string }>(
     db,
     (reader, shopId) => reader.$queryRaw`
@@ -439,8 +441,8 @@ async function ordersAddedToInRange(
         AND ord."existenceState" = 'LIVE'
         AND (
           ord."processedAt" IS NULL
-          OR ord."processedAt" < ${from}::timestamptz AT TIME ZONE 'UTC'
-          OR ord."processedAt" >= ${until}::timestamptz AT TIME ZONE 'UTC'
+          OR ord."processedAt" < ${from}::timestamptz
+          OR ord."processedAt" >= ${until}::timestamptz
         )
       ORDER BY ord."shopifyGid"
     `,
