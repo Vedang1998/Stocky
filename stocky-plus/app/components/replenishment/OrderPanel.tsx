@@ -51,9 +51,8 @@ export function OrderResult({ result }: { result: CreateOrdersResult | null }) {
       {withdrawn.length > 0 && (
         <s-banner tone="warning" heading="An order was cancelled or deleted while it was being created">
           <s-paragraph>
-            {withdrawn.map((order) => order.purchaseOrderNumber).join(", ")}{" "}
-            {withdrawn.length === 1 ? "no longer stands" : "no longer stand"}, so {withdrawn.length === 1 ? "its" : "their"} rows are still
-            open here and can be ordered again.
+            The rows for {withdrawn.map((order) => order.purchaseOrderNumber).join(", ")} are still open
+            here and can be ordered again.
           </s-paragraph>
         </s-banner>
       )}

@@ -31,7 +31,7 @@ describe("what creating purchase orders says", () => {
     const html = render([order({ lines: 0, withdrawn: true })]);
     expect(html).not.toContain("Draft purchase order");
     expect(html).not.toContain("already on a purchase order");
-    expect(html).toContain("PO-1001 no longer stands");
+    expect(html).toContain("The rows for PO-1001 are still open");
   });
 
   it("still lists the drafts that stand beside one that does not", () => {
@@ -40,6 +40,6 @@ describe("what creating purchase orders says", () => {
       order({ purchaseOrderId: "po_2", purchaseOrderNumber: "PO-1002", withdrawn: true }),
     ]);
     expect(html).toContain("Draft purchase order PO-1001 created");
-    expect(html).toContain("PO-1002 no longer stands");
+    expect(html).toContain("The rows for PO-1002 are still open");
   });
 });
