@@ -1,7 +1,11 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
-import { ActionFeedback, readActionFeedback } from "./ActionFeedback";
+import { describe, expect, it, vi } from "vitest";
+import {
+  ActionFeedback,
+  readActionFeedback,
+  revealFeedback,
+} from "./ActionFeedback";
 
 const render = (data: unknown) =>
   renderToStaticMarkup(
@@ -90,5 +94,44 @@ describe("readActionFeedback", () => {
       problems: [],
       details: ["kept"],
     });
+  });
+});
+
+describe("revealFeedback", () => {
+  const element = () => ({ scrollIntoView: vi.fn(), focus: vi.fn() });
+
+  it("scrolls the refusal to the top and focuses it without a second scroll", () => {
+    const box = element();
+    revealFeedback(box, false);
+    expect(box.scrollIntoView).toHaveBeenCalledWith({
+      block: "start",
+      behavior: "smooth",
+    });
+    expect(box.focus).toHaveBeenCalledWith({ preventScroll: true });
+  });
+
+  it("scrolls to a scan's refusal without taking focus from the scan field", () => {
+    const box = element();
+    revealFeedback(box, false, false);
+    expect(box.scrollIntoView).toHaveBeenCalledTimes(1);
+    expect(box.focus).not.toHaveBeenCalled();
+  });
+
+  it("jumps instead of gliding for people who ask for less motion", () => {
+    const box = element();
+    revealFeedback(box, true);
+    expect(box.scrollIntoView).toHaveBeenCalledWith({
+      block: "start",
+      behavior: "auto",
+    });
+  });
+
+  it("wraps only a refusal in a focus target, not a success or a quiet page", () => {
+    const html = render({ error: "No" });
+    expect(html).toContain('tabindex="-1"');
+    // The wrapper keeps the 16 px the page puts under a banner.
+    expect(html).toContain("padding-block-end:16px");
+    expect(render({ notice: "Saved" })).not.toContain("tabindex");
+    expect(render(undefined)).toBe("");
   });
 });

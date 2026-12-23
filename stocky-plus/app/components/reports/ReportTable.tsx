@@ -1,10 +1,23 @@
+import { useEffect, useRef } from "react";
+import { useNavigate } from "react-router";
+import {
+  LineTable,
+  type ColumnSort,
+  type LineColumn,
+} from "../lines/LineTable";
 import {
   nextSort,
   reportQuery,
   type ReportLinkState,
 } from "../../lib/reports/links";
+import { EMPTY_CELL } from "../../lib/reports/cells";
+import { phoneCard } from "../../lib/reports/phone-card";
 import type { ReportPage } from "../../lib/reports/registry.server";
-import type { ColumnKind, ReportEmptyState } from "../../lib/reports/types";
+import type {
+  ColumnKind,
+  ReportEmptyState,
+  ReportSort,
+} from "../../lib/reports/types";
 
 type Props = Pick<ReportPage, "columns" | "table"> & {
   basePath: string;
@@ -82,48 +95,57 @@ export function ReportTable({
   const hasPrevious = table.page > 1;
   const hasNext = table.page < table.pageCount;
 
+  const sortOf = (column: Props["columns"][number]): ColumnSort => {
+    const next = nextSort(table.sort, column);
+    return {
+      href: href({ sort: next }),
+      state: table.sort.key === column.key ? table.sort.direction : null,
+      accessibilityLabel: `Sort by ${column.label}, ${
+        next.direction === "asc" ? "ascending" : "descending"
+      }`,
+    };
+  };
+
+  // On a phone each row is a card named by its product (or first label), with
+  // three figures; see phoneCard. The computer table lists every column.
+  const card = phoneCard(columns, table.sort);
+  const indexOf = (key: string) => columns.findIndex((c) => c.key === key);
+  const nameIndex = indexOf(card.nameKey);
+  const nameColumn = columns[nameIndex];
+  const lineColumns: LineColumn<(typeof table.rows)[number]>[] = columns
+    .filter((column) => column.key !== card.nameKey)
+    .map((column) => ({
+      key: column.key,
+      label: column.label,
+      format: headerFormat(column.kind),
+      sort: sortOf(column),
+      render: (row) => row.cells[indexOf(column.key)],
+      phone: card.figureKeys.includes(column.key) ? "key" : "more",
+    }));
+  const subtitleOf = (row: (typeof table.rows)[number]) =>
+    card.subtitleKeys
+      .map((key) => row.cells[indexOf(key)])
+      .filter((cell) => cell !== "" && cell !== EMPTY_CELL)
+      .join(" · ") || null;
+
   return (
     <s-stack direction="block" gap="base">
-      <s-table>
-        <s-table-header-row>
-          {columns.map((column, index) => {
-            const sorted = table.sort.key === column.key;
-            const arrow = sorted
-              ? table.sort.direction === "asc"
-                ? " ↑"
-                : " ↓"
-              : "";
-            const next = nextSort(table.sort, column);
-            return (
-              <s-table-header
-                key={column.key}
-                format={headerFormat(column.kind)}
-                // On a phone the table becomes a list of cards titled by the first column.
-                listSlot={index === 0 ? "primary" : "labeled"}
-              >
-                <s-link
-                  href={href({ sort: next })}
-                  accessibilityLabel={`Sort by ${column.label}, ${
-                    next.direction === "asc" ? "ascending" : "descending"
-                  }`}
-                >
-                  {column.label}
-                  {arrow}
-                </s-link>
-              </s-table-header>
-            );
-          })}
-        </s-table-header-row>
-        <s-table-body>
-          {table.rows.map((row) => (
-            <s-table-row key={row.key}>
-              {row.cells.map((cell, index) => (
-                <s-table-cell key={columns[index].key}>{cell}</s-table-cell>
-              ))}
-            </s-table-row>
-          ))}
-        </s-table-body>
-      </s-table>
+      <LineTable
+        rows={table.rows}
+        rowKey={(row) => row.key}
+        product={(row) => ({
+          name: row.cells[nameIndex],
+          phoneSubtitle: subtitleOf(row),
+        })}
+        productLabel={nameColumn.label}
+        productSort={sortOf(nameColumn)}
+        showPhoto={false}
+        productMinWidth="0px"
+        columns={lineColumns}
+        phoneToolbar={
+          <PhoneSort columns={columns} sort={table.sort} href={href} />
+        }
+      />
       <s-stack direction="inline" gap="base" alignItems="center">
         <s-button
           href={hasPrevious ? href({ page: table.page - 1 }) : undefined}
@@ -150,4 +172,68 @@ export function ReportTable({
       </s-stack>
     </s-stack>
   );
+}
+
+/** Phones have no header to tap, so sorting is a pick list. */
+function PhoneSort({
+  columns,
+  sort,
+  href,
+}: {
+  columns: Props["columns"];
+  sort: ReportSort;
+  href: (overrides: { sort: ReportSort }) => string;
+}) {
+  const ref = useRef<HTMLElementTagNameMap["s-select"]>(null);
+  const navigate = useNavigate();
+  const options = columns.flatMap((column) =>
+    (["asc", "desc"] as const).map((direction) => ({
+      value: `${column.key}|${direction}`,
+      label: `${column.label}, ${sortWords(column.kind, direction)}`,
+    })),
+  );
+  const current = `${sort.key}|${sort.direction}`;
+  useEffect(() => {
+    // Once picked, the element ignores a changed attribute (such as after Back).
+    if (ref.current) ref.current.value = current;
+  }, [current]);
+  useEffect(() => {
+    // React 18 does not pass a Polaris element's change event to onChange.
+    const select = ref.current;
+    if (!select) return;
+    const changed = () => {
+      const [key, direction] = String(select.value).split("|");
+      if (direction === "asc" || direction === "desc") {
+        // Stay put, so the rows are in view after the page loads.
+        navigate(href({ sort: { key, direction } }), {
+          preventScrollReset: true,
+        });
+      }
+    };
+    select.addEventListener("change", changed);
+    return () => select.removeEventListener("change", changed);
+  });
+  return (
+    <s-select
+      ref={ref}
+      label="Sort rows by"
+      value={`${sort.key}|${sort.direction}`}
+    >
+      {options.map((option) => (
+        <s-option key={option.value} value={option.value}>
+          {option.label}
+        </s-option>
+      ))}
+    </s-select>
+  );
+}
+
+function sortWords(kind: ColumnKind, direction: "asc" | "desc"): string {
+  if (kind === "date")
+    return direction === "asc" ? "oldest first" : "newest first";
+  if (kind === "integer" || kind === "percent" || kind === "money") {
+    return direction === "asc" ? "low to high" : "high to low";
+  }
+  // Text columns can hold names or numbers shown as text, so no A to Z.
+  return direction === "asc" ? "ascending" : "descending";
 }
