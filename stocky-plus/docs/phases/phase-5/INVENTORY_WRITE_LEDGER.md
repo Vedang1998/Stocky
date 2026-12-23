@@ -311,6 +311,22 @@ each difference to Shopify through `settleInventoryDocument`.
 - **Partial failure.** Lines Shopify accepted stay accepted. The count stays
   in progress, shows which lines were refused and why, and a second press
   sends only what is still outstanding.
+- **A count too large for one request.** One request reads at most 2,000
+  unread quantities from Shopify and sends at most 10,000 differences (two
+  operations of 5,000 lines), so a count of 50,000 items needs about 30
+  requests. The merchant presses Complete once. When a request ends only
+  because of those limits, its answer carries what is left (`continues`:
+  the step, `READ` or `SEND`, and how many remain), and the count page sends
+  the next request itself with the same choice for uncounted items, showing
+  what is left and a Pause button (`useCarryOnCompleting`,
+  `completion-progress.ts`). It stops, and shows the request's message, at
+  anything that needs the merchant (stock that moved, a recount, an item not
+  stocked, a refusal by Shopify, changes switched off), when a request gets no
+  further than the one before in the same step, and after 100 requests of its
+  own. Every request is an ordinary completion: nothing new is sent or
+  recorded for carrying on. Leaving or reloading the page stops it; pressing
+  Complete again picks it up, as after any interruption. Nothing runs in the
+  background (issue 359 asks for that; it is not built).
 - **Cancelling** is allowed only while the ledger shows nothing applied and
   nothing unfinished for the count.
 - **Value of the differences.** The count page, the count record and the

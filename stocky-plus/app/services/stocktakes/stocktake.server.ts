@@ -35,6 +35,7 @@ import {
   type CatalogVariant,
 } from "../inventory-writes/variant-items.server";
 import { stocktakeLineDelta } from "./stocktake-delta";
+import type { CompletionRemainder } from "./completion-progress";
 import {
   MAX_ADDED_ITEMS,
   MAX_COUNTED_QUANTITY,
@@ -164,6 +165,8 @@ export type CompleteStocktakeResult =
       error: string;
       problems: StocktakeLineProblem[];
       blocker: CompletionBlocker | null;
+      /** Set only when completing again would get further without the merchant doing anything first. */
+      continues?: CompletionRemainder;
     };
 
 export type CancelStocktakeResult =
@@ -1806,12 +1809,14 @@ export async function completeStocktake(
     extra: {
       problems?: StocktakeLineProblem[];
       blocker?: CompletionBlocker;
+      continues?: CompletionRemainder;
     } = {},
   ): CompleteStocktakeResult => ({
     ok: false,
     error,
     problems: extra.problems ?? [],
     blocker: extra.blocker ?? null,
+    ...(extra.continues ? { continues: extra.continues } : {}),
   });
   const notOpen = async (): Promise<CompleteStocktakeResult> => {
     const now = await findStocktake(db, stocktakeId);
@@ -1901,6 +1906,7 @@ export async function completeStocktake(
   if (check.unread > 0) {
     return fail(
       `Shopify's current quantities still have to be read for ${itemsText(check.unread)} on this count. Complete the count again to continue. Nothing was sent to Shopify.`,
+      { continues: { step: "READ", remaining: check.unread } },
     );
   }
   const awaitingReview = check.awaitingReview;
@@ -1970,8 +1976,20 @@ export async function completeStocktake(
     throw err;
   }
   if (!settle.settled) {
+    // Shopify took everything this request sent and more is left only
+    // because one request sends so much: the next one sends the rest.
+    const sentItsShare =
+      settle.operation?.status === "APPLIED" && settle.outstanding.length > 0;
     return fail(describeUnsettled(settle, "The count stays open."), {
       problems: describeLineProblems(settle.operation, built.lineByItem),
+      ...(sentItsShare
+        ? {
+            continues: {
+              step: "SEND",
+              remaining: settle.outstanding.length,
+            },
+          }
+        : {}),
     });
   }
 

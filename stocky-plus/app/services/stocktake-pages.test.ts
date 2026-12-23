@@ -175,6 +175,9 @@ vi.mock("react-router", async () => {
     useLoaderData: () => page.loaderData,
     useActionData: () => page.actionData,
     useNavigation: () => ({ state: "idle" }),
+    // The page sends the next request of a large count itself; rendering to
+    // markup runs no effects, so nothing is sent here.
+    useSubmit: () => () => undefined,
     Form,
   };
 });
@@ -1348,6 +1351,87 @@ describe("Count page action", () => {
         ID,
         { acceptUncounted: false },
       );
+    });
+
+    describe("a count too large for one request", () => {
+      const STILL_READING =
+        "Shopify's current quantities still have to be read for 48,000 items on this count. Complete the count again to continue. Nothing was sent to Shopify.";
+      const stillReading = {
+        ok: false,
+        error: STILL_READING,
+        problems: [],
+        blocker: null,
+        continues: { step: "READ", remaining: 48_000 },
+      };
+
+      it("tells the page what is left and how uncounted items were treated", async () => {
+        service.completeStocktake.mockResolvedValue(stillReading);
+
+        expect(await act({ intent: "complete" })).toEqual({
+          error: STILL_READING,
+          problems: [],
+          blocker: null,
+          continues: { step: "READ", remaining: 48_000 },
+          acceptUncounted: false,
+        });
+        expect(
+          await act({ intent: "complete", acceptUncounted: "1" }),
+        ).toMatchObject({ acceptUncounted: true });
+      });
+
+      it("shows what is left and a way to pause instead of asking for another press", async () => {
+        service.completeStocktake.mockResolvedValue(stillReading);
+
+        const html = await renderCount(
+          undefined,
+          await act({ intent: "complete" }),
+        );
+
+        expect(html).toMatch(
+          /<s-banner[^>]*tone="info"[^>]*heading="Completing the count"/,
+        );
+        expect(html).toContain(
+          "Shopify&#x27;s current quantity is still to be read for 48,000 items. Nothing is sent to Shopify until every item is read. Keep this page open: it carries on by itself until the count is completed.",
+        );
+        expect(html).toMatch(/<s-button[^>]*>Pause<\/s-button>/);
+        expect(html).not.toContain('heading="Stocktake issue"');
+        expect(html).not.toContain("Complete the count again to continue");
+      });
+
+      it("shows the differences still to send once every item is read", async () => {
+        service.completeStocktake.mockResolvedValue({
+          ...stillReading,
+          error: "Shopify confirmed these changes, but 40,000 more remain.",
+          continues: { step: "SEND", remaining: 40_000 },
+        });
+
+        const html = await renderCount(
+          undefined,
+          await act({ intent: "complete" }),
+        );
+
+        expect(html).toContain(
+          "40,000 differences are still to be sent to Shopify.",
+        );
+      });
+
+      it("leaves a result that needs the merchant as it is", async () => {
+        service.completeStocktake.mockResolvedValue({
+          ok: false,
+          error:
+            "Stock moved in Shopify for 2 items while this count was open.",
+          problems: [],
+          blocker: "MOVEMENT",
+        });
+
+        const actionData = await act({ intent: "complete" });
+        const html = await renderCount(undefined, actionData);
+
+        expect(actionData).not.toHaveProperty("continues");
+        expect(actionData).not.toHaveProperty("acceptUncounted");
+        expect(html).toContain('heading="Stocktake issue"');
+        expect(html).not.toContain("Completing the count");
+      });
     });
 
     it("says so when the count was already completed", async () => {
@@ -2884,7 +2968,9 @@ describe("Recount history on the count page", () => {
   it("shows the list first, with a button that jumps to the create form", () => {
     const html = renderList({});
 
-    expect(html.indexOf("Open counts")).toBeLessThan(html.indexOf('<div id="start-count">'));
+    expect(html.indexOf("Open counts")).toBeLessThan(
+      html.indexOf('<div id="start-count">'),
+    );
     expect(html).toContain('slot="primary-action"');
     expect(html).toContain('href="#start-count"');
     expect(html).toContain("No count in progress");

@@ -28,6 +28,8 @@ Under **Finish the count**:
 
 The **Difference** column shows counted minus expected for each item. Completing the count applies each difference to Shopify's stock.
 
+A very large count is completed in several steps. Press **Complete count** once and keep the page open: ProPo shows **Completing the count** with what is left, and carries on by itself until the count is completed. **Pause** stops it after the current step. If you leave the page, complete the count again to pick it up; nothing is sent twice.
+
 If Shopify refuses part of the update, ProPo shows **This count is partly applied** and lists what is left. Complete the count again to send the rest.
 
 **Print labels for the units counted** downloads labels for what you counted. **Cancel count** stops a count without changing Shopify.

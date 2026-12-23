@@ -2335,14 +2335,18 @@ describe("stocktake workflow", () => {
       expect(await status(id)).toBe("IN_PROGRESS");
     });
 
-    it("sends a count with more variances than one operation holds in several operations", async () => {
-      const total = MAX_OPERATION_LINES + 1;
+    /**
+     * A warehouse with `total` items in stock, 1 of each, synced and in
+     * Shopify. Items an earlier test left there are kept.
+     */
+    async function stockWarehouse(total: number) {
       const numbers = Array.from({ length: total }, (_, i) => 100_000 + i);
       await prisma.shopifyInventoryItemFact.createMany({
         data: numbers.map((n) => ({
           ...completeInventoryItemData({ id: String(n), shopId: shopAId }),
           shopifyVariantGid: null,
         })),
+        skipDuplicates: true,
       });
       await prisma.shopifyVariantCache.createMany({
         data: numbers.map((n) => ({
@@ -2352,6 +2356,7 @@ describe("stocktake workflow", () => {
           title: `Bulk ${n}`,
           inventoryItemId: item(n),
         })),
+        skipDuplicates: true,
       });
       await prisma.shopifyInventoryLevelFact.createMany({
         data: numbers.map((n) => ({
@@ -2364,8 +2369,15 @@ describe("stocktake workflow", () => {
           }),
           onHandQuantity: 1,
         })),
+        skipDuplicates: true,
       });
       for (const n of numbers) shopify.setLevel(n, 1, 15);
+      return numbers;
+    }
+
+    it("sends a count with more variances than one operation holds in several operations", async () => {
+      const total = MAX_OPERATION_LINES + 1;
+      const numbers = await stockWarehouse(total);
 
       const created = await start(dbA, {
         shop: SHOP_A,
@@ -2385,10 +2397,12 @@ describe("stocktake workflow", () => {
           "Shopify's current quantities still have to be read for 3,001 items on this count. Complete the count again to continue. Nothing was sent to Shopify.",
         problems: [],
         blocker: null,
+        continues: { step: "READ", remaining: 3_001 },
       });
       expect(await complete(created.stocktakeId)).toMatchObject({
         ok: false,
         error: expect.stringContaining("read for 1,001 items"),
+        continues: { step: "READ", remaining: 1_001 },
       });
       expect(shopify.requests).toHaveLength(0);
 
@@ -2407,6 +2421,40 @@ describe("stocktake workflow", () => {
       ]);
       expect(numbers.every((n) => shopify.level(n, 15) === 0)).toBe(true);
     }, 240_000);
+
+    it("says how many differences are left when one request has sent all it sends", async () => {
+      const total = 2 * MAX_OPERATION_LINES + 1;
+      const numbers = await stockWarehouse(total);
+      const created = await start(dbA, {
+        shop: SHOP_A,
+        locationId: WAREHOUSE,
+        name: "Warehouse",
+      });
+      if (!created.ok) throw new Error(created.error);
+      await zeroFillUncounted(dbA, { stocktakeId: created.stocktakeId });
+      // As if earlier presses had read every item, so this one sends.
+      await prisma.stocktakeLineItem.updateMany({
+        where: { stocktakeId: created.stocktakeId },
+        data: { expectedReadAt: NOW },
+      });
+
+      expect(
+        await complete(created.stocktakeId, { deadlineMs: 120_000 }),
+      ).toEqual({
+        ok: false,
+        error:
+          "Shopify confirmed these changes, but 1 more remain to be sent. Try again to send the rest; confirmed changes are not sent twice. The count stays open.",
+        problems: [],
+        blocker: null,
+        continues: { step: "SEND", remaining: 1 },
+      });
+      expect(await status(created.stocktakeId)).toBe("IN_PROGRESS");
+
+      expect(
+        await complete(created.stocktakeId, { deadlineMs: 120_000 }),
+      ).toEqual({ ok: true, alreadyCompleted: false });
+      expect(numbers.every((n) => shopify.level(n, 15) === 0)).toBe(true);
+    }, 480_000);
   });
 
   describe("value of the differences", () => {
