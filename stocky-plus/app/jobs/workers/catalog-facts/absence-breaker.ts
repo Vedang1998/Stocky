@@ -35,7 +35,7 @@ type ReleaseInput = {
 
 /**
  * Lets go of what the breaker holds, once a second complete sync has missed it
- * as well and Shopify's own count agrees that it is gone. It is then asked for
+ * as well and the counts agree that it is gone. It is then asked for
  * by id like any other candidate. Until all of that is so, it stays listed and
  * the sync status says so.
  */
@@ -49,35 +49,49 @@ export async function releaseHeldAbsences(
     where: { id: input.epochId, shopId, status: "SUCCEEDED" },
   });
   if (!sync?.fenceAt) return;
-  const firstSyncs = await prisma.syncRun.findMany({
-    where: {
-      id: { in: await syncsThatHold(input, db) },
-      shopId,
-      status: "SUCCEEDED",
-      completedAt: {
-        lte: new Date(sync.fenceAt.getTime() - BREAKER_SYNCS_APART_MS),
-      },
-    },
-    select: { id: true },
+  const holding = await syncsThatHold(input, db);
+  if (holding.length === 0) return;
+  const complete = await prisma.syncRun.findMany({
+    where: { id: { in: holding }, shopId, status: "SUCCEEDED" },
+    select: { id: true, completedAt: true },
   });
+
+  // A sync that stopped after it had held them is no first sync, and never will
+  // be one. This one takes its place.
+  const incomplete = holding.filter(
+    (id) => !complete.some((first) => first.id === id),
+  );
+  if (incomplete.length > 0) {
+    for (const descriptor of DOMAIN_FACTS[input.domain]) {
+      await nominateFacts(
+        db,
+        descriptor,
+        { ...HELD, absenceCandidateEpochId: { in: incomplete } },
+        {
+          absenceNominationState: "CIRCUIT_BREAKER_HELD",
+          absenceCandidateEpochId: input.epochId,
+          absenceCandidateGeneration: input.fenceGeneration,
+        },
+      );
+    }
+  }
+
+  const latestEnd = sync.fenceAt.getTime() - BREAKER_SYNCS_APART_MS;
+  const firstSyncs = complete
+    .filter(({ completedAt }) => completedAt && +completedAt <= latestEnd)
+    .map(({ id }) => id);
   if (firstSyncs.length === 0) return;
 
-  const held = {
-    ...HELD,
-    absenceCandidateEpochId: { in: firstSyncs.map(({ id }) => id) },
-  };
+  const held = { ...HELD, absenceCandidateEpochId: { in: firstSyncs } };
   const missing: Record<string, number> = {};
-  const left: Record<string, number> = {};
   for (const descriptor of DOMAIN_FACTS[input.domain]) {
-    const kind = descriptor.resourceKind;
-    missing[kind] = await countFacts(db, descriptor, held);
-    left[kind] = await countFacts(db, descriptor, {
-      existenceState: "LIVE",
-      absenceNominationState: "NONE",
-    });
+    missing[descriptor.resourceKind] = await countFacts(db, descriptor, held);
   }
-  const inShopify = await countInShopify(input, sync);
-  if (!inShopify || !isExplainedBy(missing, left, inShopify)) return;
+  const counts =
+    input.domain === "inventory_levels"
+      ? await countLevels(input, db, { ...sync, fenceAt: sync.fenceAt })
+      : await countResources(input, db);
+  if (!counts || !isExplainedBy(missing, counts)) return;
 
   await prisma.dataIssue.create({
     data: {
@@ -90,9 +104,8 @@ export async function releaseHeldAbsences(
       externalResourceType: input.domain,
       redactedEvidence: {
         missing,
-        left,
-        inShopify,
-        firstMissedBySyncs: firstSyncs.map(({ id }) => id),
+        counts,
+        firstMissedBySyncs: firstSyncs,
       },
     },
   });
@@ -129,52 +142,90 @@ async function syncsThatHold(
   return [...found];
 }
 
-/**
- * Shopify's own count of each kind of the domain. It has none for stock levels:
- * there it is what the export says it holds, and an inventory item that the
- * export lacks counts as a level that Shopify still has.
- */
-async function countInShopify(
+/** What ProPo would be left with of a kind, beside what Shopify has of it. */
+type Counts = Record<string, { inProPo: number; inShopify: number }>;
+
+/** Products, variants, items or locations, beside Shopify's own counts. */
+async function countResources(
   input: ReleaseInput,
+  db: ReturnType<typeof createTenantDb>,
+): Promise<Counts | null> {
+  const shopify = await readCatalogCounts(input.admin);
+  if (!shopify) return null;
+  const inShopify: Record<string, number> = {
+    Location: shopify.locations,
+    Product: shopify.products,
+    ProductVariant: shopify.variants,
+    // Every variant has one inventory item.
+    InventoryItem: shopify.variants,
+  };
+  const counts: Counts = {};
+  for (const descriptor of DOMAIN_FACTS[input.domain]) {
+    counts[descriptor.resourceKind] = {
+      inProPo: await countFacts(db, descriptor, {
+        existenceState: "LIVE",
+        absenceNominationState: "NONE",
+      }),
+      inShopify: inShopify[descriptor.resourceKind]!,
+    };
+  }
+  return counts;
+}
+
+/**
+ * Shopify does not count stock levels, so nothing independent of the export can
+ * say how many there are. What can be checked is that the export had every
+ * inventory item, by Shopify's count of variants, and that ProPo took in every
+ * level the export had. The export is hours old by now on a large store, so
+ * only what it saw is compared with it, and items created since are left out.
+ * That a level is gone is decided by the read by id that follows.
+ */
+async function countLevels(
+  input: ReleaseInput,
+  db: ReturnType<typeof createTenantDb>,
   sync: {
+    fenceAt: Date;
     bulkObjectCount: string | null;
     bulkRootObjectCount: string | null;
   },
-): Promise<Record<string, number> | null> {
-  const counts = await readCatalogCounts(input.admin);
-  if (!counts) return null;
-  if (input.domain === "inventory_levels") {
-    if (!sync.bulkObjectCount || !sync.bulkRootObjectCount) return null;
-    const items = Number(sync.bulkRootObjectCount);
-    return {
-      InventoryLevel:
-        Number(sync.bulkObjectCount) -
-        items +
-        Math.max(0, counts.variants - items),
-    };
+): Promise<Counts | null> {
+  const shopify = await readCatalogCounts(input.admin);
+  if (!shopify || !sync.bulkObjectCount || !sync.bulkRootObjectCount) {
+    return null;
   }
-  return input.domain === "locations"
-    ? { Location: counts.locations }
-    : {
-        Product: counts.products,
-        ProductVariant: counts.variants,
-        // Every variant has one inventory item.
-        InventoryItem: counts.variants,
-      };
+  const itemsExported = Number(sync.bulkRootObjectCount);
+  const itemsSince = await db.shopifyInventoryItemFact.count({
+    where: {
+      existenceState: "LIVE",
+      shopifyCreatedAt: { gte: sync.fenceAt },
+    },
+  });
+  return {
+    InventoryItem: {
+      inProPo: itemsExported,
+      // Fewer than the export had is what was deleted since.
+      inShopify: Math.max(itemsExported, shopify.variants - itemsSince),
+    },
+    InventoryLevel: {
+      inProPo: await db.shopifyInventoryLevelFact.count({
+        where: { lastSeenFullSyncRunId: input.epochId },
+      }),
+      inShopify: Number(sync.bulkObjectCount) - itemsExported,
+    },
+  };
 }
 
 /**
  * Whether Shopify has about as many of each kind as would be left. A store goes
  * on changing between the sync and the count, so a tenth of what is missing may
- * differ.
+ * differ. An item that the export lacks counts as one missing level.
  */
 function isExplainedBy(
   missing: Record<string, number>,
-  left: Record<string, number>,
-  inShopify: Record<string, number>,
+  counts: Counts,
 ): boolean {
-  return Object.entries(missing).every(
-    ([kind, count]) =>
-      count === 0 || Math.abs(inShopify[kind]! - left[kind]!) * 10 <= count,
-  );
+  return Object.entries(counts).every(([kind, { inProPo, inShopify }]) => {
+    const count = missing[kind] ?? missing.InventoryLevel!;
+    return count === 0 || Math.abs(inShopify - inProPo) * 10 <= count;
+  });
 }

@@ -50,6 +50,7 @@ class FakeShopify implements CatalogAdminReadClient {
   /** What its own counts say beyond the products and variants it has. */
   uncounted = 0;
   precision = "EXACT";
+  locations = [5];
   /** What location 5 still stocks when a sync saw no levels at all. */
   levelsLeft: unknown[] = [];
   /** Replaces the answer to the queries whose name contains the key. */
@@ -82,7 +83,7 @@ class FakeShopify implements CatalogAdminReadClient {
   }
 
   private has(id: string): boolean {
-    if (id.includes("/Location/")) return numberOf(id) === 5;
+    if (id.includes("/Location/")) return this.locations.includes(numberOf(id));
     if (id.includes("/Product/")) return this.variants.has(numberOf(id));
     const variantId = numberOf(id.replace("InventoryLevel/", "").split("-")[0]);
     return this.productOf(variantId) !== undefined;
@@ -212,7 +213,9 @@ class FakeShopify implements CatalogAdminReadClient {
           ...installation,
           ...(variables.noneSeen === true && {
             ...counts,
-            location: { inventoryLevels: { nodes: this.levelsLeft } },
+            location: this.locations.includes(numberOf(variables.locationId))
+              ? { inventoryLevels: { nodes: this.levelsLeft } }
+              : null,
           }),
           witness: node(String(variables.witnessId)),
           nodes: ids.map((id) =>
@@ -494,6 +497,21 @@ describe("something deleted in Shopify", () => {
       expect(await healthCode()).toBe("deletions_unsettled");
     });
 
+    it("is no longer in question once a later read finds it", async () => {
+      await product(1, [11]);
+      const variants = shopify.variants.get(1)!;
+      shopify.variants.delete(1);
+      await webhook("products/update", { id: 1 });
+      expect(await healthCode()).toBe("deletions_unsettled");
+      shopify.variants.set(1, variants);
+      await webhook("products/update", { id: 1 });
+      expect(await healthCode()).not.toBe("deletions_unsettled");
+      expect(
+        (await prisma.shopifyProductFact.findFirstOrThrow())
+          .absenceNominationState,
+      ).toBe("NONE");
+    });
+
     it.each([
       ["an answer without the product", () => ({ data: {} })],
       ["an empty answer", () => ({ data: null })],
@@ -719,6 +737,89 @@ describe("something deleted in Shopify", () => {
       expect(await listed(11, 21)).toEqual([11, 21]);
     });
 
+    it("is asked for once in a sync when the app may not read all of it", async () => {
+      await product(
+        1,
+        Array.from({ length: 60 }, (_, i) => 1100 + i),
+      );
+      await product(2, [21]);
+      shopify.variants.delete(1);
+      await sync("run-1");
+      shopify.scopes = ["read_products", "read_locations"];
+      expect(await settle("run-1", "catalog", 0)).toEqual({ finished: true });
+      await settle("run-1");
+      expect(shopify.asked("Existence")).toBe(1);
+      expect((await states("ABSENT")).variants).toBe(0);
+      expect(
+        (await reconcileCatalogDiagnostics(authority, "catalog")).evidence,
+      ).toMatchObject({ absenceCandidateCount: 121 });
+
+      shopify.scopes.push("read_inventory");
+      await sync("run-2");
+      await settle("run-2");
+      expect(await states("LIVE")).toMatchObject({ products: 1, variants: 1 });
+    });
+
+    it("is asked for a page at a time, and once each, while the answers cannot be trusted", async () => {
+      await product(
+        1,
+        Array.from({ length: 60 }, (_, i) => 1100 + i),
+      );
+      await product(2, [21]);
+      shopify.variants.delete(1);
+      await sync("run-1");
+      shopify.answers.set("Existence", () => ({
+        data: { ...shopify.installation(), witness: null, nodes: [] },
+      }));
+      expect(await settle("run-1", "catalog", 0)).toEqual({ finished: false });
+      expect(shopify.asked("Existence")).toBe(1);
+      await settle("run-1");
+      await settle("run-1");
+      // Two pages of variants, one product, two pages of items.
+      expect(shopify.asked("Existence")).toBe(5);
+      expect((await states("ABSENT")).variants).toBe(0);
+    });
+
+    it("is not held up by something else that was deleted after the sync had seen it", async () => {
+      await product(1, [11]);
+      await product(2, [21]);
+      await product(3, [31]);
+      shopify.variants.delete(1);
+      await sync("run-1");
+      shopify.variants.delete(2);
+      await webhook("products/delete", { id: 2 });
+      await webhook("inventory_items/delete", { id: 21 });
+      await settle("run-1");
+      expect(await listed(11, 21, 31)).toEqual([31]);
+    });
+
+    it("is not removed when the switch goes off while Shopify is asked", async () => {
+      await product(1, [11]);
+      await product(2, [21]);
+      shopify.variants.delete(1);
+      await sync("run-1");
+      const { graphql } = shopify;
+      shopify.graphql = async (query, options) => {
+        if (query.includes("CatalogFactExistence")) {
+          process.env[SWITCH] = "false";
+        }
+        return graphql.call(shopify, query, options);
+      };
+      await settle("run-1");
+      expect(shopify.asked("Existence")).toBeGreaterThan(0);
+      expect(await listed(11, 21)).toEqual([11, 21]);
+    });
+
+    it("stays with the sync that missed it when a read finds nothing meanwhile", async () => {
+      await product(1, [11]);
+      await product(2, [21]);
+      shopify.variants.delete(1);
+      await sync("run-1");
+      await webhook("products/update", { id: 1 });
+      await settle("run-1");
+      expect((await states("ABSENT")).products).toBe(1);
+    });
+
     it("is not removed when Shopify still answers to its id", async () => {
       await product(1, [11]);
       await product(2, [21]);
@@ -791,7 +892,8 @@ describe("something deleted in Shopify", () => {
       expect(await listed(11)).toEqual([11]);
 
       shopify.uncounted = 0;
-      await settle("run-1");
+      await sync("run-2");
+      await settle("run-2");
       expect(await listed(11)).toEqual([]);
       expect(new Set(shopify.witnesses)).toEqual(new Set([gid("Location", 5)]));
 
@@ -800,8 +902,30 @@ describe("something deleted in Shopify", () => {
       await settle("run-1-levels", "inventory_levels");
       expect((await states("ABSENT")).levels).toBe(0);
       shopify.levelsLeft = [];
-      await settle("run-1-levels", "inventory_levels");
+      await sync("run-2-levels", { domain: "inventory_levels" });
+      await settle("run-2-levels", "inventory_levels");
       expect((await states("ABSENT")).levels).toBe(1);
+    });
+
+    it("takes its stock levels along when their location is deleted too", async () => {
+      await product(1, [11]);
+      await prisma.shopifyLocationFact.updateMany({
+        data: {
+          existenceState: "ABSENT",
+          existenceKind: "ABSENT_CONFIRMED_QUERY",
+          deletedAt: new Date(AT),
+          deletionSource: "CONFIRMED_QUERY",
+        },
+      });
+      await prisma.shopifyLocationFact.create({
+        data: completeLocationData({ id: "4", ...HEALTHY() }),
+      });
+      shopify.locations = [4];
+      shopify.variants.delete(1);
+      await sync("run-1", { domain: "inventory_levels" });
+      await settle("run-1", "inventory_levels");
+      expect((await states("ABSENT")).levels).toBe(1);
+      expect(shopify.witnesses).toEqual([gid("Location", 4)]);
     });
 
     it("is not asked for while the switch is off", async () => {
@@ -855,12 +979,69 @@ describe("something deleted in Shopify", () => {
             externalResourceType: "catalog",
             redactedEvidence: {
               missing: { Product: 1, ProductVariant: 3, InventoryItem: 3 },
-              left: { Product: 1, ProductVariant: 1, InventoryItem: 1 },
-              inShopify: { Product: 1, ProductVariant: 1, InventoryItem: 1 },
+              counts: {
+                Product: { inProPo: 1, inShopify: 1 },
+                ProductVariant: { inProPo: 1, inShopify: 1 },
+                InventoryItem: { inProPo: 1, inShopify: 1 },
+              },
               firstMissedBySyncs: ["run-1"],
             },
           },
         ]);
+      });
+
+      it("stays held when a second sync at once finds most of it again", async () => {
+        await missedOnce();
+        await product(3, []);
+        shopify.variants.delete(3);
+        shopify.variants.set(1, [11, 12]);
+        const second = await sync("run-2", LIMIT);
+        // The variant and its item, and the product that is missing since.
+        expect(second).toMatchObject({
+          nominatedCount: 0,
+          circuitBreakerHeldCount: 3,
+        });
+        await settle("run-2");
+        expect(shopify.asked("Existence")).toBe(0);
+        expect(await listed(11, 12, 13, 21)).toEqual([11, 12, 13, 21]);
+        expect(await states("ABSENT")).toMatchObject({ products: 0, items: 0 });
+        expect(await prisma.dataIssue.count()).toBe(0);
+
+        await sync("run-3", { ...LIMIT, hour: 2 });
+        await settle("run-3");
+        expect(await listed(11, 12, 13, 21)).toEqual([11, 12, 21]);
+        expect(await states("LIVE")).toMatchObject({ products: 2 });
+        expect(await prisma.dataIssue.count()).toBe(1);
+      });
+
+      it("counts from the next sync when the first one never succeeded", async () => {
+        await missedOnce();
+        await prisma.syncRun.update({
+          where: { id: "run-1" },
+          data: { status: "PARTIAL_FAILURE" },
+        });
+        await sync("run-2", { ...LIMIT, hour: 2 });
+        await settle("run-2");
+        expect(await listed(11, 12, 13, 21)).toEqual([11, 12, 13, 21]);
+        await sync("run-3", { ...LIMIT, hour: 4 });
+        await settle("run-3");
+        expect(await listed(11, 12, 13, 21)).toEqual([21]);
+        expect(await prisma.dataIssue.findFirstOrThrow()).toMatchObject({
+          redactedEvidence: { firstMissedBySyncs: ["run-2"] },
+        });
+      });
+
+      it("stays held when a read finds nothing meanwhile", async () => {
+        await missedOnce();
+        await webhook("products/update", { id: 1 });
+        expect(
+          await prisma.shopifyProductFact.findFirst({
+            where: { shopifyGid: gid("Product", 1) },
+          }),
+        ).toMatchObject({
+          absenceNominationState: "CIRCUIT_BREAKER_HELD",
+          absenceCandidateEpochId: "run-1",
+        });
       });
 
       it("keeps the product while its variants wait", async () => {
@@ -915,6 +1096,18 @@ describe("something deleted in Shopify", () => {
         expect(await healthCode()).toBe("deletions_unsettled");
       });
 
+      it("is not let go by a second sync that did not succeed", async () => {
+        await missedOnce();
+        await sync("run-2", { ...LIMIT, hour: 2 });
+        await prisma.syncRun.update({
+          where: { id: "run-2" },
+          data: { status: "PARTIAL_FAILURE" },
+        });
+        await settle("run-2");
+        expect(shopify.asked("Existence")).toBe(0);
+        expect(await listed(11, 12, 13, 21)).toEqual([11, 12, 13, 21]);
+      });
+
       it("is still asked for by its id, and stays when Shopify answers", async () => {
         await missedOnce();
         await sync("run-2", { ...LIMIT, hour: 2 });
@@ -943,9 +1136,31 @@ describe("something deleted in Shopify", () => {
         shopify.uncounted = 1;
         await settle("run-2", "inventory_levels");
         expect((await states("ABSENT")).levels).toBe(0);
+
+        // What came after the sync does not speak against it.
+        await product(3, [31, 32]);
+        await prisma.shopifyInventoryItemFact.updateMany({
+          where: { id: { in: ["31", "32"] } },
+          data: { shopifyCreatedAt: new Date(Date.UTC(2026, 8, 6, 3)) },
+        });
         shopify.uncounted = 0;
         await settle("run-2", "inventory_levels");
         expect((await states("ABSENT")).levels).toBe(3);
+      });
+
+      it("keeps stock levels when ProPo did not take in all that the export had", async () => {
+        await product(1, [11, 12, 13]);
+        await product(2, [21]);
+        shopify.variants.delete(1);
+        const levels = { ...LIMIT, domain: "inventory_levels" as const };
+        await sync("run-1", levels);
+        await sync("run-2", { ...levels, hour: 2 });
+        await prisma.syncRun.update({
+          where: { id: "run-2" },
+          data: { bulkObjectCount: "3" },
+        });
+        await settle("run-2", "inventory_levels");
+        expect((await states("ABSENT")).levels).toBe(0);
       });
     });
 
@@ -1021,6 +1236,52 @@ describe("something deleted in Shopify", () => {
         "CatalogFactProductVariant",
         "CatalogFactProductVariant",
       ]);
+    });
+
+    it("is asked for once in a sync when it does not come back after all", async () => {
+      await product(1, [11]);
+      const variants = shopify.variants.get(1)!;
+      shopify.variants.delete(1);
+      await webhook("products/delete", { id: 1 });
+      shopify.variants.set(1, variants);
+      await sync("run-1");
+      shopify.variants.delete(1);
+
+      const before = shopify.queries.length;
+      expect(await settle("run-1", "catalog", 0)).toEqual({ finished: false });
+      expect(await settle("run-1", "catalog", 0)).toEqual({ finished: true });
+      await settle("run-1");
+      expect(shopify.queries.slice(before)).toEqual([
+        "CatalogFactProduct",
+        "CatalogFactProductVariant",
+      ]);
+      expect(await listed(11)).toEqual([]);
+
+      shopify.variants.set(1, variants);
+      await sync("run-2");
+      await settle("run-2");
+      expect(await listed(11)).toEqual([11]);
+    });
+
+    it("is no longer in question when a stock level is connected again", async () => {
+      await product(1, [11]);
+      await product(2, [21]);
+      const variants = shopify.variants.get(1)!;
+      shopify.variants.delete(1);
+      await sync("run-1", { domain: "inventory_levels" });
+      await settle("run-1", "inventory_levels");
+      expect((await states("ABSENT")).levels).toBe(1);
+      shopify.variants.set(1, variants);
+      await webhook("inventory_levels/connect", {
+        inventory_item_id: 11,
+        location_id: 5,
+      });
+      expect((await states("ABSENT")).levels).toBe(0);
+      expect(
+        await prisma.shopifyInventoryLevelFact.count({
+          where: { absenceNominationState: { not: "NONE" } },
+        }),
+      ).toBe(0);
     });
 
     it("is not read again when it was deleted after the sync had seen it", async () => {

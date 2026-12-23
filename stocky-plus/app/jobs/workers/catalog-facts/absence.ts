@@ -2,7 +2,6 @@ import type { TenantAuthority } from "../../../tenant/authority.server";
 import { createTenantDb } from "../../../tenant/tenant-db.server";
 import type { CanonicalFactIdentity } from "../../../lib/catalog-facts/apply/types";
 import { featureFlags } from "../../../lib/feature-flags.server";
-import { writeCanonicalFactMetadata } from "./fact-diagnostics";
 
 export const DEFAULT_ABSENCE_BREAKER_ABSOLUTE_COUNT = 250;
 export const DEFAULT_ABSENCE_BREAKER_PROPORTION_BPS = 200;
@@ -63,15 +62,20 @@ type FactRow = {
   locationGid?: string;
 };
 
-/** Columns and states that all five fact tables have. */
+/** Columns and states of the fact tables; a stock level has no Shopify id. */
 export type FactFilter = {
+  id?: { in: string[] } | { gt: string };
+  shopifyGid?: { in: string[] };
+  inventoryItemGid?: string;
+  locationGid?: string;
   existenceState?: "LIVE" | "ABSENT";
   absenceNominationState?:
     | "NONE"
     | "CANDIDATE"
     | "CIRCUIT_BREAKER_HELD"
     | { not: "NONE" | "CIRCUIT_BREAKER_HELD" };
-  absenceCandidateEpochId?: string | { in: string[] } | { notIn: string[] };
+  absenceCandidateEpochId?:
+    string | null | { not: string } | { in: string[] } | { notIn: string[] };
   lastSeenFullSyncRunId?: string | null | { not: string };
   existenceRequestGen?: null | { lte: bigint } | { gt: bigint };
   OR?: FactFilter[];
@@ -107,6 +111,21 @@ type Nomination = {
   absenceCandidateGeneration: bigint | null;
 };
 
+const NOT_NOMINATED: Nomination = {
+  absenceNominationState: "NONE",
+  absenceCandidateEpochId: null,
+  absenceCandidateGeneration: null,
+};
+
+/**
+ * In question without a sync that asks for it. The next full sync settles it:
+ * it either sees the resource or asks for it by id.
+ */
+export const WAITS_FOR_NEXT_SYNC: Nomination = {
+  ...NOT_NOMINATED,
+  absenceNominationState: "CANDIDATE",
+};
+
 /**
  * Sets the nomination of all facts that match, page by page. Each page is one
  * statement that looks at the condition again, so a fact that a webhook changed
@@ -130,10 +149,55 @@ export async function nominateFacts(
   return nominated;
 }
 
+/** Sets the nomination of those of the resources that match. */
+export async function nominateResources(
+  db: ReturnType<typeof createTenantDb>,
+  identities: readonly CanonicalFactIdentity[],
+  filter: FactFilter,
+  data: Nomination,
+): Promise<void> {
+  for (const descriptor of Object.values(DOMAIN_FACTS).flat()) {
+    const gids: string[] = [];
+    const levels: FactFilter[] = [];
+    for (const identity of identities) {
+      if (identity.resourceKind !== descriptor.resourceKind) continue;
+      if (identity.resourceKind === "InventoryLevel") {
+        const { inventoryItemGid, locationGid } = identity;
+        levels.push({ inventoryItemGid, locationGid });
+      } else {
+        gids.push(identity.shopifyGid);
+      }
+    }
+    for (let i = 0; i < gids.length + levels.length; i += FACT_PAGE_SIZE) {
+      const page: FactFilter =
+        levels.length > 0
+          ? { OR: levels.slice(i, i + FACT_PAGE_SIZE) }
+          : { shopifyGid: { in: gids.slice(i, i + FACT_PAGE_SIZE) } };
+      await updateFacts(db, descriptor, {
+        where: { AND: [filter, page] },
+        data,
+      });
+    }
+  }
+}
+
+/** What was just read as live is no longer in question. */
+export function clearNominations(
+  db: ReturnType<typeof createTenantDb>,
+  identities: readonly CanonicalFactIdentity[],
+): Promise<void> {
+  return nominateResources(
+    db,
+    identities,
+    { existenceState: "LIVE", absenceNominationState: { not: "NONE" } },
+    NOT_NOMINATED,
+  );
+}
+
 function updateFacts(
   db: ReturnType<typeof createTenantDb>,
   descriptor: FactDescriptor,
-  args: { where: FactFilter & { id: { in: string[] } }; data: Nomination },
+  args: { where: FactFilter; data: Nomination },
 ): Promise<{ count: number }> {
   switch (descriptor.delegate) {
     case "shopifyProductFact":
@@ -169,7 +233,7 @@ export async function* factPages(
 export function loadFactPage(
   db: ReturnType<typeof createTenantDb>,
   descriptor: FactDescriptor,
-  where: FactFilter & { id?: { gt: string } },
+  where: FactFilter,
   take = FACT_PAGE_SIZE,
 ): Promise<FactRow[]> {
   const args = {
@@ -241,12 +305,6 @@ function validateBreaker(input: {
   }
 }
 
-const NOT_NOMINATED: Nomination = {
-  absenceNominationState: "NONE",
-  absenceCandidateEpochId: null,
-  absenceCandidateGeneration: null,
-};
-
 export async function nominateAbsenceCandidates(input: {
   authority: TenantAuthority;
   domain: PresenceAuthorityDomain;
@@ -275,7 +333,9 @@ export async function nominateAbsenceCandidates(input: {
   let circuitBreakerHeldCount = 0;
 
   // One kind that is missing in bulk holds the others of the domain too, so
-  // that no product goes while its variants wait.
+  // that no product goes while its variants wait. What an earlier sync held and
+  // this one did not see either has the same effect, however little it is: only
+  // releaseHeldAbsences lets go of it.
   let held = false;
   for (const descriptor of descriptors) {
     // What was seen again is no longer in question. A fact that was removed
@@ -299,8 +359,12 @@ export async function nominateAbsenceCandidates(input: {
     const count = await countFacts(db, descriptor, missing);
     candidateCount += count;
     held ||=
-      count >= breaker.absoluteCount &&
-      Math.floor((count * 10_000) / liveCount) >= breaker.proportionBps;
+      (count >= breaker.absoluteCount &&
+        Math.floor((count * 10_000) / liveCount) >= breaker.proportionBps) ||
+      (await countFacts(db, descriptor, {
+        ...missing,
+        absenceNominationState: "CIRCUIT_BREAKER_HELD",
+      })) > 0;
   }
 
   const thisSync = {
@@ -354,25 +418,15 @@ export async function confirmAbsenceCandidates(input: {
 }> {
   const gate = input.tombstoneGate ?? featureFlags.pr5AbsenceTombstone;
   const output = { live: 0, tombstoned: 0, failed: 0, heldByFlag: 0 };
+  const live: CanonicalFactIdentity[] = [];
   const absent: CanonicalFactIdentity[] = [];
   for (const identity of input.identities) {
     const result = await input.confirm(identity);
-    if (result === "FAILED") {
-      output.failed += 1;
-      continue;
-    }
-    if (result === "LIVE") {
-      await writeCanonicalFactMetadata(input.authority, {
-        identity,
-        absenceState: "NONE",
-        epochId: null,
-        candidateGeneration: null,
-      });
-      output.live += 1;
-      continue;
-    }
-    absent.push(identity);
+    if (result === "FAILED") output.failed += 1;
+    else (result === "LIVE" ? live : absent).push(identity);
   }
+  await clearNominations(createTenantDb(input.authority), live);
+  output.live = live.length;
   if (absent.length === 0) return output;
   // Required server-side check immediately before the destructive canonical
   // transition. The default implementation reads the runtime kill switch.

@@ -17,15 +17,18 @@ import {
 import { featureFlags } from "../../../lib/feature-flags.server";
 import {
   DOMAIN_FACTS,
+  WAITS_FOR_NEXT_SYNC,
+  clearNominations,
   confirmAbsenceCandidates,
   factPages,
   identityFromRow,
+  nominateFacts,
+  nominateResources,
   type FactDescriptor,
   type PresenceAuthorityDomain,
 } from "./absence";
 import { releaseHeldAbsences } from "./absence-breaker";
 import { applyCanonicalObservationBatches } from "./canonical-batch";
-import { writeCanonicalFactMetadata } from "./fact-diagnostics";
 import {
   CATALOG_REFETCH_LEASE_MS,
   createRefetchReader,
@@ -65,10 +68,9 @@ const SETTLE_ORDER = [
  * sync did not see is asked for by id and removed when Shopify no longer has
  * it, and what ProPo had marked deleted but the sync did see is read again.
  *
- * Works until the deadline and is called again when it did not finish. What is
- * settled is no longer found, so the next call goes on with the rest. A call
- * that settled nothing is the last one: what is left then waits for the next
- * sync.
+ * Works until the deadline and is called again when it did not finish. Each
+ * page is asked for once in a sync: what could not be settled waits for the
+ * next one. So every call gets further, and the last one finds nothing left.
  */
 export async function settleExistence(
   input: SettleInput,
@@ -77,8 +79,8 @@ export async function settleExistence(
   const descriptors = SETTLE_ORDER.flatMap((kind) =>
     DOMAIN_FACTS[input.domain].filter((item) => item.resourceKind === kind),
   );
-  let settled = 0;
-  const outOfTime = () => Date.now() >= input.deadline && settled > 0;
+  let started = false;
+  const outOfTime = () => started && Date.now() >= input.deadline;
 
   if (featureFlags.pr5AbsenceTombstone()) {
     await releaseHeldAbsences(input, db);
@@ -86,22 +88,57 @@ export async function settleExistence(
       let lastWitness = "";
       for await (const page of candidatePages(input, db, descriptor)) {
         if (outOfTime()) return { finished: false };
+        started = true;
         const witness = await findWitness(input, db, page, lastWitness);
-        if (!witness) continue;
-        lastWitness = witness.key;
-        settled += await confirmPage(input, page, witness);
+        lastWitness = witness?.key ?? "";
+        const outcome = witness && (await confirmPage(input, page, witness));
+        if (outcome === "access_withdrawn") {
+          // It would be the same for every other page.
+          await leaveForNextSync(input, db, descriptors);
+          break;
+        }
+        await nominateResources(
+          db,
+          page.identities,
+          candidatesOf(input),
+          WAITS_FOR_NEXT_SYNC,
+        );
       }
     }
   }
   for (const descriptor of [...descriptors].reverse()) {
     for await (const identity of wronglyRemoved(input, db, descriptor)) {
       if (outOfTime()) return { finished: false };
+      started = true;
       await input.assertMayGoOn();
-      await restore(input, identity);
-      settled += 1;
+      await restore(input, db, identity);
     }
   }
   return { finished: true };
+}
+
+/** What this sync did not see and has not asked for yet. */
+function candidatesOf(input: SettleInput) {
+  return {
+    existenceState: "LIVE",
+    absenceNominationState: "CANDIDATE",
+    absenceCandidateEpochId: input.epochId,
+  } as const;
+}
+
+async function leaveForNextSync(
+  input: SettleInput,
+  db: TenantDb,
+  descriptors: readonly FactDescriptor[],
+): Promise<void> {
+  for (const descriptor of descriptors) {
+    await nominateFacts(
+      db,
+      descriptor,
+      candidatesOf(input),
+      WAITS_FOR_NEXT_SYNC,
+    );
+  }
 }
 
 type CandidatePage = {
@@ -111,17 +148,13 @@ type CandidatePage = {
   locationGid?: string;
 };
 
-/** What this sync did not see, in pages of one request each. */
+/** The candidates in pages of one request each. */
 async function* candidatePages(
   input: SettleInput,
   db: TenantDb,
   descriptor: FactDescriptor,
 ): AsyncGenerator<CandidatePage> {
-  for await (const rows of factPages(db, descriptor, {
-    existenceState: "LIVE",
-    absenceNominationState: "CANDIDATE",
-    absenceCandidateEpochId: input.epochId,
-  })) {
+  for await (const rows of factPages(db, descriptor, candidatesOf(input))) {
     const byLocation = new Map<string | undefined, CanonicalFactIdentity[]>();
     for (const row of rows) {
       const group = byLocation.get(row.locationGid) ?? [];
@@ -140,12 +173,12 @@ async function* candidatePages(
   }
 }
 
-/** Returns how many facts of the page are settled, either way. */
+/** Removes what Shopify no longer has, unless its answers do not count. */
 async function confirmPage(
   input: SettleInput,
   page: CandidatePage,
   witness: Witness,
-): Promise<number> {
+): Promise<"access_withdrawn" | void> {
   const { authority } = input;
   await input.assertMayGoOn();
   const handles = await beginDirectObservations(
@@ -171,7 +204,8 @@ async function confirmPage(
       witnessId: witness.id,
       noneSeen: witness.noneSeen,
     });
-    if (!exists) return 0;
+    if (exists === "access_withdrawn") return exists;
+    if (exists === "untrusted") return;
     const generations = await allocateDirectResponseGenerations(
       authority,
       handles.length,
@@ -182,7 +216,7 @@ async function confirmPage(
         { exists: exists[index]!, responseGeneration: generations[index]! },
       ]),
     );
-    const result = await confirmAbsenceCandidates({
+    await confirmAbsenceCandidates({
       authority,
       identities: page.identities,
       confirm: async (identity) =>
@@ -213,7 +247,6 @@ async function confirmPage(
         ).length;
       },
     });
-    return result.live + result.tombstoned;
   } finally {
     for (const handle of open.values()) {
       // One that cannot be given back now ends with its lease.
@@ -230,8 +263,9 @@ type Witness = {
 };
 
 /**
- * Something this sync has just seen, of the same kind if there is any: when
- * Shopify does not return it either, its answers cannot be trusted. For a kind
+ * Something this sync has just seen and nothing has removed since, of the same
+ * kind if there is any: when Shopify does not return it either, its answers
+ * cannot be trusted. For a kind
  * that the sync saw nothing of, a location takes its place, and Shopify has to
  * say as well that it has none.
  */
@@ -241,7 +275,11 @@ async function findWitness(
   { descriptor, locationGid }: CandidatePage,
   after: string,
 ): Promise<Witness | null> {
-  const seen = { lastSeenFullSyncRunId: input.epochId };
+  const live = {
+    existenceState: "LIVE",
+    absenceNominationState: "NONE",
+  } as const;
+  const seen = { ...live, lastSeenFullSyncRunId: input.epochId };
   const byGid = {
     orderBy: { shopifyGid: "asc" as const },
     select: { shopifyGid: true },
@@ -262,7 +300,7 @@ async function findWitness(
     noneSeen?: ExistenceRequest["noneSeen"],
   ): Promise<Witness | null> => {
     const row = await db.shopifyLocationFact.findFirst({
-      where: { existenceState: "LIVE", absenceNominationState: "NONE" },
+      where: live,
       select: { shopifyGid: true },
     });
     return row && { id: row.shopifyGid, key: "", noneSeen };
@@ -298,9 +336,15 @@ async function findWitness(
         });
       const row =
         (await find({ inventoryItemGid: { gt: after } })) ?? (await find({}));
-      return row
-        ? { id: row.shopifyInventoryLevelGid!, key: row.inventoryItemGid }
-        : findLocation("levels");
+      if (row) {
+        return { id: row.shopifyInventoryLevelGid!, key: row.inventoryItemGid };
+      }
+      // Of a location that was deleted, Shopify cannot say that it is empty.
+      const deleted = await db.shopifyLocationFact.findFirst({
+        where: { shopifyGid: locationGid, existenceState: "ABSENT" },
+        select: { id: true },
+      });
+      return findLocation(deleted ? undefined : "levels");
     }
     case "shopifyLocationFact":
       return findLocation();
@@ -309,10 +353,12 @@ async function findWitness(
 
 /**
  * A deletion is final in Shopify, so one read is not enough to take it back:
- * the applicator asks for two, one after the other.
+ * the applicator asks for two, one after the other. What stays gone is not read
+ * again before the next sync.
  */
 async function restore(
   input: SettleInput,
+  db: TenantDb,
   identity: CanonicalFactIdentity,
 ): Promise<void> {
   const reader = createRefetchReader(
@@ -331,7 +377,7 @@ async function restore(
   );
   for (let confirmation = 1; confirmation <= 2; confirmation += 1) {
     const observation = await reader.read(identity);
-    if ("unconfirmed" in observation) return;
+    if ("unconfirmed" in observation) break;
     await applyCanonicalObservationBatches({
       authority: input.authority,
       observations: [observation],
@@ -342,15 +388,23 @@ async function restore(
       project: false,
     });
   }
-  await writeCanonicalFactMetadata(input.authority, {
-    identity,
-    absenceState: "NONE",
-    epochId: null,
-    candidateGeneration: null,
-  });
+  await clearNominations(db, [identity]);
+  await nominateResources(
+    db,
+    [identity],
+    { existenceState: "ABSENT" },
+    {
+      absenceNominationState: "CANDIDATE",
+      absenceCandidateEpochId: input.epochId,
+      absenceCandidateGeneration: input.fenceGeneration,
+    },
+  );
 }
 
-/** Marked deleted before the sync began, and seen by the sync all the same. */
+/**
+ * Marked deleted before the sync began, seen by the sync all the same, and not
+ * asked for yet.
+ */
 async function* wronglyRemoved(
   input: SettleInput,
   db: TenantDb,
@@ -360,6 +414,10 @@ async function* wronglyRemoved(
     existenceState: "ABSENT",
     lastSeenFullSyncRunId: input.epochId,
     existenceRequestGen: { lte: input.fenceGeneration },
+    OR: [
+      { absenceCandidateEpochId: null },
+      { absenceCandidateEpochId: { not: input.epochId } },
+    ],
   })) {
     for (const row of rows) {
       yield identityFromRow(input.authority.shopId, descriptor, row);

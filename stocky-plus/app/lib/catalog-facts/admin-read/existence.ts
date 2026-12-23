@@ -54,14 +54,16 @@ export type ExistenceRequest = {
 };
 
 /**
- * Which of the resources Shopify still has, in the same order. Null when the
- * answers cannot be trusted: the witness did not come back, something is left
- * of a kind that should be empty, or the app may not read all of the catalog.
+ * Which of the resources Shopify still has, in the same order. Otherwise why
+ * the answers count for nothing: the app may not read all of the catalog any
+ * more, which is the same for whatever is asked for, or this answer cannot be
+ * trusted, because the witness did not come back or something is left of a kind
+ * that should be empty.
  */
 export async function readExistence(
   admin: CatalogAdminReadClient,
   { ids, locationId, witnessId, noneSeen }: ExistenceRequest,
-): Promise<boolean[] | null> {
+): Promise<boolean[] | "access_withdrawn" | "untrusted"> {
   const { data } = await executeAdminReadQuery<{
     currentAppInstallation?: AppInstallation;
     witness?: { id: string } | null;
@@ -85,19 +87,23 @@ export async function readExistence(
     },
   );
   if (!mayReadCatalog(answeredField(data, "currentAppInstallation"))) {
-    return null;
+    return "access_withdrawn";
   }
-  if (answeredField(data, "witness")?.id !== witnessId) return null;
+  if (answeredField(data, "witness")?.id !== witnessId) return "untrusted";
   switch (noneSeen) {
     case "products":
-      if (answeredField(data, "productsCount")?.count !== 0) return null;
+      if (answeredField(data, "productsCount")?.count !== 0) {
+        return "untrusted";
+      }
       break;
     case "variants":
-      if (answeredField(data, "productVariantsCount")?.count !== 0) return null;
+      if (answeredField(data, "productVariantsCount")?.count !== 0) {
+        return "untrusted";
+      }
       break;
     case "levels":
-      if (answeredField(data, "location")?.inventoryLevels.nodes.length) {
-        return null;
+      if (answeredField(data, "location")?.inventoryLevels.nodes.length !== 0) {
+        return "untrusted";
       }
   }
   const nodes = answeredField(data, "nodes");

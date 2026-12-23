@@ -60,8 +60,8 @@ describe("whether resources still exist", () => {
   });
 
   it.each([
-    ["the witness did not come back", { witness: null }],
-    ["another witness came back", { witness: { id: ids[0] } }],
+    ["the witness did not come back", { witness: null }, "untrusted"],
+    ["another witness came back", { witness: { id: ids[0] } }, "untrusted"],
     [
       "the app may not read products any more",
       {
@@ -70,10 +70,15 @@ describe("whether resources still exist", () => {
           "read_locations",
         ),
       },
+      "access_withdrawn",
     ],
-    ["the app is not installed any more", { currentAppInstallation: null }],
-  ])("says nothing when %s", async (_case, change) => {
-    await expect(ask({ ...ANSWER, ...change })).resolves.toBeNull();
+    [
+      "the app is not installed any more",
+      { currentAppInstallation: null },
+      "access_withdrawn",
+    ],
+  ])("says nothing when %s", async (_case, change, reason) => {
+    await expect(ask({ ...ANSWER, ...change })).resolves.toBe(reason);
   });
 
   it.each([
@@ -100,13 +105,13 @@ describe("whether resources still exist", () => {
     ["variants", { productVariantsCount: { count: 0 } }, true],
     ["variants", { productVariantsCount: { count: 1 } }, false],
     ["levels", { location: { inventoryLevels: { nodes: [] } } }, true],
-    ["levels", { location: null }, true],
+    ["levels", { location: null }, false],
     ["levels", { location: { inventoryLevels: { nodes: [{}] } } }, false],
   ] as const)(
     "when the sync saw no %s, and Shopify says %j: trusts the answers: %s",
     async (noneSeen, change, trusted) => {
       const answer = await ask({ ...ANSWER, ...change }, { noneSeen });
-      expect(answer).toEqual(trusted ? [false, true] : null);
+      expect(answer).toEqual(trusted ? [false, true] : "untrusted");
     },
   );
 });
@@ -133,21 +138,26 @@ describe("Shopify's own counts", () => {
   });
 
   it("are used when they are exact", async () => {
-    const read = (variants: object) =>
+    const read = (change: object = {}) =>
       readCatalogCounts(
         createMockAdmin(() => ({
           data: {
             productsCount: count(2),
-            productVariantsCount: variants,
+            productVariantsCount: count(20_000),
             locationsCount: count(1),
+            ...change,
           },
         })),
       );
-    await expect(read(count(20_000))).resolves.toEqual({
+    await expect(read()).resolves.toEqual({
       products: 2,
       variants: 20_000,
       locations: 1,
     });
-    await expect(read(count(10_000, "AT_LEAST"))).resolves.toBeNull();
+    for (const kind of ["products", "productVariants", "locations"]) {
+      await expect(
+        read({ [`${kind}Count`]: count(10_000, "AT_LEAST") }),
+      ).resolves.toBeNull();
+    }
   });
 });

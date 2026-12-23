@@ -58,8 +58,13 @@ import {
 import { listProductVariantGids } from "../../../lib/catalog-facts/ingest/product-variant-ids";
 import { featureFlags } from "../../../lib/feature-flags.server";
 import { projectAppliedCanonicalFacts } from "./projection";
-import { writeCanonicalFactMetadata } from "./fact-diagnostics";
-import type { PresenceAuthorityDomain } from "./absence";
+import { writeCanonicalFactDiagnostic } from "./fact-diagnostics";
+import {
+  WAITS_FOR_NEXT_SYNC,
+  clearNominations,
+  nominateResources,
+  type PresenceAuthorityDomain,
+} from "./absence";
 import { reconcileCatalogDiagnostics } from "./diagnostic-reconciler";
 
 export const CATALOG_FACT_ATOMIC_WEBHOOK_TOPICS = [
@@ -337,14 +342,13 @@ export function createRefetchReader(
           // observation could reach the canonical applicator.
           open.delete(handle);
           await abandonDirectObservation(input.authority, handle);
-          // The next full sync settles it: it either sees the resource or
-          // asks for it by id.
-          await writeCanonicalFactMetadata(input.authority, {
-            identity: handle.identity,
-            absenceState: "CANDIDATE",
-            epochId: null,
-            candidateGeneration: null,
-          });
+          // What a sync has in question already stays with that sync.
+          await nominateResources(
+            createTenantDb(input.authority),
+            [handle.identity],
+            { existenceState: "LIVE", absenceNominationState: "NONE" },
+            WAITS_FOR_NEXT_SYNC,
+          );
           mapped.push({ unconfirmed: true });
           continue;
         }
@@ -756,10 +760,7 @@ export type CatalogFactWebhookRefetchInput = {
 
 export type CatalogFactWebhookRefetchResult = {
   applicationStatus:
-    | "applied"
-    | "already_applied"
-    | "tombstone_held"
-    | "covered_by_later_read";
+    "applied" | "already_applied" | "tombstone_held" | "covered_by_later_read";
   canonicalOutcome?: string;
   /** Kept with the job's attempt; read by isCoveredByLaterRead. */
   coversEarlierChanges?: boolean;
@@ -1006,7 +1007,7 @@ async function refetchAndApply(
     observation.existenceKind === "LIVE_REFETCH" &&
     isReportedGone(input.topic)
   ) {
-    await writeCanonicalFactMetadata(input.authority, {
+    await writeCanonicalFactDiagnostic(input.authority, {
       identity,
       diagnostic:
         input.topic === "inventory_levels/disconnect"
@@ -1015,14 +1016,12 @@ async function refetchAndApply(
     });
   }
 
+  await clearNominations(db, stored);
   await projectAppliedCanonicalFacts({
     authority: input.authority,
     canonicalIdentities: stored,
   });
-  await refreshDiagnostics(
-    input.authority,
-    healthDomainForIdentity(identity),
-  );
+  await refreshDiagnostics(input.authority, healthDomainForIdentity(identity));
   return {
     applicationStatus,
     canonicalOutcome: applied.results[0]?.outcome,
