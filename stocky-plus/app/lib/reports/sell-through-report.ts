@@ -6,7 +6,7 @@
 import { Decimal } from "../analytics/money";
 import { aggregateVariantWindow } from "../analytics/net-units";
 import type { LocalDate } from "../analytics/shop-calendar";
-import type { StockLevel } from "../analytics/stock-levels.server";
+import type { StockTotal } from "../analytics/stock-levels.server";
 import { formatCell } from "./present";
 import {
   identityColumns,
@@ -21,7 +21,7 @@ import type { ReportData, ReportNotice, ReportTile } from "./types";
 import type { VariantInfo } from "./variant-directory";
 
 export type SellThroughInput = SalesReportInput & {
-  levels: readonly StockLevel[];
+  stock: readonly StockTotal[];
   today: LocalDate;
 };
 
@@ -51,34 +51,35 @@ function count(value: number): string {
 export function buildSellThroughReport(
   input: SellThroughInput,
 ): ReportData<SellThroughRow> {
+  const { history, catalog, directory } = input;
   const sold = new Map(
-    aggregateVariantWindow(input.history.events).map((w) => [
+    aggregateVariantWindow(history.events).map((w) => [
       w.variantGid,
       Math.max(0, w.netUnits),
     ]),
   );
-  const stocked = stockedVariants(input.catalog.values(), input.levels);
+  const stocked = stockedVariants(catalog.values(), input.stock);
 
   const rows: SellThroughRow[] = [];
-  for (const variant of input.catalog.values()) {
+  for (const variant of catalog.values()) {
     if (variant.tracked !== true || !variant.inventoryItemGid) continue;
     const netUnits = sold.get(variant.variantGid) ?? 0;
     const onHand = stocked.get(variant.variantGid)?.onHand ?? 0;
     if (netUnits === 0 && onHand === 0) continue;
     rows.push({
-      info: input.directory(variant.variantGid),
+      info: directory(variant.variantGid),
       netUnits,
       onHand,
       sellThrough: rate(netUnits, onHand),
     });
   }
 
-  const notices: ReportNotice[] = [...salesNotices(input.history)];
-  if (input.history.endLocalDate < input.today) {
+  const notices: ReportNotice[] = [...salesNotices(history)];
+  if (history.endLocalDate < input.today) {
     notices.push({
       tone: "warning",
       heading: "Stock is today's, not the end of the range",
-      body: `The range ends on ${input.history.endLocalDate}. On hand is what Shopify reports now, so sell-through for an earlier range is too low for variants that have been restocked since. Use Stock on a past date for earlier stock.`,
+      body: `The range ends on ${history.endLocalDate}. On hand is what Shopify reports now, so sell-through for an earlier range is too low for variants that have been restocked since. Use Stock on a past date for earlier stock.`,
     });
   }
 

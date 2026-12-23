@@ -524,7 +524,8 @@ describe("reports analytics over canonical facts (RLS enforced)", () => {
       reportCurrency: "USD",
       onlyOrdersWithVariants: true,
     };
-    const saleScan = vi.spyOn(dbA.shopifyOrderAgreementSaleFact, "findMany");
+    // Every raw read of the history opens one of these.
+    const rawReads = vi.spyOn(dbA, "$transaction");
     try {
       const mid = await loadSalesHistory(dbA, { ...day, variantGids: [VARIANT_MID] });
       expect(mid.events.map((e) => [e.variantGid, e.kind, e.units])).toEqual([
@@ -533,13 +534,11 @@ describe("reports analytics over canonical facts (RLS enforced)", () => {
       // An order that does not hold the variant is never a candidate.
       const old = await loadSalesHistory(dbA, { ...day, variantGids: [VARIANT_OLD] });
       expect(old.events).toEqual([]);
-      // Only the per-order child reads touch sale facts; no shop-wide sale scan.
-      expect(saleScan).toHaveBeenCalled();
-      for (const [args] of saleScan.mock.calls) {
-        expect((args as { where?: object } | undefined)?.where).toHaveProperty("shopifyOrderGid");
-      }
+      // The lines, agreements and sales of the one order found, and nothing
+      // else: the shop's sales in the range are never read.
+      expect(rawReads).toHaveBeenCalledTimes(3);
     } finally {
-      saleScan.mockRestore();
+      rawReads.mockRestore();
     }
   });
 
