@@ -8,6 +8,7 @@ import { boundary } from "@shopify/shopify-app-react-router/server";
 import { requireActivePlanSnapshot } from "../billing/entitlements.server";
 import { ActionFeedback } from "../components/ActionFeedback";
 import { PlanRequiredBanner } from "../components/PlanRequiredBanner";
+import { FoldedSection } from "../components/purchasing/FoldedSection";
 import {
   AddSupplierProducts,
   SupplierProductEditor,
@@ -165,7 +166,7 @@ export default function SupplierDetail() {
     supplier.contactEmail,
     supplier.defaultLeadTimeDays === null
       ? null
-      : `${days(supplier.defaultLeadTimeDays)} lead time`,
+      : `${supplier.defaultLeadTimeDays}-day lead time`,
     supplier.purchaseOrderCount === 1
       ? "1 purchase order"
       : `${supplier.purchaseOrderCount} purchase orders`,
@@ -228,7 +229,9 @@ export default function SupplierDetail() {
         </s-banner>
       )}
 
-      <s-text color="subdued">{glance}</s-text>
+      <s-box paddingBlockEnd="base">
+        <s-text color="subdued">{glance}</s-text>
+      </s-box>
 
       <SupplierProducts
         supplier={supplier}
@@ -254,7 +257,7 @@ export default function SupplierDetail() {
           supplierId={supplier.id}
           search={productSearch}
           vendors={vendors}
-          importFailed={failure?.intent === "importCatalog"}
+          importRefusal={failure?.intent === "importCatalog" ? failure : null}
           fieldErrors={{
             ...errorsFor("addVendor"),
             ...errorsFor("importCatalog"),
@@ -264,8 +267,10 @@ export default function SupplierDetail() {
 
       {active && (
         <s-section heading="Details">
-          <details open={failure?.intent === "saveProfile"}>
-            <summary>Edit supplier details</summary>
+          <FoldedSection
+            summary="Edit supplier details"
+            refusal={failure?.intent === "saveProfile" ? failure : null}
+          >
             <SupplierProfileForm
               intent="saveProfile"
               values={supplier.profile}
@@ -274,7 +279,7 @@ export default function SupplierDetail() {
               failed={failure?.intent === "saveProfile"}
               submitLabel="Save supplier"
             />
-          </details>
+          </FoldedSection>
         </s-section>
       )}
 
