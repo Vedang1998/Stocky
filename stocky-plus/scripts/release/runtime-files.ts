@@ -66,6 +66,7 @@ export async function findMissingRuntimeFiles(input: {
   });
 
   const problems: string[] = [];
+  const unusedEntries = new Set(Object.keys(input.diskUsers));
   for (const [file, { imports }] of Object.entries(metafile.inputs)) {
     if (!input.trackedFiles.has(file)) {
       problems.push(`${file} is not in the repository`);
@@ -91,12 +92,16 @@ export async function findMissingRuntimeFiles(input: {
     const usesDisk =
       external.some((specifier) => DISK_MODULES.has(specifier)) ||
       OWN_LOCATION.test(await readFile(path.join(input.root, file), "utf8"));
+    if (usesDisk) unusedEntries.delete(file);
     if (usesDisk && !(file in input.diskUsers)) {
       problems.push(
         `${file} uses the disk or its own location: make sure the deployed ` +
           "app has what it reads, then list it in DISK_USERS",
       );
     }
+  }
+  for (const file of unusedEntries) {
+    problems.push(`${file} no longer needs its entry in DISK_USERS`);
   }
   return problems.sort();
 }

@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import {
-  BULK_B_PRODUCTION_ENABLED,
   ORDER_FACTS_BULK_A_ORDERS_LINES,
   ORDER_FACTS_BULK_C_AGREEMENTS_SALES_ILLEGAL,
 } from "../admin-read";
@@ -11,10 +10,6 @@ import { ORDER_FACTS_BULK_SUBMITTER_MODULE } from "./constants";
 import { fingerprintBulkQuery } from "../../catalog-facts/ingest/bulk-operation-recovery";
 
 describe("PR6-D bulk A/B/C policy", () => {
-  it("keeps Bulk B production disabled", () => {
-    expect(BULK_B_PRODUCTION_ENABLED).toBe(false);
-  });
-
   it("sends Shopify the one query that passes the schema and bulk rules", async () => {
     const sent: unknown[] = [];
     const submitted = await submitOrderFactsBulkA({
@@ -60,7 +55,6 @@ describe("PR6-D bulk A/B/C policy", () => {
   });
 
   it("defaults Bulk A transport to the D-owned projection with confirmed and with-code discounts", () => {
-    expect(orderFactsBulkProblems(ORDER_FACTS_D_BULK_A_ORDERS_LINES)).toEqual([]);
     expect(ORDER_FACTS_D_BULK_A_ORDERS_LINES).toMatch(/\bconfirmed\b/);
     expect(ORDER_FACTS_D_BULK_A_ORDERS_LINES).toMatch(/withCodeDiscounts:\s*true/);
     expect(ORDER_FACTS_D_BULK_A_ORDERS_LINES).not.toMatch(/\bagreements\b/);

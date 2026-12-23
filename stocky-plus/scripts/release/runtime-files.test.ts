@@ -24,6 +24,7 @@ async function appInput() {
   };
   const worker = scripts.worker.replace(/^tsx /, "");
   const web = [
+    "server/action-origins.mjs",
     "app/root.tsx",
     "app/entry.server.tsx",
     ...routes
@@ -135,5 +136,14 @@ describe("findMissingRuntimeFiles", () => {
     expect(
       await problems(files, { diskUsers: { "app/read.ts": "why" } }),
     ).toEqual([]);
+  });
+
+  it("names a listed module that does not read the disk any more", async () => {
+    expect(
+      await problems(
+        { "app/worker.ts": "export const a = 1;" },
+        { diskUsers: { "app/worker.ts": "why" } },
+      ),
+    ).toEqual(["app/worker.ts no longer needs its entry in DISK_USERS"]);
   });
 });
