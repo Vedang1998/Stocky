@@ -1,6 +1,6 @@
 # Deploying ProPo on Railway
 
-How the production host is laid out and how a deploy is run. Nothing has been deployed yet. Since 2026-12-22 the Railway project holds the `web`, `worker` and `release` services with the settings and variables below and no source connected, beside PostgreSQL and Redis, and the migration owner exists on the still empty database (see "Migration owner"). A deploy needs the owner's approval each time until he says otherwise.
+How the production host is laid out and how a deploy is run. The app has been deployed twice, both on 2026-12-23 (see "Deploy record"); `https://app.propohq.com/` serves it. No store is installed, and merchants cannot reach it until the app configuration is deployed (see "Not done by this page"). The Railway project holds the `web`, `worker` and `release` services with the settings and variables below, beside PostgreSQL and Redis. A deploy needs the owner's approval each time until he says otherwise.
 
 Railway reads none of this from the repository. Its `railway.json` / `railway.toml` support is deprecated and new services cannot use it, so the settings below are entered on each service (dashboard or the Railway connector) and this page is the record of them. Change the page in the same pull request as any change to how the app is started or released.
 
@@ -10,13 +10,13 @@ All in one project and one environment (`production`), in the region of the data
 
 | Service | Built from | Start command | Settings |
 |---|---|---|---|
-| `web` | `Dockerfile` | `npm run start` (the image default; do not override, issue #107) | Public domain `app.propohq.com`. Healthcheck path `/` (a static page that needs no database). Restart on failure. Static outbound IPs on. |
-| `worker` | `Dockerfile` | `npm run worker` | No public domain. One replica only (`STOCKY_DISPATCHER_PROCESS_COUNT=1`). Restart on failure. Static outbound IPs on. |
+| `web` | `Dockerfile` | `npm run start` (the image default; never anything else, issue #107) | Public domain `app.propohq.com`. Healthcheck path `/` (a static page that needs no database). Restart on failure. Static outbound IPs on (not yet, see "Outbound IPs and the Shopify allowlist"). |
+| `worker` | `Dockerfile` | `npm run worker` | No public domain. One replica only (`STOCKY_DISPATCHER_PROCESS_COUNT=1`, see "One worker"). Restart on failure. Static outbound IPs on (not yet). |
 | `release` | `Dockerfile.release` | `npm run release` (the image default) | No public domain. Restart policy Never: it runs once per deploy and exits. |
 | `Postgres` | Railway PostgreSQL 18 template | | Volume with daily backups. No public TCP proxy. |
 | `Redis` | Railway Redis template | | Volume. No public TCP proxy. |
 
-Railway builds only the last stage of a Dockerfile, which is why the release step has its own file instead of the `release` target of `Dockerfile`.
+Railway builds only the last stage of a Dockerfile, which is why the release step has its own file instead of the `release` target of `Dockerfile`. The Dockerfile path is entered on all three services (`Dockerfile` on `web` and `worker`, `Dockerfile.release` on `release`). Since the second deploy `web` has its start command entered too, as the same `npm run start` the image defaults to (see "Stopping web and worker").
 
 ## Variables
 
@@ -51,7 +51,7 @@ A service reads a shared variable through a reference, `${{shared.NAME}}`, eithe
 | `SHOPIFY_API_KEY`, `SHOPIFY_API_SECRET` | The ProPo app's client credentials (Dev Dashboard). References to the shared variables. |
 | `SCOPES`, `SHOPIFY_APP_HANDLE` | As in the deployed app configuration. |
 | `SHOPIFY_APP_URL` | `https://app.propohq.com` |
-| `FEATURE_*` | All `false` for the first deploy. `FEATURE_RECEIPT_WRITES`, `FEATURE_STOCKTAKE_INVENTORY_WRITES` and `FEATURE_TRANSFER_WRITES` go on for the App Store review build, after a healthy first deploy (owner's decision of 2026-12-11). `FEATURE_COST_SYNC` stays off. |
+| `FEATURE_*` | All six are entered as `false` on both services and were `false` at both deploys. `FEATURE_RECEIPT_WRITES`, `FEATURE_STOCKTAKE_INVENTORY_WRITES` and `FEATURE_TRANSFER_WRITES` go on for the App Store review build (owner's decision of 2026-12-11). `FEATURE_COST_SYNC` stays off. `FEATURE_PR5_ABSENCE_TOMBSTONE` is **undecided**: while it is `false`, which is also the app's default, a product deleted in Shopify stays in ProPo's lists (issue #394). Leave it as it is until that issue records a decision. |
 | `PRIVACY_UNINSTALLED_RETENTION_DAYS` and the rest | As listed in `.env.example`. Leave `STOCKY_DEV_PLAN_OVERRIDE` unset. |
 
 `worker` also needs `STOCKY_DISPATCHER_PROCESS_COUNT=1`. `web` also needs `PORT=3000` (the port its domain targets), `SHOPIFY_PARTNER_ORG_ID`, `SHOPIFY_PARTNER_API_ACCESS_TOKEN` and `SHOPIFY_APP_GID` for billing (see `../app-store/APP_STORE_READINESS.md`). Neither service gets `DATABASE_URL`, `DATABASE_MIGRATION_URL` or a role password: the migration credentials exist on `release` only. `release` holds the migration owner's password in a variable of its own, `STOCKY_MIGRATION_OWNER_PASSWORD` (64 hex characters), and its `DATABASE_MIGRATION_URL` reads it as `${{STOCKY_MIGRATION_OWNER_PASSWORD}}`. `web` and `worker` hold no reference to it. Railway would let them: any service can read another service's variable as `${{release.NAME}}`, which is how the owner set-up job got the password. Before a deploy, check that neither service has a variable referencing `release`.
@@ -97,12 +97,33 @@ Before adding web replicas or raising worker concurrency, redo the sum: every re
 
 A deploy is these steps in this order, at one commit. The order is the owner's decision of 2026-11-25 (OPEN-16, risk R-204): the release step takes runtime database access away for a second or more, so the app is stopped while it runs.
 
-1. Stop `web` and `worker` (remove their active deployments).
+1. Stop `web` and `worker` (see "Stopping web and worker").
 2. Deploy `release` at the commit and wait for it to finish. It must end with `{"event":"release_finished","steps":13}` and exit 0.
-3. Deploy `worker`, then `web`, at the same commit.
+3. Deploy `worker`, wait for `Workers running`, then deploy `web`, at the same commit.
 4. Check `https://app.propohq.com/` answers 200, the worker log shows `Workers running`, and neither log shows an error.
 
 The app is down between steps 1 and 3; the release itself took about 40 seconds against an empty PostgreSQL 18. Shopify retries webhooks that arrive meanwhile.
+
+Deploying a service at a commit means connecting its source again with that commit pinned (repository, branch `main`, the full commit SHA). Railway builds and deploys at once; nothing else is needed, and a later push to `main` deploys nothing. Before a deploy, check the commit on GitHub: it is on `main`, CI Gate passed on it or on a head with the same tree, and whether it adds a migration.
+
+Reading the logs: the release prints one JSON object per line, and Railway files such a line under the log entry's attributes and leaves its message empty. A text search for `release_finished` finds nothing. Ask for the attributes column, or read the log in the dashboard.
+
+### Stopping web and worker
+
+Stopping means no process of the app holds a database session, which the release checks for itself (below). Two ways:
+
+- In the dashboard, open the service's active deployment and choose Remove; or `railway down` with the CLI. This is the plain way and needs a person signed in to Railway.
+- Through the Railway connector, which has no call that removes a deployment: give the service a start command that runs nothing of the app, and deploy it at the commit that is already running. Used on 2026-12-23:
+  - `worker`: `sh -c 'echo "worker stopped for a release"; exec tail -f /dev/null'`
+  - `web`: `sh -c 'node -e "require(\"http\").createServer((q,s)=>{s.writeHead(200,{\"content-type\":\"text/plain\"});s.end(\"ProPo is being updated. Back in a few minutes.\")}).listen(3000)"'`, which keeps the health check on `/` passing and shows visitors one line of text.
+
+  Railway replaces the running deployment once the new one is up, so the app's processes are gone when both stand-in deployments show as active and the old ones as removed. Then run the release. Before step 3, put the start commands back (`npm run worker`, `npm run start`) and read the service settings to confirm; a deployment keeps the start command it was created with, so a stand-in left in place deploys a service that does nothing.
+
+With the second way the site showed the one-line page for 21 minutes on 2026-12-23. Each service was built and running within one to two and a half minutes of its deploy; most of the 21 minutes was the wait between checks by hand. Neither way lets the release start early: it refuses while the app is connected.
+
+### One worker
+
+`worker` runs as one replica, always. The connection pools are sized for one worker process (see "Connection pools"), and `STOCKY_DISPATCHER_PROCESS_COUNT=1` tells the dispatcher the same. Railway starts a new deployment before it stops the old one, so redeploying `worker` in place runs two workers for a few seconds; the deploy order above does not, because the worker is stopped first. Stop the worker only as part of a deploy. No store is installed yet, so no job can be running when it stops; once stores are installed, a job cut off by a stop is taken back by the next worker when its 60-second lease has run out (the expired-attempt recovery that came with #366).
 
 The first deploy is the same without step 1. Before it: the variables above are set, and `app.propohq.com` is registered on `web` and its DNS record is in place.
 
@@ -121,6 +142,21 @@ Deploy notes that say "run `tenant:enforcement:apply` and `sync:roles:provision`
 - `release` failed: `web` and `worker` are still stopped. Read its log, fix, run it again. Do not start the app on a database the release did not finish on.
 - `web` or `worker` fails after a good release: redeploy the previous commit's image only if that commit has the same migrations. Migrations are not reversed; a commit that needs a schema change undone needs a new migration.
 - Data loss or a bad migration: restore the PostgreSQL volume from a backup (below), then run the release for the commit that matches it.
+
+### Deploy record
+
+| Date (UTC) | Commit | Release finished | Worker up | Web healthy | Checked from outside |
+|---|---|---|---|---|---|
+| 2026-12-23 | `cfbb375` (#378) | 11:53:50, 13 steps | 12:03:04 | 12:09:46 | `/` 200, `/auth/login` 200, `/app` 410 to `curl`, certificate valid |
+| 2026-12-23 | `3e216f1` (#383, with the catalog sync change #366) | 16:57:17, 13 steps | 17:04:28 | 17:09:35 | the same |
+
+Both ran with one worker replica and every `FEATURE_*` value `false`. The first had nothing to stop. The second stopped `web` and `worker` with the stand-in start commands at 16:48; its commit adds no migration. `/app` answers 410 to a command-line client and 200 to a browser (measured after the second deploy): the app turns away what it takes for a bot. During the first release the PostgreSQL log showed 29 notices about role membership, the same as in the rehearsal, and no password.
+
+### Seen in a deploy and expected
+
+- `web` and `worker` load React Router's development build although `NODE_ENV` is `production`. React Router 7.18.5's package points every entry at that build; its production build differs in one constant that turns console warnings off. Error pages follow the server mode, which is production: a 404 shows no stack. React Router 8 changes the package to default to the production build.
+- `npm warn Unknown project config "shamefully-hoist"` on every npm command comes from `.npmrc` (R-020).
+- Railway shows the domain's DNS as needing an update. The name is proxied by Cloudflare, so Railway does not see its own target; the certificate is valid and the site answers.
 
 ## Migration owner
 
@@ -210,7 +246,7 @@ owner_setup_done|f|t|f|f|f|t|t|stocky_migration
 owner_setup_exit=0
 ```
 
-which reads: not a superuser, may create roles, may not create databases, does not bypass row security, does not inherit, may log in, password stored as a SCRAM-SHA-256 verifier, and the database belongs to `stocky_migration`. The PostgreSQL service log holds no line from the run. Afterwards the three variables were overwritten on the temporary service, so no service other than `Postgres` itself holds the superuser's URL. The deployment of 17:24 keeps a snapshot of the job's variables on that service (measured: a redeploy of an old deployment reuses its variables and start command, not the service's current ones); whether it keeps them as references or as values is not measured. Only project members can read it, and they can read the same values on `Postgres` and `release`. A redeploy changes nothing: it stops at `CREATE ROLE`, or at the table refusal after the first release. Deleting the service removes the snapshot; it needs the owner's confirmation in Railway.
+which reads: not a superuser, may create roles, may not create databases, does not bypass row security, does not inherit, may log in, password stored as a SCRAM-SHA-256 verifier, and the database belongs to `stocky_migration`. The PostgreSQL service log holds no line from the run. Afterwards the three variables were overwritten on the temporary service, so no service other than `Postgres` itself holds the superuser's URL. The deployment of 17:24 keeps a snapshot of the job's variables on that service (measured: a redeploy of an old deployment reuses its variables and start command, not the service's current ones); whether it keeps them as references or as values is not measured. Only project members can read it, and they can read the same values on `Postgres` and `release`. A redeploy changes nothing: it stops at `CREATE ROLE`, or at the table refusal after the first release. Deleting the service removes the snapshot; it needs the owner's confirmation in Railway. As of 2026-12-23 the service still exists: Railway asks the owner to confirm a delete on screen and gives up after a minute, and no service, variable, domain or volume depends on it.
 
 Do not run the job again on this database: it fails at `CREATE ROLE` now that the owner exists, and refuses once tables exist. For a new, empty database (a staging environment, a restore drill), repeat it exactly, and treat any refusal as a reason to stop and read, not to edit the script. This script is not for changing the owner's password later: that is the procedure in "Changing a role password", with `\password stocky_migration` and the new value in `STOCKY_MIGRATION_OWNER_PASSWORD` on `release`.
 
@@ -243,6 +279,8 @@ CI repeats the suites on 18 on every full run, so a deploy needs no repeat by ha
 ## Outbound IPs and the Shopify allowlist
 
 Shopify requires an IP allowlist for the app, and it is enforced. Turn Static Outbound IPs on for `web` and `worker` (service Settings, Networking; Pro plan), redeploy both, and put the addresses shown there on the allowlist in the Dev Dashboard before removing the temporary entries. The addresses belong to the region: moving a service to another region changes them.
+
+As of 2026-12-23 they are not on. The workspace is on the Pro plan, so nothing has to be bought. The Railway connector has no call for the switch: it is the dashboard toggle, or `railway outbound-network static-ip enable --service web` (and `worker`) with the CLI. A service uses its address only from its next deployment, and redeploying `worker` follows "One worker".
 
 ## Changing a role password
 
