@@ -296,6 +296,13 @@ describe("catalog sync of a store of any size", () => {
     }
   }
 
+  /** Stock levels the sync has finished with. */
+  function healthyLevels(): Promise<number> {
+    return prisma.shopifyInventoryLevelFact.count({
+      where: { compatibilityProjectionState: "HEALTHY" },
+    });
+  }
+
   function latestRun(syncDomain: string) {
     return prisma.syncRun.findFirstOrThrow({
       where: { shopId: shopAId, syncDomain },
@@ -346,7 +353,8 @@ describe("catalog sync of a store of any size", () => {
     expect((await latestRun("inventory_levels")).appliedCount).toBe(520);
 
     expect(await prisma.shopifyVariantCache.count()).toBe(520);
-    expect(await prisma.inventorySnapshot.count()).toBe(520);
+    expect(await healthyLevels()).toBe(520);
+    expect(await prisma.inventorySnapshot.count()).toBe(0);
     const pending = { compatibilityProjectionState: "PROJECTION_PENDING" } as const;
     expect(await prisma.shopifyVariantFact.count({ where: pending })).toBe(0);
     expect(await prisma.shopifyInventoryLevelFact.count({ where: pending })).toBe(0);
@@ -366,7 +374,7 @@ describe("catalog sync of a store of any size", () => {
     expect(shopify.exports).toBe(2);
 
     expect(await prisma.shopifyVariantCache.count()).toBe(6);
-    expect(await prisma.inventorySnapshot.count()).toBe(0);
+    expect(await prisma.shopifyInventoryLevelFact.count()).toBe(0);
   });
 
   describe("an interrupted read", () => {
@@ -502,7 +510,7 @@ describe("catalog sync of a store of any size", () => {
 
       shopify.exportStatus = "COMPLETED";
       await attemptsUntilDone(shopify);
-      expect(await prisma.inventorySnapshot.count()).toBe(1);
+      expect(await healthyLevels()).toBe(1);
     });
 
     it("is looked at less often while nothing changes, then given up and asked for again", async () => {
@@ -608,7 +616,7 @@ describe("catalog sync of a store of any size", () => {
     }
   });
 
-  it("copies the stock a reconcile brought in before it ends", async () => {
+  it("finishes the stock a reconcile brought in before it ends", async () => {
     const shopify = connect({
       products: 1,
       variantsPerProduct: 120,
@@ -616,18 +624,12 @@ describe("catalog sync of a store of any size", () => {
     });
     await attemptsUntilDone(shopify);
     await prisma.syncRun.deleteMany({});
-    await prisma.inventorySnapshot.deleteMany({});
     await prisma.shopifyInventoryLevelFact.updateMany({
       data: { compatibilityProjectionState: "PROJECTION_PENDING" },
     });
 
     await attemptsUntilDone(shopify, runInventoryStateReconcileStep);
 
-    expect(await prisma.inventorySnapshot.count()).toBe(120);
-    expect(
-      await prisma.shopifyInventoryLevelFact.count({
-        where: { compatibilityProjectionState: "PROJECTION_PENDING" },
-      }),
-    ).toBe(0);
+    expect(await healthyLevels()).toBe(120);
   }, 60_000);
 });

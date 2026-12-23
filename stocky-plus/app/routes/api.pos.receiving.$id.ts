@@ -45,7 +45,7 @@ export const action = async ({ request, params }: ActionFunctionArgs) =>
     const body = await readPosJson(request, MAX_BODY_BYTES);
     const { unauthenticated } = await import("../shopify.server");
     const result = await receiveAtPos(context, params.id ?? "", locationGid, body, {
-      adminFor: async (shopDomain) => (await unauthenticated.admin(shopDomain)).admin,
+      adminFor: async (shopDomain) => (await unauthenticated.admin(shopDomain, { whileRequestWaits: true })).admin,
     });
     return posJson(result);
   });

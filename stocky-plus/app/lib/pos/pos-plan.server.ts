@@ -5,6 +5,7 @@ import {
 } from "../../services/inventory-writes/plan-access.server";
 import type { AdminGraphQLClient } from "../../services/shopify-gql.server";
 import type { TenantDb } from "../../tenant/tenant-db.server";
+import { offlineAdmin } from "./pos-access.server";
 import { PosApiError } from "./pos-api.server";
 
 export const POS_NO_PLAN_MESSAGE =
@@ -21,7 +22,8 @@ export const POS_OVER_LIMIT_MESSAGE =
  * The shared gate throws a plain-text 403 Response meant for the admin error
  * boundary, which a POS screen cannot show, so it becomes a POS API error
  * here, and a shop over its plan's limits is told so, not that it has no
- * plan (R228-2).
+ * plan (R228-2). `limits: false` lets a shop over its limits through, for a
+ * request that only reads.
  *
  * Staff at the till cannot open Billing, so a plan whose recorded end has
  * passed is read from Shopify again here (R180-5), with an offline Admin API
@@ -31,14 +33,14 @@ export async function requirePosPlanFor(
   step: PlanStep,
   db: TenantDb,
   adminFor: (shopDomain: string) => Promise<AdminGraphQLClient> = offlineAdmin,
-  { document }: { document?: string } = {},
+  options: { limits?: boolean; document?: string } = {},
 ): Promise<void> {
   try {
     await requirePlanFor(
       step,
       db,
       () => adminFor(db.authority.myshopifyDomain),
-      { document },
+      options,
     );
   } catch (error) {
     if (error instanceof Response && error.status === 403) {
@@ -52,9 +54,4 @@ export async function requirePosPlanFor(
     }
     throw error;
   }
-}
-
-async function offlineAdmin(shopDomain: string): Promise<AdminGraphQLClient> {
-  const { unauthenticated } = await import("../../shopify.server");
-  return (await unauthenticated.admin(shopDomain)).admin;
 }

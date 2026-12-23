@@ -5,15 +5,12 @@ import {
   LEGACY_WEIGHT_MAX_ABS,
 } from "./constants";
 import { CompatibilityProjectionError } from "./errors";
-import { legacySnapshotDate } from "./snapshot-date";
 import type {
   CanonicalInventoryItemRead,
   CanonicalInventoryLevelRead,
   CanonicalProductRead,
   CanonicalVariantRead,
-  LegacySnapshotFields,
   LegacyVariantCacheFields,
-  SnapshotProjectionPlan,
   VariantProjectionPlan,
 } from "./types";
 
@@ -101,14 +98,9 @@ function requireLiveProduct(
 
 export function mapVariantToLegacyCache(
   variant: CanonicalVariantRead,
-  now: Date,
 ): VariantProjectionPlan {
   if (variant.existenceState !== "LIVE") {
-    return {
-      action: "tombstone",
-      shopifyVariantId: variant.shopifyGid,
-      snapshotDate: legacySnapshotDate(now),
-    };
+    return { action: "tombstone", shopifyVariantId: variant.shopifyGid };
   }
 
   const liveItem = selectLiveInventoryItem(
@@ -165,56 +157,8 @@ function hasExplicitNonLiveEvidence(
   );
 }
 
-/**
- * Today's InventorySnapshot.quantityAvailable is copied from canonical
- * `availableQuantity` only when the LIVE inventory graph is fully known.
- *
- * Explicit ABSENT (level / item / location / variant) may project zero.
- * Null/unknown canonical available is not Shopify zero and must fail closed.
- * Canonical 0 and negative integers are copied exactly; they are not clamped.
- */
-function resolveSnapshotQuantity(level: CanonicalInventoryLevelRead): number {
-  if (hasExplicitNonLiveEvidence(level)) {
-    return 0;
-  }
-
-  if (level.location == null || level.location.existenceState !== "LIVE") {
-    failUnknownLiveInventory(
-      level,
-      "canonical_location_state_missing",
-      "Canonical InventoryLevel is LIVE but Location existence is unknown rather than explicitly ABSENT; F2C will not fabricate Shopify zero",
-    );
-  }
-
-  if (
-    level.variantExistenceState == null ||
-    level.variantExistenceState !== "LIVE"
-  ) {
-    failUnknownLiveInventory(
-      level,
-      "canonical_variant_state_missing",
-      "Canonical InventoryLevel is LIVE but ProductVariant existence is unknown rather than explicitly ABSENT; F2C will not fabricate Shopify zero",
-    );
-  }
-
-  const availableQuantity = level.availableQuantity;
-  if (
-    typeof availableQuantity !== "number" ||
-    !Number.isInteger(availableQuantity)
-  ) {
-    failUnknownLiveInventory(
-      level,
-      "canonical_available_quantity_missing",
-      "Canonical InventoryLevel is LIVE but availableQuantity is unknown; null is not Shopify zero and F2C will not fabricate a quantity",
-    );
-  }
-
-  return availableQuantity;
-}
-
-function requireKnownVariantGid(level: CanonicalInventoryLevelRead): string {
-  const variantGid = level.inventoryItem?.shopifyVariantGid;
-  if (variantGid == null || variantGid.length === 0) {
+function requireKnownVariantGid(level: CanonicalInventoryLevelRead): void {
+  if (!level.inventoryItem?.shopifyVariantGid) {
     throw new CompatibilityProjectionError(
       "canonical_variant_link_missing",
       "Canonical InventoryItem has no known shopifyVariantGid; F2C cannot invent a variant relationship from SKU, barcode, title, or legacy cache",
@@ -224,20 +168,40 @@ function requireKnownVariantGid(level: CanonicalInventoryLevelRead): string {
       },
     );
   }
-  return variantGid;
 }
 
-export function mapInventoryLevelToLegacySnapshot(
+/**
+ * Throws when a LIVE stock level cannot be relied on yet: its variant, its
+ * location or its available quantity is unknown. Unknown is not zero.
+ *
+ * Nothing is copied for a level. Screens and reports read the canonical row;
+ * this only decides whether the sync status may call it up to date.
+ */
+export function requireKnownInventoryLevel(
   level: CanonicalInventoryLevelRead,
-  now: Date,
-): SnapshotProjectionPlan {
-  const variantGid = requireKnownVariantGid(level);
-  const quantityAvailable = resolveSnapshotQuantity(level);
-  const fields: LegacySnapshotFields = {
-    shopifyVariantId: variantGid,
-    locationId: level.locationGid,
-    snapshotDate: legacySnapshotDate(now),
-    quantityAvailable,
-  };
-  return { action: "upsert", fields };
+): void {
+  requireKnownVariantGid(level);
+  if (hasExplicitNonLiveEvidence(level)) return;
+
+  if (level.location?.existenceState !== "LIVE") {
+    failUnknownLiveInventory(
+      level,
+      "canonical_location_state_missing",
+      "Canonical InventoryLevel is LIVE but Location existence is unknown rather than explicitly ABSENT",
+    );
+  }
+  if (level.variantExistenceState !== "LIVE") {
+    failUnknownLiveInventory(
+      level,
+      "canonical_variant_state_missing",
+      "Canonical InventoryLevel is LIVE but ProductVariant existence is unknown rather than explicitly ABSENT",
+    );
+  }
+  if (!Number.isInteger(level.availableQuantity)) {
+    failUnknownLiveInventory(
+      level,
+      "canonical_available_quantity_missing",
+      "Canonical InventoryLevel is LIVE but availableQuantity is unknown; null is not Shopify zero",
+    );
+  }
 }
