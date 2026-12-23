@@ -36,6 +36,9 @@ export class UncertainWriteError extends Error {
   }
 }
 
+/** Shopify kept refusing because of a rate limit; the request was never run. */
+export class RateLimitError extends Error {}
+
 type GraphqlResponse<T> = {
   data?: T;
   errors?: { message: string; extensions?: { code?: string } }[];
@@ -65,16 +68,26 @@ export async function readAppKey(read: KeychainReader = readKeychain): Promise<A
 }
 
 export async function fetchAccessToken({ clientId, clientSecret }: AppKey): Promise<string> {
-  const response = await fetch(`https://${TEST_STORE_DOMAIN}/admin/oauth/access_token`, {
-    method: "POST",
-    headers: { "Content-Type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams({
-      grant_type: "client_credentials",
-      client_id: clientId,
-      client_secret: clientSecret,
-    }),
-    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-  });
+  const request = () =>
+    fetch(`https://${TEST_STORE_DOMAIN}/admin/oauth/access_token`, {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        grant_type: "client_credentials",
+        client_id: clientId,
+        client_secret: clientSecret,
+      }),
+      redirect: "error",
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    });
+  let response: Response | null;
+  // The daily run can start as the Mac wakes, before its network is up.
+  for (let attempt = 1; ; attempt++) {
+    response = await request().catch(() => null);
+    if (response) break;
+    if (attempt >= MAX_ATTEMPTS) throw new Error("Could not reach Shopify to sign in");
+    await sleep(2000 * attempt);
+  }
   if (!response.ok) {
     // The body can echo request details; report the status only.
     throw new Error(`Token request refused with HTTP ${response.status}`);
@@ -97,6 +110,7 @@ export function createAdminClient(accessToken: string): AdminClient {
             method: "POST",
             headers: { "Content-Type": "application/json", "X-Shopify-Access-Token": accessToken },
             body: JSON.stringify({ query, variables }),
+            redirect: "error",
             signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
           });
           status = `HTTP ${response.status}`;
@@ -112,7 +126,8 @@ export function createAdminClient(accessToken: string): AdminClient {
         const throttled = body?.errors?.some((e) => e.extensions?.code === "THROTTLED") ?? false;
         if (retryable || throttled) {
           if (attempt >= MAX_ATTEMPTS) {
-            throw new Error(`Shopify still not answering after ${MAX_ATTEMPTS} attempts (${status})`);
+            const message = `Shopify still not answering after ${MAX_ATTEMPTS} attempts (${status})`;
+            throw throttled || status === "HTTP 429" ? new RateLimitError(message) : new Error(message);
           }
           await sleep(2000 * attempt);
           continue;

@@ -1,5 +1,5 @@
 /** Creates sample orders and finds the ones already on the store, so none is made twice. */
-import { collectAll, sleep, UncertainWriteError, type AdminClient } from "./shopify";
+import { collectAll, RateLimitError, sleep, UncertainWriteError, type AdminClient } from "./shopify";
 
 export const SIM_TAG = "propo-sim";
 const ORDER_LIMIT_PAUSE_MS = 65_000;
@@ -57,11 +57,23 @@ export async function placeOrder(client: AdminClient, order: OrderInput, day: st
       if (result !== "limit") return result === "created";
       await sleep(ORDER_LIMIT_PAUSE_MS);
     } catch (error) {
+      if (error instanceof RateLimitError) {
+        await sleep(ORDER_LIMIT_PAUSE_MS);
+        continue;
+      }
       if (!(error instanceof UncertainWriteError)) throw error;
       await sleep(UNCERTAIN_RECHECK_MS);
-      if ((await existingOrderIndexes(client, day)).has(order.sourceIdentifier)) return true;
+      if ((await existingOrderIndexes(client, day)).has(order.sourceIdentifier)) {
+        console.warn(`Order ${order.sourceIdentifier} was created, but Shopify answered: ${error.message}`);
+        return true;
+      }
       if (error.answered) throw new Error(error.message);
     }
   }
   return false;
+}
+
+/** Orders left uncreated fail the run, so the daily job reports them instead of looking successful. */
+export function assertAllCreated(failures: number) {
+  if (failures > 0) throw new Error(`${failures} orders could not be created; the next run tries them again`);
 }

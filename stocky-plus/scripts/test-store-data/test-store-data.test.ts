@@ -5,13 +5,14 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { buildCatalogue, MAX_VARIANTS_PER_PRODUCT, VENDOR_NAMES } from "./catalogue";
-import { placeOrder } from "./orders";
+import { assertAllCreated, placeOrder } from "./orders";
 import { acquireRunLock } from "./run-lock";
 import { orderCountFor, planDay, weekdayOf } from "./sales-plan";
 import {
   assertTestStore,
   createAdminClient,
   fetchAccessToken,
+  RateLimitError,
   readAppKey,
   TEST_STORE_DOMAIN,
   UncertainWriteError,
@@ -157,8 +158,11 @@ describe("test store guard", () => {
     vi.stubGlobal("fetch", fetchMock);
     const client = createAdminClient(await fetchAccessToken({ clientId: "id", clientSecret: "secret" }));
     await assertTestStore(client);
-    for (const [input] of fetchMock.mock.calls) {
-      expect(new URL(String(input)).host).toBe(TEST_STORE_DOMAIN);
+    const calls = fetchMock.mock.calls as unknown as [string, RequestInit][];
+    expect(calls).toHaveLength(2);
+    for (const [input, init] of calls) {
+      expect(new URL(input).host).toBe(TEST_STORE_DOMAIN);
+      expect(init.redirect).toBe("error");
     }
   });
 
@@ -193,6 +197,34 @@ describe("test store guard", () => {
     await expect(
       createAdminClient("token").graphql("mutation { x }", {}, { notIdempotent: true }),
     ).rejects.toBeInstanceOf(UncertainWriteError);
+  });
+
+  it("retries the sign-in while the network is down, then says which step failed", async () => {
+    vi.useFakeTimers();
+    const fetchMock = vi.fn().mockRejectedValueOnce(new Error("fetch failed")).mockResolvedValueOnce(json({ access_token: "token" }));
+    vi.stubGlobal("fetch", fetchMock);
+    const key = { clientId: "id", clientSecret: "secret" };
+    const signedIn = fetchAccessToken(key);
+    await vi.runAllTimersAsync();
+    await expect(signedIn).resolves.toBe("token");
+
+    fetchMock.mockRejectedValue(new Error("fetch failed"));
+    const refused = expect(fetchAccessToken(key)).rejects.toThrow("Could not reach Shopify to sign in");
+    await vi.runAllTimersAsync();
+    await refused;
+  });
+
+  it.each([
+    ["HTTP 429", () => json({}, 429)],
+    ["THROTTLED", () => json({ errors: [{ message: "Throttled", extensions: { code: "THROTTLED" } }] })],
+  ])("reports a lasting %s on a write as a rate limit, not as maybe applied", async (_name, answer) => {
+    vi.useFakeTimers();
+    vi.stubGlobal("fetch", vi.fn(async () => answer()));
+    const refused = expect(
+      createAdminClient("token").graphql("mutation { x }", {}, { notIdempotent: true }),
+    ).rejects.toBeInstanceOf(RateLimitError);
+    await vi.runAllTimersAsync();
+    await refused;
   });
 
   it("repeats a read after a dropped connection", async () => {
@@ -282,6 +314,17 @@ describe("placing an order", () => {
     const store = fakeStore([new UncertainWriteError("no response"), created]);
     expect(await place(store.client)).toEqual({ value: true });
     expect(store.sent()).toBe(2);
+  });
+
+  it("waits out a rate limit that outlasts the client's own retries", async () => {
+    const store = fakeStore([new RateLimitError("HTTP 429"), new RateLimitError("HTTP 429"), created]);
+    expect(await place(store.client)).toEqual({ value: true });
+    expect(store.sent()).toBe(3);
+  });
+
+  it("fails the run when any order was left uncreated", () => {
+    expect(() => assertAllCreated(0)).not.toThrow();
+    expect(() => assertAllCreated(1)).toThrow(/could not be created/);
   });
 
   it("waits out the dev-store order limit, and gives up in the end", async () => {

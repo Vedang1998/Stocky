@@ -29,7 +29,7 @@ import {
   localDateOf,
   startOfLocalDay,
 } from "../../app/lib/analytics/shop-calendar";
-import { existingOrderIndexes, placeOrder, SIM_TAG } from "./orders";
+import { assertAllCreated, existingOrderIndexes, placeOrder, SIM_TAG } from "./orders";
 import { planDay, weekdayOf } from "./sales-plan";
 import {
   assertTestStore,
@@ -228,11 +228,6 @@ async function restock(
     record.levels[0] += delta;
   }
   console.log(`${day}: supplier delivery restocked ${deltas.length} variants`);
-}
-
-/** Orders left uncreated fail the run, so the daily job reports them instead of looking successful. */
-function assertAllCreated(failures: number) {
-  if (failures > 0) throw new Error(`${failures} orders could not be created; the next run tries them again`);
 }
 
 /** The days before `today` that a run with no day given fills. */
