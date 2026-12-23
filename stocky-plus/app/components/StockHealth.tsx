@@ -1,3 +1,5 @@
+import { SHOP_SCOPE } from "../lib/replenishment/scope";
+
 type StockHealthProps = {
   hasWorksheet: boolean;
   outOfStock: number;
@@ -103,7 +105,7 @@ export function StockHealth(props: StockHealthProps) {
           </s-grid>
         </s-query-container>
         <s-text color="subdued">
-          From the replenishment worksheet created {props.age}. Overstocked
+          From the forecast run {props.age}. Overstocked
           means more than {props.overstockDays} days of stock at the current
           pace.
           {props.notSelling > 0 &&
@@ -115,7 +117,11 @@ export function StockHealth(props: StockHealthProps) {
             heading="This forecast covers only part of your catalogue"
           >
             <s-paragraph>
-              {`It was limited to: ${props.limits.join("; ")}. Run a forecast for all products to see the whole shop.`}
+              {`It was limited to: ${props.limits.join("; ")}.`}{" "}
+              <s-link href={`/app/replenishment/live?scope=${SHOP_SCOPE}`}>
+                Open the forecast for all products
+              </s-link>{" "}
+              to see the whole shop.
             </s-paragraph>
           </s-banner>
         )}

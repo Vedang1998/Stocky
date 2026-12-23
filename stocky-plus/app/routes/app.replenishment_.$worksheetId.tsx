@@ -104,8 +104,8 @@ function WorksheetPage() {
 
   return (
     <s-page heading="Replenishment worksheet" inlineSize="large">
-      <s-link slot="breadcrumb-actions" href="/app/replenishment/live">
-        Replenishment
+      <s-link slot="breadcrumb-actions" href="/app/replenishment">
+        Custom worksheet
       </s-link>
       <s-button
         slot="secondary-actions"
