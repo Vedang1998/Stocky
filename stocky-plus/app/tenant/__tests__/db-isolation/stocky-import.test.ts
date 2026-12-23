@@ -11,6 +11,7 @@ import type { SubscriptionRecord } from "../../../billing/entitlements";
 import { countMonthlyPurchaseOrders } from "../../../billing/usage.server";
 import type { PurchasingActor } from "../../../services/purchasing/actor.server";
 import { persistAllocation } from "../../../services/purchasing/purchase-order-records.server";
+import { createPurchaseOrderDraft } from "../../../services/purchasing/purchase-orders.server";
 import { createSupplier, setSupplierArchived } from "../../../services/purchasing/suppliers.server";
 import { readStockyExport, type StockyExport } from "../../../services/stocky-import/stocky-export.server";
 import {
@@ -574,6 +575,18 @@ describe("Stocky import", () => {
     const imported = await prisma.purchaseOrder.findFirstOrThrow({ where: { creationKey: "stocky-po:701" } });
     expect(imported.createdAt).toEqual(new Date("2025-03-01T15:00:00Z"));
     expect(await countMonthlyPurchaseOrders(dbA, subscription, now)).toBe(2);
+  });
+
+  it("refuses an order made by hand under an imported order's key (R264-13)", async () => {
+    const supplier = await createSupplier(dbA, BUYER, profile("Forged Key Co"));
+    await expect(
+      createPurchaseOrderDraft(dbA, BUYER, {
+        supplierId: supplier.id,
+        locationGid: WAREHOUSE,
+        creationKey: "stocky-po:forged-1",
+      }),
+    ).rejects.toMatchObject({ code: "invalid_input" });
+    expect(await dbA.purchaseOrder.count({ where: { supplierId: supplier.id } })).toBe(0);
   });
 
   it("brings archived orders in archived and not incoming (R264-3)", async () => {
