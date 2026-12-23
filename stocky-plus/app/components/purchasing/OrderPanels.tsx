@@ -1,7 +1,6 @@
 /**
- * Pieces of the purchase-order page that the current and redesigned layouts
- * share: the notices above the lines, the lifecycle buttons, totals,
- * documents and history.
+ * Pieces of the purchase-order page: the notices above the lines, the
+ * lifecycle buttons, totals, documents and history.
  */
 import { Form } from "react-router";
 import { formatMoney } from "../../lib/decimal-format";
@@ -73,13 +72,12 @@ function ApprovalNotice({
 export function OrderNotices({
   order,
   pendingAction,
-  pageHref,
 }: {
   order: PurchaseOrderView;
   pendingAction: PurchaseOrderAction | undefined;
-  pageHref: string;
 }) {
   const confirmation = pendingAction ? CONFIRMATIONS[pendingAction] : undefined;
+  const { supplier } = order;
   const missingCostCount = order.lines.filter(
     (line) => line.missingCost,
   ).length;
@@ -97,7 +95,10 @@ export function OrderNotices({
                   {ACTION_BUTTONS[pendingAction].label}
                 </s-button>
               </Form>
-              <s-button href={pageHref} variant="tertiary">
+              <s-button
+                href={`/app/purchase-orders/${order.id}`}
+                variant="tertiary"
+              >
                 Keep it
               </s-button>
             </s-stack>
@@ -162,6 +163,18 @@ export function OrderNotices({
           </s-stack>
         </s-banner>
       )}
+      {supplier.minimumOrder &&
+        supplier.belowMinimum &&
+        order.permissions.editLines && (
+          <s-banner tone="warning" heading="Below the supplier's minimum order">
+            <s-paragraph>
+              {supplier.name} asks for at least{" "}
+              {formatMoney(supplier.minimumOrder.amount, order.currency)}. The
+              products on this order come to{" "}
+              {formatMoney(order.totals.merchandiseAmount, order.currency)}.
+            </s-paragraph>
+          </s-banner>
+        )}
       {(!order.location || !order.location.isActive) &&
         order.permissions.editTerms && (
           <s-banner tone="warning" heading="Destination is not available">
@@ -178,23 +191,19 @@ export function OrderNotices({
 export function OrderActionButtons({
   order,
   actions,
-  pageHref,
-  direction = "block",
 }: {
   order: PurchaseOrderView;
   actions: readonly PurchaseOrderAction[];
-  pageHref: string;
-  direction?: "block" | "inline";
 }) {
   return (
-    <s-stack direction={direction} gap="small-200">
+    <s-stack direction="inline" gap="small-200">
       {actions.map((name) => {
         const button = ACTION_BUTTONS[name];
         if (CONFIRMATIONS[name]) {
           return (
             <s-button
               key={name}
-              href={`${pageHref}?confirm=${name}`}
+              href={`/app/purchase-orders/${order.id}?confirm=${name}`}
               tone="critical"
               variant="secondary"
             >

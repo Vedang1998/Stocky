@@ -110,7 +110,7 @@ const WRITES: Write[] = [
     // Not a step of the page: a misspelt or missing step is not finishing.
     "Close",
     "",
-  ].flatMap((intent) => purchaseOrderSteps(intent)),
+  ].map(purchaseOrderStep),
   {
     name: "add a bundle component",
     route: () => import("../routes/app.bundles"),
@@ -130,19 +130,14 @@ const WRITES: Write[] = [
   },
 ];
 
-/** The step on the purchase order page and on its redesign. */
-function purchaseOrderSteps(intent: string): Write[] {
-  const pages = {
-    page: () => import("../routes/app.purchase-orders_.$id"),
-    "redesigned page": () =>
-      import("../routes/app.purchase-orders_.$id_.preview"),
-  };
-  return Object.entries(pages).map(([page, route]) => ({
-    name: `change a purchase order on the ${page} (${JSON.stringify(intent)})`,
-    route,
+/** The step on the purchase order page. */
+function purchaseOrderStep(intent: string): Write {
+  return {
+    name: `change a purchase order (${JSON.stringify(intent)})`,
+    route: () => import("../routes/app.purchase-orders_.$id"),
     params: { id: "po-1" },
     fields: { intent, version: "1", receiptId: "receipt-1" },
-  }));
+  };
 }
 
 /**
@@ -158,9 +153,7 @@ const FINISHING: Write[] = [
     params: { id: "po-1" },
     fields: { idempotencyKey: "key-2" },
   },
-  ...["resumeReceipt", "approve", "close", "cancel"].flatMap((intent) =>
-    purchaseOrderSteps(intent),
-  ),
+  ...["resumeReceipt", "approve", "close", "cancel"].map(purchaseOrderStep),
 ];
 
 async function post(write: Write): Promise<unknown> {

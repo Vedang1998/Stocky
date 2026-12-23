@@ -13,7 +13,6 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import type { PurchaseOrderView } from "../../services/purchasing/purchase-order-view.server";
 import {
-  editedVersion,
   PurchaseOrderDetailsForm,
   PurchaseOrderDetailsPanel,
 } from "./PurchaseOrderDetailsForm";
@@ -51,23 +50,6 @@ vi.mock("react-router", async () => {
   };
 });
 
-describe("editedVersion", () => {
-  it("follows the order while saves succeed", () => {
-    expect(editedVersion(3, 4, false)).toBe(4);
-  });
-
-  it("holds the version the edits started from while the save is refused", () => {
-    // Another tab saved (3 -> 4); this form's save was refused as stale.
-    expect(editedVersion(3, 4, true)).toBe(3);
-  });
-
-  it("follows the reloaded order after Discard releases the hold (R258-2)", () => {
-    // Discard moved the held version up to the order (3 -> 4); the refusal
-    // still stands, so the next save posts 4 and is not refused again.
-    expect(editedVersion(4, 4, true)).toBe(4);
-  });
-});
-
 const order = {
   version: 4,
   currency: "USD",
@@ -96,29 +78,24 @@ function renderDirectly(component: () => ReactNode) {
   }
 }
 
-describe("PurchaseOrderDetailsForm", () => {
-  it("submits the version the edits started from, not the reloaded one", () => {
-    const html = renderToStaticMarkup(
-      createElement(PurchaseOrderDetailsForm, {
-        order,
-        shopCurrency: "USD",
-        fieldErrors: {},
-        failed: true,
-        editedVersion: 3,
-      }),
-    );
-
-    expect(html).toContain('<input type="hidden" name="version" value="3"/>');
-    expect(html).not.toContain('name="version" value="4"');
-  });
+it("submits the version of the order the form was given", () => {
+  const html = renderToStaticMarkup(
+    createElement(PurchaseOrderDetailsForm, {
+      order,
+      shopCurrency: "USD",
+      onDiscard: () => {},
+    }),
+  );
+  expect(html).toContain('<input type="hidden" name="version" value="4"/>');
 });
 
 describe("PurchaseOrderDetailsPanel", () => {
+  const ERRORS = { currency: "Use a three-letter currency code." };
   type Save = Parameters<typeof PurchaseOrderDetailsPanel>[0]["result"];
   const saveDetails = (ok: boolean): Save =>
     ok
       ? { ok, intent: "saveDetails", notice: "Details saved." }
-      : { ok, intent: "saveDetails", error: "Changed", fieldErrors: {} };
+      : { ok, intent: "saveDetails", error: "Changed", fieldErrors: ERRORS };
 
   /** The panel as the page renders it again and again, keeping its state. */
   function openPanel() {
@@ -129,7 +106,6 @@ describe("PurchaseOrderDetailsPanel", () => {
           PurchaseOrderDetailsPanel({
             order: { ...order, version, header: { ...order.header, notes } },
             shopCurrency: "USD",
-            fieldErrors: {},
             result,
           }),
         );
@@ -157,26 +133,45 @@ describe("PurchaseOrderDetailsPanel", () => {
     // would write a changed value into the field, over the merchant's text.
     const refused = saveDetails(false);
     expect(panel(5, refused, "theirs").form).toMatchObject({
-      editedVersion: 4,
-      order: { header: { notes: "old" } },
+      refusal: { fieldErrors: ERRORS },
+      order: { version: 4, header: { notes: "old" } },
     });
-    panel(5, refused, "theirs").form?.onDiscard?.();
+    panel(5, refused, "theirs").form?.onDiscard();
     expect(panel(5, refused, "theirs").form).toMatchObject({
-      editedVersion: 5,
-      order: { header: { notes: "theirs" } },
+      refusal: undefined,
+      order: { version: 5, header: { notes: "theirs" } },
     });
     expect(panel(6, saveDetails(true)).form).toBeUndefined();
   });
 
-  it("starts from the reloaded order when closed and opened again after a refused save (R326-2)", () => {
+  it("stays open on what was typed when the merchant opens a line after a refused save", () => {
+    const panel = openPanel();
+    panel(4).click("Edit details");
+    panel(5, saveDetails(false));
+    // Any navigation clears the page's action result.
+    expect(panel(5, undefined).form).toMatchObject({
+      refusal: { fieldErrors: ERRORS },
+      order: { version: 4 },
+    });
+  });
+
+  it("starts from the reloaded order, without the old errors, when closed and opened again after a refused save (R326-2, R326-5)", () => {
     const panel = openPanel();
     const refused = saveDetails(false);
     panel(4).click("Edit details");
-    expect(panel(5, refused).form?.editedVersion).toBe(4);
+    expect(panel(5, refused).form?.order.version).toBe(4);
     panel(5, refused).click("Close without saving");
     expect(panel(5, refused).form).toBeUndefined();
     panel(5, refused).click("Edit details");
-    expect(panel(5, refused).form?.editedVersion).toBe(5);
+    expect(panel(5, refused).form).toMatchObject({
+      refusal: undefined,
+      order: { version: 5 },
+    });
+    // The next refusal is about this form again.
+    expect(panel(6, saveDetails(false)).form).toMatchObject({
+      refusal: { fieldErrors: ERRORS },
+      order: { version: 5 },
+    });
   });
 
   it("closes after a save that leaves the version as it is, and opens again on what was saved", () => {
@@ -194,6 +189,9 @@ describe("PurchaseOrderDetailsPanel", () => {
     expect(
       panel(5, { ok: true, intent: "addLine", notice: "Added." }).form,
     ).toBeUndefined();
-    expect(openPanel()(4, saveDetails(false)).form?.editedVersion).toBe(4);
+    expect(openPanel()(4, saveDetails(false)).form).toMatchObject({
+      refusal: { fieldErrors: ERRORS },
+      order: { version: 4 },
+    });
   });
 });

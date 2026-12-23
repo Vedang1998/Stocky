@@ -1,5 +1,6 @@
 import { Form } from "react-router";
 import { submitOnEnter } from "../../lib/submit-on-enter";
+import type { PurchaseOrderView } from "../../services/purchasing/purchase-order-view.server";
 
 export type ProductSearchResult = {
   variantGid: string;
@@ -17,15 +18,10 @@ export type ProductSearch = {
 };
 
 export function AddProducts({
-  pageHref,
-  version,
-  currency,
+  order,
   search,
 }: {
-  /** The page this section is on, without a search. */
-  pageHref: string;
-  version: number;
-  currency: string;
+  order: PurchaseOrderView;
   search: ProductSearch;
 }) {
   return (
@@ -76,7 +72,11 @@ export function AddProducts({
                   <s-table-cell>
                     <Form method="post" onKeyDown={submitOnEnter}>
                       <input type="hidden" name="intent" value="addLine" />
-                      <input type="hidden" name="version" value={version} />
+                      <input
+                        type="hidden"
+                        name="version"
+                        value={order.version}
+                      />
                       <input
                         type="hidden"
                         name="variantGid"
@@ -96,7 +96,7 @@ export function AddProducts({
                           required
                         />
                         <s-number-field
-                          label={`Unit cost (${currency})`}
+                          label={`Unit cost (${order.currency})`}
                           name="unitCost"
                           placeholder="Supplier price"
                           min={0}
@@ -121,7 +121,7 @@ export function AddProducts({
           </s-text>
         )}
         {search.query && (
-          <s-link href={pageHref}>
+          <s-link href={`/app/purchase-orders/${order.id}`}>
             Clear search
           </s-link>
         )}
@@ -130,7 +130,7 @@ export function AddProducts({
 
         <Form method="post" encType="multipart/form-data">
           <input type="hidden" name="intent" value="importLines" />
-          <input type="hidden" name="version" value={version} />
+          <input type="hidden" name="version" value={order.version} />
           <s-stack direction="block" gap="small-200">
             <s-heading>Import from a CSV file</s-heading>
             <s-paragraph>

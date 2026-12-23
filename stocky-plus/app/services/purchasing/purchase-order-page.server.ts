@@ -1,8 +1,4 @@
-/**
- * Loader and action of the purchase-order page. The current page and the
- * redesigned one (shipped beside it until it replaces it) share both, so a
- * change to what an order page reads or accepts happens in one place.
- */
+/** Loader and action of the purchase-order page. */
 import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
 import { isInventoryWriteEnabled } from "../../lib/feature-flags.server";
 import { describePurchasingEvent } from "../../lib/purchasing/history";
@@ -23,6 +19,7 @@ import type { PurchasingContext } from "./actor.server";
 import { purchaseOrderPdfParts, supplierEmailHref } from "./documents.server";
 import { PurchasingError } from "./errors";
 import { listPurchasingEvents } from "./events.server";
+import { loadLineStock } from "./line-insights.server";
 import { runPurchaseOrderIntent } from "./purchase-order-actions.server";
 import { getPurchaseOrderView } from "./purchase-order-view.server";
 import { listPurchaseOrderReceipts } from "./receiving.server";
@@ -58,23 +55,35 @@ export async function loadPurchaseOrderPage({
   });
 
   const find = (url.searchParams.get("find") ?? "").trim().slice(0, 100);
-  const [{ planActive, planEnded, overLimit }, receipts, events, matches] =
-    await Promise.all([
-      readPlanAccess(db, admin),
-      listPurchaseOrderReceipts(db, order.id),
-      listPurchasingEvents(
-        db,
-        { subjectType: "PURCHASE_ORDER", subjectId: order.id },
-        HISTORY_LENGTH,
-      ),
-      order.permissions.editLines && find
-        ? searchVariants(db, find)
-        : { variants: [], hasMore: false },
-    ]);
+  const [
+    { planActive, planEnded, overLimit },
+    receipts,
+    events,
+    matches,
+    stock,
+  ] = await Promise.all([
+    readPlanAccess(db, admin),
+    listPurchaseOrderReceipts(db, order.id),
+    listPurchasingEvents(
+      db,
+      { subjectType: "PURCHASE_ORDER", subjectId: order.id },
+      HISTORY_LENGTH,
+    ),
+    order.permissions.editLines && find
+      ? searchVariants(db, find)
+      : { variants: [], hasMore: false },
+    // Numbers beside the order never stop the order itself from opening.
+    // Recent sales come from their own request once the page is open.
+    loadLineStock(db, order).catch((error: unknown) => {
+      console.error("Purchase order page: stock not read", error);
+      return null;
+    }),
+  ]);
   const onOrder = new Set(order.lines.map((line) => line.variantGid));
 
   return {
     order,
+    stock,
     planActive,
     planEnded,
     overLimit,
@@ -95,8 +104,6 @@ export async function loadPurchaseOrderPage({
         onOrder: onOrder.has(variant.variantGid),
       })),
     },
-    editLineId: url.searchParams.get("edit"),
-    confirm: url.searchParams.get("confirm"),
     timeZone: profile.ianaTimezone,
     shopCurrency: profile.currencyCode,
     emailHref:
