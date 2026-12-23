@@ -890,6 +890,30 @@ describe("PR5-F3 authoritative webhook refetch and R-165", () => {
       ).toBe(0);
     });
 
+    it("does not speak for earlier changes when part of it was stored by an earlier attempt", async () => {
+      let failing = true;
+      const { client } = productAdmin(() => range(1, 60), {
+        onVariants: (gids) => {
+          if (failing && gids.includes("gid://shopify/ProductVariant/60")) {
+            throw new Error("shopify_unavailable");
+          }
+        },
+      });
+      const job = {
+        ...baseInput(authority, client),
+        ...PRODUCT,
+        applicationKey: "webhook-delivery:large-product",
+      };
+      await expect(applyCatalogFactWebhookRefetch(job)).rejects.toThrow(
+        "shopify_unavailable",
+      );
+      failing = false;
+      expect(await applyCatalogFactWebhookRefetch(job)).toMatchObject({
+        applicationStatus: "applied",
+        coversEarlierChanges: false,
+      });
+    });
+
     /** A webhook job that is running its first attempt. */
     async function webhookJob(
       id: string,
