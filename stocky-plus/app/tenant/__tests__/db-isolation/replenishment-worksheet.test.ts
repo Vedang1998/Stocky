@@ -1733,6 +1733,36 @@ describe("replenishment worksheets", () => {
     });
   });
 
+  describe("rows of a cancelled or deleted order", () => {
+    it("are found through an index on the order, not by reading every row of the shop", async () => {
+      const plan = await withRuntimePg(async (client) => {
+        await client.query("BEGIN");
+        try {
+          await client.query(`SELECT set_config('stocky.current_shop_id', $1, true)`, [shopAId]);
+          await client.query(`SELECT set_config('stocky.tenant_context_version', $1, true)`, [
+            TENANT_DB_CONTEXT_VERSION,
+          ]);
+          // A table this small is read whole whatever its indexes are; with
+          // that ruled out, the plan names the index that serves the statement.
+          await client.query("SET LOCAL enable_seqscan = off");
+          const { rows } = await client.query<{ "QUERY PLAN": string }>(
+            `EXPLAIN (COSTS OFF)
+             UPDATE "ReplenishmentWorksheetLine"
+             SET "purchaseOrderId" = NULL, "purchaseOrderNumber" = NULL
+             WHERE "shopId" = $1 AND "purchaseOrderId" = $2`,
+            [shopAId, "purchase-order-1"],
+          );
+          return rows.map((row) => row["QUERY PLAN"]).join("\n");
+        } finally {
+          await client.query("ROLLBACK");
+        }
+      });
+
+      expect(plan).toContain('"ReplenishmentWorksheetLine_shopId_purchaseOrderId_idx"');
+      expect(plan).toMatch(/Index Cond: .*"purchaseOrderId" = /);
+    });
+  });
+
   describe("retention and limits", () => {
     it("deletes a worksheet with its rows", async () => {
       const generated = await generateWorksheet(dbA(), fakeSources(), input());
