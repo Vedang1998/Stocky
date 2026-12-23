@@ -29,6 +29,7 @@ import {
   localDateOf,
   startOfLocalDay,
 } from "../../app/lib/analytics/shop-calendar";
+import { existingOrderIndexes, placeOrder, SIM_TAG } from "./orders";
 import { planDay, weekdayOf } from "./sales-plan";
 import {
   assertTestStore,
@@ -37,7 +38,6 @@ import {
   fetchAccessToken,
   readAppKey,
   sleep,
-  UncertainWriteError,
   type AdminClient,
   type ShopInfo,
 } from "./shopify";
@@ -47,9 +47,7 @@ import { acquireRunLock } from "./run-lock";
 
 /** Dev stores accept 5 new orders a minute; stay under it. */
 const ORDER_INTERVAL_MS = 12_500;
-const ORDER_LIMIT_PAUSE_MS = 65_000;
 const MAX_FAILED_ORDERS = 20;
-const SIM_TAG = "propo-sim";
 const CATCH_UP_DAYS = 7;
 
 type Location = { id: string; name: string };
@@ -193,19 +191,6 @@ async function loadCatalogue(dryRun: boolean, baseOrders: number) {
   console.log(`Created ${created} products; ${handles.size} were already there`);
 }
 
-async function existingOrderIndexes(client: AdminClient, day: string): Promise<Set<string>> {
-  type Node = { sourceIdentifier: string | null };
-  const nodes = await collectAll<{ orders: { nodes: Node[]; pageInfo: never } }, Node>(
-    client,
-    `query($after: String, $q: String!) {
-      orders(first: 100, after: $after, query: $q) { nodes { sourceIdentifier } pageInfo { hasNextPage endCursor } }
-    }`,
-    { q: `tag:'${SIM_TAG}-${day}'` },
-    (data) => data.orders,
-  );
-  return new Set(nodes.map((n) => n.sourceIdentifier).filter((s): s is string => Boolean(s)));
-}
-
 async function restock(
   client: AdminClient,
   catalogue: CatalogueProduct[],
@@ -243,60 +228,6 @@ async function restock(
     record.levels[0] += delta;
   }
   console.log(`${day}: supplier delivery restocked ${deltas.length} variants`);
-}
-
-type CreateResult = "created" | "limit" | "uncertain" | "failed";
-const UNCERTAIN_RECHECK_MS = 15_000;
-
-async function createOrder(
-  client: AdminClient,
-  order: Record<string, unknown>,
-): Promise<CreateResult> {
-  let data: { orderCreate: { order: { id: string } | null; userErrors: { message: string }[] } };
-  try {
-    data = await client.graphql(
-      `mutation($order: OrderCreateOrderInput!, $options: OrderCreateOptionsInput) {
-        orderCreate(order: $order, options: $options) { order { id } userErrors { message } }
-      }`,
-      {
-        order,
-        options: { inventoryBehaviour: "DECREMENT_OBEYING_POLICY", sendReceipt: false, sendFulfillmentReceipt: false },
-      },
-      { notIdempotent: true },
-    );
-  } catch (error) {
-    if (error instanceof UncertainWriteError) return "uncertain";
-    throw error;
-  }
-  const { orderCreate } = data;
-  if (orderCreate.order) return "created";
-  const message = orderCreate.userErrors.map((e) => e.message).join("; ");
-  if (/too many|limit|exceeded|throttl/i.test(message)) return "limit";
-  console.warn(`Order ${String(order.sourceIdentifier)} refused: ${message}`);
-  return "failed";
-}
-
-/**
- * Creates one order, waiting out the dev-store order limit. orderCreate has no
- * idempotency key, so after a server error it looks the order up by its
- * source identifier before trying again; it is never sent twice blind.
- */
-async function placeOrder(
-  client: AdminClient,
-  order: Record<string, unknown> & { sourceIdentifier: string },
-  day: string,
-): Promise<CreateResult> {
-  for (let attempt = 0; attempt < 6; attempt++) {
-    const result = await createOrder(client, order);
-    if (result === "limit") {
-      await sleep(ORDER_LIMIT_PAUSE_MS);
-      continue;
-    }
-    if (result !== "uncertain") return result;
-    await sleep(UNCERTAIN_RECHECK_MS);
-    if ((await existingOrderIndexes(client, day)).has(order.sourceIdentifier)) return "created";
-  }
-  return "failed";
 }
 
 /** Orders left uncreated fail the run, so the daily job reports them instead of looking successful. */
@@ -385,7 +316,7 @@ async function sellDays(requestedDays: string[] | null, baseOrders: number, maxM
         fulfillment: { locationId: locations[allocation.locationIndex].id, notifyCustomer: false },
       };
 
-      if ((await placeOrder(client, order, day)) === "created") {
+      if (await placeOrder(client, order, day)) {
         created++;
       } else {
         // Put the stock back: the order was not placed.

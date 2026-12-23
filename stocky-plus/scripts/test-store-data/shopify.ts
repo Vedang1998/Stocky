@@ -29,7 +29,12 @@ export type AdminClient = {
 };
 
 /** The write may or may not have happened; check before sending it again. */
-export class UncertainWriteError extends Error {}
+export class UncertainWriteError extends Error {
+  /** `answered`: Shopify replied with an error, so sending the same write again would fail the same way. */
+  constructor(message: string, readonly answered = false) {
+    super(message);
+  }
+}
 
 type GraphqlResponse<T> = {
   data?: T;
@@ -114,7 +119,9 @@ export function createAdminClient(accessToken: string): AdminClient {
         }
         if (!body) throw new Error(`Shopify answered ${status}`);
         if (body.errors?.length) {
-          throw new Error(`GraphQL error: ${body.errors.map((e) => e.message).join("; ")}`);
+          const message = `GraphQL error: ${body.errors.map((e) => e.message).join("; ")}`;
+          // Shopify can apply a write and then refuse to show its result.
+          throw options.notIdempotent ? new UncertainWriteError(message, true) : new Error(message);
         }
         if (!body.data) throw new Error("GraphQL response had no data");
         return body.data;

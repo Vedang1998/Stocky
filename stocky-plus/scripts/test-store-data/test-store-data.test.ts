@@ -2,9 +2,10 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { buildCatalogue, MAX_VARIANTS_PER_PRODUCT, VENDOR_NAMES } from "./catalogue";
+import { placeOrder } from "./orders";
 import { acquireRunLock } from "./run-lock";
 import { orderCountFor, planDay, weekdayOf } from "./sales-plan";
 import {
@@ -14,6 +15,7 @@ import {
   readAppKey,
   TEST_STORE_DOMAIN,
   UncertainWriteError,
+  type AdminClient,
 } from "./shopify";
 import { allocateOrder, openingStock, restockDeltas } from "./stock";
 
@@ -203,12 +205,12 @@ describe("test store guard", () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
-  it("reports a refused write as refused, not as maybe applied", async () => {
+  it("treats an error answer to a write as uncertain, with Shopify's message", async () => {
     const fetchMock = vi.fn(async () => json({ errors: [{ message: "Access denied for orderCreate field." }] }));
     vi.stubGlobal("fetch", fetchMock);
     const attempt = createAdminClient("token").graphql("mutation { x }", {}, { notIdempotent: true });
-    await expect(attempt).rejects.toThrow("Access denied for orderCreate field.");
-    await expect(attempt).rejects.not.toBeInstanceOf(UncertainWriteError);
+    await expect(attempt).rejects.toMatchObject({ message: "GraphQL error: Access denied for orderCreate field.", answered: true });
+    await expect(attempt).rejects.toBeInstanceOf(UncertainWriteError);
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
@@ -222,6 +224,69 @@ describe("test store guard", () => {
 
   it("keeps every product within one page of variants", () => {
     for (const product of catalogue) expect(product.variants.length).toBeLessThanOrEqual(MAX_VARIANTS_PER_PRODUCT);
+  });
+});
+
+describe("placing an order", () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  const order = { sourceIdentifier: "propo-sim-2026-12-08-0" };
+  const created = { orderCreate: { order: { id: "gid://shopify/Order/1" }, userErrors: [] } };
+  const limited = { orderCreate: { order: null, userErrors: [{ message: "Too many attempts" }] } };
+
+  /** Answers each orderCreate from `answers` (last one repeats); lookups find `onStore`, or throw `lookupError`. */
+  function fakeStore(answers: (object | Error)[], onStore: string[] = [], lookupError?: Error) {
+    let sent = 0;
+    const client: AdminClient = {
+      async graphql<T>(query: string) {
+        if (query.includes("orderCreate")) {
+          const answer = answers[Math.min(sent++, answers.length - 1)];
+          if (answer instanceof Error) throw answer;
+          return answer as T;
+        }
+        if (lookupError) throw lookupError;
+        return {
+          orders: { nodes: onStore.map((sourceIdentifier) => ({ sourceIdentifier })), pageInfo: { hasNextPage: false, endCursor: null } },
+        } as T;
+      },
+    };
+    return { client, sent: () => sent };
+  }
+
+  async function place(client: AdminClient) {
+    const outcome = placeOrder(client, order, "2026-12-08").then((value) => ({ value }), (error: Error) => ({ error: error.message }));
+    await vi.runAllTimersAsync();
+    return outcome;
+  }
+
+  it("counts an order Shopify created but would not show, and does not send it again", async () => {
+    const store = fakeStore([new UncertainWriteError("not approved to access the Order object", true)], [order.sourceIdentifier]);
+    expect(await place(store.client)).toEqual({ value: true });
+    expect(store.sent()).toBe(1);
+  });
+
+  it("stops with Shopify's message when it refused the order", async () => {
+    const store = fakeStore([new UncertainWriteError("Access denied for orderCreate field.", true)]);
+    expect(await place(store.client)).toEqual({ error: "Access denied for orderCreate field." });
+    expect(store.sent()).toBe(1);
+  });
+
+  it("stops without sending again when it cannot look the order up", async () => {
+    const store = fakeStore([new UncertainWriteError("HTTP 502")], [], new Error("not approved to access the Order object"));
+    expect(await place(store.client)).toEqual({ error: "not approved to access the Order object" });
+    expect(store.sent()).toBe(1);
+  });
+
+  it("sends again after a lost connection only once the order is known to be missing", async () => {
+    const store = fakeStore([new UncertainWriteError("no response"), created]);
+    expect(await place(store.client)).toEqual({ value: true });
+    expect(store.sent()).toBe(2);
+  });
+
+  it("waits out the dev-store order limit, and gives up in the end", async () => {
+    expect(await place(fakeStore([limited, created]).client)).toEqual({ value: true });
+    expect(await place(fakeStore([limited]).client)).toEqual({ value: false });
   });
 });
 
