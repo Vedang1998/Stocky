@@ -851,14 +851,14 @@ export default function TransferDetail() {
       <ActionFeedback data={actionData} errorHeading="Transfer issue" />
       {!draft && !receivable && (
         <ScanResults
-        pending={scan.pending}
-        refused={scan.shown.refused}
-        last={scan.shown.last}
-        onClear={scan.clearRefused}
-        leftOver={scan.leftOver}
-        onClearLeftOver={scan.clearLeftOver}
-        leaving={scan.leaving}
-      />
+          pending={scan.pending}
+          refused={scan.shown.refused}
+          last={scan.shown.last}
+          onClear={scan.clearRefused}
+          leftOver={scan.leftOver}
+          onClearLeftOver={scan.clearLeftOver}
+          leaving={scan.leaving}
+        />
       )}
 
       <s-section heading="Transfer">

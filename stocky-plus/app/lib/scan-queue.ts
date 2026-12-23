@@ -101,3 +101,26 @@ export function writeUnfinished(
     // Storage can be full or blocked; the queue still works without it.
   }
 }
+
+/** Scans of one code in one state, added up: thirty scans of an item are one line. */
+export type UnfinishedGroup = {
+  code: string;
+  units: number;
+  sent: boolean;
+};
+
+export function groupUnfinished(scans: UnfinishedScan[]): UnfinishedGroup[] {
+  const groups = new Map<string, UnfinishedGroup>();
+  for (const scan of scans) {
+    const units = Number.parseInt(scan.quantity, 10);
+    const key = `${scan.sent ? "sent" : "waiting"}\u0000${scan.code}`;
+    const group = groups.get(key) ?? {
+      code: scan.code,
+      units: 0,
+      sent: scan.sent,
+    };
+    group.units += Number.isFinite(units) ? units : 1;
+    groups.set(key, group);
+  }
+  return [...groups.values()];
+}

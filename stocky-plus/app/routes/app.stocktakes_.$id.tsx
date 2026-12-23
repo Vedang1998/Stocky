@@ -653,14 +653,14 @@ export default function StocktakeCount() {
       <ActionFeedback data={actionData} errorHeading="Stocktake issue" />
       {!open && (
         <ScanResults
-        pending={scan.pending}
-        refused={scan.shown.refused}
-        last={scan.shown.last}
-        onClear={scan.clearRefused}
-        leftOver={scan.leftOver}
-        onClearLeftOver={scan.clearLeftOver}
-        leaving={scan.leaving}
-      />
+          pending={scan.pending}
+          refused={scan.shown.refused}
+          last={scan.shown.last}
+          onClear={scan.clearRefused}
+          leftOver={scan.leftOver}
+          onClearLeftOver={scan.clearLeftOver}
+          leaving={scan.leaving}
+        />
       )}
 
       <s-section heading="Count">

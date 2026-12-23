@@ -28,7 +28,9 @@ describe("ScanResults", () => {
 
   it("names each refused code with the reason and keeps it beside the latest success", () => {
     const html = render({
-      refused: [{ code: "0000", ok: false, text: "No item has the barcode 0000." }],
+      refused: [
+        { code: "0000", ok: false, text: "No item has the barcode 0000." },
+      ],
       last: { code: "1111", ok: true, text: "Red wine: 3 counted" },
     });
     expect(html).toContain("Not counted");
@@ -43,8 +45,13 @@ describe("ScanResults", () => {
         { id: 2, code: "BBB", quantity: "1", sent: false },
       ],
     });
-    expect(html).toContain("AAA × 2 — sent, no answer seen: it may have been counted");
+    expect(html).toContain(
+      "AAA × 2 — sent, no answer seen: it may have been counted",
+    );
     expect(html).toContain("BBB — not sent");
+    expect(html).not.toContain(
+      "AAA × 2 — sent, no answer seen: it may have been counted — sent",
+    );
     expect(html).toContain("not sent again by themselves");
   });
 
@@ -57,7 +64,7 @@ describe("ScanResults", () => {
     const html = render({ refused });
     expect(html).toContain("C30: not found");
     expect(html).not.toContain("C31: not found");
-    expect(html).toContain("and 3 more codes");
+    expect(html).toContain("and 3 more not counted: C31, C32, C33");
   });
 
   it("asks before a link away drops the scans still waiting", () => {
@@ -70,5 +77,17 @@ describe("ScanResults", () => {
     expect(html).toContain("Stay on this page");
     expect(html).toContain("Leave anyway");
     expect(render()).not.toContain("Leave anyway");
+  });
+
+  it("adds up repeated scans of one code into one line", () => {
+    const leftOver = Array.from({ length: 24 }, (_, id) => ({
+      id,
+      code: "SKU-1",
+      quantity: "1",
+      sent: false,
+    }));
+    const html = render({ leftOver });
+    expect(html).toContain("SKU-1 × 24 — not sent");
+    expect(html.match(/SKU-1/g)).toHaveLength(1);
   });
 });

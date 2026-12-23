@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { useBlocker, useFetcher, useLocation } from "react-router";
+import { useBlocker, useFetcher, useLocation, useNavigate } from "react-router";
 import { readActionFeedback } from "../components/ActionFeedback";
 import {
   addScanResult,
@@ -28,7 +28,8 @@ type Queued = { scan: UnfinishedScan; data: FormData };
  */
 export function useScanQueue() {
   const fetcher = useFetcher<unknown>();
-  const { pathname } = useLocation();
+  const { pathname, search, hash } = useLocation();
+  const navigate = useNavigate();
   const key = scanStoreKey(pathname);
   const leftKey = leftOverKey(pathname);
 
@@ -111,8 +112,10 @@ export function useScanQueue() {
     ({ currentLocation, nextLocation }) =>
       busy && currentLocation.pathname !== nextLocation.pathname,
   );
+  // When the saving ends the merchant's move goes ahead: the admin's address
+  // and menu already name the page they asked for.
   useEffect(() => {
-    if (!busy && blocker.state === "blocked") blocker.reset();
+    if (!busy && blocker.state === "blocked") blocker.proceed();
   }, [busy, blocker]);
 
   useEffect(() => {
@@ -167,7 +170,14 @@ export function useScanQueue() {
     /** Set while a link away from the page waits for the merchant to choose. */
     leaving:
       blocker.state === "blocked"
-        ? { stay: () => blocker.reset(), leave: () => blocker.proceed() }
+        ? {
+            stay: () => {
+              blocker.reset();
+              // The admin's address already names the page that was refused.
+              void navigate(`${pathname}${search}${hash}`, { replace: true });
+            },
+            leave: () => blocker.proceed(),
+          }
         : null,
   };
 }

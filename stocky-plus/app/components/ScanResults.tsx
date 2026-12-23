@@ -1,4 +1,6 @@
+import { useEffect, useRef } from "react";
 import {
+  groupUnfinished,
   MAX_LISTED_REFUSALS,
   type ScanResult,
   type UnfinishedScan,
@@ -27,6 +29,18 @@ export function ScanResults({
   /** A link away from the page is waiting for the merchant's choice. */
   leaving?: { stay: () => void; leave: () => void } | null;
 }) {
+  // A held link must be seen: the choice sits where the merchant scans, which
+  // may be below the visible part of the page.
+  const notice = useRef<HTMLDivElement>(null);
+  const holding = leaving !== null;
+  useEffect(() => {
+    if (!holding) return;
+    const frame = window.requestAnimationFrame(() =>
+      notice.current?.scrollIntoView({ block: "center", behavior: "auto" }),
+    );
+    return () => window.cancelAnimationFrame(frame);
+  }, [holding]);
+
   return (
     <s-stack direction="block" gap="small-200">
       {pending > 0 && (
@@ -39,19 +53,22 @@ export function ScanResults({
         </div>
       )}
       {leaving && (
-        <s-banner tone="warning" heading="Scans are still being saved">
-          <s-paragraph>
-            Leaving now drops the {pending === 1 ? "scan" : `${pending} scans`}{" "}
-            that {pending === 1 ? "has" : "have"} not been sent. Stay until they
-            are saved.
-          </s-paragraph>
-          <s-button slot="primary-action" onClick={leaving.stay}>
-            Stay on this page
-          </s-button>
-          <s-button slot="secondary-actions" onClick={leaving.leave}>
-            Leave anyway
-          </s-button>
-        </s-banner>
+        <div ref={notice}>
+          <s-banner tone="warning" heading="Scans are still being saved">
+            <s-paragraph>
+              Leaving now drops the{" "}
+              {pending === 1 ? "scan" : `${pending} scans`} that{" "}
+              {pending === 1 ? "has" : "have"} not been saved. Stay until they
+              are saved.
+            </s-paragraph>
+            <s-button slot="primary-action" onClick={leaving.stay}>
+              Stay on this page
+            </s-button>
+            <s-button slot="secondary-actions" onClick={leaving.leave}>
+              Leave anyway
+            </s-button>
+          </s-banner>
+        </div>
       )}
       {leftOver.length > 0 && (
         <s-banner tone="warning" heading="Some scans were not finished">
@@ -61,12 +78,10 @@ export function ScanResults({
             themselves.
           </s-paragraph>
           <s-unordered-list>
-            {leftOver.map((entry, index) => (
-              <s-list-item key={`${entry.id}-${index}`}>
+            {groupUnfinished(leftOver).map((entry) => (
+              <s-list-item key={`${entry.sent}-${entry.code}`}>
                 {entry.code}
-                {entry.quantity !== "" && entry.quantity !== "1"
-                  ? ` × ${entry.quantity}`
-                  : ""}
+                {entry.units !== 1 ? ` × ${entry.units}` : ""}
                 {entry.sent
                   ? " — sent, no answer seen: it may have been counted"
                   : " — not sent"}
@@ -90,8 +105,11 @@ export function ScanResults({
             ))}
             {refused.length > MAX_LISTED_REFUSALS && (
               <s-list-item>
-                …and {refused.length - MAX_LISTED_REFUSALS} more codes that were
-                not counted.
+                …and {refused.length - MAX_LISTED_REFUSALS} more not counted:{" "}
+                {refused
+                  .slice(MAX_LISTED_REFUSALS)
+                  .map((entry) => entry.code)
+                  .join(", ")}
               </s-list-item>
             )}
           </s-unordered-list>

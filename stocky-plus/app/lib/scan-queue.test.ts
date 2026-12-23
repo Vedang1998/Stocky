@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   addScanResult,
+  groupUnfinished,
   leftOverKey,
   readUnfinished,
   scanStoreKey,
@@ -112,13 +113,20 @@ describe("unfinished scans kept across a reload", () => {
     const storage = memory();
     const mine = scanStoreKey("/app/stocktakes/1");
     writeUnfinished(storage, mine, [scan(1, true), scan(2, false)]);
-    expect(readUnfinished(storage, mine)).toEqual([scan(1, true), scan(2, false)]);
-    expect(readUnfinished(storage, scanStoreKey("/app/stocktakes/2"))).toEqual([]);
+    expect(readUnfinished(storage, mine)).toEqual([
+      scan(1, true),
+      scan(2, false),
+    ]);
+    expect(readUnfinished(storage, scanStoreKey("/app/stocktakes/2"))).toEqual(
+      [],
+    );
   });
 
   it("files a visit's list under one name whatever the address query is", () => {
     expect(scanStoreKey("/app/stocktakes/1")).not.toContain("shop");
-    expect(leftOverKey("/app/stocktakes/1")).not.toBe(scanStoreKey("/app/stocktakes/1"));
+    expect(leftOverKey("/app/stocktakes/1")).not.toBe(
+      scanStoreKey("/app/stocktakes/1"),
+    );
   });
 
   it("removes the entry once nothing is left", () => {
@@ -135,5 +143,21 @@ describe("unfinished scans kept across a reload", () => {
     expect(readUnfinished(storage, "k")).toEqual([]);
     storage.setItem("k", JSON.stringify([{ code: 5 }, scan(3, false)]));
     expect(readUnfinished(storage, "k")).toEqual([scan(3, false)]);
+  });
+});
+
+describe("groupUnfinished", () => {
+  it("adds up scans of one code and keeps sent and waiting apart", () => {
+    const scans: UnfinishedScan[] = [
+      { id: 1, code: "A", quantity: "1", sent: true },
+      { id: 2, code: "A", quantity: "2", sent: false },
+      { id: 3, code: "A", quantity: "3", sent: false },
+      { id: 4, code: "B", quantity: "", sent: false },
+    ];
+    expect(groupUnfinished(scans)).toEqual([
+      { code: "A", units: 1, sent: true },
+      { code: "A", units: 5, sent: false },
+      { code: "B", units: 1, sent: false },
+    ]);
   });
 });
