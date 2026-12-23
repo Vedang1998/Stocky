@@ -27,16 +27,19 @@ export function pickedCodes(
     .filter((code) => Object.hasOwn(names, code));
 }
 
-/** The variant title, when the name shown does not already say it. */
+/**
+ * The variant title, when the name shown does not already end in it. Shopify
+ * names a variant "Product - Variant"; a variant "S" is still shown for
+ * "Snowboard", which only contains the letter.
+ */
 export function showVariantTitle(item: {
   displayName: string;
   variantTitle: string;
 }) {
-  return (
-    item.variantTitle !== "" &&
-    item.variantTitle !== "Default Title" &&
-    !item.displayName.includes(item.variantTitle)
-  );
+  const title = item.variantTitle.trim();
+  if (title === "" || title === "Default Title") return false;
+  const name = item.displayName.trim();
+  return !(name === title || name.endsWith(` - ${title}`));
 }
 
 /**
