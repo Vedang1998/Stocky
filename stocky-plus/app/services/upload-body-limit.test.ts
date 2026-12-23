@@ -293,12 +293,13 @@ describe("every other page", () => {
       .sort();
 
     expect(asking).toEqual([
-      // The pages that take a file.
-      "routes/app.purchase-orders_.$id.tsx",
+      // The pages that take a file (the purchase order page's action is
+      // shared by its layouts, under services below).
       "routes/app.stocky-import.tsx",
       "routes/app.suppliers_.$id.tsx",
       // What carries their limit to the guard.
       "services/purchasing/actor.server.ts",
+      "services/purchasing/purchase-order-page.server.ts",
       "services/purchasing/upload-context.server.ts",
       "tenant/client-shop.server.ts",
       "tenant/require-admin-tenant.server.ts",

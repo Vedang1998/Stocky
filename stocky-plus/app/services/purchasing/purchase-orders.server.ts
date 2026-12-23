@@ -65,6 +65,7 @@ import {
   type PurchaseOrderLineRecord,
   type PurchaseOrderRecord,
 } from "./purchase-order-records.server";
+import { supplierLeadTime } from "./planning.server";
 import {
   assertVariantGids,
   resolveVariants,
@@ -558,10 +559,8 @@ export async function createPurchaseOrderDraft(
   const variants = await requireLiveVariants(db, variantGids, options.admin);
 
   // No date given (an empty form field included): today plus the supplier's
-  // lead time, its default first, then its measured average rounded up.
-  const leadTimeDays =
-    supplier.defaultLeadTimeDays ??
-    (supplier.leadTimeDays !== null ? Math.max(0, Math.ceil(supplier.leadTimeDays)) : null);
+  // lead time.
+  const { leadTimeDays } = supplierLeadTime(supplier);
   const expectedOn =
     input.expectedOn ??
     (leadTimeDays !== null && options.today ? addCalendarDays(options.today, leadTimeDays) : null);

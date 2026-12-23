@@ -1,5 +1,5 @@
 /**
- * Date display for purchasing pages. The locale is fixed and the time zone is
+ * Date and destination display for purchasing pages. The locale is fixed and the time zone is
  * passed in, so the server render and the browser produce the same text.
  */
 
@@ -39,4 +39,14 @@ export function formatMoment(
     }
   }
   return `${format("UTC")} UTC`;
+}
+
+/** Where an order is delivered; says so when that location is gone or inactive. */
+export function destinationName(order: {
+  location: { name: string; isActive: boolean } | null;
+}): string {
+  if (!order.location) return "A location that is no longer in Shopify";
+  return order.location.isActive
+    ? order.location.name
+    : `${order.location.name} (inactive)`;
 }
