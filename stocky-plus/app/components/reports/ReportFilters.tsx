@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { Form } from "react-router";
 
 import { FACET_ALL } from "../../lib/reports/params";
+import { CUT_LIST_NOTE } from "../../lib/list-cut-note";
 import {
   CUSTOM_RANGE_PRESET,
   RANGE_PRESETS,
@@ -57,7 +58,7 @@ export function ReportFilters({
   if (!hasControls) return null;
 
   return (
-    <s-section heading="Filters">
+    <s-section accessibilityLabel="Filters">
       <Form method="get" onKeyDown={submitOnEnter}>
         <input type="hidden" name="sort" value={table.sort.key} />
         <input type="hidden" name="dir" value={table.sort.direction} />
@@ -65,7 +66,12 @@ export function ReportFilters({
           <s-query-container>
             <s-grid
               gap="base"
-              gridTemplateColumns="@container (inline-size > 700px) 1fr 1fr 1fr 1fr, 1fr 1fr"
+              gridTemplateColumns={
+                preset === CUSTOM_RANGE_PRESET
+                  ? // Two date fields and the other choices need a row each on a phone.
+                    "@container (inline-size > 700px) 1fr 1fr 1fr 1fr, 1fr"
+                  : "@container (inline-size > 700px) 1fr 1fr 1fr 1fr, 1fr 1fr"
+              }
             >
               {report.usesDateRange && (
                 <s-select
@@ -117,6 +123,7 @@ export function ReportFilters({
                   label={facet.label}
                   name={facet.key}
                   value={facet.selected}
+                  {...(facet.cut ? { details: CUT_LIST_NOTE } : {})}
                 >
                   <s-option value={FACET_ALL}>All</s-option>
                   {facet.choices.map((choice) => (
@@ -128,19 +135,29 @@ export function ReportFilters({
               ))}
             </s-grid>
           </s-query-container>
-          <s-stack direction="inline" gap="base" alignItems="end">
-            {searchable && (
-              <s-search-field
-                label="Search"
-                name="q"
-                defaultValue={view.search}
-                placeholder={searchLabels.join(", ")}
-              />
-            )}
-            <s-button type="submit" variant="primary">
-              Apply
-            </s-button>
-          </s-stack>
+          <s-query-container>
+            <s-grid
+              gap="base"
+              alignItems="end"
+              gridTemplateColumns={
+                searchable
+                  ? "@container (inline-size > 700px) 1fr auto, 1fr"
+                  : "auto"
+              }
+            >
+              {searchable && (
+                <s-search-field
+                  label="Search"
+                  name="q"
+                  defaultValue={view.search}
+                  placeholder={searchLabels.join(", ")}
+                />
+              )}
+              <s-button type="submit" variant="primary">
+                Apply
+              </s-button>
+            </s-grid>
+          </s-query-container>
         </s-stack>
       </Form>
     </s-section>

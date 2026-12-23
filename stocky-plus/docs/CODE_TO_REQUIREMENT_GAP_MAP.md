@@ -12,10 +12,10 @@ Disposition legend: **Keep** · **Refactor** · **Rewrite** · **Remove** · **D
 | Branding | dashboard / billing / README | F-131 | Refactor | — | — | None | P0 public Stocky++ remnants in README/SETUP/workers log | Product for public name |
 | Catalog cache | `shopify-sync.server.ts` ingest | F-005, F-012, F-016 | Rewrite fields | Shopify | read_products | None | P0 missing vendor/price/cost/location qty | Cursor Phase 1 |
 | Sales facts | `SalesDailyAggregate` only | F-006 | Rewrite | Shopify→app facts | read_orders | None | P0 insufficient for refunds/edits/deletes | Cursor Phase 1 |
-| Forecast Last X | `forecasting.server.ts` | F-026 | Rewrite | App derived | — | Characterization (KNOWN-WRONG) | P0 OOS/LT/safety/30/14 formula | Cursor Phase 2 |
+| Forecast Last X | `lib/replenishment` parity engine | F-026 | Rewritten; old `forecasting.server.ts` formulas removed 2026-12-18 | App derived | — | — | — | Done |
 | Forecast other methods | — | F-027–F-031 | Missing | — | — | — | P0 | Cursor Phase 2–3 |
 | ABC/U | `runAbcAnalysis` | F-040 | Rewrite | App derived | — | Characterization (KNOWN-WRONG) | P0 90-day, no U, boundary bug | Cursor Phase 2 |
-| Buying Table | `app.buying-table.tsx` | F-039+ | Rebuild | Mixed | Premature Boolean | Char MOQ | P0 caps/N+1/MOQ/pack/gate | Cursor Phase 2 |
+| Buying Table | removed 2026-12-18 | F-039+ | Retired; replenishment worksheets replace it | — | — | — | — | Done |
 | Suppliers | routes + schema | F-017–F-024 | Refactor | App | — | None | P1 child shop columns | Cursor Phase 2 |
 | PO lifecycle | `app.purchase-orders.tsx` | F-046–F-056 | Refactor→rewrite ledger | App | — | Char display | P0 money Number; incomplete lifecycle | Cursor Phase 3 |
 | Receiving | PO + warehouse + landed-cost | F-057–F-064 | Freeze + rewrite | App→Shopify | write_inventory (unused) | Char receive fn | P0 no Shopify sync / dispositions | Cursor Phase 4 |
@@ -34,13 +34,13 @@ Disposition legend: **Keep** · **Refactor** · **Rewrite** · **Remove** · **D
 
 | Claim | Verified? | Evidence |
 |---|---|---|
-| Default forecast 30/14 with LT/safety/OOS | **Yes** | `forecasting.server.ts` defaults; schema `ShopSettings`; `.env.example` |
+| Default forecast 30/14 with LT/safety/OOS | No (removed 2026-12-18; unused `ShopSettings` columns remain) | — |
 | ABC 90 days + boundary/U issues | **Yes** | `runAbcAnalysis` −90 days; post-add cumulative; enum A/B/C only |
-| Buying Table caps + N+1 | **Yes** | `take: 50`; per-mapping `fetchInventoryLevels` |
+| Buying Table caps + N+1 | No (page retired 2026-12-18) | — |
 | Product sync missing fields | **Yes** | ingest sets title/sku/barcode/image/weight/inventoryItemId only |
 | Stocktake complete despite failed writes | **Was true; fixed Phase 0** | Route now leaves `IN_PROGRESS` on failures; writes kill-switched |
 | Schema lacks sales/receipt/audit facts | **Yes** | `prisma/schema.prisma` |
-| Premature subscription gate | **Yes** | Buying Table Boolean; `devActivate` removed (R-205); development uses `STOCKY_DEV_PLAN_OVERRIDE` |
+| Premature subscription gate | No (Buying Table retired 2026-12-18) | `devActivate` removed (R-205); development uses `STOCKY_DEV_PLAN_OVERRIDE` |
 | Public name/branding review | **Yes** | README/SETUP still Stocky++; UI heading softened |
 
 ## Pricing / AI gap (Phase 0 audit)
@@ -49,7 +49,7 @@ Disposition legend: **Keep** · **Refactor** · **Rewrite** · **Remove** · **D
 |---|---|---|
 | Plans | Hardcoded Essentials/Growth $29/$79 in route | Central entitlement service + versioned plan defs |
 | Shopify billing | `appSubscriptionCreate` path present | Adapter mapping to entitlement versions |
-| Gating | UI Boolean on Buying Table only | Server checks on routes/workers/exports/AI |
+| Gating | Server plan checks (Buying Table retired 2026-12-18) | Server checks on routes/workers/exports/AI |
 | Trial / downgrade / cancel | Not modeled | Explicit behaviors |
 | AI credits / provider cost / global budget | Absent | Pre-call authorization + ledger |
 | Unlimited AI | Not implemented (good) | Must never advertise |

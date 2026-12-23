@@ -220,6 +220,7 @@ export const action = async ({ request, params }: ActionFunctionArgs) => {
     if (quantity === null) {
       return {
         error: `Enter the scanned quantity as a whole number from 1 to ${MAX_COUNTED_QUANTITY.toLocaleString("en-US")}.`,
+        scannedAt: Date.now(),
       };
     }
     const result = await recordStocktakeScan(db, admin, {

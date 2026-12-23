@@ -316,66 +316,59 @@ export async function submitAdjustment(
     });
   }
 
+  // Both modes read Shopify's quantities first. Shopify accepts a change to
+  // an item it does not stock at the location, but keeps those units off the
+  // available count, so they could be neither sold nor moved (issue 288).
+  const readAvailable =
+    options.readAvailable ??
+    (admin ? createAvailableQuantityReader(admin) : null);
+  if (!readAvailable) {
+    return fail("Shopify could not be reached. Nothing was changed.");
+  }
+  let current: Map<string, number | null>;
+  try {
+    current = await readAvailable(
+      input.locationId,
+      resolved.map(({ variant }) => variant.inventoryItemId!),
+    );
+  } catch {
+    return fail(
+      "Shopify's current quantities could not be read. Nothing was changed. Try again in a moment.",
+    );
+  }
+
   const lines: InventoryOperationLineDraft[] = [];
-  if (mode === "ADJUST") {
-    for (const { variant, quantity } of resolved) {
-      lines.push({
-        inventoryItemId: variant.inventoryItemId!,
-        variantId: ledgerVariantId(variant.shopifyVariantId),
-        locationId: input.locationId,
-        delta: quantity,
-        changeFromQuantity: null,
-      });
-    }
-  } else {
-    const readAvailable =
-      options.readAvailable ??
-      (admin ? createAvailableQuantityReader(admin) : null);
-    if (!readAvailable) {
-      return fail("Shopify could not be reached. Nothing was changed.");
-    }
-    let current: Map<string, number | null>;
-    try {
-      current = await readAvailable(
-        input.locationId,
-        resolved.map(({ variant }) => variant.inventoryItemId!),
+  for (const { variant, quantity } of resolved) {
+    const available = current.get(variant.inventoryItemId!) ?? null;
+    if (available === null) {
+      details.push(
+        `${variant.title} is not stocked at this location in Shopify. Stock it there first, or adjust it at another location.`,
       );
-    } catch {
-      return fail(
-        "Shopify's current quantities could not be read. Nothing was changed. Try again in a moment.",
-      );
+      continue;
     }
-    for (const { variant, quantity } of resolved) {
-      const available = current.get(variant.inventoryItemId!) ?? null;
-      if (available === null) {
-        details.push(
-          `${variant.title} is not stocked at this location in Shopify. Stock it there first, or adjust it at another location.`,
-        );
-        continue;
-      }
-      if (available === quantity) continue;
-      lines.push({
-        inventoryItemId: variant.inventoryItemId!,
-        variantId: ledgerVariantId(variant.shopifyVariantId),
-        locationId: input.locationId,
-        delta: quantity - available,
-        // Refuse the change if Shopify's quantity moves before it lands.
-        changeFromQuantity: available,
-      });
-    }
-    if (details.length > 0) {
-      return fail("Some quantities could not be set. Nothing was changed.", {
-        details,
-      });
-    }
-    if (lines.length === 0) {
-      return {
-        ok: true,
-        operationId: null,
-        changedLineCount: 0,
-        alreadySubmitted: false,
-      };
-    }
+    if (mode === "SET" && available === quantity) continue;
+    lines.push({
+      inventoryItemId: variant.inventoryItemId!,
+      variantId: ledgerVariantId(variant.shopifyVariantId),
+      locationId: input.locationId,
+      delta: mode === "SET" ? quantity - available : quantity,
+      // A set refuses the change if Shopify's quantity moves before it lands.
+      changeFromQuantity: mode === "SET" ? available : null,
+    });
+  }
+  if (details.length > 0) {
+    return fail(
+      `Some quantities could not be ${mode === "SET" ? "set" : "changed"}. Nothing was changed.`,
+      { details },
+    );
+  }
+  if (lines.length === 0) {
+    return {
+      ok: true,
+      operationId: null,
+      changedLineCount: 0,
+      alreadySubmitted: false,
+    };
   }
 
   let operationId: string;
