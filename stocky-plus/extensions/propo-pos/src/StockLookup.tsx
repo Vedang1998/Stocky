@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "preact/hooks";
 import type { ResolvedVariant } from "./api-types";
 import { MESSAGES, lookupCode, lookupVariant, type LookupView } from "./lookup";
-import { LookupError, StockDetails, identifiers } from "./stock-views";
+import { LookupError, NotIncluded, StockDetails, identifiers } from "./stock-views";
 import { useScanner } from "./use-scanner";
 
 type ChooseView = Extract<LookupView, { kind: "choose" }>;
@@ -123,6 +123,8 @@ function LookupResult({
       );
     case "error":
       return <LookupError message={view.message} onRetry={onRetry} />;
+    case "not_included":
+      return <NotIncluded message={view.message} />;
     case "invalid":
       return (
         <s-banner heading="Nothing to look up" tone="warning">

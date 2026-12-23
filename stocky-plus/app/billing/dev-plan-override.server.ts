@@ -67,8 +67,7 @@ export function devPlanOverride(
 
 /**
  * A source that reports one active subscription to `plan`. Its 30-day periods
- * are counted from the Unix epoch, so every read in the same period agrees and
- * the plan's monthly limits are enforced as for a real subscription.
+ * are counted from the Unix epoch, so every read in the same period agrees.
  */
 export function devPlanOverrideSource(
   plan: SelfServePlan,

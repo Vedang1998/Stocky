@@ -20,11 +20,13 @@ import {
   type CanonicalApplyDb,
 } from "../../../lib/catalog-facts";
 import {
+  PRODUCT_VARIANTS_PER_READ,
   readInventoryItem,
   readInventoryLevelByPair,
   readLocation,
   readProduct,
   readProductVariant,
+  readProductVariants,
   readShopCurrencyCode,
   type CatalogAdminReadClient,
   type InventoryItemRead,
@@ -40,8 +42,9 @@ import type {
 } from "../../../lib/catalog-facts/apply/types";
 import {
   abandonDirectObservation,
-  allocateDirectResponseGeneration,
-  beginDirectObservation,
+  allocateDirectResponseGenerations,
+  beginDirectObservations,
+  type DirectObservationHandle,
 } from "../../../lib/catalog-facts/ingest/direct-observation";
 import {
   canonicalIdentityKeyForReceipt,
@@ -55,6 +58,7 @@ import { listProductVariantGids } from "../../../lib/catalog-facts/ingest/produc
 import { featureFlags } from "../../../lib/feature-flags.server";
 import { projectAppliedCanonicalFacts } from "./projection";
 import { writeCanonicalFactMetadata } from "./fact-diagnostics";
+import type { PresenceAuthorityDomain } from "./absence";
 import { reconcileCatalogDiagnostics } from "./diagnostic-reconciler";
 
 export const CATALOG_FACT_ATOMIC_WEBHOOK_TOPICS = [
@@ -88,6 +92,7 @@ export function isCatalogFactAtomicWebhookTopic(
 type RefetchDependencies = {
   readProduct: typeof readProduct;
   readVariant: typeof readProductVariant;
+  readVariants: typeof readProductVariants;
   readInventoryItem: typeof readInventoryItem;
   readInventoryLevel: typeof readInventoryLevelByPair;
   readLocation: typeof readLocation;
@@ -97,6 +102,7 @@ type RefetchDependencies = {
 const DEFAULT_READS: RefetchDependencies = {
   readProduct,
   readVariant: readProductVariant,
+  readVariants: readProductVariants,
   readInventoryItem,
   readInventoryLevel: readInventoryLevelByPair,
   readLocation,
@@ -170,128 +176,202 @@ export function resolveCatalogWebhookIdentity(
   };
 }
 
-async function readAndMap(
-  admin: CatalogAdminReadClient,
-  reads: RefetchDependencies,
-  input: {
-    authority: TenantAuthority;
-    topic: CatalogFactAtomicWebhookTopic;
-    payload: Record<string, unknown>;
-    identity: CanonicalFactIdentity;
-    durableJobId: string;
-    attemptId: string;
-    correlationId: string;
-    signalReceivedAt: Date;
-    signalDeliveryId: string;
-    leaseDurationMs: number;
-  },
-): Promise<DirectCanonicalObservation | { tombstoneHeld: true }> {
-  const handle = await beginDirectObservation(input.authority, {
-    identity: input.identity,
-    leaseDurationMs: input.leaseDurationMs,
-    durableJobId: input.durableJobId,
-    jobAttemptId: input.attemptId,
-    correlationId: input.correlationId,
-  });
-  let value:
-    | ProductRead
-    | ProductVariantRead
-    | InventoryItemRead
-    | InventoryLevelRead
-    | LocationRead
-    | null;
-  try {
-    if (input.identity.resourceKind === "Product") {
-      value = await reads.readProduct(admin, input.identity.shopifyGid);
-    } else if (input.identity.resourceKind === "ProductVariant") {
-      value = await reads.readVariant(admin, input.identity.shopifyGid);
-    } else if (input.identity.resourceKind === "InventoryItem") {
-      value = await reads.readInventoryItem(admin, input.identity.shopifyGid, {
-        includeUnitCost: true,
-      });
-    } else if (input.identity.resourceKind === "Location") {
-      value = await reads.readLocation(admin, input.identity.shopifyGid);
-    } else {
-      const levelIdentity = input.identity as Extract<
-        CanonicalFactIdentity,
-        { resourceKind: "InventoryLevel" }
-      >;
-      value = await reads.readInventoryLevel(admin, {
-        inventoryItemGid: levelIdentity.inventoryItemGid,
-        locationGid: levelIdentity.locationGid,
-      });
+type CatalogResourceRead =
+  | ProductRead
+  | ProductVariantRead
+  | InventoryItemRead
+  | InventoryLevelRead
+  | LocationRead
+  | null;
+
+type MappedRead = DirectCanonicalObservation | { tombstoneHeld: true };
+
+type RefetchReaderInput = Pick<
+  CatalogFactWebhookRefetchInput,
+  | "authority"
+  | "admin"
+  | "topic"
+  | "durableJobId"
+  | "attemptId"
+  | "correlationId"
+  | "signalReceivedAt"
+  | "signalDeliveryId"
+  | "leaseDurationMs"
+  | "reads"
+>;
+
+/**
+ * Reads resources from Shopify for one webhook job. A read is recorded before
+ * its request goes out, so that the applicator can tell which of two reads of
+ * the same resource is the newer one. `begun` collects every read that was
+ * mapped, for the caller to give back when the job fails.
+ */
+function createRefetchReader(
+  input: RefetchReaderInput,
+  begun: DirectCanonicalObservation[],
+) {
+  const reads = { ...DEFAULT_READS, ...input.reads };
+  let currency: Promise<string | null> | undefined;
+
+  const readValue = (
+    identity: CanonicalFactIdentity,
+  ): Promise<CatalogResourceRead> => {
+    switch (identity.resourceKind) {
+      case "Product":
+        return reads.readProduct(input.admin, identity.shopifyGid);
+      case "ProductVariant":
+        return reads.readVariant(input.admin, identity.shopifyGid);
+      case "InventoryItem":
+        return reads.readInventoryItem(input.admin, identity.shopifyGid, {
+          includeUnitCost: true,
+        });
+      case "Location":
+        return reads.readLocation(input.admin, identity.shopifyGid);
+      case "InventoryLevel":
+        return reads.readInventoryLevel(input.admin, {
+          inventoryItemGid: identity.inventoryItemGid,
+          locationGid: identity.locationGid,
+        });
     }
-  } catch (error) {
-    await abandonDirectObservation(input.authority, handle);
-    throw error;
-  }
-
-  const isAbsence = value == null;
-  if (isAbsence && !featureFlags.pr5AbsenceTombstone()) {
-    // Server-side destructive gate immediately before an ABSENT observation
-    // could reach the canonical applicator.
-    await abandonDirectObservation(input.authority, handle);
-    return { tombstoneHeld: true };
-  }
-
-  const responseGeneration = await allocateDirectResponseGeneration(
-    input.authority,
-  );
-  const mapperBase = {
-    handle,
-    responseGeneration,
-    observedAt: new Date(),
-    sourceKind:
-      input.topic === "inventory_levels/disconnect"
-        ? ("DISCONNECT_WEBHOOK" as const)
-        : input.topic.endsWith("/delete")
-          ? ("DELETE_WEBHOOK" as const)
-          : ("INCREMENTAL_REFETCH" as const),
-    durableJobId: input.durableJobId,
-    signalReceivedAt: input.signalReceivedAt,
-    signalTopic: input.topic,
-    signalDeliveryId: input.signalDeliveryId,
   };
 
-  try {
-    if (input.identity.resourceKind === "Product") {
-      return mapDirectProduct({
-        ...mapperBase,
-        value: value as ProductRead | null,
-      });
-    }
-    if (input.identity.resourceKind === "ProductVariant") {
-      const currencyCode = await reads.readCurrency(admin);
-      if (!currencyCode) {
-        throw new Error("shop_currency_missing");
+  const map = async (
+    handle: DirectObservationHandle,
+    responseGeneration: bigint,
+    value: CatalogResourceRead,
+  ): Promise<DirectCanonicalObservation> => {
+    const mapperBase = {
+      handle,
+      responseGeneration,
+      observedAt: new Date(),
+      sourceKind:
+        input.topic === "inventory_levels/disconnect"
+          ? ("DISCONNECT_WEBHOOK" as const)
+          : input.topic.endsWith("/delete")
+            ? ("DELETE_WEBHOOK" as const)
+            : ("INCREMENTAL_REFETCH" as const),
+      durableJobId: input.durableJobId,
+      signalReceivedAt: input.signalReceivedAt,
+      signalTopic: input.topic,
+      signalDeliveryId: input.signalDeliveryId,
+    };
+    switch (handle.identity.resourceKind) {
+      case "Product":
+        return mapDirectProduct({
+          ...mapperBase,
+          value: value as ProductRead | null,
+        });
+      case "ProductVariant": {
+        currency ??= reads.readCurrency(input.admin);
+        const currencyCode = await currency;
+        if (!currencyCode) {
+          throw new Error("shop_currency_missing");
+        }
+        return mapDirectVariant({
+          ...mapperBase,
+          value: value as ProductVariantRead | null,
+          currencyCode,
+        });
       }
-      return mapDirectVariant({
-        ...mapperBase,
-        value: value as ProductVariantRead | null,
-        currencyCode,
-      });
+      case "InventoryItem":
+        return mapDirectInventoryItem({
+          ...mapperBase,
+          value: value as InventoryItemRead | null,
+          unitCostAccess: "QUERY_ERROR_ISOLATED",
+        });
+      case "Location":
+        return mapDirectLocation({
+          ...mapperBase,
+          value: value as LocationRead | null,
+        });
+      case "InventoryLevel":
+        return mapDirectInventoryLevel({
+          ...mapperBase,
+          value: value as InventoryLevelRead | null,
+        });
     }
-    if (input.identity.resourceKind === "InventoryItem") {
-      return mapDirectInventoryItem({
-        ...mapperBase,
-        value: value as InventoryItemRead | null,
-        unitCostAccess: "QUERY_ERROR_ISOLATED",
-      });
+  };
+
+  const readTogether = async (
+    identities: readonly CanonicalFactIdentity[],
+    fetchValues: () => Promise<CatalogResourceRead[]>,
+  ): Promise<MappedRead[]> => {
+    const open = new Set(
+      await beginDirectObservations(
+        input.authority,
+        identities.map((identity) => ({
+          identity,
+          leaseDurationMs: input.leaseDurationMs,
+          durableJobId: input.durableJobId,
+          jobAttemptId: input.attemptId,
+          correlationId: input.correlationId,
+        })),
+      ),
+    );
+    try {
+      const handles = [...open];
+      const values = await fetchValues();
+      const generations = await allocateDirectResponseGenerations(
+        input.authority,
+        handles.length,
+      );
+      const mapped: MappedRead[] = [];
+      for (const [index, handle] of handles.entries()) {
+        const value = values[index] ?? null;
+        if (value == null && !featureFlags.pr5AbsenceTombstone()) {
+          // Server-side destructive gate immediately before an ABSENT
+          // observation could reach the canonical applicator.
+          open.delete(handle);
+          await abandonDirectObservation(input.authority, handle);
+          mapped.push({ tombstoneHeld: true });
+          continue;
+        }
+        const observation = await map(handle, generations[index]!, value);
+        open.delete(handle);
+        begun.push(observation);
+        mapped.push(observation);
+      }
+      return mapped;
+    } catch (error) {
+      for (const handle of open) {
+        // One that cannot be given back now ends with its lease.
+        await abandonDirectObservation(input.authority, handle).catch(
+          () => undefined,
+        );
+      }
+      throw error;
     }
-    if (input.identity.resourceKind === "Location") {
-      return mapDirectLocation({
-        ...mapperBase,
-        value: value as LocationRead | null,
-      });
-    }
-    return mapDirectInventoryLevel({
-      ...mapperBase,
-      value: value as InventoryLevelRead | null,
-    });
-  } catch (error) {
-    await abandonDirectObservation(input.authority, handle);
-    throw error;
-  }
+  };
+
+  return {
+    async read(identity: CanonicalFactIdentity): Promise<MappedRead> {
+      const [mapped] = await readTogether([identity], async () => [
+        await readValue(identity),
+      ]);
+      return mapped!;
+    },
+    /** The variants that still exist, in pages of one request each. */
+    async *readVariantPages(
+      gids: readonly string[],
+    ): AsyncGenerator<DirectCanonicalObservation[]> {
+      for (
+        let start = 0;
+        start < gids.length;
+        start += PRODUCT_VARIANTS_PER_READ
+      ) {
+        const page = gids.slice(start, start + PRODUCT_VARIANTS_PER_READ);
+        const mapped = await readTogether(
+          page.map((shopifyGid) => ({
+            shopId: input.authority.shopId,
+            resourceKind: "ProductVariant" as const,
+            shopifyGid,
+          })),
+          () => reads.readVariants(input.admin, page),
+        );
+        yield mapped.flatMap((item) => ("tombstoneHeld" in item ? [] : [item]));
+      }
+    },
+  };
 }
 
 export function catalogRefetchApplicationDigest(input: {
@@ -313,7 +393,7 @@ export function catalogRefetchApplicationDigest(input: {
 
 function healthDomainForIdentity(
   identity: CanonicalFactIdentity,
-): "catalog" | "locations" | "inventory_levels" {
+): PresenceAuthorityDomain {
   return identity.resourceKind === "Location"
     ? "locations"
     : identity.resourceKind === "InventoryLevel"
@@ -343,10 +423,10 @@ export function catalogRefetchRetryDelayMs(attemptNumber: number): number {
 }
 
 /**
- * Shopify returned a live resource but the applicator stored no fact for it:
- * another read of the same resource is still in flight or finished while this
- * one was running, or the response was incomplete. Nothing is recorded as
- * applied, so the job runs again with a fresh read.
+ * What Shopify returned was not stored: an older read of the same resource is
+ * still in flight, or a live resource got no fact because another read finished
+ * while this one was running or the response was incomplete. Nothing is
+ * recorded as applied, so the job runs again with a fresh read.
  */
 export class CatalogFactNotStoredError extends Error {
   readonly code = "catalog_fact_not_stored";
@@ -434,9 +514,7 @@ async function hasCanonicalFact(
 async function readMissingParents(
   db: TenantDb,
   observations: readonly DirectCanonicalObservation[],
-  read: (
-    identity: CanonicalFactIdentity,
-  ) => Promise<DirectCanonicalObservation | { tombstoneHeld: true }>,
+  read: (identity: CanonicalFactIdentity) => Promise<MappedRead>,
 ): Promise<DirectCanonicalObservation[]> {
   const queued = new Set(
     observations.map((item) => canonicalIdentityKeyForReceipt(item.identity)),
@@ -557,8 +635,8 @@ async function applyChunkWithReceipt(
                 // Throwing rolls the receipt back with the rest, so the retry
                 // is a real second attempt and not an "already applied" no-op.
                 if (
-                  item.existenceKind === "LIVE_REFETCH" &&
-                  row.factId == null
+                  row.outcome === "blocked" ||
+                  (item.existenceKind === "LIVE_REFETCH" && row.factId == null)
                 ) {
                   throw new CatalogFactNotStoredError(
                     item.identity,
@@ -624,11 +702,22 @@ export type CatalogFactWebhookRefetchInput = {
   canonicalBatchSize: number;
   configuredWorstCaseConcurrentCanonicalTransactions: number;
   reads?: Partial<RefetchDependencies>;
+  /** Brings the stored sync health up to date after the change was applied. */
+  refreshDiagnostics?: (
+    authority: TenantAuthority,
+    domain: PresenceAuthorityDomain,
+  ) => unknown;
 };
 
 export type CatalogFactWebhookRefetchResult = {
-  applicationStatus: "applied" | "already_applied" | "tombstone_held";
+  applicationStatus:
+    | "applied"
+    | "already_applied"
+    | "tombstone_held"
+    | "covered_by_later_read";
   canonicalOutcome?: string;
+  /** Kept with the job's attempt; read by isCoveredByLaterRead. */
+  coversEarlierChanges?: boolean;
 };
 
 export async function applyCatalogFactWebhookRefetch(
@@ -641,6 +730,51 @@ export async function applyCatalogFactWebhookRefetch(
     await abandonUnfinishedObservations(input.authority, begun);
     throw error;
   }
+}
+
+/** Allows for clocks of two servers that are not quite the same. */
+const LATER_READ_MARGIN_MS = 5_000;
+
+/**
+ * Shopify sends one webhook per change, and a job reads the resource as it is
+ * now, not as it was at the change. So when webhooks of one product have piled
+ * up, the first job to run brings in all of the changes, and the others have
+ * nothing left to do: true when a job of the same kind began to read the
+ * resource after this webhook had arrived, and stored all that it read. Deletes
+ * and disconnects always run, because they also record what the signal said.
+ */
+async function isCoveredByLaterRead(
+  input: CatalogFactWebhookRefetchInput,
+  db: TenantDb,
+  identity: CanonicalFactIdentity,
+): Promise<boolean> {
+  const [resource, change] = input.topic.split("/");
+  if (change === "delete" || change === "disconnect") return false;
+  const later = await db.catalogObservationInFlight.findFirst({
+    where: {
+      ...identity,
+      lifecycleState: "COMPLETED",
+      createdAt: {
+        gt: new Date(input.signalReceivedAt.getTime() + LATER_READ_MARGIN_MS),
+      },
+      durableJobId: { not: null },
+    },
+    orderBy: { createdAt: "desc" },
+    select: { durableJobId: true },
+  });
+  if (!later) return false;
+  const attempt = await getControlPlanePrisma().jobAttempt.findFirst({
+    where: {
+      durableJobId: later.durableJobId,
+      shopId: input.authority.shopId,
+      outcome: "SUCCEEDED",
+      resultMetadata: { path: ["coversEarlierChanges"], equals: true },
+      // A job of another kind may have read the product without its variants.
+      durableJob: { jobType: { startsWith: `webhook:${resource}/` } },
+    },
+    select: { id: true },
+  });
+  return attempt != null;
 }
 
 async function refetchAndApply(
@@ -663,54 +797,15 @@ async function refetchAndApply(
     input.topic,
     input.payload,
   );
-  const reads = { ...DEFAULT_READS, ...input.reads };
-  const read = async (target: CanonicalFactIdentity) => {
-    const mapped = await readAndMap(input.admin, reads, {
-      ...input,
-      identity: target,
-    });
-    if (!("tombstoneHeld" in mapped)) begun.push(mapped);
-    return mapped;
-  };
-  const observation = await read(identity);
-  const observations: DirectCanonicalObservation[] =
-    "tombstoneHeld" in observation ? [] : [observation];
-
-  if (
-    identity.resourceKind === "Product" &&
-    observations[0]?.existenceKind === "LIVE_REFETCH"
-  ) {
-    // Webhook bodies include at most 100 variant GIDs and are never the
-    // complete identity set. Paginate authoritative variant IDs, then refetch.
-    const variantGids = await listProductVariantGids(
-      input.admin,
-      identity.shopifyGid,
-    );
-    for (const variantGid of variantGids) {
-      const mappedVariant = await read({
-        shopId: input.authority.shopId,
-        resourceKind: "ProductVariant",
-        shopifyGid: variantGid,
-      });
-      if ("tombstoneHeld" in mappedVariant) continue;
-      observations.push(mappedVariant);
-    }
-  }
-
+  const refreshDiagnostics =
+    input.refreshDiagnostics ?? reconcileCatalogDiagnostics;
   const db = createTenantDb(input.authority);
-  const parents = await readMissingParents(db, observations, read);
+  if (await isCoveredByLaterRead(input, db, identity)) {
+    return { applicationStatus: "covered_by_later_read" };
+  }
+  const reader = createRefetchReader(input, begun);
+  const observation = await reader.read(identity);
 
-  const payloadDigest =
-    input.applicationPayloadDigest ??
-    catalogRefetchApplicationDigest({
-      applyingDurableJobId: input.durableJobId,
-      topic: input.topic,
-      shopId: input.authority.shopId,
-      resolvedIdentities:
-        observations.length > 0
-          ? observations.map((item) => item.identity)
-          : [identity],
-    });
   if ("tombstoneHeld" in observation) {
     const marked = await writeCanonicalFactMetadata(input.authority, {
       identity,
@@ -747,12 +842,19 @@ async function refetchAndApply(
           sourceJobType: `webhook:${input.topic}`,
           rootDurableJobId: input.rootDurableJobId,
           applyingDurableJobId: input.durableJobId,
-          payloadDigest,
+          payloadDigest:
+            input.applicationPayloadDigest ??
+            catalogRefetchApplicationDigest({
+              applyingDurableJobId: input.durableJobId,
+              topic: input.topic,
+              shopId: input.authority.shopId,
+              resolvedIdentities: [identity],
+            }),
         },
         async () => ({ tombstoneHeld: true as const }),
       ),
     );
-    await reconcileCatalogDiagnostics(
+    await refreshDiagnostics(
       input.authority,
       healthDomainForIdentity(identity),
     );
@@ -766,62 +868,78 @@ async function refetchAndApply(
     throw new Error("catalog_refetch_batch_size_invalid");
   }
   const stored: CanonicalFactIdentity[] = [];
-  const keepStored = (
+  let coversEarlierChanges = true;
+  const apply = async (
     chunk: readonly DirectCanonicalObservation[],
-    applied: AppliedChunk,
-  ) => {
-    if (applied.status === "already_applied") {
-      stored.push(...chunk.map((item) => item.identity));
-      return;
-    }
-    for (const row of applied.results) {
-      if (row.factId != null) stored.push(row.identity);
-    }
-  };
-
-  // Each parent has its own receipt, keyed by what it is rather than by its
-  // position, because a retry may find some of them already in place.
-  for (const parent of parents) {
-    keepStored(
-      [parent],
-      await applyChunkWithReceipt(
-        input,
-        db,
-        [parent],
-        `${input.applicationKey}:catalog-facts:parent:${canonicalIdentityKeyForReceipt(parent.identity)}`,
-      ),
-    );
-  }
-
-  const orderedObservations = RESOURCE_KIND_APPLY_ORDER.flatMap((kind) =>
-    observations.filter(
-      (candidate) => candidate.identity.resourceKind === kind,
-    ),
-  );
-  let applicationStatus: "applied" | "already_applied" = "already_applied";
-  let canonicalOutcome: string | undefined;
-  for (
-    let start = 0;
-    start < orderedObservations.length;
-    start += input.canonicalBatchSize
-  ) {
-    const chunk = orderedObservations.slice(
-      start,
-      start + input.canonicalBatchSize,
-    );
+    applicationKey: string,
+  ): Promise<AppliedChunk> => {
     const applied = await applyChunkWithReceipt(
       input,
       db,
       chunk,
-      `${input.applicationKey}:catalog-facts:${start}`,
+      `${input.applicationKey}:catalog-facts:${applicationKey}`,
     );
-    if (applied.status === "applied") applicationStatus = "applied";
-    keepStored(chunk, applied);
-    canonicalOutcome ??= applied.results[0]?.outcome;
+    if (applied.status === "already_applied") {
+      stored.push(...chunk.map((item) => item.identity));
+      // How the earlier attempt ended for these is not known here.
+      coversEarlierChanges = false;
+    } else {
+      for (const row of applied.results) {
+        if (row.factId != null) stored.push(row.identity);
+        coversEarlierChanges &&=
+          (row.outcome === "applied" || row.outcome === "noop") &&
+          row.diagnosticState == null;
+      }
+    }
+    return applied;
+  };
+
+  // Each parent has its own receipt, keyed by what it is rather than by its
+  // position, because a retry may find some of them already in place.
+  for (const parent of await readMissingParents(
+    db,
+    [observation],
+    reader.read,
+  )) {
+    await apply(
+      [parent],
+      `parent:${canonicalIdentityKeyForReceipt(parent.identity)}`,
+    );
+  }
+  const applied = await apply([observation], "resource");
+  let applicationStatus = applied.status;
+
+  if (
+    identity.resourceKind === "Product" &&
+    observation.existenceKind === "LIVE_REFETCH"
+  ) {
+    // Webhook bodies include at most 100 variant GIDs and are never the
+    // complete identity set. Paginate authoritative variant IDs, then refetch.
+    // A page is stored before the next one is read: a product can have
+    // thousands of variants, and a read has to be applied within its lease.
+    const variantGids = await listProductVariantGids(
+      input.admin,
+      identity.shopifyGid,
+    );
+    for await (const page of reader.readVariantPages(variantGids)) {
+      for (
+        let start = 0;
+        start < page.length;
+        start += input.canonicalBatchSize
+      ) {
+        const chunk = page.slice(start, start + input.canonicalBatchSize);
+        // Keyed by the variants in it: a retry may find others in the product.
+        const { status } = await apply(
+          chunk,
+          `variants:${digestCanonicalJson(chunk.map((item) => canonicalIdentityKeyForReceipt(item.identity)))}`,
+        );
+        if (status === "applied") applicationStatus = "applied";
+      }
+    }
   }
 
   if (
-    observations[0]?.existenceKind === "LIVE_REFETCH" &&
+    observation.existenceKind === "LIVE_REFETCH" &&
     (input.topic.endsWith("/delete") ||
       input.topic === "inventory_levels/disconnect")
   ) {
@@ -838,12 +956,13 @@ async function refetchAndApply(
     authority: input.authority,
     canonicalIdentities: stored,
   });
-  await reconcileCatalogDiagnostics(
+  await refreshDiagnostics(
     input.authority,
     healthDomainForIdentity(identity),
   );
   return {
     applicationStatus,
-    canonicalOutcome,
+    canonicalOutcome: applied.results[0]?.outcome,
+    coversEarlierChanges,
   };
 }

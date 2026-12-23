@@ -510,6 +510,22 @@ export const ACCESS_EXCEPTIONS: AccessException[] = [
       "Retain while the sync-integration suite requires disposable fixtures",
   },
   {
+    id: "EX-SYNC-TEST-WEBHOOK-BACKLOG-001",
+    path: "app/sync/__tests__/webhook-backlog.test.ts",
+    category: "migration_tests",
+    reason:
+      "Issue #363 webhook backlog dispatch and claim plan regression test on the disposable PostgreSQL harness",
+    permittedModelsOrOperations: [
+      "PrismaClient construction for test DB lifecycle",
+      "TRUNCATE via raw SQL in beforeEach",
+      "ANALYZE and EXPLAIN of the fair-claim statement via raw SQL",
+    ],
+    productionRuntime: "no",
+    owner: "phase-1-pr4-sync-control-plane",
+    expirationPhaseOrRemovalCondition:
+      "Retain while the sync-integration suite requires disposable fixtures",
+  },
+  {
     id: "EX-SYNC-TEST-REDELIVERY-001",
     path: "app/sync/__tests__/durable-job-redelivery.test.ts",
     category: "migration_tests",

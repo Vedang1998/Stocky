@@ -13,7 +13,6 @@ import {
   completeVariantData,
   resetF3Rows,
   setupF3Database,
-  SHOP_A,
 } from "./pr5-f3-test-helpers";
 
 type State = "PROJECTION_PENDING" | "HEALTHY" | "DEGRADED";
@@ -112,6 +111,12 @@ describe("copying synced facts for a store of any size", () => {
     return { variants, locationIds };
   }
 
+  function countLevels(state: State): Promise<number> {
+    return prisma.shopifyInventoryLevelFact.count({
+      where: { compatibilityProjectionState: state },
+    });
+  }
+
   async function countState(state: State): Promise<number> {
     const where = { compatibilityProjectionState: state };
     const counts = await Promise.all([
@@ -138,17 +143,9 @@ describe("copying synced facts for a store of any size", () => {
     expect(await countState("PROJECTION_PENDING")).toBe(0);
     expect(await countState("DEGRADED")).toBe(0);
     expect(await prisma.shopifyVariantCache.count()).toBe(1200);
-    expect(await prisma.inventorySnapshot.count()).toBe(2400);
-    const wrong = await prisma.$queryRaw<Array<{ count: number }>>`
-      SELECT count(*)::int AS count
-      FROM "ShopifyInventoryLevelFact" fact
-      JOIN "ShopifyInventoryItemFact" item
-        ON item."shopifyGid" = fact."inventoryItemGid"
-      LEFT JOIN "InventorySnapshot" snap
-        ON snap."shopifyVariantId" = item."shopifyVariantGid"
-       AND snap."locationId" = fact."locationGid"
-      WHERE snap."quantityAvailable" IS DISTINCT FROM fact."availableQuantity"`;
-    expect(wrong[0]?.count).toBe(0);
+    expect(await countLevels("HEALTHY")).toBe(2400);
+    // Screens read the levels themselves; no copy of them is kept (#364).
+    expect(await prisma.inventorySnapshot.count()).toBe(0);
   });
 
   it("copies everything that shows one changed product, item or location", async () => {
@@ -182,7 +179,7 @@ describe("copying synced facts for a store of any size", () => {
       ],
     });
     expect(location).toMatchObject({ status: "SUCCEEDED", projected: 260 });
-    expect(await prisma.inventorySnapshot.count()).toBe(260);
+    expect(await countLevels("PROJECTION_PENDING")).toBe(0);
 
     const item = await projectAppliedCanonicalFacts({
       authority,
@@ -234,12 +231,12 @@ describe("copying synced facts for a store of any size", () => {
 
     expect(result).toMatchObject({ failed: 1, finished: true });
     expect(await countState("DEGRADED")).toBe(1);
-    expect(await prisma.inventorySnapshot.count()).toBe(599);
+    expect(await countLevels("HEALTHY")).toBe(599);
     expect(
-      await prisma.inventorySnapshot.count({
-        where: { shopifyVariantId: "gid://shopify/ProductVariant/10007" },
+      await prisma.shopifyInventoryLevelFact.findUnique({
+        where: { id: "level-10007-1" },
       }),
-    ).toBe(0);
+    ).toMatchObject({ compatibilityProjectionState: "DEGRADED" });
   });
 
   it("recovers a store left with locations and levels marked pending or failed", async () => {
@@ -264,15 +261,13 @@ describe("copying synced facts for a store of any size", () => {
       finished: true,
     });
     expect(await countState("DEGRADED")).toBe(0);
-    expect(await prisma.inventorySnapshot.count()).toBe(450);
+    expect(await countLevels("HEALTHY")).toBe(450);
   });
 
-  it("reads zero everywhere a deleted variant was stocked", async () => {
+  it("takes a deleted variant off the product list and writes no stock copy", async () => {
     await seedStore({ products: 1, variantsPerProduct: 1, locations: 3 });
-    await recoverPendingCompatibilityProjection({
-      authority,
-      now: new Date("2026-09-01T12:00:00Z"),
-    });
+    await recoverPendingCompatibilityProjection({ authority });
+    expect(await prisma.shopifyVariantCache.count()).toBe(1);
     await prisma.shopifyVariantFact.updateMany({
       data: {
         existenceState: "ABSENT",
@@ -283,19 +278,12 @@ describe("copying synced facts for a store of any size", () => {
       },
     });
 
-    await recoverPendingCompatibilityProjection({
-      authority,
-      now: new Date("2026-09-02T12:00:00Z"),
-    });
+    await recoverPendingCompatibilityProjection({ authority });
 
     expect(await prisma.shopifyVariantCache.count()).toBe(0);
-    const today = await prisma.inventorySnapshot.findMany({
-      where: { snapshotDate: new Date("2026-09-02T00:00:00Z") },
-    });
-    expect(today).toHaveLength(3);
-    expect(today.every((row) => row.quantityAvailable === 0)).toBe(true);
-    expect(today.every((row) => row.shop === SHOP_A)).toBe(true);
-    expect(today.every((row) => row.shopId === shopAId)).toBe(true);
+    expect(await prisma.inventorySnapshot.count()).toBe(0);
+    expect(await countState("PROJECTION_PENDING")).toBe(0);
+    expect(await countState("DEGRADED")).toBe(0);
   });
 
   it("copies the newer title when a product changes while its page is being copied", async () => {

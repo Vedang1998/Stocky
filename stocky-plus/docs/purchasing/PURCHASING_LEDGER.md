@@ -274,7 +274,11 @@ Lines can be imported into an order whose lines are editable from a CSV file
 (`app/services/purchasing/line-import.server.ts`, intent `importLines`): a
 Quantity column and a Variant ID, Barcode or SKU column (looked up in that
 order, exact match, live variants of this shop only), with an optional Unit
-cost. The file is at most 1 MB and 1,000 rows. Every row is checked first;
+cost. A column named only "Variant" counts as the ID when the file has no SKU
+or Barcode column. The file is at most 1 MB and 1,000 rows, saved as UTF-8,
+with columns separated by commas, semicolons or tabs (its header line decides).
+Costs use a decimal point. The supplier price list and purchase orders imports
+read files the same way. Every row is checked first;
 if any row is malformed, unknown or matches several products, nothing is added
 and the first ten problems are listed by row. Rows go through
 `addPurchaseOrderLines` at the version the page showed, so a product already
