@@ -10,8 +10,7 @@
  * has been sent or ordered, only a change that raises the spend asks again,
  * and until then nothing more can be received on it (`recheckApproval`).
  *
- * Nobody approves their own work: the approver is a staff member who neither
- * created the order nor changed it since it was last approved.
+ * Nobody approves their own work (`orderAuthors`).
  *
  * Every change of the setting is recorded with who made it. Turning approvals
  * on needs a plan with `workflow.approvals`; turning them off is always
@@ -25,7 +24,6 @@ import {
   receivingDenial,
   type PurchaseOrderStatus,
 } from "../../lib/purchasing/status";
-import { toShopCurrency } from "../../lib/purchasing/totals";
 import { writeSettings } from "../../lib/replenishment/settings.server";
 import type { PurchasingActor } from "./actor.server";
 import { PurchasingError } from "./errors";
@@ -148,24 +146,23 @@ export function parseApprovalPolicyForm(
 }
 
 /**
- * Whether the order's total is one the policy covers. An order in another
- * currency with no exchange rate cannot be compared with the minimum, so it is.
+ * Whether the order's total is one the policy covers. One in another currency
+ * than the minimum always is: the exchange rate is typed by whoever makes the
+ * order, so it must not decide whether someone else looks at it.
  */
 function reachesMinimum(po: PurchaseOrderRecord, policy: ApprovalPolicy): boolean {
-  if (policy.minimum === null) return true;
-  const total = toShopCurrency(
-    totalsFor(po).totalAmount,
-    po.exchangeRate,
-    po.currency === policy.currency,
+  return (
+    policy.minimum === null ||
+    po.currency !== policy.currency ||
+    totalsFor(po).totalAmount.gte(policy.minimum)
   );
-  return total === null || total.gte(policy.minimum);
 }
 
 /** Whether the policy asks for an approval on this order now. */
 export function needsApproval(po: PurchaseOrderRecord, policy: ApprovalPolicy): boolean {
   if (!policy.required || po.archivedAt !== null) return false;
   if (po.approvalRequired && isIncoming(po.status)) return true;
-  return AWAITING_ORDER.includes(po.status) && (po.approvalRequired || reachesMinimum(po, policy));
+  return AWAITING_ORDER.includes(po.status) && reachesMinimum(po, policy);
 }
 
 export function isApproved(po: Pick<PurchaseOrderRecord, "version" | "approvedVersion">): boolean {
@@ -197,6 +194,16 @@ function raisesSpend(before: PurchaseOrderRecord, after: PurchaseOrderRecord): b
 }
 
 /**
+ * What an edit to a sent or ordered order did to its approval, kept with the
+ * edit's history event. A draft's edits carry none of it.
+ */
+type ApprovalEffect = {
+  spendRaised?: boolean;
+  /** The order was not waiting for an approval, and this edit made it wait. */
+  approvalAsked?: true;
+};
+
+/**
  * Settle the approval after an edit, inside the edit's transaction. `before`
  * is the order as it was claimed, `after` as the edit left it.
  *
@@ -205,36 +212,34 @@ function raisesSpend(before: PurchaseOrderRecord, after: PurchaseOrderRecord): b
  *   order's new total.
  * - Any other change to a sent or ordered order, such as cancelling units or
  *   a new expected date, keeps the approval.
- * - A draft the minimum covers stays covered when its exchange rate is
- *   lowered or removed, so the rate cannot take it out of the rule.
  */
 export async function recheckApproval(
   tx: TenantDb,
   before: PurchaseOrderRecord,
   after: PurchaseOrderRecord,
-): Promise<void> {
-  const draft = before.status === "DRAFT";
+): Promise<ApprovalEffect> {
+  const placed = before.status !== "DRAFT";
   const raised = raisesSpend(before, after);
   const data: Record<string, unknown> = {};
+  const effect: ApprovalEffect = placed ? { spendRaised: raised } : {};
   if (raised) {
     if (before.approvedVersion !== null) {
       Object.assign(data, { approvedVersion: null, approvedAt: null, approvedByUserId: null });
     }
-  } else if (!draft && isApproved(before) && !isApproved(after)) {
-    data.approvedVersion = after.version;
-  }
-
-  const rateChanged =
-    before.exchangeRate !== null && !after.exchangeRate?.equals(before.exchangeRate);
-  if (!after.approvalRequired && (draft ? rateChanged : raised)) {
-    const policy = await getApprovalPolicy(tx);
-    if (policy.required && reachesMinimum(draft ? before : after, policy)) {
-      data.approvalRequired = true;
+    if (placed && !after.approvalRequired) {
+      const policy = await getApprovalPolicy(tx);
+      if (policy.required && reachesMinimum(after, policy)) {
+        data.approvalRequired = true;
+        effect.approvalAsked = true;
+      }
     }
+  } else if (placed && isApproved(before) && !isApproved(after)) {
+    data.approvedVersion = after.version;
   }
   if (Object.keys(data).length > 0) {
     await tx.purchaseOrder.update({ where: { id: after.id }, data });
   }
+  return effect;
 }
 
 /** Why a delivery cannot be received against the order now, or null when it can. */
@@ -243,14 +248,19 @@ export async function receivingBlockedReason(
   po: PurchaseOrderRecord,
 ): Promise<string | null> {
   const denial = receivingDenial(lifecycleStateOf(po));
-  if (denial || !po.approvalRequired || isApproved(po)) return denial;
+  if (denial || !po.approvalRequired) return denial;
   const policy = await getApprovalPolicy(db);
   return policy.required ? RECEIVING_NEEDS_APPROVAL_MESSAGE : null;
 }
 
+const detailsOf = (event: PurchasingEventRecord) =>
+  (event.details ?? {}) as Record<string, unknown> & ApprovalEffect;
+
 /** Whether a history event changed what is being approved. */
 function changesOrder(event: PurchasingEventRecord): boolean {
-  const details = (event.details ?? {}) as Record<string, unknown>;
+  const details = detailsOf(event);
+  // On a sent or ordered order only a raise is up for approval.
+  if (details.spendRaised !== undefined) return details.spendRaised;
   const fields = Array.isArray(details.fields) ? (details.fields as string[]) : [];
   switch (event.action) {
     case "purchase_order.lines_added":
@@ -261,29 +271,32 @@ function changesOrder(event: PurchasingEventRecord): boolean {
       return lineEditBumpsVersion(fields);
     case "purchase_order.header_updated":
       return fields.includes("exchangeRate") || headerEditBumpsVersion(fields);
-    case "purchase_order.line_cancelled":
-      // Cancelling more units only lowers the spend; bringing some back raises it.
-      return Number(details.cancelledQty) < Number(details.previousCancelledQty);
     default:
       return false;
   }
 }
 
 /**
- * The staff IDs behind what is being approved: everyone who changed the
- * order since it was last approved and, until a first approval, its creator.
- * What was approved before has had its second person. Null stands for a
- * creator or editor whose ID was not recorded.
+ * The staff IDs behind what is being approved.
+ *
+ * - An order raised after it was sent or ordered: whoever raised it, from the
+ *   change that asked for the approval on. What was placed before is settled.
+ * - Any other order: everyone who changed it since it was last approved and,
+ *   until a first approval, its creator. What was approved has had its second
+ *   person.
+ *
+ * Null stands for a creator or editor whose ID was not recorded.
  */
 export async function orderAuthors(
   db: TenantDb,
-  po: Pick<PurchaseOrderRecord, "id" | "createdByUserId">,
+  po: Pick<PurchaseOrderRecord, "id" | "createdByUserId" | "approvalRequired">,
 ): Promise<ReadonlySet<string | null>> {
   const subject = { subjectType: "PURCHASE_ORDER", subjectId: po.id } as const;
   const authors = new Set<string | null>();
   for (const event of await listPurchasingEvents(db, subject, null)) {
     if (event.action === "purchase_order.approved") return authors;
     if (changesOrder(event)) authors.add(event.actorId);
+    if (po.approvalRequired && detailsOf(event).approvalAsked) return authors;
   }
   return authors.add(po.createdByUserId);
 }
@@ -301,9 +314,12 @@ export function approvalDenial(
     return "Approving needs a signed-in staff member. Open the order from Shopify admin and try again.";
   }
   if (authors.has(actor.id)) {
+    if (po.approvalRequired) {
+      return "You raised this purchase order, so someone who did not raise it has to approve it. If everyone did, approvals can be turned off under Purchase order settings.";
+    }
     return actor.id === po.createdByUserId
       ? "You created this purchase order, so another staff member has to approve it."
-      : "You changed this purchase order, so a staff member who has not changed it has to approve it.";
+      : "You changed this purchase order, so someone who did not change it has to approve it. If everyone did, duplicate it and ask someone else to approve the copy.";
   }
   if (authors.has(null) && po.status === "DRAFT") {
     return "ProPo has no record of who made this purchase order, so it cannot tell who may approve it. Duplicate it, then ask another staff member to approve the copy.";
@@ -324,7 +340,12 @@ export async function approvePurchaseOrder(
     if (denial) throw new PurchasingError("invalid_state", denial);
     await tx.purchaseOrder.update({
       where: { id: po.id },
-      data: { approvedVersion: po.version, approvedAt: new Date(), approvedByUserId: actor.id },
+      data: {
+        approvedVersion: po.version,
+        approvedAt: new Date(),
+        approvedByUserId: actor.id,
+        approvalRequired: false,
+      },
     });
     await recordPurchasingEvent(tx, {
       subjectType: "PURCHASE_ORDER",

@@ -76,10 +76,11 @@ describe("needsApproval", () => {
     expect(needsApproval(order(), from("25.01"))).toBe(false);
   });
 
-  it("converts another currency by the exchange rate, and asks when there is none", () => {
-    expect(needsApproval(order({ currency: "EUR", exchangeRate: new Prisma.Decimal("2") }), from("50"))).toBe(true);
-    expect(needsApproval(order({ currency: "EUR", exchangeRate: new Prisma.Decimal("1.9") }), from("50"))).toBe(false);
-    expect(needsApproval(order({ currency: "EUR" }), from("50"))).toBe(true);
+  it("always asks for an order in another currency than the minimum, whatever its rate", () => {
+    for (const rate of [null, "0.01", "1.9", "2"]) {
+      const exchangeRate = rate === null ? null : new Prisma.Decimal(rate);
+      expect(needsApproval(order({ currency: "EUR", exchangeRate }), from("50"))).toBe(true);
+    }
   });
 });
 

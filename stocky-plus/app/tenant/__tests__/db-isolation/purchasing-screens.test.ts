@@ -782,7 +782,7 @@ describe("purchase-order pages", () => {
       submit(id, { intent: "approve", version: (await current(id)).version }, context);
     const deliver = (po: { id: string; blueLineId: string }, key: string) =>
       receive(po.id, { idempotencyKey: key, [`accepted-${po.blueLineId}`]: "1" });
-    const editHeader = async (id: string, changes: Partial<HeaderInput>, actor = BUYER) => {
+    const editHeader = async (id: string, changes: Partial<HeaderInput>, actor: PurchasingActor = BUYER) => {
       const po = await loadPurchaseOrder(dbA, id);
       const header: HeaderInput = {
         supplierOrderNumber: po.supplierOrderNumber,
@@ -825,7 +825,7 @@ describe("purchase-order pages", () => {
         expect(
           failed(await submit(po.id, { intent: "markSent", version: raised.version })).error,
         ).toBe(NEEDS_APPROVAL_MESSAGE);
-        expect(failed(await approve(po.id, shopA())).error).toMatch(/^You created/);
+        expect(failed(await approve(po.id, shopA())).error).toMatch(/^You raised/);
 
         succeeded(await approve(po.id));
         expect(await deliver(po, "raised-2")).toMatchObject({ ok: true });
@@ -892,23 +892,43 @@ describe("purchase-order pages", () => {
       expect(await deliver(po, "earlier-3")).toMatchObject({ ok: true });
     });
 
-    it.each([["0.01"], [null]])(
-      "keeps asking when the exchange rate is changed to get under the minimum, via %s (R266-2)",
-      async (first) => {
-        await requireApproval("25.00");
-        const po = await purchaseOrder();
-        await editHeader(po.id, {
-          currency: "EUR",
-          exchangeRate: new Prisma.Decimal("1.10"),
-        });
-        await setRate(po.id, first);
-        await setRate(po.id, "0.01");
-        const { version } = await current(po.id);
-        expect(failed(await submit(po.id, { intent: "markOrdered", version })).error).toBe(
-          NEEDS_APPROVAL_MESSAGE,
-        );
-      },
-    );
+    const eur = (rate: string) => ({ currency: "EUR", exchangeRate: new Prisma.Decimal(rate) });
+    const orderIsRefused = async (id: string) =>
+      expect(
+        failed(await submit(id, { intent: "markOrdered", version: (await current(id)).version })).error,
+      ).toBe(NEEDS_APPROVAL_MESSAGE);
+
+    it("asks whatever currency and exchange rate the creator types (R266-2)", async () => {
+      await requireApproval("25.00");
+      const po = await purchaseOrder();
+      await orderIsRefused(po.id);
+      // A first rate, a lower one, none, and one again.
+      await editHeader(po.id, eur("0.01"));
+      await orderIsRefused(po.id);
+      for (const rate of ["0.001", null, "0.01"]) {
+        await setRate(po.id, rate);
+        await orderIsRefused(po.id);
+      }
+      const copy = (await submit(po.id, { intent: "duplicate" })) as Response;
+      await orderIsRefused(copy.headers.get("Location")!.split("/").at(-1)!);
+    });
+
+    it("holds back a placed order whose rate is lowered before it is raised (R266-2)", async () => {
+      await requireApproval("25.00");
+      const po = await purchaseOrder();
+      succeeded(await saveLine(po, "1"));
+      await editHeader(po.id, eur("1.10"));
+      succeeded(await approve(po.id));
+      succeeded(await submit(po.id, { intent: "markOrdered", version: (await current(po.id)).version }));
+
+      await setRate(po.id, "0.001");
+      expect((await getReceivingWorksheet(dbA, po.id)).denial).toBeNull();
+      succeeded(await saveLine(await current(po.id), "5000"));
+      expect(await deliver(po, "low-rate-1")).toMatchObject({
+        ok: false,
+        error: RECEIVING_NEEDS_APPROVAL_MESSAGE,
+      });
+    });
 
     it("asks again when the exchange rate of an approved or placed order goes up (R266-2)", async () => {
       await requireApproval("25.00");
@@ -943,6 +963,47 @@ describe("purchase-order pages", () => {
       succeeded(await saveLine(await current(po.id), "5001", asManager()));
       expect(failed(await approve(po.id)).error).toMatch(/^You changed/);
       succeeded(await approve(po.id, shopA()));
+    });
+
+    const moveDate = (id: string, day: string, actor: PurchasingActor) =>
+      editHeader(id, { expectedOn: new Date(day) }, actor);
+
+    it("lets a colleague who moved the date approve a later raise, before or after it (R266-9)", async () => {
+      await requireApproval();
+      const po = await purchaseOrder();
+      succeeded(await approve(po.id));
+      succeeded(await submit(po.id, { intent: "markOrdered", version: po.version }));
+      await moveDate(po.id, "2026-12-01", MANAGER);
+
+      succeeded(await saveLine(await current(po.id), "40"));
+      await moveDate(po.id, "2026-12-02", MANAGER);
+      expect(await deliver(po, "two-people-1")).toMatchObject({ ok: false });
+      expect(failed(await approve(po.id, shopA())).error).toMatch(/^You raised/);
+      succeeded(await approve(po.id));
+      expect(await deliver(po, "two-people-2")).toMatchObject({ ok: true });
+    });
+
+    it("lets the creator approve a colleague's raise of an order that never needed approval (R266-9)", async () => {
+      await requireApproval("30.00");
+      const po = await purchaseOrder({ ordered: true });
+      succeeded(await saveLine(po, "11"));
+      succeeded(await saveLine(await current(po.id), "40", asManager()));
+      expect(failed(await approve(po.id)).error).toMatch(/^You raised/);
+      succeeded(await approve(po.id, shopA()));
+      expect(await prisma.purchaseOrder.findUniqueOrThrow({ where: { id: po.id } })).toMatchObject({
+        approvedByUserId: "42",
+        approvalRequired: false,
+      });
+    });
+
+    it("does not ask again for a raise under the minimum once the order was approved (R266-11)", async () => {
+      await requireApproval("100.00");
+      const po = await purchaseOrder({ ordered: true });
+      succeeded(await saveLine(po, "40"));
+      succeeded(await approve(po.id));
+      succeeded(await saveLine(await current(po.id), "2"));
+      succeeded(await saveLine(await current(po.id), "3"));
+      expect(await deliver(po, "small-raise-1")).toMatchObject({ ok: true });
     });
 
     it("lets someone who only wrote an internal note approve", async () => {

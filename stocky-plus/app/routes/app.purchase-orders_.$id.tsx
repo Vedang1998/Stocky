@@ -290,7 +290,7 @@ export default function PurchaseOrderDetail() {
             <s-paragraph>
               {order.status === "DRAFT"
                 ? "Your store asks for a staff member who did not create or change this order to approve it before it is sent or ordered."
-                : "This order needs approval from a staff member who did not create or change it. Nothing more is sent to the supplier or marked as ordered until then, and a change that raised its cost also holds back receiving."}
+                : "This order needs approval from another staff member. Nothing more is sent to the supplier or marked as ordered until then, and a change that raised its cost also holds back receiving."}
             </s-paragraph>
             {order.approval.denial === null ? (
               <Form method="post">

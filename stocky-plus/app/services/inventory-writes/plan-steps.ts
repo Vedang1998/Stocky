@@ -56,13 +56,15 @@ export const ADJUSTMENT_FINISH_STEPS: ReadonlySet<string> = new Set(["resume"]);
 
 /**
  * Purchase order page: finishing a receipt that Shopify has not yet
- * confirmed, closing a received order short, and cancelling an order that
- * nothing was received on. Receiving a delivery, on its own page, is always
- * a finishing step. Editing, sending, ordering, duplicating and reversing a
- * receipt need a plan.
+ * confirmed, approving an order (one raised after it was placed is not
+ * received until someone does), closing a received order short, and
+ * cancelling an order that nothing was received on. Receiving a delivery, on
+ * its own page, is always a finishing step. Editing, sending, ordering,
+ * duplicating and reversing a receipt need a plan.
  */
 export const PURCHASE_ORDER_FINISH_STEPS: ReadonlySet<string> = new Set([
   "resumeReceipt",
+  "approve",
   "close",
   "cancel",
 ]);

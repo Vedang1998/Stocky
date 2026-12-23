@@ -129,7 +129,7 @@ export default function PurchaseOrderSettings() {
               details={
                 minimumCurrency && minimumCurrency !== shopCurrency
                   ? `Entered in ${minimumCurrency}. Save again to use ${shopCurrency}.`
-                  : "Leave empty to ask for approval on every order. An order in another currency is compared through its exchange rate; one with no exchange rate always needs approval."
+                  : "Leave empty to ask for approval on every order. An order in another currency always needs approval, whatever its total."
               }
               min={0.01}
               step={0.01}

@@ -468,8 +468,8 @@ model PurchaseOrder {
   approvedVersion     Int?
   approvedAt          DateTime?
   approvedByUserId    String?   @db.VarChar(64)
-  /// This order needs approval whatever its total: its spend was raised after
-  /// it was sent, or its exchange rate was changed to get under the minimum.
+  /// The spend was raised after the order was sent or ordered, and nobody has
+  /// approved that yet: nothing more is received until someone does.
   approvalRequired    Boolean   @default(false)
 
   supplier  Supplier               @relation(fields: [supplierId], references: [id])

@@ -710,15 +710,16 @@ export async function updatePurchaseOrderHeader(
       where: { id: po.id },
       data: { ...changes, ...(bumpsVersion ? { version: { increment: 1 } } : {}) },
     });
-    if (bumpsVersion || "exchangeRate" in changes) {
-      await recheckApproval(tx, po, await loadPurchaseOrder(tx, po.id));
-    }
+    const approval =
+      bumpsVersion || "exchangeRate" in changes
+        ? await recheckApproval(tx, po, await loadPurchaseOrder(tx, po.id))
+        : {};
     await recordPurchasingEvent(tx, {
       subjectType: "PURCHASE_ORDER",
       subjectId: po.id,
       action: "purchase_order.header_updated",
       actor,
-      details: { fields },
+      details: { fields, ...approval },
     });
   });
 }
@@ -740,10 +741,13 @@ async function bumpVersion(tx: TenantDb, purchaseOrderId: string): Promise<void>
   });
 }
 
-/** Reprice the order after its lines or charges changed, then re-check its approval. */
-async function settleEdit(tx: TenantDb, before: PurchaseOrderRecord): Promise<void> {
+/**
+ * Reprice the order after its lines or charges changed, then re-check its
+ * approval. The result goes into the edit's history event.
+ */
+async function settleEdit(tx: TenantDb, before: PurchaseOrderRecord) {
   const { po } = await persistAllocation(tx, before.id);
-  await recheckApproval(tx, before, po);
+  return recheckApproval(tx, before, po);
 }
 
 /**
@@ -817,13 +821,13 @@ export async function addPurchaseOrderLines(
     }
 
     await bumpVersion(tx, po.id);
-    await settleEdit(tx, po);
+    const approval = await settleEdit(tx, po);
     await recordPurchasingEvent(tx, {
       subjectType: "PURCHASE_ORDER",
       subjectId: po.id,
       action: "purchase_order.lines_added",
       actor,
-      details: { added, merged },
+      details: { added, merged, ...approval },
     });
     return { added, merged, missingCostVariantGids: missingCost };
   }, PURCHASE_ORDER_TRANSACTION);
@@ -922,13 +926,13 @@ export async function updatePurchaseOrderLine(
     if (fields.length === 0) return;
     await tx.pOLineItem.update({ where: { id: line.id }, data });
     if (lineEditBumpsVersion(fields)) await bumpVersion(tx, po.id);
-    await settleEdit(tx, po);
+    const approval = await settleEdit(tx, po);
     await recordPurchasingEvent(tx, {
       subjectType: "PURCHASE_ORDER",
       subjectId: po.id,
       action: "purchase_order.line_updated",
       actor,
-      details: { lineId: line.id, variantGid: line.shopifyVariantId, fields },
+      details: { lineId: line.id, variantGid: line.shopifyVariantId, fields, ...approval },
     });
   }, PURCHASE_ORDER_TRANSACTION);
 }
@@ -950,13 +954,13 @@ export async function removePurchaseOrderLine(
     const line = requireLine(po, lineId);
     await tx.pOLineItem.delete({ where: { id: line.id } });
     await bumpVersion(tx, po.id);
-    await settleEdit(tx, po);
+    const approval = await settleEdit(tx, po);
     await recordPurchasingEvent(tx, {
       subjectType: "PURCHASE_ORDER",
       subjectId: po.id,
       action: "purchase_order.line_removed",
       actor,
-      details: { variantGid: line.shopifyVariantId, quantity: line.orderedQty },
+      details: { variantGid: line.shopifyVariantId, quantity: line.orderedQty, ...approval },
     });
   }, PURCHASE_ORDER_TRANSACTION);
 }
@@ -993,7 +997,7 @@ export async function setLineCancelledQuantity(
     await assertNoReceiptInFlight(tx, po.id);
     await tx.pOLineItem.update({ where: { id: line.id }, data: { cancelledQty } });
     await bumpVersion(tx, po.id);
-    await settleEdit(tx, po);
+    const approval = await settleEdit(tx, po);
     await recordPurchasingEvent(tx, {
       subjectType: "PURCHASE_ORDER",
       subjectId: po.id,
@@ -1004,6 +1008,7 @@ export async function setLineCancelledQuantity(
         variantGid: line.shopifyVariantId,
         cancelledQty,
         previousCancelledQty: line.cancelledQty,
+        ...approval,
       },
     });
   }, PURCHASE_ORDER_TRANSACTION);
@@ -1080,7 +1085,7 @@ export async function replacePurchaseOrderCharges(
         ...(unchanged ? {} : { version: { increment: 1 } }),
       },
     });
-    await settleEdit(tx, po);
+    const approval = await settleEdit(tx, po);
     if (!unchanged) {
       await recordPurchasingEvent(tx, {
         subjectType: "PURCHASE_ORDER",
@@ -1090,6 +1095,7 @@ export async function replacePurchaseOrderCharges(
         details: {
           chargeCount: input.charges.length,
           landedCostMethod: input.landedCostMethod,
+          ...approval,
         },
       });
     }
