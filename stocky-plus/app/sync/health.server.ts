@@ -167,17 +167,18 @@ export async function computeSyncHealth(
       orderBy: { createdAt: "desc" },
     });
 
+    const succeededSince = async (run: { createdAt: Date }) =>
+      (await prisma.syncRun.findFirst({
+        where: {
+          shopId,
+          syncDomain,
+          status: "SUCCEEDED",
+          createdAt: { gt: run.createdAt },
+        },
+        select: { id: true },
+      })) != null;
     const successorSuccess =
-      failedSyncRun == null
-        ? true
-        : (await prisma.syncRun.findFirst({
-            where: {
-              shopId,
-              syncDomain,
-              status: "SUCCEEDED",
-              createdAt: { gt: failedSyncRun.createdAt },
-            },
-          })) != null;
+      failedSyncRun == null || (await succeededSince(failedSyncRun));
 
     if (openDeadLetter || (failedSyncRun && !successorSuccess)) {
       state = "FAILED";
@@ -220,9 +221,13 @@ export async function computeSyncHealth(
             status: "PARTIAL_FAILURE",
             completedAt: null,
           },
+          orderBy: { createdAt: "desc" },
         });
+        // A try that failed is settled once a later one succeeded.
+        const openPartialRun =
+          partialRun !== null && !(await succeededSince(partialRun));
 
-        if (retryJob || partialRun) {
+        if (retryJob || openPartialRun) {
           state = "DEGRADED";
           detailCode = retryJob ? "retry_wait" : "partial_failure_sync_run";
           detailSummary = retryJob

@@ -16,6 +16,8 @@ export {
 } from "./errors";
 export { createTenantDbLegacyWriter } from "./legacy-writer";
 export type { TombstoneLocationObserver } from "./legacy-writer";
+export { projectInventoryLevelPage, projectVariantPage } from "./page";
+export type { ProjectedPage } from "./page";
 export {
   mapInventoryLevelToLegacySnapshot,
   mapLegacyVariantTitle,
