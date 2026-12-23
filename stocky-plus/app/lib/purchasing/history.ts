@@ -85,6 +85,16 @@ function fieldList(value: unknown, labels: Record<string, string>): string {
     .join(", ");
 }
 
+/** The purchase order approval setting as it was recorded. */
+function approvalSetting(value: unknown): string {
+  const { required, minimum, currency } = asDetails(value);
+  const scope =
+    typeof minimum === "string" && typeof currency === "string"
+      ? `orders of ${minimum} ${currency} or more`
+      : "every order";
+  return required === true ? `on for ${scope}` : "off";
+}
+
 function receiptNumber(details: Details): string {
   const number = count(details.receiptNumber);
   return number === null ? "A receipt" : `Receipt ${number}`;
@@ -117,6 +127,12 @@ export function describePurchasingEvent(
         ? "Imported from Stocky."
         : `Imported from Stocky with ${plural(lines, "line", "lines")}.`;
     }
+    case "purchase_order.approved": {
+      const version = count(details.version);
+      return version === null ? "Approved." : `Approved version ${version}.`;
+    }
+    case "approvals.changed":
+      return `Changed from ${approvalSetting(details.from)} to ${approvalSetting(details.to)}.`;
     case "purchase_order.header_updated": {
       const fields = fieldList(details.fields, HEADER_FIELD_LABELS);
       return fields ? `Details changed: ${fields}.` : "Details changed.";

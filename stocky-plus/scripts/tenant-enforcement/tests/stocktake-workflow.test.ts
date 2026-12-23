@@ -1713,7 +1713,7 @@ describe("stocktake workflow", () => {
       await count(lineFor(WHITE), 20);
       stockedInShopify.delete(101);
 
-      expect(await complete(id)).toEqual({ ok: true, alreadyCompleted: false });
+      expect(await complete(id)).toMatchObject({ ok: false, blocker: null });
       expect((await lineOf(id, RED)).movementDetectedQty).toBeNull();
     });
 
@@ -2098,6 +2098,321 @@ describe("stocktake workflow", () => {
       });
     });
 
+    describe("an item Shopify no longer stocks at the location", () => {
+      const NOT_STOCKED =
+        "Shopify does not stock this item at this location, so the count cannot change its stock there. Stock it at the location in Shopify first, or clear its count to leave it unchanged.";
+      const refusedFor = (...problems: Array<[string, string]>) => ({
+        ok: false,
+        error:
+          problems.length === 1
+            ? "1 item on this count is not stocked at this location in Shopify. Nothing more was sent to Shopify and the count stays open. Stock it at the location in Shopify, or clear its count, then complete the count again."
+            : `${problems.length} items on this count are not stocked at this location in Shopify. Nothing more was sent to Shopify and the count stays open. Stock them at the location in Shopify, or clear their counts, then complete the count again.`,
+        problems: problems.map(([shopifyVariantId, title]) => ({
+          shopifyVariantId,
+          title,
+          message: NOT_STOCKED,
+        })),
+        blocker: null,
+      });
+
+      it("sends nothing for any item, records nothing and names the item, and the count stays open", async () => {
+        const { id, lineFor } = await startCount();
+        await count(lineFor(RED), 7);
+        await count(lineFor(WHITE), 25);
+        // The location was unticked on the product in Shopify, which keeps
+        // the 10 units on a level it no longer shows.
+        stockedInShopify.delete(101);
+
+        expect(await complete(id)).toEqual(refusedFor([RED, "Red wine"]));
+
+        expect(shopify.requests).toHaveLength(0);
+        expect(await operations(id)).toHaveLength(0);
+        expect({ red: shopify.level(101), white: shopify.level(102) }).toEqual({
+          red: 10,
+          white: 20,
+        });
+        expect(await status(id)).toBe("IN_PROGRESS");
+      });
+
+      it("names every such item", async () => {
+        const { id, lineFor } = await startCount();
+        await count(lineFor(RED), 7);
+        await count(lineFor(WHITE), 25);
+        stockedInShopify.clear();
+
+        const refused = await complete(id);
+
+        expect(refused).toMatchObject({
+          error: refusedFor([RED, "Red wine"], [WHITE, "White wine"]).error,
+        });
+        expect(
+          (refused as { problems: Array<{ title: string }> }).problems
+            .map((problem) => problem.title)
+            .sort(),
+        ).toEqual(["Red wine", "White wine"]);
+        expect(shopify.requests).toHaveLength(0);
+      });
+
+      it("completes when the item's count matches, or it has no count and is left unchanged", async () => {
+        const matching = await startCount();
+        await count(matching.lineFor(RED), 10);
+        await count(matching.lineFor(WHITE), 25);
+        stockedInShopify.delete(101);
+
+        expect(await complete(matching.id)).toEqual({
+          ok: true,
+          alreadyCompleted: false,
+        });
+        expect(shopify.requests).toHaveLength(1);
+        expect(shopify.requests[0].changes).toEqual([
+          expect.objectContaining({ inventoryItemId: item(102), delta: 5 }),
+        ]);
+
+        stockedInShopify.add(101);
+        const uncounted = await startCount({ name: "Second" });
+        await count(uncounted.lineFor(WHITE), 20);
+        stockedInShopify.delete(101);
+
+        expect(await complete(uncounted.id, { acceptUncounted: true })).toEqual(
+          { ok: true, alreadyCompleted: false },
+        );
+        expect(shopify.level(101)).toBe(10);
+      });
+
+      it("applies the count once the item is stocked at the location again", async () => {
+        const { id, lineFor } = await startCount();
+        await count(lineFor(RED), 7);
+        await count(lineFor(WHITE), 20);
+        stockedInShopify.delete(101);
+        expect(await complete(id)).toMatchObject({ ok: false });
+
+        stockedInShopify.add(101);
+
+        expect(await complete(id)).toEqual({
+          ok: true,
+          alreadyCompleted: false,
+        });
+        expect(shopify.level(101)).toBe(7);
+        expect(shopify.requests).toHaveLength(1);
+      });
+
+      it("completes without changing the item once its count is cleared", async () => {
+        const { id, lineFor } = await startCount();
+        await count(lineFor(RED), 7);
+        await count(lineFor(WHITE), 25);
+        stockedInShopify.delete(101);
+        expect(await complete(id)).toMatchObject({ ok: false });
+
+        await count(lineFor(RED), null);
+
+        expect(await complete(id, { acceptUncounted: true })).toEqual({
+          ok: true,
+          alreadyCompleted: false,
+        });
+        expect({ red: shopify.level(101), white: shopify.level(102) }).toEqual({
+          red: 10,
+          white: 25,
+        });
+      });
+
+      it("refuses a line whose movement was reviewed before the item stopped being stocked", async () => {
+        const { id, lineFor } = await startCount();
+        await count(lineFor(RED), 12);
+        await count(lineFor(WHITE), 20);
+        shopify.setLevel(101, 6, 11);
+        expect(await complete(id)).toMatchObject({ blocker: "MOVEMENT" });
+        await resolveStocktakeMovement(dbA, {
+          stocktakeId: id,
+          lineIds: null,
+          resolution: "COUNTED_AFTER",
+        });
+        stockedInShopify.delete(101);
+
+        expect(await complete(id)).toEqual(refusedFor([RED, "Red wine"]));
+        expect(shopify.requests).toHaveLength(0);
+        expect(shopify.level(101)).toBe(6);
+      });
+
+      it("sends nothing when Shopify cannot be read for this check", async () => {
+        const { id, lineFor } = await startCount();
+        await count(lineFor(RED), 12);
+        await count(lineFor(WHITE), 20);
+        shopify.setLevel(101, 6, 11);
+        expect(await complete(id)).toMatchObject({ blocker: "MOVEMENT" });
+        await resolveStocktakeMovement(dbA, {
+          stocktakeId: id,
+          lineIds: null,
+          resolution: "COUNTED_AFTER",
+        });
+
+        // Red was reviewed, so the check for stock that moved reads only
+        // White. The read of Red before sending is the one that fails.
+        const asked: string[][] = [];
+        const refused = await complete(id, {
+          readQuantities: async (locationId, ids) => {
+            asked.push([...ids]);
+            if (asked.length > 1) throw new Error("Throttled");
+            return readQuantities(locationId, ids);
+          },
+        });
+
+        expect(refused).toEqual({
+          ok: false,
+          error:
+            "Shopify's current quantities could not be read, so the count was not completed. Nothing was sent to Shopify. Try again in a moment.",
+          problems: [],
+          blocker: null,
+        });
+        expect(asked).toEqual([[item(102)], [item(101)]]);
+        expect(shopify.requests).toHaveLength(0);
+        expect(await operations(id)).toHaveLength(0);
+        expect(await status(id)).toBe("IN_PROGRESS");
+      });
+
+      it("does not read Shopify a second time for items it has just read", async () => {
+        const { id, lineFor } = await startCount();
+        await count(lineFor(RED), 7);
+        await count(lineFor(WHITE), 25);
+
+        let reads = 0;
+        const result = await complete(id, {
+          readQuantities: async (...read) => {
+            reads += 1;
+            return readQuantities(...read);
+          },
+        });
+
+        expect(result).toEqual({ ok: true, alreadyCompleted: false });
+        expect(reads).toBe(1);
+      });
+
+      it("does not hold back a retry for an item whose difference Shopify already has", async () => {
+        const { id, lineFor } = await startCount();
+        await count(lineFor(RED), 7);
+        await count(lineFor(WHITE), 25);
+        rejectNextChangeAt(1);
+        expect(await complete(id)).toMatchObject({ ok: false });
+        expect(shopify.level(101)).toBe(7);
+        // Red's difference is applied. Red then stops being stocked.
+        stockedInShopify.delete(101);
+
+        expect(await complete(id)).toEqual({
+          ok: true,
+          alreadyCompleted: false,
+        });
+        expect(shopify.requests.at(-1)!.changes).toEqual([
+          expect.objectContaining({ inventoryItemId: item(102), delta: 5 }),
+        ]);
+        expect({ red: shopify.level(101), white: shopify.level(102) }).toEqual({
+          red: 7,
+          white: 25,
+        });
+      });
+
+      it("refuses the rest of a retry when the item still to be sent is the one not stocked", async () => {
+        const { id, lineFor } = await startCount();
+        await count(lineFor(RED), 7);
+        await count(lineFor(WHITE), 25);
+        rejectNextChangeAt(1);
+        expect(await complete(id)).toMatchObject({ ok: false });
+        const sent = shopify.requests.length;
+        stockedInShopify.delete(102);
+
+        expect(await complete(id)).toEqual(refusedFor([WHITE, "White wine"]));
+        expect(shopify.requests).toHaveLength(sent);
+        expect(shopify.level(102)).toBe(20);
+      });
+
+      it("still puts an applied difference back, so a corrected count can be completed", async () => {
+        const { id, lineFor } = await startCount();
+        await count(lineFor(RED), 7);
+        await count(lineFor(WHITE), 25);
+        rejectNextChangeAt(1);
+        expect(await complete(id)).toMatchObject({ ok: false });
+        expect(shopify.level(101)).toBe(7);
+        // Red is recounted and matches after all, so its 3 go back. That
+        // restores what Shopify held before the count, stocked or not.
+        await count(lineFor(RED), 10);
+        await count(lineFor(WHITE), 20);
+        stockedInShopify.delete(101);
+
+        expect(await complete(id)).toEqual({
+          ok: true,
+          alreadyCompleted: false,
+        });
+        expect(shopify.level(101)).toBe(10);
+      });
+
+      it("refuses a further difference for an item it changed before the item stopped being stocked", async () => {
+        const { id, lineFor } = await startCount();
+        await count(lineFor(RED), 7);
+        await count(lineFor(WHITE), 25);
+        rejectNextChangeAt(1);
+        expect(await complete(id)).toMatchObject({ ok: false });
+        // Red's 3 are applied. It is counted again as 5, then unstocked.
+        await count(lineFor(RED), 5);
+        await count(lineFor(WHITE), 20);
+        const sent = shopify.requests.length;
+        stockedInShopify.delete(101);
+
+        expect(await complete(id)).toEqual(refusedFor([RED, "Red wine"]));
+        expect(shopify.requests).toHaveLength(sent);
+        expect(shopify.level(101)).toBe(7);
+
+        // Clearing the count leaves only the 3 to put back.
+        await count(lineFor(RED), null);
+        expect(await complete(id, { acceptUncounted: true })).toEqual({
+          ok: true,
+          alreadyCompleted: false,
+        });
+        expect(shopify.level(101)).toBe(10);
+      });
+
+      it("finishes a change Shopify had not answered, whatever is stocked now", async () => {
+        const { id, lineFor } = await startCount();
+        await count(lineFor(RED), 7);
+        await count(lineFor(WHITE), 20);
+        shopify.loseNextResponse();
+        expect(await complete(id)).toMatchObject({ ok: false });
+        stockedInShopify.delete(101);
+
+        expect(await complete(id)).toEqual({
+          ok: true,
+          alreadyCompleted: false,
+        });
+        expect(new Set(shopify.keys()).size).toBe(1);
+        expect(shopify.level(101)).toBe(7);
+      });
+
+      it("refuses a further difference for an item whose earlier change Shopify had not answered (R375-1)", async () => {
+        const { id, lineFor } = await startCount();
+        await count(lineFor(RED), 7);
+        await count(lineFor(WHITE), 20);
+        shopify.loseNextResponse();
+        expect(await complete(id)).toMatchObject({ ok: false });
+        // Recounted before the first change was confirmed, then unstocked.
+        await count(lineFor(RED), 5);
+        stockedInShopify.delete(101);
+        const sent = shopify.requests.length;
+
+        expect(await complete(id)).toEqual(refusedFor([RED, "Red wine"]));
+        expect(shopify.requests).toHaveLength(sent);
+        expect(await operations(id)).toHaveLength(1);
+        expect(await status(id)).toBe("IN_PROGRESS");
+
+        // Clearing the count finishes the unanswered change and puts it back.
+        await count(lineFor(RED), null);
+        expect(await complete(id, { acceptUncounted: true })).toEqual({
+          ok: true,
+          alreadyCompleted: false,
+        });
+        expect({ red: shopify.level(101), white: shopify.level(102) }).toEqual({
+          red: 10,
+          white: 20,
+        });
+      });
+    });
+
     describe("someone else changes the count while it is being completed, before anything is sent", () => {
       const COUNT_SAVED =
         "A count was saved while this stocktake was being completed. Complete it again to apply the latest counts.";
@@ -2335,14 +2650,18 @@ describe("stocktake workflow", () => {
       expect(await status(id)).toBe("IN_PROGRESS");
     });
 
-    it("sends a count with more variances than one operation holds in several operations", async () => {
-      const total = MAX_OPERATION_LINES + 1;
+    /**
+     * A warehouse with `total` items in stock, 1 of each, synced and in
+     * Shopify. Items an earlier test left there are kept.
+     */
+    async function stockWarehouse(total: number) {
       const numbers = Array.from({ length: total }, (_, i) => 100_000 + i);
       await prisma.shopifyInventoryItemFact.createMany({
         data: numbers.map((n) => ({
           ...completeInventoryItemData({ id: String(n), shopId: shopAId }),
           shopifyVariantGid: null,
         })),
+        skipDuplicates: true,
       });
       await prisma.shopifyVariantCache.createMany({
         data: numbers.map((n) => ({
@@ -2352,6 +2671,7 @@ describe("stocktake workflow", () => {
           title: `Bulk ${n}`,
           inventoryItemId: item(n),
         })),
+        skipDuplicates: true,
       });
       await prisma.shopifyInventoryLevelFact.createMany({
         data: numbers.map((n) => ({
@@ -2364,8 +2684,15 @@ describe("stocktake workflow", () => {
           }),
           onHandQuantity: 1,
         })),
+        skipDuplicates: true,
       });
       for (const n of numbers) shopify.setLevel(n, 1, 15);
+      return numbers;
+    }
+
+    it("sends a count with more variances than one operation holds in several operations", async () => {
+      const total = MAX_OPERATION_LINES + 1;
+      const numbers = await stockWarehouse(total);
 
       const created = await start(dbA, {
         shop: SHOP_A,
@@ -2385,10 +2712,44 @@ describe("stocktake workflow", () => {
           "Shopify's current quantities still have to be read for 3,001 items on this count. Complete the count again to continue. Nothing was sent to Shopify.",
         problems: [],
         blocker: null,
+        continues: { step: "READ", remaining: 3_001 },
       });
       expect(await complete(created.stocktakeId)).toMatchObject({
         ok: false,
         error: expect.stringContaining("read for 1,001 items"),
+        continues: { step: "READ", remaining: 1_001 },
+      });
+      expect(shopify.requests).toHaveLength(0);
+
+      // Before sending, Shopify is read for the first 2,000 differences to
+      // see that it still stocks each item here; the rest count as stocked
+      // while their synced level is active. 50 items are named.
+      for (const n of numbers) unstockedElsewhere.add(`${n}@15`);
+      const unstockedLive = await complete(created.stocktakeId);
+      expect(unstockedLive).toMatchObject({
+        ok: false,
+        error: expect.stringContaining(
+          "2,000 items on this count are not stocked at this location in Shopify.",
+        ),
+      });
+      expect((unstockedLive as { problems: unknown[] }).problems).toHaveLength(
+        50,
+      );
+      unstockedElsewhere.clear();
+      const syncedLevels = { shopId: shopAId, locationGid: WAREHOUSE };
+      await prisma.shopifyInventoryLevelFact.updateMany({
+        where: syncedLevels,
+        data: { isActive: false },
+      });
+      expect(await complete(created.stocktakeId)).toMatchObject({
+        ok: false,
+        error: expect.stringContaining(
+          "3,001 items on this count are not stocked at this location in Shopify.",
+        ),
+      });
+      await prisma.shopifyInventoryLevelFact.updateMany({
+        where: syncedLevels,
+        data: { isActive: true },
       });
       expect(shopify.requests).toHaveLength(0);
 
@@ -2407,6 +2768,40 @@ describe("stocktake workflow", () => {
       ]);
       expect(numbers.every((n) => shopify.level(n, 15) === 0)).toBe(true);
     }, 240_000);
+
+    it("says how many differences are left when one request has sent all it sends", async () => {
+      const total = 2 * MAX_OPERATION_LINES + 1;
+      const numbers = await stockWarehouse(total);
+      const created = await start(dbA, {
+        shop: SHOP_A,
+        locationId: WAREHOUSE,
+        name: "Warehouse",
+      });
+      if (!created.ok) throw new Error(created.error);
+      await zeroFillUncounted(dbA, { stocktakeId: created.stocktakeId });
+      // As if earlier presses had read every item, so this one sends.
+      await prisma.stocktakeLineItem.updateMany({
+        where: { stocktakeId: created.stocktakeId },
+        data: { expectedReadAt: NOW },
+      });
+
+      expect(
+        await complete(created.stocktakeId, { deadlineMs: 120_000 }),
+      ).toEqual({
+        ok: false,
+        error:
+          "Shopify confirmed these changes, but 1 more remain to be sent. Try again to send the rest; confirmed changes are not sent twice. The count stays open.",
+        problems: [],
+        blocker: null,
+        continues: { step: "SEND", remaining: 1 },
+      });
+      expect(await status(created.stocktakeId)).toBe("IN_PROGRESS");
+
+      expect(
+        await complete(created.stocktakeId, { deadlineMs: 120_000 }),
+      ).toEqual({ ok: true, alreadyCompleted: false });
+      expect(numbers.every((n) => shopify.level(n, 15) === 0)).toBe(true);
+    }, 480_000);
   });
 
   describe("value of the differences", () => {

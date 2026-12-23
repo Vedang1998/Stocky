@@ -1,0 +1,45 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it } from "vitest";
+import type { CreatedOrder } from "../../lib/replenishment/worksheet/orders.server";
+import { OrderResult } from "./OrderPanel";
+
+const order = (overrides: Partial<CreatedOrder> = {}): CreatedOrder => ({
+  supplierId: "sup_1",
+  supplierName: "Acme Wines",
+  purchaseOrderId: "po_1",
+  purchaseOrderNumber: "PO-1001",
+  lines: 2,
+  changedLines: 0,
+  created: true,
+  withdrawn: false,
+  ...overrides,
+});
+const render = (orders: CreatedOrder[]) =>
+  renderToStaticMarkup(
+    createElement(OrderResult, { result: { intent: "createOrders", ok: true, orders } }),
+  );
+
+describe("what creating purchase orders says", () => {
+  it("names the draft that was created", () => {
+    const html = render([order()]);
+    expect(html).toContain("Draft purchase order PO-1001 created");
+    expect(html).not.toContain("cancelled or deleted");
+  });
+
+  it("does not call an order created when it was cancelled or deleted meanwhile", () => {
+    const html = render([order({ lines: 0, withdrawn: true })]);
+    expect(html).not.toContain("Draft purchase order");
+    expect(html).not.toContain("already on a purchase order");
+    expect(html).toContain("The rows for PO-1001 are still open");
+  });
+
+  it("still lists the drafts that stand beside one that does not", () => {
+    const html = render([
+      order(),
+      order({ purchaseOrderId: "po_2", purchaseOrderNumber: "PO-1002", withdrawn: true }),
+    ]);
+    expect(html).toContain("Draft purchase order PO-1001 created");
+    expect(html).toContain("The rows for PO-1002 are still open");
+  });
+});

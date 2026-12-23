@@ -5,6 +5,51 @@ import {
   type SessionTokenCipher,
 } from "./cipher.server";
 
+/** A copy of the session with its tokens sealed for storage. */
+export function sealSessionTokens(
+  session: Session,
+  cipher: SessionTokenCipher,
+): Session {
+  return new Session({
+    ...session.toObject(),
+    accessToken:
+      session.accessToken === undefined
+        ? undefined
+        : cipher.seal(session.id, "accessToken", session.accessToken),
+    refreshToken:
+      session.refreshToken === undefined
+        ? undefined
+        : cipher.seal(session.id, "refreshToken", session.refreshToken),
+  });
+}
+
+/**
+ * The stored session with its tokens readable, or undefined when a token
+ * fails authentication (see encryptedSessionStorage).
+ */
+export function openSessionTokens(
+  session: Session,
+  cipher: SessionTokenCipher,
+): Session | undefined {
+  try {
+    if (session.accessToken !== undefined) {
+      session.accessToken = cipher.open(session.id, "accessToken", session.accessToken);
+    }
+    if (session.refreshToken !== undefined) {
+      session.refreshToken = cipher.open(session.id, "refreshToken", session.refreshToken);
+    }
+    return session;
+  } catch (error) {
+    if (error instanceof SessionTokenError && error.code === "token_corrupt") {
+      console.error(
+        `Stored tokens of session ${session.id} could not be read (${error.message}); treating the session as missing`,
+      );
+      return undefined;
+    }
+    throw error;
+  }
+}
+
 /**
  * Session storage that keeps access and refresh tokens encrypted at rest.
  *
@@ -25,39 +70,8 @@ export function encryptedSessionStorage(
 ): SessionStorage {
   if (!cipher) return inner;
 
-  function sealed(session: Session): Session {
-    return new Session({
-      ...session.toObject(),
-      accessToken:
-        session.accessToken === undefined
-          ? undefined
-          : cipher!.seal(session.id, "accessToken", session.accessToken),
-      refreshToken:
-        session.refreshToken === undefined
-          ? undefined
-          : cipher!.seal(session.id, "refreshToken", session.refreshToken),
-    });
-  }
-
-  function opened(session: Session): Session | undefined {
-    try {
-      if (session.accessToken !== undefined) {
-        session.accessToken = cipher!.open(session.id, "accessToken", session.accessToken);
-      }
-      if (session.refreshToken !== undefined) {
-        session.refreshToken = cipher!.open(session.id, "refreshToken", session.refreshToken);
-      }
-      return session;
-    } catch (error) {
-      if (error instanceof SessionTokenError && error.code === "token_corrupt") {
-        console.error(
-          `Stored tokens of session ${session.id} could not be read (${error.message}); treating the session as missing`,
-        );
-        return undefined;
-      }
-      throw error;
-    }
-  }
+  const sealed = (session: Session) => sealSessionTokens(session, cipher);
+  const opened = (session: Session) => openSessionTokens(session, cipher);
 
   return {
     storeSession: (session) => inner.storeSession(sealed(session)),
