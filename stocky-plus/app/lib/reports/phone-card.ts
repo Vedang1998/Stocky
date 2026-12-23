@@ -33,9 +33,9 @@ const isNumber = (kind: ColumnKind) =>
  * by its first text column that is not a status (a PO number, a supplier),
  * otherwise by the first column. The figures are the column the report is
  * sorted by, then number and money columns in order, then whatever else runs
- * out last. The computer table lists every column too, with the name column
- * first, so where the name was not the first column the table's order differs
- * from the CSV.
+ * out last. The computer table lists the other columns too, with the name
+ * column first (so where the name was not the first column the order differs
+ * from the CSV), except `foldedKeys`, which sit under the name instead.
  */
 export function phoneCard(
   columns: readonly CardColumn[],

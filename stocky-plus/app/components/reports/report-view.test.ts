@@ -308,7 +308,10 @@ describe("ReportView table on a phone", () => {
         },
       }),
     );
-    expect(out.slice(0, out.indexOf("none, auto"))).toContain(">SKU</s-link>");
+    const computer = out.slice(0, out.indexOf("none, auto"));
+    expect(computer).toContain(">SKU</s-link>");
+    // A PO number is short, so the name column gets no extra width.
+    expect(computer).toContain('minInlineSize="0px"');
   });
 
   it("leaves blank variant and SKU cells out of the subtitle", () => {

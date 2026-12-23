@@ -107,7 +107,8 @@ export function ReportTable({
   };
 
   // On a phone each row is a card named by its product (or first label), with
-  // three figures; see phoneCard. The computer table lists every column.
+  // three figures; see phoneCard. The computer table lists every column except
+  // variant and SKU of a product, which sit under its name.
   const card = phoneCard(columns, table.sort);
   const indexOf = (key: string) => columns.findIndex((c) => c.key === key);
   const nameIndex = indexOf(card.nameKey);
@@ -154,7 +155,8 @@ export function ReportTable({
         productLabel={nameColumn.label}
         productSort={sortOf(nameColumn)}
         showPhoto={false}
-        productMinWidth="150px"
+        // A product name needs room to wrap in words; other names (a PO number) do not.
+        productMinWidth={card.nameKey === "product" ? "150px" : "0px"}
         columns={lineColumns}
       />
       <s-stack direction="inline" gap="base" alignItems="center">
