@@ -23,7 +23,7 @@ Do not publish until each item is done, or the statement is rewritten to match w
 | 12 | Transfers to the United States | Data is hosted in the United States, where IVYY is based. Section 8 names no transfer mechanism. | **Counsel question:** which mechanism covers merchants in the EEA, the UK and Switzerland, and does it cover Railway and Google too? |
 | 13 | Legal bases, and people the merchant tells us about | Section 4 lists purposes, not legal bases. Supplier contacts and the merchant's staff are people who did not give ProPo their details themselves. | **Counsel question:** what must the policy say about legal bases, data protection officer, and notice to supplier contacts and staff? |
 | 14 | Breach notice | Section 7 promises notice "as the law requires". Shopify's [API Terms](https://www.shopify.com/legal/api-terms) also require notice to Shopify within 24 hours of learning of a breach. There is no written incident plan. | Counsel to give the deadlines for merchants and authorities. The owner names the incident contact. |
-| 15 | Order history imported at install | Today the import reads 60 days. Owner decision 2026-12-23: import more than a year. The length is not settled. | When that change merges, put the length in section 3.4 and here. **Counsel question:** is that much history proportionate, and must section 6 set a maximum kept while installed? |
+| 15 | Order history imported at install | Two years (owner decision 2026-12-23): the last 62 days first, then older orders back to 730 days. Built in #353; until it is on `main` the import reads 60 days. | Section 3.4 says two years. Do not publish that before #353 is on `main`. **Counsel question:** is that much history proportionate, and must section 6 set a maximum kept while installed? |
 | 16 | Languages | English only. | **Counsel question:** must the policy or the terms be offered in other languages for some countries? |
 | 17 | Record of a cancellation offer | Not built. Owner decision 2026-12-23: a store that starts to cancel is offered an app credit, at most twice. To stop repeat claims after a reinstall, a record would outlive the store's deletion: its myshopify.com address, which offer it took, and the date. | **Counsel question:** may that record be kept after deletion, and for how long? Shopify's API Terms 6.2.3 ask for merchant data to be deleted. Add it to section 6 before the offer ships. |
 
@@ -77,7 +77,7 @@ ProPo uses store-level ("offline") access only. It does not request per-staff se
 
 ### 3.4 Order and sales information
 
-To calculate sales rates, suggested order quantities and reports, ProPo reads orders, refunds and order transactions from Shopify, including orders placed before the app was installed (`TO FILL: how far back, checklist item 15`). It keeps only facts about the sale:
+To calculate sales rates, suggested order quantities and reports, ProPo reads orders, refunds and order transactions from Shopify, including orders placed up to two years before the app was installed (checklist item 15). It keeps only facts about the sale:
 
 - order number, dates, status, test flag, sales channel name and retail location;
 - currency, totals, subtotals, taxes, discounts, shipping amounts, refunds and net payment;
