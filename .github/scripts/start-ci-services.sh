@@ -11,7 +11,12 @@
 # same whichever answers. Anonymous pulls share a quota per runner IP on each
 # of them (ECR Public: 500 GB a month; Docker Hub: 100 pulls in 6 hours), and
 # other users of the same GitHub runner IP can use it up, so one registry
-# refusing must not fail the job before its tests run.
+# refusing must not fail the job before its tests run. A pull that stalls is
+# cut off after PULL_TIMEOUT_SECONDS and counts as a refusal.
+#
+# Once both containers are healthy, each server must report the version its
+# tag names (postgres:16-alpine runs PostgreSQL 16.x), so a digest pasted under
+# the wrong tag fails here rather than testing another version.
 set -euo pipefail
 
 REGISTRIES=(
@@ -20,7 +25,9 @@ REGISTRIES=(
   docker.io/library
 )
 ATTEMPTS_PER_REGISTRY=2
+PULL_TIMEOUT_SECONDS="${PULL_TIMEOUT_SECONDS:-120}"
 HEALTH_TIMEOUT_SECONDS=120
+REFRESH_HELP="If the pinned digest is no longer served, refresh it as stocky-plus/docs/CI_POLICY.md (Database images) describes."
 
 if [[ $# -ne 2 ]]; then
   echo "usage: $0 <postgres image> <redis image>" >&2
@@ -40,7 +47,7 @@ pull_image() {
   for registry in "${REGISTRIES[@]}"; do
     for ((attempt = 1; attempt <= ATTEMPTS_PER_REGISTRY; attempt++)); do
       echo "Pulling ${registry}/${image} (attempt ${attempt})"
-      if docker pull --quiet "${registry}/${image}"; then
+      if timeout "${PULL_TIMEOUT_SECONDS}" docker pull --quiet "${registry}/${image}"; then
         docker tag "${registry}/${image}" "${local_name}"
         return 0
       fi
@@ -50,7 +57,7 @@ pull_image() {
     done
     echo "::warning::${registry} refused ${image}; trying the next registry"
   done
-  echo "::error::No registry served ${image}" >&2
+  echo "::error::No registry served ${image}. ${REFRESH_HELP}" >&2
   return 1
 }
 
@@ -67,6 +74,22 @@ wait_healthy() {
   echo "::error::${name} was not healthy after ${HEALTH_TIMEOUT_SECONDS}s" >&2
   docker logs "${name}" >&2 || true
   return 1
+}
+
+# The version the image's tag names: postgres:16-alpine@sha256:... -> 16.
+tag_version() {
+  local tag="${1#*:}"
+  echo "${tag%%-*}"
+}
+
+# Fail unless $2 (a server's version) is $3 or a release of it.
+check_version() {
+  local name="$1" actual="$2" expected="$3"
+  echo "${name}=${actual}"
+  if [[ "${actual}" != "${expected}" && "${actual}" != "${expected}".* ]]; then
+    echo "::error::${name} reports ${actual}, but its image tag names ${expected}" >&2
+    return 1
+  fi
 }
 
 pull_image "$1" ci-postgres
@@ -89,3 +112,9 @@ docker run --detach --name redis \
 
 wait_healthy postgres
 wait_healthy redis
+
+postgres_version="$(docker exec postgres postgres --version)"
+redis_version="$(docker exec redis redis-server --version)"
+redis_version="${redis_version#* v=}"
+check_version postgres "${postgres_version##* }" "$(tag_version "$1")"
+check_version redis "${redis_version%% *}" "$(tag_version "$2")"
