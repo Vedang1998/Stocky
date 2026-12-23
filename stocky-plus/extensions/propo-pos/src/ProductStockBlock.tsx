@@ -41,6 +41,8 @@ function ProductStock({
           <s-button onClick={reload}>Try again</s-button>
         </s-stack>
       );
+    case "not_included":
+      return <s-text color="subdued">{view.message}</s-text>;
     case "stock":
       return (
         <StockSummary

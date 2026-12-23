@@ -6,12 +6,9 @@ import {
   PLAN_CATALOG_VERSION,
   findSelfServePlan,
   type CapabilityKey,
-  type LimitKey,
   type SelfServePlan,
 } from "./plans";
 
-const DAY_MS = 24 * 60 * 60 * 1000;
-const THIRTY_DAY_PERIOD_MS = 30 * DAY_MS;
 
 /**
  * Source-independent view of one Shopify app subscription. `status` is kept
@@ -305,52 +302,25 @@ export function snapshotHasEnded(
   );
 }
 
+/**
+ * Whether the plan on record is one from the catalog that leaves a capability
+ * out. False without a plan, or with one the catalog does not know: those are
+ * for the active-plan gates to decide.
+ */
+export function storedPlanLacks(
+  settings: { subscriptionPlan: string | null } | null,
+  capability: CapabilityKey,
+): boolean {
+  const plan = findSelfServePlan(settings?.subscriptionPlan);
+  return plan !== null && !plan.capabilities.includes(capability);
+}
+
 /** Measured usage; a value is null when it cannot be established. */
 export interface PlanUsage {
   /** Active Shopify locations from synced catalog facts. */
   locations: number | null;
   /** Variants of Active products, from synced catalog facts. */
   activeVariants: number | null;
-  /** Purchase orders created in the current 30-day billing period. */
-  monthlyPurchaseOrders: number | null;
-}
-
-export type LimitCheck =
-  | { allowed: true; limit: number | null; remaining: number | null }
-  | { allowed: false; reason: "no_active_plan" }
-  | { allowed: false; reason: "limit_reached"; limit: number; remaining: number };
-
-function assertCount(name: string, value: number) {
-  if (!Number.isSafeInteger(value) || value < 0) {
-    throw new RangeError(`${name} must be a non-negative integer`);
-  }
-}
-
-/**
- * Whether `requested` more units fit within the plan limit given `used`.
- * Fails closed when the shop has no recognized active plan.
- */
-export function checkLimit(
-  entitlements: ShopEntitlements,
-  key: LimitKey,
-  used: number,
-  requested = 1,
-): LimitCheck {
-  assertCount("used", used);
-  assertCount("requested", requested);
-
-  if (entitlements.state !== "active") {
-    return { allowed: false, reason: "no_active_plan" };
-  }
-
-  const limit = entitlements.plan.limits[key];
-  if (limit === null) return { allowed: true, limit: null, remaining: null };
-
-  const remaining = Math.max(limit - used, 0);
-  if (used + requested > limit) {
-    return { allowed: false, reason: "limit_reached", limit, remaining };
-  }
-  return { allowed: true, limit, remaining };
 }
 
 /** End of the free trial, or null when the trial is over or never existed. */
@@ -361,23 +331,4 @@ export function trialEndsAt(
   const endMs = timestamp(subscription.trialEndsAt);
   if (!Number.isFinite(endMs)) return null;
   return endMs > now.getTime() ? new Date(endMs) : null;
-}
-
-/**
- * The 30-day billing period containing `now`, derived from Shopify's
- * currentPeriodEnd. Returns null for annual billing (Shopify has no monthly
- * period to anchor on) or when the period cannot be established.
- */
-export function currentMonthlyBillingPeriod(
-  subscription: SubscriptionRecord,
-  now: Date,
-): { start: Date; end: Date } | null {
-  if (subscription.billingInterval !== "EVERY_30_DAYS") return null;
-  const endMs = timestamp(subscription.currentPeriodEnd);
-  if (!Number.isFinite(endMs)) return null;
-
-  const startMs = endMs - THIRTY_DAY_PERIOD_MS;
-  const nowMs = now.getTime();
-  if (nowMs < startMs || nowMs >= endMs) return null;
-  return { start: new Date(startMs), end: new Date(endMs) };
 }

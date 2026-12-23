@@ -38,6 +38,4 @@ If an item with a difference is no longer stocked at the location in Shopify, Pr
 
 ## At Shopify POS (Growth and Pro plans)
 
-`OWNER TO CONFIRM: plan, see Plans and billing.`
-
 Tap the **ProPo** tile, then **Count stock**, to count at the location you are in.

@@ -5,12 +5,7 @@ import {
   devPlanOverrideSource,
   resetDevPlanOverrideWarningsForTests,
 } from "./dev-plan-override.server";
-import {
-  checkLimit,
-  currentMonthlyBillingPeriod,
-  entitlementSnapshot,
-  resolveEntitlements,
-} from "./entitlements";
+import { entitlementSnapshot, resolveEntitlements } from "./entitlements";
 import { subscriptionSourceFor } from "./subscription-source.server";
 
 const admin = {
@@ -113,33 +108,22 @@ describe("development plan override", () => {
     });
   });
 
-  it("enforces the plan's monthly purchase order limit", async () => {
+  it("reports the same 30-day period on every read within it", async () => {
     const now = new Date("2026-11-25T17:00:00Z");
     const plan = devPlanOverride({
       NODE_ENV: "development",
       STOCKY_DEV_PLAN_OVERRIDE: "essentials",
     });
-    const source = devPlanOverrideSource(plan!, () => now);
-    const [subscription] = await source.listSubscriptions();
-    const entitlements = resolveEntitlements([subscription]);
+    const readAt = async (time: number) => {
+      const [subscription] = await devPlanOverrideSource(
+        plan!,
+        () => new Date(time),
+      ).listSubscriptions();
+      return subscription.currentPeriodEnd;
+    };
 
-    const period = currentMonthlyBillingPeriod(subscription, now);
-    expect(period).not.toBeNull();
-    expect(period!.end.getTime() - period!.start.getTime()).toBe(
-      30 * 24 * 60 * 60 * 1000,
-    );
-    // A later read in the same period reports the same period.
-    const [again] = await devPlanOverrideSource(
-      plan!,
-      () => new Date(now.getTime() + 60_000),
-    ).listSubscriptions();
-    expect(again.currentPeriodEnd).toBe(subscription.currentPeriodEnd);
-
-    expect(checkLimit(entitlements, "monthlyPurchaseOrders", 49).allowed).toBe(
-      true,
-    );
-    expect(checkLimit(entitlements, "monthlyPurchaseOrders", 50)).toMatchObject(
-      { allowed: false, reason: "limit_reached" },
-    );
+    const periodEnd = await readAt(now.getTime());
+    expect(Date.parse(periodEnd!)).toBeGreaterThan(now.getTime());
+    expect(await readAt(now.getTime() + 60_000)).toBe(periodEnd);
   });
 });
