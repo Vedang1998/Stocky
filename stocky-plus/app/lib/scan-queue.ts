@@ -137,23 +137,25 @@ export function heldMoveAfterSaving(refusedCount: number): "go" | "stay" {
 interface ScanFormLike {
   isConnected?: boolean;
   querySelector: (selector: string) => unknown;
+  scrollIntoView?: (options?: { block?: "center" }) => void;
 }
 
 interface FocusableField {
   focus?: (options?: { preventScroll?: boolean }) => void;
-  scrollIntoView?: (options?: { block?: "center" }) => void;
 }
 
 /**
- * Puts the cursor back in the code field of the scan form and brings the field
+ * Puts the cursor back in the code field of the scan form and brings the form
  * into view, so the next scan lands there after the page was held or reset.
- * Returns false when the form or its field is not on the page.
+ * The form is scrolled, not the field: a Polaris field takes no box of its own
+ * (`display: contents`), so scrolling it does nothing. Returns false when the
+ * form or its field is not on the page.
  */
 export function focusScanField(form: ScanFormLike | null): boolean {
   if (!form || form.isConnected === false) return false;
   const field = form.querySelector('[name="code"]') as FocusableField | null;
   if (!field) return false;
-  field.scrollIntoView?.({ block: "center" });
+  form.scrollIntoView?.({ block: "center" });
   field.focus?.({ preventScroll: true });
   return true;
 }

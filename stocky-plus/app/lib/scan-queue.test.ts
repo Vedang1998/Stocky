@@ -176,14 +176,18 @@ describe("heldMoveAfterSaving", () => {
 });
 
 describe("focusScanField", () => {
-  it("puts the cursor in the code field and brings it into view", () => {
+  it("puts the cursor in the code field and scrolls the form, not the field, into view", () => {
     const field = { focus: vi.fn(), scrollIntoView: vi.fn() };
     const querySelector = vi.fn(() => field);
+    const scrollIntoView = vi.fn();
 
-    expect(focusScanField({ isConnected: true, querySelector })).toBe(true);
+    expect(
+      focusScanField({ isConnected: true, querySelector, scrollIntoView }),
+    ).toBe(true);
 
     expect(querySelector).toHaveBeenCalledWith('[name="code"]');
-    expect(field.scrollIntoView).toHaveBeenCalledWith({ block: "center" });
+    expect(scrollIntoView).toHaveBeenCalledWith({ block: "center" });
+    expect(field.scrollIntoView).not.toHaveBeenCalled();
     expect(field.focus).toHaveBeenCalledWith({ preventScroll: true });
   });
 
