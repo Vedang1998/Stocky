@@ -152,7 +152,6 @@ async function drain<Key>(input: {
 type DrainInput<Scope> = {
   authority: TenantAuthority;
   scope: Scope;
-  now: Date;
   tally: ProjectionTally;
   deadline?: number;
 };
@@ -171,7 +170,7 @@ function drainVariants(
         afterGid,
         limit: PROJECTION_PAGE_ROWS,
       }),
-    project: (tx, gids) => projectVariantPage(tx, gids, input.now),
+    project: projectVariantPage,
     settle: (tx, gids, state) => settleVariants(tx, shopId, gids, state),
   });
 }
@@ -188,7 +187,7 @@ function drainLevels(input: DrainInput<PendingLevelScope>): Promise<boolean> {
         after,
         limit: PROJECTION_PAGE_ROWS,
       }),
-    project: (tx, levels) => projectInventoryLevelPage(tx, levels, input.now),
+    project: projectInventoryLevelPage,
     settle: (tx, levels, state) => settleLevels(tx, shopId, levels, state),
   });
 }
@@ -235,7 +234,6 @@ export type AppliedProjectionResult = {
 export async function projectAppliedCanonicalFacts(input: {
   authority: TenantAuthority;
   canonicalIdentities: readonly CanonicalFactIdentity[];
-  now?: Date;
 }): Promise<AppliedProjectionResult | null> {
   await requireLiveProcessing(input.authority);
   const { authority, canonicalIdentities } = input;
@@ -270,7 +268,7 @@ export async function projectAppliedCanonicalFacts(input: {
   }
 
   const tally = emptyTally();
-  const shared = { authority, now: input.now ?? new Date(), tally };
+  const shared = { authority, tally };
   if (variants.length > 0) {
     await drainVariants({ ...shared, scope: { by: "gids", gids: variants } });
   }
@@ -316,7 +314,6 @@ export async function recoverPendingCompatibilityProjection(input: {
   authority: TenantAuthority;
   through?: "variants" | "levels";
   deadline?: number;
-  now?: Date;
 }): Promise<{
   handedOver: number;
   projected: number;
@@ -349,12 +346,7 @@ export async function recoverPendingCompatibilityProjection(input: {
     }
   }
 
-  const shared = {
-    authority,
-    now: input.now ?? new Date(),
-    tally,
-    deadline,
-  };
+  const shared = { authority, tally, deadline };
   if (!(await drainVariants({ ...shared, scope: { by: "shop" } }))) {
     return outcome(false);
   }
