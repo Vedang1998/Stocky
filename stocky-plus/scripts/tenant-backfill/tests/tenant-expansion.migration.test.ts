@@ -74,6 +74,7 @@ const ALL_MIGRATION_NAMES = [
   "20261218220000_supplier_active_name_unique",
   "20261219020000_shop_settings_trial_ends_at",
   "20261222060000_privacy_erasure_restrict_violation",
+  "20261223130000_daily_stock_history_changes",
 ] as const;
 
 const AFTER_INIT_MIGRATION_NAMES = ALL_MIGRATION_NAMES.slice(1);
