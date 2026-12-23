@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { whenSized } from "../lib/when-sized";
 
 export interface ActionProblem {
   title: string;
@@ -73,10 +74,13 @@ export function ActionFeedback({
   // Every action response is a new object, so the same refusal twice in a row
   // is revealed twice. A success, or the first load of the page, never is.
   useEffect(() => {
-    if (!error || !errorBox.current) return;
-    revealFeedback(
-      errorBox.current,
-      window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+    const box = errorBox.current;
+    if (!error || !box) return;
+    return whenSized(box, () =>
+      revealFeedback(
+        box,
+        window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+      ),
     );
     // Keyed on the response object, not the message, so a repeat refusal counts.
     // eslint-disable-next-line react-hooks/exhaustive-deps
