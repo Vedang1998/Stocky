@@ -13,7 +13,6 @@ import {
   readShopCurrencyCode,
   InventoryLevelIdentityMismatchError,
 } from "./resources";
-import { CanonicalAdminReadError } from "./execute";
 import type { CatalogAdminReadClient } from "./types";
 import { createMockAdmin } from "./__tests__/mock-admin";
 

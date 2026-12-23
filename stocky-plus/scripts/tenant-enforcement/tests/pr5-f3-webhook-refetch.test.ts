@@ -85,6 +85,12 @@ function defaultCatalogGraphql(query: string): unknown {
   if (query.includes("query CatalogFactProductVariant(")) {
     return variantResponse(2);
   }
+  if (query.includes("query CatalogFactAccessScopes")) {
+    const accessScopes = ["products", "inventory", "locations"].map(
+      (resource) => ({ handle: `read_${resource}` }),
+    );
+    return { data: { currentAppInstallation: { accessScopes } } };
+  }
   return undefined;
 }
 

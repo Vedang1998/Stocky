@@ -25,9 +25,8 @@ export const featureFlags = {
   /** Transfer create/ship/complete mutations against Shopify */
   transferWrites: () => envFlag("FEATURE_TRANSFER_WRITES"),
   /**
-   * PR5 absence confirmation may tombstone terminal canonical identities.
-   * This destructive read-model transition is separately authorized and
-   * remains DEFAULT OFF through F3.
+   * What was deleted in Shopify may leave ProPo's lists. Writes nothing to
+   * Shopify.
    */
   pr5AbsenceTombstone: () => envFlag("FEATURE_PR5_ABSENCE_TOMBSTONE"),
 } as const;
