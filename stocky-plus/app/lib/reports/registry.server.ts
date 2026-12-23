@@ -57,7 +57,7 @@ import {
   FACET_NONE,
   REPORT_EXPORT_ROW_LIMIT,
   exportTable,
-  facetChoices,
+  facetChoiceList,
   freshnessNote,
   orderHistoryNotices,
   tablePage,
@@ -296,6 +296,8 @@ export type ReportPage = {
     key: string;
     label: string;
     choices: FacetChoices;
+    /** The list stops at its limit and leaves some values out. */
+    cut: boolean;
     selected: string;
   }>;
   table: ReportTablePage;
@@ -403,12 +405,16 @@ function register<Row>(definition: ReportDefinition<Row>): RegisteredReport {
           kind: column.kind,
           definition: column.definition ?? null,
         })),
-        facets: data.facets.map((facet) => ({
-          key: facet.key,
-          label: facet.label,
-          choices: facetChoices(facet, data.rows),
-          selected: view.facets[facet.key] ?? FACET_ALL,
-        })),
+        facets: data.facets.map((facet) => {
+          const { choices, cut } = facetChoiceList(facet, data.rows);
+          return {
+            key: facet.key,
+            label: facet.label,
+            choices,
+            cut,
+            selected: view.facets[facet.key] ?? FACET_ALL,
+          };
+        }),
         table,
         searchLabels: data.columns
           .filter((column) => data.searchKeys.includes(column.key))
