@@ -13,14 +13,11 @@ import type { DirectCanonicalObservation } from "../../lib/catalog-facts/apply/t
 import {
   CANONICAL_HEALTH_DECISION,
   CANONICAL_PROJECTION_STATE_WRITE,
-  TOMBSTONE_DISTINCT_LOCATION_PAGE_SIZE,
-  TOMBSTONE_WRITE_CHUNK_SIZE,
   createTenantDbLegacyWriter,
   projectCompatibilityFromCanonicalFacts,
   type CompatibilityProjectionResult,
   type LegacyCompatibilityWriter,
 } from "../../lib/catalog-facts/compatibility-projection";
-import { legacySnapshotDate } from "../../lib/catalog-facts/compatibility-projection/snapshot-date";
 import {
   createPrisma,
   resetPublicSchema,
@@ -29,8 +26,7 @@ import {
   SHOP_B_DOMAIN,
 } from "./helpers";
 
-const NOW = new Date("2026-08-17T15:30:00.000Z");
-const TODAY = legacySnapshotDate(NOW);
+const SNAPSHOT_DAY = new Date("2026-08-17T00:00:00.000Z");
 
 function assertNoMerchantHealthAuthorization(
   result: CompatibilityProjectionResult,
@@ -101,7 +97,6 @@ describe("PR5-F2C compatibility projection TenantDb core", () => {
     const result = await projectCompatibilityFromCanonicalFacts({
       authority: authorityA(),
       processingEnabled: true,
-      now: NOW,
       mode: "identities",
       identities: [{ kind: "ProductVariant", shopifyGid: seeded.variantGid }],
     });
@@ -129,12 +124,11 @@ describe("PR5-F2C compatibility projection TenantDb core", () => {
     );
   });
 
-  it("projects canonical available quantity onto today's InventorySnapshot", async () => {
+  it("finishes a stock level without writing an InventorySnapshot row (#364)", async () => {
     const seeded = await seedLiveGraph(prisma, shopAId, "snap");
     const result = await projectCompatibilityFromCanonicalFacts({
       authority: authorityA(),
       processingEnabled: true,
-      now: NOW,
       mode: "identities",
       identities: [
         {
@@ -147,15 +141,7 @@ describe("PR5-F2C compatibility projection TenantDb core", () => {
 
     expect(result.status).toBe("SUCCEEDED");
     expect(result.processedInventoryLevelCount).toBe(1);
-    const snap = await prisma.inventorySnapshot.findFirst({
-      where: {
-        shopId: shopAId,
-        shopifyVariantId: seeded.variantGid,
-        locationId: seeded.locationGid,
-        snapshotDate: TODAY,
-      },
-    });
-    expect(snap?.quantityAvailable).toBe(17);
+    expect(await snapshotQuantities(prisma)).toEqual([]);
   });
 
   it("is idempotent when the same identities are projected twice", async () => {
@@ -171,25 +157,19 @@ describe("PR5-F2C compatibility projection TenantDb core", () => {
     const first = await projectCompatibilityFromCanonicalFacts({
       authority: authorityA(),
       processingEnabled: true,
-      now: NOW,
       mode: "identities",
       identities,
     });
     const second = await projectCompatibilityFromCanonicalFacts({
       authority: authorityA(),
       processingEnabled: true,
-      now: NOW,
       mode: "identities",
       identities,
     });
     expect(first.status).toBe("SUCCEEDED");
     expect(second.status).toBe("SUCCEEDED");
     expect(await prisma.shopifyVariantCache.count({ where: { shopId: shopAId } })).toBe(1);
-    expect(await prisma.inventorySnapshot.count({ where: { shopId: shopAId } })).toBe(1);
-    const snap = await prisma.inventorySnapshot.findFirst({
-      where: { shopId: shopAId },
-    });
-    expect(snap?.quantityAvailable).toBe(17);
+    expect(await snapshotQuantities(prisma)).toEqual([]);
   });
 
   it("lets a newer canonical value replace a stale legacy projection", async () => {
@@ -209,7 +189,7 @@ describe("PR5-F2C compatibility projection TenantDb core", () => {
         shopId: shopAId,
         shopifyVariantId: seeded.variantGid,
         locationId: seeded.locationGid,
-        snapshotDate: TODAY,
+        snapshotDate: SNAPSHOT_DAY,
         quantityAvailable: 1,
       },
     });
@@ -232,7 +212,6 @@ describe("PR5-F2C compatibility projection TenantDb core", () => {
     const result = await projectCompatibilityFromCanonicalFacts({
       authority: authorityA(),
       processingEnabled: true,
-      now: NOW,
       mode: "identities",
       identities: [
         { kind: "ProductVariant", shopifyGid: seeded.variantGid },
@@ -249,10 +228,7 @@ describe("PR5-F2C compatibility projection TenantDb core", () => {
     });
     expect(cache?.title).toBe("Widget — Red");
     expect(cache?.sku).toBe("SKU-NEW");
-    const snap = await prisma.inventorySnapshot.findFirst({
-      where: { shopId: shopAId, snapshotDate: TODAY },
-    });
-    expect(snap?.quantityAvailable).toBe(99);
+    expect(await snapshotQuantities(prisma)).toEqual([1]);
   });
 
   it("does not let a tombstoned canonical variant masquerade as live cache truth", async () => {
@@ -272,7 +248,7 @@ describe("PR5-F2C compatibility projection TenantDb core", () => {
         shopId: shopAId,
         shopifyVariantId: seeded.variantGid,
         locationId: seeded.locationGid,
-        snapshotDate: TODAY,
+        snapshotDate: SNAPSHOT_DAY,
         quantityAvailable: 44,
       },
     });
@@ -281,7 +257,6 @@ describe("PR5-F2C compatibility projection TenantDb core", () => {
     const result = await projectCompatibilityFromCanonicalFacts({
       authority: authorityA(),
       processingEnabled: true,
-      now: NOW,
       mode: "identities",
       identities: [{ kind: "ProductVariant", shopifyGid: seeded.variantGid }],
     });
@@ -292,13 +267,10 @@ describe("PR5-F2C compatibility projection TenantDb core", () => {
         where: { shopId: shopAId, shopifyVariantId: seeded.variantGid },
       }),
     ).toBeNull();
-    const snap = await prisma.inventorySnapshot.findFirst({
-      where: { shopId: shopAId, snapshotDate: TODAY },
-    });
-    expect(snap?.quantityAvailable).toBe(0);
+    expect(await snapshotQuantities(prisma)).toEqual([44]);
   });
 
-  it("does not present a disconnected inventory level as live available quantity", async () => {
+  it("finishes a disconnected inventory level", async () => {
     const seeded = await seedLiveGraph(prisma, shopAId, "disc");
     await prisma.inventorySnapshot.create({
       data: {
@@ -306,7 +278,7 @@ describe("PR5-F2C compatibility projection TenantDb core", () => {
         shopId: shopAId,
         shopifyVariantId: seeded.variantGid,
         locationId: seeded.locationGid,
-        snapshotDate: TODAY,
+        snapshotDate: SNAPSHOT_DAY,
         quantityAvailable: 12,
       },
     });
@@ -315,7 +287,6 @@ describe("PR5-F2C compatibility projection TenantDb core", () => {
     const result = await projectCompatibilityFromCanonicalFacts({
       authority: authorityA(),
       processingEnabled: true,
-      now: NOW,
       mode: "identities",
       identities: [
         {
@@ -326,10 +297,7 @@ describe("PR5-F2C compatibility projection TenantDb core", () => {
       ],
     });
     expect(result.status).toBe("SUCCEEDED");
-    const snap = await prisma.inventorySnapshot.findFirst({
-      where: { shopId: shopAId, snapshotDate: TODAY },
-    });
-    expect(snap?.quantityAvailable).toBe(0);
+    expect(await snapshotQuantities(prisma)).toEqual([12]);
     expect(
       await prisma.shopifyVariantCache.count({ where: { shopId: shopAId } }),
     ).toBe(0);
@@ -342,7 +310,6 @@ describe("PR5-F2C compatibility projection TenantDb core", () => {
     const result = await projectCompatibilityFromCanonicalFacts({
       authority: authorityA(),
       processingEnabled: true,
-      now: NOW,
       mode: "identities",
       identities: [{ kind: "ProductVariant", shopifyGid: seeded.variantGid }],
       writer: throwingWriter("injected projection failure"),
@@ -375,7 +342,6 @@ describe("PR5-F2C compatibility projection TenantDb core", () => {
     const failed = await projectCompatibilityFromCanonicalFacts({
       authority: authorityA(),
       processingEnabled: true,
-      now: NOW,
       mode: "identities",
       identities: [{ kind: "ProductVariant", shopifyGid: seeded.variantGid }],
       writer: throwingWriter("first attempt fails"),
@@ -392,7 +358,6 @@ describe("PR5-F2C compatibility projection TenantDb core", () => {
     const repaired = await projectCompatibilityFromCanonicalFacts({
       authority: authorityA(),
       processingEnabled: true,
-      now: NOW,
       mode: "identities",
       identities: [{ kind: "ProductVariant", shopifyGid: seeded.variantGid }],
     });
@@ -412,7 +377,6 @@ describe("PR5-F2C compatibility projection TenantDb core", () => {
     const page1 = await projectCompatibilityFromCanonicalFacts({
       authority: authorityA(),
       processingEnabled: true,
-      now: NOW,
       limit: 2,
       mode: "shop_rebuild",
     });
@@ -425,7 +389,6 @@ describe("PR5-F2C compatibility projection TenantDb core", () => {
     const page2 = await projectCompatibilityFromCanonicalFacts({
       authority: authorityA(),
       processingEnabled: true,
-      now: NOW,
       limit: 2,
       mode: "shop_rebuild",
       cursor: page1.cursor,
@@ -441,7 +404,6 @@ describe("PR5-F2C compatibility projection TenantDb core", () => {
       const page = await projectCompatibilityFromCanonicalFacts({
         authority: authorityA(),
         processingEnabled: true,
-        now: NOW,
         limit: 2,
         mode: "shop_rebuild",
         cursor,
@@ -456,11 +418,7 @@ describe("PR5-F2C compatibility projection TenantDb core", () => {
     expect(lastPage.hasMore).toBe(false);
     assertNoMerchantHealthAuthorization(lastPage);
     expect(await prisma.shopifyVariantCache.count({ where: { shopId: shopAId } })).toBe(3);
-    expect(
-      await prisma.inventorySnapshot.count({
-        where: { shopId: shopAId, snapshotDate: TODAY },
-      }),
-    ).toBe(3);
+    expect(await snapshotQuantities(prisma)).toEqual([]);
     const gids = [one.variantGid, two.variantGid, three.variantGid];
     for (const gid of gids) {
       expect(
@@ -478,7 +436,6 @@ describe("PR5-F2C compatibility projection TenantDb core", () => {
     const result = await projectCompatibilityFromCanonicalFacts({
       authority: authorityA(),
       processingEnabled: true,
-      now: NOW,
       mode: "shop_rebuild",
     });
     expect(result.status).toBe("SUCCEEDED");
@@ -488,9 +445,7 @@ describe("PR5-F2C compatibility projection TenantDb core", () => {
     expect(
       await prisma.shopifyVariantCache.count({ where: { shopId: shopBId } }),
     ).toBe(0);
-    expect(
-      await prisma.inventorySnapshot.count({ where: { shopId: shopBId } }),
-    ).toBe(0);
+    expect(await snapshotQuantities(prisma)).toEqual([]);
     expect(
       await prisma.shopifyVariantCache.findFirst({
         where: { shopifyVariantId: seededB.variantGid },
@@ -505,7 +460,6 @@ describe("PR5-F2C compatibility projection TenantDb core", () => {
     const crossed = await projectCompatibilityFromCanonicalFacts({
       authority: authorityA(),
       processingEnabled: true,
-      now: NOW,
       mode: "identities",
       identities: [{ kind: "ProductVariant", shopifyGid: seededB.variantGid }],
     });
@@ -518,7 +472,6 @@ describe("PR5-F2C compatibility projection TenantDb core", () => {
     const shopB = await projectCompatibilityFromCanonicalFacts({
       authority: authorityB(),
       processingEnabled: true,
-      now: NOW,
       mode: "identities",
       identities: [{ kind: "ProductVariant", shopifyGid: seededB.variantGid }],
     });
@@ -547,7 +500,6 @@ describe("PR5-F2C compatibility projection TenantDb core", () => {
     await projectCompatibilityFromCanonicalFacts({
       authority: authorityA(),
       processingEnabled: true,
-      now: NOW,
       mode: "shop_rebuild",
     });
     expect(await prisma.variantAbcClass.count()).toBe(0);
@@ -566,7 +518,6 @@ describe("PR5-F2C compatibility projection TenantDb core", () => {
     await projectCompatibilityFromCanonicalFacts({
       authority: authorityA(),
       processingEnabled: true,
-      now: NOW,
       mode: "identities",
       identities: [{ kind: "ProductVariant", shopifyGid: seeded.variantGid }],
     });
@@ -579,7 +530,6 @@ describe("PR5-F2C compatibility projection TenantDb core", () => {
     const failed = await projectCompatibilityFromCanonicalFacts({
       authority: authorityA(),
       processingEnabled: true,
-      now: NOW,
       mode: "identities",
       identities: [{ kind: "ProductVariant", shopifyGid: seeded.variantGid }],
       writer: throwingWriter("no state write"),
@@ -598,7 +548,6 @@ describe("PR5-F2C compatibility projection TenantDb core", () => {
     const result = await projectCompatibilityFromCanonicalFacts({
       authority: authorityA(),
       processingEnabled: false,
-      now: NOW,
       mode: "identities",
       identities: [{ kind: "ProductVariant", shopifyGid: seeded.variantGid }],
     });
@@ -614,7 +563,6 @@ describe("PR5-F2C compatibility projection TenantDb core", () => {
     const result = await projectCompatibilityFromCanonicalFacts({
       authority: authorityA(),
       processingEnabled: true,
-      now: NOW,
       mode: "identities",
       identities: [{ kind: "ProductVariant", shopifyGid: seeded.variantGid }],
       writer,
@@ -634,7 +582,6 @@ describe("PR5-F2C compatibility projection TenantDb core", () => {
     const page = await projectCompatibilityFromCanonicalFacts({
       authority: authorityA(),
       processingEnabled: true,
-      now: NOW,
       limit: 1,
       mode: "shop_rebuild",
     });
@@ -645,7 +592,7 @@ describe("PR5-F2C compatibility projection TenantDb core", () => {
     expect(page.canonicalFactsUnchanged).toBe(true);
   });
 
-  it("fails closed when a live inventory level has no known shopifyVariantGid and leaves stale snapshots unrepaired until retry", async () => {
+  it("fails closed when a live inventory level has no known shopifyVariantGid and finishes once the link is known", async () => {
     const seeded = await seedLiveGraph(prisma, shopAId, "link");
     const unrelatedVariantGid = "gid://shopify/ProductVariant/unrelated-legacy";
     await prisma.shopifyVariantCache.create({
@@ -663,7 +610,7 @@ describe("PR5-F2C compatibility projection TenantDb core", () => {
         shopId: shopAId,
         shopifyVariantId: seeded.variantGid,
         locationId: seeded.locationGid,
-        snapshotDate: TODAY,
+        snapshotDate: SNAPSHOT_DAY,
         quantityAvailable: 99,
       },
     });
@@ -681,7 +628,6 @@ describe("PR5-F2C compatibility projection TenantDb core", () => {
     const failed = await projectCompatibilityFromCanonicalFacts({
       authority: authorityA(),
       processingEnabled: true,
-      now: NOW,
       mode: "identities",
       identities: [
         {
@@ -704,18 +650,7 @@ describe("PR5-F2C compatibility projection TenantDb core", () => {
     expect(failed.processedInventoryLevelCount).toBe(0);
     assertNoMerchantHealthAuthorization(failed);
     expect(await canonicalFingerprint(prisma, seeded)).toEqual(before);
-    expect(
-      (
-        await prisma.inventorySnapshot.findFirst({
-          where: {
-            shopId: shopAId,
-            shopifyVariantId: seeded.variantGid,
-            locationId: seeded.locationGid,
-            snapshotDate: TODAY,
-          },
-        })
-      )?.quantityAvailable,
-    ).toBe(99);
+    expect(await snapshotQuantities(prisma)).toEqual([99]);
     expect(
       await prisma.shopifyVariantCache.findFirst({
         where: { shopId: shopAId, shopifyVariantId: unrelatedVariantGid },
@@ -731,11 +666,6 @@ describe("PR5-F2C compatibility projection TenantDb core", () => {
         where: { shopId: shopAId, shopifyVariantId: "SKU-link" },
       }),
     ).toBeNull();
-    expect(
-      await prisma.inventorySnapshot.findFirst({
-        where: { shopId: shopAId, shopifyVariantId: "FABRICATE-ME" },
-      }),
-    ).toBeNull();
 
     await prisma.shopifyInventoryItemFact.update({
       where: {
@@ -748,7 +678,6 @@ describe("PR5-F2C compatibility projection TenantDb core", () => {
     const repaired = await projectCompatibilityFromCanonicalFacts({
       authority: authorityA(),
       processingEnabled: true,
-      now: NOW,
       mode: "identities",
       identities: [
         {
@@ -762,18 +691,7 @@ describe("PR5-F2C compatibility projection TenantDb core", () => {
     expect(repaired.processedInventoryLevelCount).toBe(1);
     assertNoMerchantHealthAuthorization(repaired);
     expect(await canonicalFingerprint(prisma, seeded)).toEqual(afterLink);
-    expect(
-      (
-        await prisma.inventorySnapshot.findFirst({
-          where: {
-            shopId: shopAId,
-            shopifyVariantId: seeded.variantGid,
-            locationId: seeded.locationGid,
-            snapshotDate: TODAY,
-          },
-        })
-      )?.quantityAvailable,
-    ).toBe(17);
+    expect(await snapshotQuantities(prisma)).toEqual([99]);
     expect(
       await prisma.shopifyVariantCache.findFirst({
         where: { shopId: shopAId, shopifyVariantId: unrelatedVariantGid },
@@ -789,7 +707,7 @@ describe("PR5-F2C compatibility projection TenantDb core", () => {
         shopId: shopAId,
         shopifyVariantId: seeded.variantGid,
         locationId: seeded.locationGid,
-        snapshotDate: TODAY,
+        snapshotDate: SNAPSHOT_DAY,
         quantityAvailable: 41,
       },
     });
@@ -804,7 +722,6 @@ describe("PR5-F2C compatibility projection TenantDb core", () => {
     const failed = await projectCompatibilityFromCanonicalFacts({
       authority: authorityA(),
       processingEnabled: true,
-      now: NOW,
       mode: "identities",
       identities: [
         { kind: "ProductVariant", shopifyGid: seeded.variantGid },
@@ -835,13 +752,7 @@ describe("PR5-F2C compatibility projection TenantDb core", () => {
         })
       )?.title,
     ).toBe("Widget — Blue");
-    expect(
-      (
-        await prisma.inventorySnapshot.findFirst({
-          where: { shopId: shopAId, snapshotDate: TODAY },
-        })
-      )?.quantityAvailable,
-    ).toBe(41);
+    expect(await snapshotQuantities(prisma)).toEqual([41]);
 
     await prisma.shopifyInventoryItemFact.update({
       where: {
@@ -853,20 +764,13 @@ describe("PR5-F2C compatibility projection TenantDb core", () => {
     const repaired = await projectCompatibilityFromCanonicalFacts({
       authority: authorityA(),
       processingEnabled: true,
-      now: NOW,
       mode: "identities",
       identities: failed.remainingIdentities,
     });
     expect(repaired.status).toBe("SUCCEEDED");
     expect(repaired.hasMore).toBe(false);
     assertNoMerchantHealthAuthorization(repaired);
-    expect(
-      (
-        await prisma.inventorySnapshot.findFirst({
-          where: { shopId: shopAId, snapshotDate: TODAY },
-        })
-      )?.quantityAvailable,
-    ).toBe(17);
+    expect(await snapshotQuantities(prisma)).toEqual([41]);
   });
 
   it("does not treat an orphan legacy row as canonical authority or delete it during shop_rebuild", async () => {
@@ -887,7 +791,7 @@ describe("PR5-F2C compatibility projection TenantDb core", () => {
         shopId: shopAId,
         shopifyVariantId: orphanVariantGid,
         locationId: orphanLocationGid,
-        snapshotDate: TODAY,
+        snapshotDate: SNAPSHOT_DAY,
         quantityAvailable: 77,
       },
     });
@@ -896,7 +800,6 @@ describe("PR5-F2C compatibility projection TenantDb core", () => {
     const result = await projectCompatibilityFromCanonicalFacts({
       authority: authorityA(),
       processingEnabled: true,
-      now: NOW,
       mode: "shop_rebuild",
     });
     expect(result.status).toBe("SUCCEEDED");
@@ -907,18 +810,7 @@ describe("PR5-F2C compatibility projection TenantDb core", () => {
         where: { shopId: shopAId, shopifyVariantId: orphanVariantGid },
       }),
     ).toMatchObject({ title: "ORPHAN CACHE", sku: "ORPHAN-SKU" });
-    expect(
-      (
-        await prisma.inventorySnapshot.findFirst({
-          where: {
-            shopId: shopAId,
-            shopifyVariantId: orphanVariantGid,
-            locationId: orphanLocationGid,
-            snapshotDate: TODAY,
-          },
-        })
-      )?.quantityAvailable,
-    ).toBe(77);
+    expect(await snapshotQuantities(prisma)).toEqual([77]);
     expect(
       await prisma.shopifyVariantCache.findFirst({
         where: { shopId: shopAId, shopifyVariantId: live.variantGid },
@@ -931,7 +823,7 @@ describe("PR5-F2C compatibility projection TenantDb core", () => {
     ).toBeNull();
   });
 
-  it("fails closed when LIVE availableQuantity is null, preserves the stale snapshot, and repairs after canonical available is known", async () => {
+  it("fails closed when LIVE availableQuantity is null and finishes once canonical available is known", async () => {
     const seeded = await seedLiveGraph(prisma, shopAId, "null-qty");
     await prisma.inventorySnapshot.create({
       data: {
@@ -939,7 +831,7 @@ describe("PR5-F2C compatibility projection TenantDb core", () => {
         shopId: shopAId,
         shopifyVariantId: seeded.variantGid,
         locationId: seeded.locationGid,
-        snapshotDate: TODAY,
+        snapshotDate: SNAPSHOT_DAY,
         quantityAvailable: 99,
       },
     });
@@ -958,7 +850,6 @@ describe("PR5-F2C compatibility projection TenantDb core", () => {
     const failed = await projectCompatibilityFromCanonicalFacts({
       authority: authorityA(),
       processingEnabled: true,
-      now: NOW,
       mode: "identities",
       identities: [
         {
@@ -982,18 +873,7 @@ describe("PR5-F2C compatibility projection TenantDb core", () => {
     assertNoMerchantHealthAuthorization(failed);
     expect(failed.canonicalFactsUnchanged).toBe(true);
     expect(await canonicalFingerprint(prisma, seeded)).toEqual(beforeUnknown);
-    expect(
-      (
-        await prisma.inventorySnapshot.findFirst({
-          where: {
-            shopId: shopAId,
-            shopifyVariantId: seeded.variantGid,
-            locationId: seeded.locationGid,
-            snapshotDate: TODAY,
-          },
-        })
-      )?.quantityAvailable,
-    ).toBe(99);
+    expect(await snapshotQuantities(prisma)).toEqual([99]);
 
     await prisma.shopifyInventoryLevelFact.update({
       where: {
@@ -1010,7 +890,6 @@ describe("PR5-F2C compatibility projection TenantDb core", () => {
     const repaired = await projectCompatibilityFromCanonicalFacts({
       authority: authorityA(),
       processingEnabled: true,
-      now: NOW,
       mode: "identities",
       identities: [
         {
@@ -1024,21 +903,10 @@ describe("PR5-F2C compatibility projection TenantDb core", () => {
     expect(repaired.processedInventoryLevelCount).toBe(1);
     assertNoMerchantHealthAuthorization(repaired);
     expect(await canonicalFingerprint(prisma, seeded)).toEqual(afterKnown);
-    expect(
-      (
-        await prisma.inventorySnapshot.findFirst({
-          where: {
-            shopId: shopAId,
-            shopifyVariantId: seeded.variantGid,
-            locationId: seeded.locationGid,
-            snapshotDate: TODAY,
-          },
-        })
-      )?.quantityAvailable,
-    ).toBe(17);
+    expect(await snapshotQuantities(prisma)).toEqual([99]);
   });
 
-  it("projects canonical availableQuantity 0 as true zero", async () => {
+  it("accepts canonical availableQuantity 0 as a known quantity", async () => {
     const seeded = await seedLiveGraph(prisma, shopAId, "zero-qty");
     await prisma.shopifyInventoryLevelFact.update({
       where: {
@@ -1055,7 +923,6 @@ describe("PR5-F2C compatibility projection TenantDb core", () => {
     const result = await projectCompatibilityFromCanonicalFacts({
       authority: authorityA(),
       processingEnabled: true,
-      now: NOW,
       mode: "identities",
       identities: [
         {
@@ -1068,21 +935,10 @@ describe("PR5-F2C compatibility projection TenantDb core", () => {
     expect(result.status).toBe("SUCCEEDED");
     assertNoMerchantHealthAuthorization(result);
     expect(await canonicalFingerprint(prisma, seeded)).toEqual(before);
-    expect(
-      (
-        await prisma.inventorySnapshot.findFirst({
-          where: {
-            shopId: shopAId,
-            shopifyVariantId: seeded.variantGid,
-            locationId: seeded.locationGid,
-            snapshotDate: TODAY,
-          },
-        })
-      )?.quantityAvailable,
-    ).toBe(0);
+    expect(await snapshotQuantities(prisma)).toEqual([]);
   });
 
-  it("copies negative canonical availableQuantity exactly and does not clamp to zero", async () => {
+  it("accepts a negative canonical availableQuantity as a known quantity", async () => {
     const seeded = await seedLiveGraph(prisma, shopAId, "neg-qty");
     await prisma.shopifyInventoryLevelFact.update({
       where: {
@@ -1099,7 +955,6 @@ describe("PR5-F2C compatibility projection TenantDb core", () => {
     const result = await projectCompatibilityFromCanonicalFacts({
       authority: authorityA(),
       processingEnabled: true,
-      now: NOW,
       mode: "identities",
       identities: [
         {
@@ -1112,21 +967,10 @@ describe("PR5-F2C compatibility projection TenantDb core", () => {
     expect(result.status).toBe("SUCCEEDED");
     assertNoMerchantHealthAuthorization(result);
     expect(await canonicalFingerprint(prisma, seeded)).toEqual(before);
-    expect(
-      (
-        await prisma.inventorySnapshot.findFirst({
-          where: {
-            shopId: shopAId,
-            shopifyVariantId: seeded.variantGid,
-            locationId: seeded.locationGid,
-            snapshotDate: TODAY,
-          },
-        })
-      )?.quantityAvailable,
-    ).toBe(-2);
+    expect(await snapshotQuantities(prisma)).toEqual([]);
   });
 
-  it("projects zero when the linked location is explicitly ABSENT", async () => {
+  it("finishes a level when the linked location is explicitly ABSENT", async () => {
     const seeded = await seedLiveGraph(prisma, shopAId, "loc-abs");
     await prisma.inventorySnapshot.create({
       data: {
@@ -1134,7 +978,7 @@ describe("PR5-F2C compatibility projection TenantDb core", () => {
         shopId: shopAId,
         shopifyVariantId: seeded.variantGid,
         locationId: seeded.locationGid,
-        snapshotDate: TODAY,
+        snapshotDate: SNAPSHOT_DAY,
         quantityAvailable: 12,
       },
     });
@@ -1144,7 +988,6 @@ describe("PR5-F2C compatibility projection TenantDb core", () => {
     const result = await projectCompatibilityFromCanonicalFacts({
       authority: authorityA(),
       processingEnabled: true,
-      now: NOW,
       mode: "identities",
       identities: [
         {
@@ -1157,21 +1000,10 @@ describe("PR5-F2C compatibility projection TenantDb core", () => {
     expect(result.status).toBe("SUCCEEDED");
     assertNoMerchantHealthAuthorization(result);
     expect(await canonicalFingerprint(prisma, seeded)).toEqual(before);
-    expect(
-      (
-        await prisma.inventorySnapshot.findFirst({
-          where: {
-            shopId: shopAId,
-            shopifyVariantId: seeded.variantGid,
-            locationId: seeded.locationGid,
-            snapshotDate: TODAY,
-          },
-        })
-      )?.quantityAvailable,
-    ).toBe(0);
+    expect(await snapshotQuantities(prisma)).toEqual([12]);
   });
 
-  it("projects zero when the linked variant is explicitly ABSENT", async () => {
+  it("finishes a level when the linked variant is explicitly ABSENT", async () => {
     const seeded = await seedLiveGraph(prisma, shopAId, "var-abs");
     await prisma.inventorySnapshot.create({
       data: {
@@ -1179,7 +1011,7 @@ describe("PR5-F2C compatibility projection TenantDb core", () => {
         shopId: shopAId,
         shopifyVariantId: seeded.variantGid,
         locationId: seeded.locationGid,
-        snapshotDate: TODAY,
+        snapshotDate: SNAPSHOT_DAY,
         quantityAvailable: 12,
       },
     });
@@ -1189,7 +1021,6 @@ describe("PR5-F2C compatibility projection TenantDb core", () => {
     const result = await projectCompatibilityFromCanonicalFacts({
       authority: authorityA(),
       processingEnabled: true,
-      now: NOW,
       mode: "identities",
       identities: [
         {
@@ -1202,21 +1033,10 @@ describe("PR5-F2C compatibility projection TenantDb core", () => {
     expect(result.status).toBe("SUCCEEDED");
     assertNoMerchantHealthAuthorization(result);
     expect(await canonicalFingerprint(prisma, seeded)).toEqual(before);
-    expect(
-      (
-        await prisma.inventorySnapshot.findFirst({
-          where: {
-            shopId: shopAId,
-            shopifyVariantId: seeded.variantGid,
-            locationId: seeded.locationGid,
-            snapshotDate: TODAY,
-          },
-        })
-      )?.quantityAvailable,
-    ).toBe(0);
+    expect(await snapshotQuantities(prisma)).toEqual([12]);
   });
 
-  it("projects zero when the linked inventory item is explicitly ABSENT with a known variant GID", async () => {
+  it("finishes a level when the linked inventory item is explicitly ABSENT with a known variant GID", async () => {
     const seeded = await seedLiveGraph(prisma, shopAId, "item-abs");
     await prisma.inventorySnapshot.create({
       data: {
@@ -1224,7 +1044,7 @@ describe("PR5-F2C compatibility projection TenantDb core", () => {
         shopId: shopAId,
         shopifyVariantId: seeded.variantGid,
         locationId: seeded.locationGid,
-        snapshotDate: TODAY,
+        snapshotDate: SNAPSHOT_DAY,
         quantityAvailable: 12,
       },
     });
@@ -1234,7 +1054,6 @@ describe("PR5-F2C compatibility projection TenantDb core", () => {
     const result = await projectCompatibilityFromCanonicalFacts({
       authority: authorityA(),
       processingEnabled: true,
-      now: NOW,
       mode: "identities",
       identities: [
         {
@@ -1247,18 +1066,7 @@ describe("PR5-F2C compatibility projection TenantDb core", () => {
     expect(result.status).toBe("SUCCEEDED");
     assertNoMerchantHealthAuthorization(result);
     expect(await canonicalFingerprint(prisma, seeded)).toEqual(before);
-    expect(
-      (
-        await prisma.inventorySnapshot.findFirst({
-          where: {
-            shopId: shopAId,
-            shopifyVariantId: seeded.variantGid,
-            locationId: seeded.locationGid,
-            snapshotDate: TODAY,
-          },
-        })
-      )?.quantityAvailable,
-    ).toBe(0);
+    expect(await snapshotQuantities(prisma)).toEqual([12]);
   });
 
   it("fails closed on multiple LIVE inventory items and leaves an existing correct cache row unchanged", async () => {
@@ -1311,7 +1119,6 @@ describe("PR5-F2C compatibility projection TenantDb core", () => {
     const failed = await projectCompatibilityFromCanonicalFacts({
       authority: authorityA(),
       processingEnabled: true,
-      now: NOW,
       mode: "identities",
       identities,
     });
@@ -1398,7 +1205,6 @@ describe("PR5-F2C compatibility projection TenantDb core", () => {
     const failed = await projectCompatibilityFromCanonicalFacts({
       authority: authorityA(),
       processingEnabled: true,
-      now: NOW,
       mode: "identities",
       identities: [{ kind: "ProductVariant", shopifyGid: seeded.variantGid }],
     });
@@ -1471,7 +1277,6 @@ describe("PR5-F2C compatibility projection TenantDb core", () => {
     const failed = await projectCompatibilityFromCanonicalFacts({
       authority: authorityA(),
       processingEnabled: true,
-      now: NOW,
       limit: 10,
       mode: "shop_rebuild",
     });
@@ -1511,7 +1316,6 @@ describe("PR5-F2C compatibility projection TenantDb core", () => {
     const retried = await projectCompatibilityFromCanonicalFacts({
       authority: authorityA(),
       processingEnabled: true,
-      now: NOW,
       limit: 10,
       mode: "shop_rebuild",
       cursor: failed.cursor,
@@ -1552,7 +1356,6 @@ describe("PR5-F2C compatibility projection TenantDb core", () => {
     const failed = await projectCompatibilityFromCanonicalFacts({
       authority: authorityA(),
       processingEnabled: true,
-      now: NOW,
       limit: 10,
       mode: "shop_rebuild",
     });
@@ -1587,7 +1390,6 @@ describe("PR5-F2C compatibility projection TenantDb core", () => {
     const retried = await projectCompatibilityFromCanonicalFacts({
       authority: authorityA(),
       processingEnabled: true,
-      now: NOW,
       limit: 10,
       mode: "shop_rebuild",
       cursor: failed.cursor,
@@ -1601,46 +1403,18 @@ describe("PR5-F2C compatibility projection TenantDb core", () => {
     expect(await prisma.shopifyVariantCache.count({ where: { shopId: shopAId } })).toBe(0);
   });
 
-  it("pages distinct tombstone locations, zeros every historical location today, and leaves old/cross-shop rows untouched", async () => {
-    const seeded = await seedLiveGraph(prisma, shopAId, "tomb-bound");
-    const yesterday = new Date(TODAY.getTime() - 24 * 60 * 60 * 1000);
-    const locationCount = 40;
-    const datesPerLocation = 25;
-    const locationGids = Array.from(
-      { length: locationCount },
-      (_, index) =>
-        `gid://shopify/Location/tomb-bound-${String(index).padStart(3, "0")}`,
-    );
-    const historicalRows = locationGids.flatMap((locationId) =>
-      Array.from({ length: datesPerLocation }, (_, day) => ({
-        shop: SHOP_A_DOMAIN,
-        shopId: shopAId,
-        shopifyVariantId: seeded.variantGid,
-        locationId,
-        snapshotDate: new Date(yesterday.getTime() - day * 24 * 60 * 60 * 1000),
-        quantityAvailable: 7 + day,
-      })),
-    );
-    await prisma.inventorySnapshot.createMany({ data: historicalRows });
+  it("removes a deleted variant from the cache and leaves old snapshot rows of both shops untouched", async () => {
+    const seeded = await seedLiveGraph(prisma, shopAId, "tomb-old-rows");
     await prisma.inventorySnapshot.createMany({
       data: [
-        {
-          shop: SHOP_B_DOMAIN,
-          shopId: shopBId,
-          shopifyVariantId: seeded.variantGid,
-          locationId: "gid://shopify/Location/other-shop",
-          snapshotDate: yesterday,
-          quantityAvailable: 88,
-        },
-        {
-          shop: SHOP_B_DOMAIN,
-          shopId: shopBId,
-          shopifyVariantId: seeded.variantGid,
-          locationId: locationGids[0]!,
-          snapshotDate: yesterday,
-          quantityAvailable: 77,
-        },
-      ],
+        { shop: SHOP_A_DOMAIN, shopId: shopAId, quantityAvailable: 7 },
+        { shop: SHOP_B_DOMAIN, shopId: shopBId, quantityAvailable: 88 },
+      ].map((row) => ({
+        ...row,
+        shopifyVariantId: seeded.variantGid,
+        locationId: seeded.locationGid,
+        snapshotDate: SNAPSHOT_DAY,
+      })),
     });
     await prisma.shopifyVariantCache.create({
       data: {
@@ -1652,125 +1426,17 @@ describe("PR5-F2C compatibility projection TenantDb core", () => {
     });
     await tombstoneVariant(prisma, shopAId, seeded.variantGid);
 
-    const db = createTenantDb(authorityA());
-    const snapshotReadCardinalities: number[] = [];
-    const originalGroupBy = db.inventorySnapshot.groupBy.bind(
-      db.inventorySnapshot,
-    );
-    const originalFindMany = db.inventorySnapshot.findMany.bind(
-      db.inventorySnapshot,
-    );
-    db.inventorySnapshot.groupBy = async (args: Record<string, unknown>) => {
-      const result = (await originalGroupBy(args)) as Array<unknown>;
-      snapshotReadCardinalities.push(result.length);
-      expect(args.take).toBe(TOMBSTONE_DISTINCT_LOCATION_PAGE_SIZE);
-      expect(args.by).toEqual(["locationId"]);
-      return result;
-    };
-    db.inventorySnapshot.findMany = async (args: Record<string, unknown>) => {
-      const result = (await originalFindMany(args)) as Array<unknown>;
-      snapshotReadCardinalities.push(result.length);
-      return result;
-    };
-    const writeChunks: number[] = [];
-    const writer = createTenantDbLegacyWriter(db, {
-      tombstoneObserver: {
-        onDistinctLocationPage({ locationIds }) {
-          expect(locationIds.length).toBeLessThanOrEqual(
-            TOMBSTONE_DISTINCT_LOCATION_PAGE_SIZE,
-          );
-        },
-        onWriteChunk({ locationIds }) {
-          writeChunks.push(locationIds.length);
-          expect(locationIds.length).toBeLessThanOrEqual(
-            TOMBSTONE_WRITE_CHUNK_SIZE,
-          );
-        },
-      },
-    });
-
     const result = await projectCompatibilityFromCanonicalFacts({
       authority: authorityA(),
       processingEnabled: true,
-      now: NOW,
       mode: "identities",
       identities: [{ kind: "ProductVariant", shopifyGid: seeded.variantGid }],
-      writer,
     });
 
     expect(result.status).toBe("SUCCEEDED");
     expect(result.skippedTombstoneCount).toBe(1);
-    const totalRowsRead = snapshotReadCardinalities.reduce(
-      (sum, count) => sum + count,
-      0,
-    );
-    expect(totalRowsRead).toBe(locationCount);
-    expect(totalRowsRead).toBeLessThan(historicalRows.length);
-    expect(
-      snapshotReadCardinalities.every(
-        (count) => count <= TOMBSTONE_DISTINCT_LOCATION_PAGE_SIZE,
-      ),
-    ).toBe(true);
-    expect(writeChunks.length).toBeGreaterThan(1);
-    expect(
-      writeChunks.every((count) => count <= TOMBSTONE_WRITE_CHUNK_SIZE),
-    ).toBe(true);
-    expect(writeChunks.reduce((sum, count) => sum + count, 0)).toBe(
-      locationCount,
-    );
-
-    expect(
-      await prisma.shopifyVariantCache.findFirst({
-        where: { shopId: shopAId, shopifyVariantId: seeded.variantGid },
-      }),
-    ).toBeNull();
-
-    const todayRows = await prisma.inventorySnapshot.findMany({
-      where: {
-        shopId: shopAId,
-        shopifyVariantId: seeded.variantGid,
-        snapshotDate: TODAY,
-      },
-    });
-    expect(todayRows).toHaveLength(locationCount);
-    expect(todayRows.every((row) => row.quantityAvailable === 0)).toBe(true);
-
-    expect(
-      await prisma.inventorySnapshot.count({
-        where: {
-          shopId: shopAId,
-          shopifyVariantId: seeded.variantGid,
-          snapshotDate: { not: TODAY },
-        },
-      }),
-    ).toBe(historicalRows.length);
-    const oldRow = await prisma.inventorySnapshot.findFirst({
-      where: {
-        shopId: shopAId,
-        shopifyVariantId: seeded.variantGid,
-        locationId: locationGids[0]!,
-        snapshotDate: yesterday,
-      },
-    });
-    expect(oldRow?.quantityAvailable).toBe(7);
-
-    expect(
-      await prisma.inventorySnapshot.findFirst({
-        where: {
-          shopId: shopBId,
-          locationId: "gid://shopify/Location/other-shop",
-        },
-      }),
-    ).toMatchObject({ quantityAvailable: 88 });
-    expect(
-      await prisma.inventorySnapshot.findFirst({
-        where: {
-          shopId: shopBId,
-          locationId: locationGids[0]!,
-          snapshotDate: yesterday,
-        },
-      }),
-    ).toMatchObject({ quantityAvailable: 77 });
+    expect(await prisma.shopifyVariantCache.count()).toBe(0);
+    expect(await snapshotQuantities(prisma)).toEqual([7, 88]);
   });
 
   it("projects F2B-applied LIVE facts without mutating or rolling back the canonical commit", async () => {
@@ -1780,7 +1446,6 @@ describe("PR5-F2C compatibility projection TenantDb core", () => {
     const result = await projectCompatibilityFromCanonicalFacts({
       authority: authorityA(),
       processingEnabled: true,
-      now: NOW,
       mode: "identities",
       identities: [
         { kind: "ProductVariant", shopifyGid: seeded.variantGid },
@@ -1818,15 +1483,7 @@ describe("PR5-F2C compatibility projection TenantDb core", () => {
     expect(cache?.weight && new Prisma.Decimal(cache.weight).equals("1.25")).toBe(
       true,
     );
-    const snap = await prisma.inventorySnapshot.findFirst({
-      where: {
-        shopId: shopAId,
-        shopifyVariantId: seeded.variantGid,
-        locationId: seeded.locationGid,
-        snapshotDate: TODAY,
-      },
-    });
-    expect(snap?.quantityAvailable).toBe(17);
+    expect(await snapshotQuantities(prisma)).toEqual([]);
   });
 
   it("does not roll back a committed F2B apply when parent-ABSENT lag fails closed as retryable", async () => {
@@ -1869,7 +1526,6 @@ describe("PR5-F2C compatibility projection TenantDb core", () => {
     const failed = await projectCompatibilityFromCanonicalFacts({
       authority: authorityA(),
       processingEnabled: true,
-      now: NOW,
       mode: "identities",
       identities: [{ kind: "ProductVariant", shopifyGid: seeded.variantGid }],
     });
@@ -1898,7 +1554,6 @@ describe("PR5-F2C compatibility projection TenantDb core", () => {
     const result = await projectCompatibilityFromCanonicalFacts({
       authority: authorityA(),
       processingEnabled: true,
-      now: NOW,
       mode: "shop_rebuild",
     });
     expect(result.status).toBe("SUCCEEDED");
@@ -1907,9 +1562,7 @@ describe("PR5-F2C compatibility projection TenantDb core", () => {
     expect(
       await prisma.shopifyVariantCache.count({ where: { shopId: shopBId } }),
     ).toBe(0);
-    expect(
-      await prisma.inventorySnapshot.count({ where: { shopId: shopBId } }),
-    ).toBe(0);
+    expect(await snapshotQuantities(prisma)).toEqual([]);
     expect(
       await prisma.shopifyVariantCache.findFirst({
         where: { shopifyVariantId: seededB.variantGid },
@@ -1933,7 +1586,6 @@ describe("PR5-F2C compatibility projection TenantDb core", () => {
     const failed = await projectCompatibilityFromCanonicalFacts({
       authority: authorityA(),
       processingEnabled: true,
-      now: NOW,
       mode: "identities",
       identities: [
         {
@@ -1949,15 +1601,7 @@ describe("PR5-F2C compatibility projection TenantDb core", () => {
     expect(failed.poisonHalt).toBeUndefined();
     expect(failed.canonicalFactsUnchanged).toBe(true);
     expect(await canonicalFingerprint(prisma, seeded)).toEqual(before);
-    expect(
-      await prisma.inventorySnapshot.findFirst({
-        where: {
-          shopId: shopAId,
-          shopifyVariantId: seeded.variantGid,
-          locationId: seeded.locationGid,
-        },
-      }),
-    ).toBeNull();
+    expect(await snapshotQuantities(prisma)).toEqual([]);
   });
 
   it("projects the previously committed F2B title after a null-version diagnostic and does not poison", async () => {
@@ -1992,7 +1636,6 @@ describe("PR5-F2C compatibility projection TenantDb core", () => {
     const result = await projectCompatibilityFromCanonicalFacts({
       authority: authorityA(),
       processingEnabled: true,
-      now: NOW,
       mode: "identities",
       identities: [{ kind: "ProductVariant", shopifyGid: seeded.variantGid }],
     });
@@ -2055,7 +1698,6 @@ describe("PR5-F2C compatibility projection TenantDb core", () => {
     const result = await projectCompatibilityFromCanonicalFacts({
       authority: authorityA(),
       processingEnabled: true,
-      now: NOW,
       mode: "identities",
       identities: [{ kind: "ProductVariant", shopifyGid: variantGid }],
     });
@@ -2068,12 +1710,17 @@ describe("PR5-F2C compatibility projection TenantDb core", () => {
   });
 });
 
+/** Every stored snapshot quantity of every shop: the projection must change none. */
+async function snapshotQuantities(prisma: PrismaClient): Promise<number[]> {
+  const rows = await prisma.inventorySnapshot.findMany({
+    orderBy: { quantityAvailable: "asc" },
+  });
+  return rows.map((row) => row.quantityAvailable);
+}
+
 function throwingWriter(message: string): LegacyCompatibilityWriter {
   return {
     async applyVariantPlan(): Promise<void> {
-      throw new Error(message);
-    },
-    async applySnapshotPlan(): Promise<void> {
       throw new Error(message);
     },
   };

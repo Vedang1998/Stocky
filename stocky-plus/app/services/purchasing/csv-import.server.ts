@@ -60,7 +60,9 @@ export async function readUploadedCsv(
 
 /**
  * The file's records. A text CSV never holds a NUL; a spreadsheet or a
- * UTF-16 export does, and PostgreSQL cannot look one up or store it.
+ * UTF-16 export does, and PostgreSQL cannot look one up or store it. A file
+ * saved in an older encoding decodes with replacement characters where its
+ * accented letters were, which would end up in names and notes.
  */
 export function readCsvRecords(csv: string): string[][] {
   if (csv.includes("\u0000")) {
@@ -68,17 +70,37 @@ export function readCsvRecords(csv: string): string[][] {
       "The file is not plain-text CSV. Save it as CSV UTF-8 and try again.",
     );
   }
-  return parseCsvRecords(csv);
+  if (csv.includes("\uFFFD")) {
+    throw invalidInput(
+      "Some letters in the file can't be read. Save it as CSV UTF-8 and try again.",
+    );
+  }
+  return parseCsvRecords(csv, Infinity, separatorOf(csv));
 }
 
 /**
- * RFC 4180 records: comma separated, fields optionally quoted with doubled
- * quotes inside, CRLF or LF line ends. A leading byte-order mark is ignored.
+ * What separates the file's columns, judged by its header line: a comma, or
+ * the semicolon or tab spreadsheets write where the comma is the decimal
+ * sign. No header name this app reads contains one of them.
+ */
+function separatorOf(csv: string): string {
+  const header = /^[^\r\n]*/.exec(csv)![0].replace(/"[^"]*"/g, "");
+  return [",", ";", "\t"].find((separator) => header.includes(separator)) ?? ",";
+}
+
+/**
+ * RFC 4180 records: fields split by `separator` and optionally quoted with
+ * doubled quotes inside, CRLF or LF line ends. A leading byte-order mark is
+ * ignored.
  * With `maxRows`, reading stops with an error as soon as there would be more
  * rows than that after the header (the first record), so a file of millions
  * of tiny or empty lines costs no more than the limit allows.
  */
-export function parseCsvRecords(text: string, maxRows = Infinity): string[][] {
+export function parseCsvRecords(
+  text: string,
+  maxRows = Infinity,
+  separator = ",",
+): string[][] {
   const maxRecords = maxRows + 1;
   const source = text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
   const records: string[][] = [];
@@ -105,7 +127,7 @@ export function parseCsvRecords(text: string, maxRows = Infinity): string[][] {
     }
     if (char === '"' && field === "") {
       quoted = true;
-    } else if (char === ",") {
+    } else if (char === separator) {
       record.push(field);
       field = "";
     } else if (char === "\n" || char === "\r") {
@@ -153,7 +175,7 @@ export function columnIndexes<Column extends string>(
 
 /** Header names of the columns that say which product a row is for. */
 export const PRODUCT_COLUMN_NAMES = {
-  variant: ["variant id", "variant gid", "variant"],
+  variant: ["variant id", "variant gid"],
   barcode: ["barcode", "upc", "ean", "gtin"],
   sku: ["sku"],
 } as const;
@@ -203,7 +225,12 @@ export function readProductRows<Column extends string, Rest>(
     columns.barcode === undefined &&
     columns.sku === undefined
   ) {
-    throw invalidInput("The file needs a SKU, Barcode or Variant ID column.");
+    // A column named just "Variant" usually holds a size or color, so it is
+    // only read as an ID when nothing else says which product a row is for.
+    columns.variant = columnIndexes(header, { variant: ["variant"] }).variant;
+    if (columns.variant === undefined) {
+      throw invalidInput("The file needs a SKU, Barcode or Variant ID column.");
+    }
   }
 
   const rows: Array<ProductRef & Rest> = [];

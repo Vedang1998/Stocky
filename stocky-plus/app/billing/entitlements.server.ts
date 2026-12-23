@@ -27,12 +27,11 @@ import { findSelfServePlan, type CapabilityKey } from "./plans";
 import { subscriptionSourceFor } from "./subscription-source.server";
 
 export {
-  checkLimit,
   hasCapability,
   snapshotAllowsChanges,
   snapshotHasEnded,
 } from "./entitlements";
-export type { LimitCheck, ShopEntitlements } from "./entitlements";
+export type { ShopEntitlements } from "./entitlements";
 
 /**
  * Read the shop's subscriptions from Shopify, resolve entitlements and store

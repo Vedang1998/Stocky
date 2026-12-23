@@ -4,10 +4,11 @@ import {
   scheduleAbcAnalysisCron,
 } from "../queue.server";
 import { processCronJob, processWebhookJob } from "./webhook-processor";
-import { dispatchPendingJobs } from "../../sync/dispatcher.server";
+import { startDispatcherLoop } from "./dispatcher-loop";
 import { assertCanonicalWriterCapacityAtStartup } from "./catalog-facts/capacity";
 import { startPrivacyMaintenanceLoop } from "../../privacy/maintenance.server";
 import { startStrandedJobRecoveryLoop } from "./stranded-job-recovery";
+import { startExpiredAttemptRecoveryLoop } from "./expired-attempt-recovery";
 import { startDailyStockSnapshotLoop } from "./daily-stock-snapshots";
 import { startNightlyOrderReconcileLoop } from "./order-facts-nightly";
 
@@ -35,20 +36,9 @@ async function main() {
 
   await scheduleAbcAnalysisCron();
 
-  // Optional dispatcher loop — DB is source of truth; Redis delivery is secondary.
-  const dispatcherIntervalMs = Number(
-    process.env.STOCKY_DISPATCHER_INTERVAL_MS ?? "5000",
-  );
-  if (dispatcherIntervalMs > 0) {
-    setInterval(() => {
-      void dispatchPendingJobs().catch((err) => {
-        console.warn("dispatcher loop error:", err);
-      });
-    }, dispatcherIntervalMs);
-    console.log(`Dispatcher loop every ${dispatcherIntervalMs}ms`);
-  }
-
+  startDispatcherLoop();
   startStrandedJobRecoveryLoop();
+  startExpiredAttemptRecoveryLoop();
   startPrivacyMaintenanceLoop();
   startDailyStockSnapshotLoop();
   startNightlyOrderReconcileLoop();

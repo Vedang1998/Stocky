@@ -6,6 +6,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
 import { Prisma } from "@prisma/client";
+import { forgetPlanLimitCountsForTests } from "../../../billing/plan-limits.server";
 import { resolveEntitlements } from "../../../billing/entitlements";
 import { PurchasingError } from "../../../services/purchasing/errors";
 import type { WorksheetHeader, WorksheetLine } from "./store.server";
@@ -17,8 +18,8 @@ const mocks = vi.hoisted(() => ({
   setFinalQuantity: vi.fn(),
   streamWorksheetLines: vi.fn(),
   getOrderGroups: vi.fn(),
+  loadPendingSelection: vi.fn(),
   createDraftOrders: vi.fn(),
-  checkPurchaseOrderAllowance: vi.fn(),
   previewLineSuggestion: vi.fn(),
   draftOrderPort: vi.fn(),
   saveWorksheetColumns: vi.fn(),
@@ -72,17 +73,20 @@ vi.mock("./store.server", async (original) => ({
   loadWorksheetPage: mocks.loadWorksheetPage,
   getWorksheetTotals: mocks.getWorksheetTotals,
 }));
-vi.mock("./options.server", () => ({ loadSetupOptions: mocks.loadSetupOptions }));
+vi.mock("./options.server", () => ({
+  // A promise of its own: a mock listens to the ones it returns, which would
+  // hide a rejection the page left unhandled.
+  loadSetupOptions: async () => mocks.loadSetupOptions(),
+}));
 vi.mock("../rules.server", async (original) => ({
   ...(await original<typeof import("../rules.server")>()),
   applyRuleChanges: mocks.applyRuleChanges,
 }));
-vi.mock("./orders.server", () => ({
+vi.mock("./orders.server", async (original) => ({
+  ...(await original<typeof import("./orders.server")>()),
   getOrderGroups: mocks.getOrderGroups,
+  loadPendingSelection: mocks.loadPendingSelection,
   createDraftOrders: mocks.createDraftOrders,
-}));
-vi.mock("./order-limit.server", () => ({
-  checkPurchaseOrderAllowance: mocks.checkPurchaseOrderAllowance,
 }));
 vi.mock("./preview.server", () => ({ previewLineSuggestion: mocks.previewLineSuggestion }));
 vi.mock("../settings.server", async (original) => ({
@@ -172,7 +176,6 @@ beforeEach(() => {
   mocks.entitlements.mockResolvedValue(ACTIVE);
   mocks.getWorksheet.mockResolvedValue(WORKSHEET);
   mocks.draftOrderPort.mockReturnValue({ maxLinesPerOrder: 1000, create: vi.fn() });
-  mocks.checkPurchaseOrderAllowance.mockResolvedValue({ allowed: true });
 });
 
 describe("worksheet page loader", () => {
@@ -197,6 +200,26 @@ describe("worksheet page loader", () => {
     expect(data).toMatchObject({ locked: true, overLimit: null });
     expect(data.worksheet.id).toBe("ws_1");
     expect(mocks.loadWorksheetPage).toHaveBeenCalledWith(context.db, "ws_1", expect.anything());
+  });
+});
+
+describe("worksheet page loader when a read fails", () => {
+  it("answers with the failure and leaves no rejection unhandled, which would end the server", async () => {
+    const unhandled = vi.fn();
+    process.on("unhandledRejection", unhandled);
+    try {
+      mocks.loadSetupOptions.mockRejectedValue(new Error("options query failed"));
+      // The plan check answers after the options read has already failed.
+      forgetPlanLimitCountsForTests();
+      vi.mocked(context.db.shopifyLocationFact.count).mockImplementationOnce(
+        () => new Promise((resolve) => setTimeout(() => resolve(1), 30)),
+      );
+      await expect(loader(get())).rejects.toThrow("options query failed");
+      await new Promise((resolve) => setTimeout(resolve, 40));
+      expect(unhandled).not.toHaveBeenCalled();
+    } finally {
+      process.off("unhandledRejection", unhandled);
+    }
   });
 });
 
@@ -466,20 +489,20 @@ describe("worksheet page action", () => {
   });
 
   describe("createOrders", () => {
-    const groups = (lines: number[]) => ({
-      groups: lines.map((count, index) => ({
-        supplierId: `sup_${index + 1}`,
-        supplierName: `Supplier ${index + 1}`,
-        lines: count,
-        units: count,
-        costByCurrency: [],
-        linesWithoutCost: count,
-      })),
-      linesWithoutSupplier: 0,
+    /** Pending rows per supplier, `rows[i]` rows for supplier i + 1. */
+    const selection = (rows: number[], withoutSupplier = 0) => ({
+      bySupplier: new Map(
+        rows.map((count, index) => [
+          `sup_${index + 1}`,
+          Array.from({ length: count }, (_, row) => ({ id: `line_${index}_${row}` })),
+        ]),
+      ),
+      withoutSupplier,
     });
 
     it("creates orders for the chosen suppliers at the chosen location", async () => {
-      mocks.getOrderGroups.mockResolvedValue(groups([3, 2]));
+      const pending = selection([3, 2]);
+      mocks.loadPendingSelection.mockResolvedValue(pending);
       mocks.createDraftOrders.mockResolvedValue([{ purchaseOrderNumber: "PO-1001" }]);
 
       const result = await action(
@@ -490,9 +513,13 @@ describe("worksheet page action", () => {
         ok: true,
         orders: [{ purchaseOrderNumber: "PO-1001" }],
       });
+      expect(mocks.loadPendingSelection).toHaveBeenCalledWith(context.db, "ws_1", {
+        kind: "suppliers",
+        supplierIds: ["sup_1", "sup_2"],
+      });
       expect(mocks.createDraftOrders).toHaveBeenCalledWith(context.db, mocks.draftOrderPort.mock.results[0].value, {
         worksheet: { id: "ws_1", scopeKey: "SHOP" },
-        supplierIds: ["sup_1", "sup_2"],
+        selection: pending,
         locationGid: "gid://shopify/Location/1",
       });
       expect(mocks.draftOrderPort).toHaveBeenCalledWith(
@@ -501,41 +528,67 @@ describe("worksheet page action", () => {
       );
     });
 
-    it("counts every order the request would create against the plan allowance", async () => {
-      // 2,500 rows for one supplier need three orders; the unchosen supplier needs none.
-      mocks.getOrderGroups.mockResolvedValue(groups([2500, 10, 1]));
+    it("orders only the ticked rows when rows are ticked", async () => {
+      mocks.loadPendingSelection.mockResolvedValue(selection([1, 1]));
       mocks.createDraftOrders.mockResolvedValue([]);
-      await action(post({ intent: "createOrders", supplierId: ["sup_1", "sup_3"], locationGid: "gid://shopify/Location/1" }));
-      expect(mocks.checkPurchaseOrderAllowance).toHaveBeenCalledWith(
-        context.db,
-        ACTIVE,
-        4,
-        expect.any(Date),
+      await action(
+        post({
+          intent: "createOrders",
+          orderLineId: ["line_a", "line_b"],
+          supplierId: "sup_9",
+          locationGid: "gid://shopify/Location/1",
+        }),
       );
+      expect(mocks.loadPendingSelection).toHaveBeenCalledWith(context.db, "ws_1", {
+        kind: "lines",
+        lineIds: ["line_a", "line_b"],
+      });
     });
 
-    it("creates nothing when the allowance would be passed", async () => {
-      mocks.getOrderGroups.mockResolvedValue(groups([1]));
-      mocks.checkPurchaseOrderAllowance.mockResolvedValue({ allowed: false, message: "None are left." });
+    it("creates nothing when a ticked row has no supplier", async () => {
+      mocks.loadPendingSelection.mockResolvedValue(selection([1], 2));
       await expect(
-        action(post({ intent: "createOrders", supplierId: "sup_1" })),
-      ).resolves.toEqual({ intent: "createOrders", ok: false, message: "None are left." });
+        action(post({ intent: "createOrders", orderLineId: ["line_a", "line_b", "line_c"] })),
+      ).resolves.toEqual({
+        intent: "createOrders",
+        ok: false,
+        message:
+          "2 ticked rows have no supplier. If a row's details list several suppliers, choose one there. Otherwise add the variant to a supplier and run the forecast again, or untick them to order the rest.",
+      });
       expect(mocks.createDraftOrders).not.toHaveBeenCalled();
+    });
+
+    it("creates no order when nothing is left to order", async () => {
+      mocks.loadPendingSelection.mockResolvedValue(selection([]));
+      mocks.createDraftOrders.mockResolvedValue([]);
+      await expect(
+        action(post({ intent: "createOrders", orderLineId: "line_on_po" })),
+      ).resolves.toEqual({ intent: "createOrders", ok: true, orders: [] });
     });
 
     it.each([
       new WorksheetError("location_not_found", "Choose the location the stock will be delivered to."),
       new PurchasingError("invalid_state", "This supplier is archived. Restore it before creating purchase orders."),
     ])("reports a problem the merchant can fix: $message", async (error) => {
-      mocks.getOrderGroups.mockResolvedValue(groups([1]));
+      mocks.loadPendingSelection.mockResolvedValue(selection([1]));
       mocks.createDraftOrders.mockRejectedValue(error);
       await expect(
         action(post({ intent: "createOrders", supplierId: "sup_1" })),
       ).resolves.toEqual({ intent: "createOrders", ok: false, message: error.message });
     });
 
+    it("reports too many ticked rows without creating anything", async () => {
+      mocks.loadPendingSelection.mockRejectedValue(
+        new WorksheetError("invalid_settings", "Tick up to 500 rows at a time."),
+      );
+      await expect(
+        action(post({ intent: "createOrders", orderLineId: "line_a" })),
+      ).resolves.toEqual({ intent: "createOrders", ok: false, message: "Tick up to 500 rows at a time." });
+      expect(mocks.createDraftOrders).not.toHaveBeenCalled();
+    });
+
     it("lets an unexpected failure reach the error boundary", async () => {
-      mocks.getOrderGroups.mockResolvedValue(groups([1]));
+      mocks.loadPendingSelection.mockResolvedValue(selection([1]));
       mocks.createDraftOrders.mockRejectedValue(new Error("database unavailable"));
       await expect(action(post({ intent: "createOrders", supplierId: "sup_1" }))).rejects.toThrow(
         "database unavailable",

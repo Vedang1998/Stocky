@@ -100,13 +100,19 @@ describe("enqueueOrderFactsReconcile with a nightly key", () => {
   });
 
   it("waits while another reconcile is queued or running", async () => {
-    findFirst.mockResolvedValue({ id: "job-2" });
+    const createdAt = new Date("2026-12-15T08:00:00Z");
+    findFirst.mockResolvedValue({ id: "job-2", state: "RUNNING", createdAt });
     expect(
       await enqueueOrderFactsReconcile(tenant, {}, { idempotencyKey: KEY }),
     ).toEqual({
       enqueued: false,
       reason: "already_pending",
+      pending: { jobId: "job-2", state: "RUNNING", createdAt },
     });
+    // With two in the way, the oldest: its age says whether the shop is stuck.
+    expect(findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({ orderBy: { createdAt: "asc" } }),
+    );
     expect(createDurableJob).not.toHaveBeenCalled();
   });
 

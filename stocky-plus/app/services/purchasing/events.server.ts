@@ -8,7 +8,7 @@ import type { Prisma } from "@prisma/client";
 import type { TenantDb } from "../../tenant/tenant-db.server";
 import type { PurchasingActor } from "./actor.server";
 
-export type PurchasingSubjectType = "PURCHASE_ORDER" | "SUPPLIER";
+export type PurchasingSubjectType = "PURCHASE_ORDER" | "SUPPLIER" | "SETTINGS";
 
 export type PurchasingEventInput = {
   subjectType: PurchasingSubjectType;
@@ -43,15 +43,16 @@ export async function recordPurchasingEvent(
   });
 }
 
+/** A subject's events, newest first; `limit` null reads them all. */
 export async function listPurchasingEvents(
   db: TenantDb,
   subject: { subjectType: PurchasingSubjectType; subjectId: string },
-  limit = 50,
+  limit: number | null = 50,
 ): Promise<PurchasingEventRecord[]> {
   return db.purchasingEvent.findMany({
     where: { subjectType: subject.subjectType, subjectId: subject.subjectId },
     orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-    take: limit,
+    ...(limit === null ? {} : { take: limit }),
     select: {
       id: true,
       action: true,

@@ -362,16 +362,3 @@ export function evaluateBulkOperationRules(
     hasTopLevelNodeOrNodes: state.hasTopLevelNodeOrNodes,
   };
 }
-
-export function assertBulkOperationEligible(
-  schema: GraphQLSchema,
-  document: string,
-  label: string,
-): BulkRuleResult {
-  const result = evaluateBulkOperationRules(schema, document);
-  if (result.eligible) return result;
-  throw new Error(
-    `${label} is not eligible for Shopify bulk operations:\n` +
-      result.reasons.map((reason) => `- ${reason}`).join("\n"),
-  );
-}

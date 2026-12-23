@@ -386,3 +386,169 @@ describe("a file-upload route's own multipart ceiling", () => {
     }
   });
 });
+
+describe("every body the route's formData() would read is inspected (S251-4, R376-1)", () => {
+  const BOUNDARY = "----stockyboundary";
+  const multipartBody = (shop: string) =>
+    `--${BOUNDARY}\r\nContent-Disposition: form-data; name="shop"\r\n\r\n${shop}\r\n--${BOUNDARY}--\r\n`;
+  const post = (contentType: string, body: string) =>
+    new Request("https://example.com/app/upload", {
+      method: "POST",
+      headers: { "content-type": contentType },
+      body,
+    });
+
+  it("inspects a multipart form whose type is written in another case", async () => {
+    const contentType = `Multipart/Form-Data; boundary=${BOUNDARY}`;
+    // The route parses this body, so its fields must be inspected.
+    const parsed = await post(
+      contentType,
+      multipartBody(SHOP_B_DOMAIN),
+    ).formData();
+    expect(parsed.get("shop")).toBe(SHOP_B_DOMAIN);
+
+    await expect(
+      denyConflictingClientShop(
+        post(contentType, multipartBody(SHOP_B_DOMAIN)),
+        shopA,
+      ),
+    ).rejects.toMatchObject({ code: "client_shop_conflict" });
+    await expect(
+      denyConflictingClientShop(
+        post(contentType, multipartBody(shopA.myshopifyDomain)),
+        shopA,
+      ),
+    ).resolves.toBeUndefined();
+  });
+
+  it.each([
+    [
+      "a URL-encoded form",
+      "Application/X-WWW-Form-Urlencoded",
+      `shop=${SHOP_B_DOMAIN}`,
+    ],
+    [
+      "a JSON body",
+      "Application/JSON; charset=utf-8",
+      JSON.stringify({ shop: SHOP_B_DOMAIN }),
+    ],
+    [
+      "a +json body",
+      "application/vnd.api+JSON",
+      JSON.stringify({ shop: SHOP_B_DOMAIN }),
+    ],
+    [
+      "a JSON body with a space before its parameters",
+      "application/json ; charset=utf-8",
+      JSON.stringify({ shop: SHOP_B_DOMAIN }),
+    ],
+  ])(
+    "inspects %s whose type is not written in the plain form",
+    async (_label, contentType, body) => {
+      await expect(
+        denyConflictingClientShop(post(contentType, body), shopA),
+      ).rejects.toMatchObject({ code: "client_shop_conflict" });
+    },
+  );
+
+  // `formData()` takes a header written as a list and reads its last usable entry.
+  it.each([
+    ["a form type after another type", "text/plain, application/x-www-form-urlencoded"],
+    ["a form type before a wildcard", "application/x-www-form-urlencoded, */*"],
+    ["a form type with a trailing comma", "application/x-www-form-urlencoded,"],
+  ])("inspects a URL-encoded form sent with %s", async (_label, contentType) => {
+    const body = `shop=${SHOP_B_DOMAIN}`;
+    expect((await post(contentType, body).formData()).get("shop")).toBe(SHOP_B_DOMAIN);
+
+    await expect(
+      denyConflictingClientShop(post(contentType, body), shopA),
+    ).rejects.toMatchObject({ code: "client_shop_conflict" });
+    await expect(
+      denyConflictingClientShop(
+        post(contentType, `shop=${shopA.myshopifyDomain}`),
+        shopA,
+      ),
+    ).resolves.toBeUndefined();
+  });
+
+  it("inspects a multipart form whose type comes second in a list", async () => {
+    const contentType = `text/plain, multipart/form-data; boundary=${BOUNDARY}`;
+    const parsed = await post(contentType, multipartBody(SHOP_B_DOMAIN)).formData();
+    expect(parsed.get("shop")).toBe(SHOP_B_DOMAIN);
+
+    await expect(
+      denyConflictingClientShop(post(contentType, multipartBody(SHOP_B_DOMAIN)), shopA),
+    ).rejects.toMatchObject({ code: "client_shop_conflict" });
+  });
+
+  it.each([
+    ["a JSON type after another type", "text/plain, application/json"],
+    ["a JSON type before a form type", "application/json, application/x-www-form-urlencoded"],
+  ])("inspects a JSON body sent with %s", async (_label, contentType) => {
+    await expect(
+      denyConflictingClientShop(
+        post(contentType, JSON.stringify({ shop: SHOP_B_DOMAIN })),
+        shopA,
+      ),
+    ).rejects.toMatchObject({ code: "client_shop_conflict" });
+  });
+
+  it("gives the upload ceiling to a multipart form only, not to a type that mentions one", async () => {
+    const big = "x".repeat(1_500_000);
+    const limits = { maxMultipartBytes: 2_000_000 };
+
+    await expect(
+      denyConflictingClientShop(
+        post("text/plain; note=multipart/form-data", big),
+        shopA,
+        undefined,
+        limits,
+      ),
+    ).rejects.toBeInstanceOf(RequestBodyTooLargeError);
+
+    const form = new FormData();
+    form.set("file", new Blob([big]), "file.csv");
+    const upload = new Request("https://example.com/app/upload", {
+      method: "POST",
+      body: form,
+    });
+    const boundary = upload.headers.get("content-type")!.split("boundary=")[1];
+    const withType = (contentType: string) =>
+      new Request(upload.clone(), { headers: { "content-type": contentType } });
+    for (const contentType of [
+      `MULTIPART/FORM-DATA; boundary=${boundary}`,
+      `multipart/form-data ; boundary=${boundary}`,
+    ]) {
+      await expect(
+        denyConflictingClientShop(withType(contentType), shopA, undefined, limits),
+      ).resolves.toBeUndefined();
+    }
+    // A list is read by the route as a form, but keeps the ordinary ceiling.
+    await expect(
+      denyConflictingClientShop(
+        withType(`text/plain, multipart/form-data; boundary=${boundary}`),
+        shopA,
+        undefined,
+        limits,
+      ),
+    ).rejects.toBeInstanceOf(RequestBodyTooLargeError);
+  });
+});
+
+describe("a request without a body (S307-3)", () => {
+  it("is not refused for the length its headers declare: a page loader after an upload carries the upload's headers", async () => {
+    const loader = new Request("https://example.com/app/upload", {
+      method: "GET",
+      headers: {
+        "content-type": "multipart/form-data; boundary=----stockyboundary",
+        "content-length": "25000000",
+      },
+    });
+    expect(loader.body).toBeNull();
+    expect(loader.headers.get("content-length")).toBe("25000000");
+
+    await expect(
+      denyConflictingClientShop(loader, shopA),
+    ).resolves.toBeUndefined();
+  });
+});

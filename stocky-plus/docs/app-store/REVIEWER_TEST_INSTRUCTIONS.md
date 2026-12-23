@@ -126,6 +126,8 @@ Expected: the CSV downloads with the rows the report shows.
 
 ### 12. Shopify POS (optional)
 
+ProPo in Shopify POS comes with the Growth and Pro plans. On Essentials, POS shows a message naming those plans; choose Growth or Pro in **Billing** first.
+
 1. On Shopify POS for the test store, add the **ProPo** tile to the home screen if it is not there, and tap it.
 2. Tap **Look up stock** and scan or enter a barcode or SKU. The product's stock at this POS location shows.
 3. Tap **Receive a delivery**, choose the purchase order from step 7 (POS lists orders for this POS location, so use the same location as **Deliver to**), enter what arrived and receive it. This needs the same receiving switch as step 8.

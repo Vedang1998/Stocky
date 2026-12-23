@@ -134,6 +134,36 @@ Editing rules:
   line and its history stay.
 - A sent or ordered order needs at least one line with quantity to order.
 
+### Approvals
+
+Off by default. Under Purchase orders → Settings a shop can require approval
+before an order is sent or marked as ordered, for every order or only for
+orders whose total is at or above a minimum in shop currency. With a minimum,
+an order in another currency always needs approval: the exchange rate is typed
+by whoever makes the order, so it does not decide who looks at it. Turning
+approvals on needs a plan with `workflow.approvals` (Growth and up); changing
+the minimum later or turning them off is always allowed.
+
+| Rule | Detail |
+| --- | --- |
+| Who approves | A signed-in staff member who is not behind what is being approved (`orderAuthors`, read from the order's history). On a draft: neither its creator nor anyone who changed it since it was last approved. On an order raised after it was sent or ordered: nobody who raised it since the approval was asked for; earlier changes and changes that did not raise the spend do not count. A draft with no recorded creator cannot be approved; duplicate it. Shopify staff IDs only: ProPo has no roles yet. |
+| What is approved | The order's current `version` (`approvedVersion`, `approvedAt`, `approvedByUserId`). |
+| Changing a draft | Any change that increments `version`, or a higher exchange rate, needs approving again. |
+| Changing a sent or ordered order | A change that raises a line's open quantity or cost, the total or the exchange rate, adds a line, or changes the currency needs approval if the new total is covered by the setting. Bringing cancelled units back counts. Any other change, such as cancelling units or moving a date, carries the approval to the new version. |
+| What waits | Mark sent and Mark ordered on a Draft or Sent order (`transitionPurchaseOrder`); for an order raised after it was placed also receiving (`receivingBlockedReason`) and sending the update. `PurchaseOrder.approvalRequired` holds that state: it is set by the raise and cleared by the approval, whatever the total becomes in between. |
+| Orders already placed | An order placed before approvals were turned on, or under the minimum, is received as before until its spend is raised. |
+| History | `purchase_order.approved` with the version. Each change of the setting is an `approvals.changed` event (subject `SETTINGS` / `purchase_order_approvals`) with the staff ID and the old and new values; the settings page shows the last one. |
+
+Until an order is marked as ordered, its page shows "Needs approval" or
+"Approved"; after that, only "Needs approval" while a raise waits. Until the
+current version is approved it hides Mark sent, Mark ordered and the link that emails
+the supplier. The PDF stays available for whoever checks the order.
+
+If everyone who could approve a draft has changed it, duplicate it (the copy's
+only author is whoever duplicated it). If everyone has raised an order that is
+already placed, approvals have to be turned off to receive it. Both are
+recorded.
+
 ## Receiving
 
 `app/services/purchasing/receiving.server.ts`. A line's `receivedQty` changes
@@ -178,6 +208,14 @@ Rules:
   caller is told so. A receipt that was already pending stays pending.
 - **Destination.** Stock is put away at the order's location, which must
   still be active in Shopify.
+- **Stocked at the destination.** Before a new delivery is recorded,
+  Shopify's live `available` is read for the accepted lines' items at the
+  order's location. An item Shopify does not stock there stops the whole
+  delivery with a message on that line: Shopify would take the units but keep
+  them off the available count, so they could be neither sold nor moved. If
+  the quantities cannot be read, nothing is received. A line with only
+  rejected units is not checked, and neither is a delivery that is already
+  recorded (a repeat of the same submission, a resume, a reversal).
 - **Reversal.** `reversePurchaseOrderReceipt` records the ledger's reversal of
   the receipt's operation, once. The order reopens to Partial, Ordered or Sent
   as its quantities imply. Receipts on closed or cancelled orders are not
@@ -207,6 +245,18 @@ Internal notes, references and receipts do not change it; a receipt takes the
 order's row lock instead of naming a version. `sentVersion` records what the
 supplier last received.
 
+Changes to a supplier (profile, archive, restore, delete, its products and
+price tiers) and every new or duplicated purchase order take the supplier's
+row lock (`lockSupplier`) first. Nothing that holds it goes on to lock an
+existing purchase order; keep it that way, because a receipt takes the locks
+in the other order (the order's, then the supplier's when it records the lead
+time). Two supplier changes at once run one after the other, so the second gets a plain answer: a
+supplier deleted while an order was being created is "not found" for the
+order, an order created first stops the delete, and a price tier added while
+its product is removed is refused instead of being left behind. A change that
+waits longer than its transaction may run, for instance behind a large price
+list import, saves nothing and asks the merchant to try again.
+
 ## Documents and exports
 
 `app/services/purchasing/documents.server.ts` renders every document from the
@@ -224,7 +274,11 @@ Lines can be imported into an order whose lines are editable from a CSV file
 (`app/services/purchasing/line-import.server.ts`, intent `importLines`): a
 Quantity column and a Variant ID, Barcode or SKU column (looked up in that
 order, exact match, live variants of this shop only), with an optional Unit
-cost. The file is at most 1 MB and 1,000 rows. Every row is checked first;
+cost. A column named only "Variant" counts as the ID when the file has no SKU
+or Barcode column. The file is at most 1 MB and 1,000 rows, saved as UTF-8,
+with columns separated by commas, semicolons or tabs (its header line decides).
+Costs use a decimal point. The supplier price list and purchase orders imports
+read files the same way. Every row is checked first;
 if any row is malformed, unknown or matches several products, nothing is added
 and the first ten problems are listed by row. Rows go through
 `addPurchaseOrderLines` at the version the page showed, so a product already
@@ -290,7 +344,7 @@ after they resolve the tenant and before they read the form. A shop without
 an active plan gets a 403 and nothing is recorded. The pages, the documents
 and the exports stay readable; the pages that hold a form read
 `readPlanAccess` and show a notice that links to Billing. The replenishment
-worksheet and the Buying Table carry their own plan checks.
+worksheet carries its own plan checks.
 
 ## Tenant isolation
 

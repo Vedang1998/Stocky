@@ -16,6 +16,7 @@ import {
 } from "../../../lib/pos/receiving-api.server";
 import { RECEIVING_OFF_MESSAGE } from "../../../lib/po-display";
 import type { ExecuteInventoryOperationOptions } from "../../../services/inventory-writes/execute.server";
+import type { ReceivingOptions } from "../../../services/purchasing/receiving.server";
 import type { PurchasingActor } from "../../../services/purchasing/actor.server";
 import { loadPurchaseOrder } from "../../../services/purchasing/purchase-order-records.server";
 import {
@@ -95,7 +96,7 @@ describe("receiving at POS", () => {
   let submissions = 0;
 
   const deps = (
-    stock: ExecuteInventoryOperationOptions,
+    stock: ReceivingOptions,
     receivingEnabled = true,
   ): ReceivingDeps => ({
     adminFor: async () => ({
@@ -106,9 +107,10 @@ describe("receiving at POS", () => {
     stock,
     receivingEnabled: () => receivingEnabled,
   });
-  const enabled = (): ExecuteInventoryOperationOptions => ({
+  const enabled = (): ReceivingOptions => ({
     sendBatch: shopify.send,
     isCapabilityEnabled: () => true,
+    readAvailable: shopify.readAvailable,
   });
   const switchedOff = (): ExecuteInventoryOperationOptions => ({
     sendBatch: shopify.send,
@@ -451,6 +453,61 @@ describe("receiving at POS", () => {
       expect(error.status).toBe(400);
       expect(Object.keys(error.fieldErrors ?? {})).toEqual([`line:${lineItemId}`]);
       expect(await prisma.purchaseOrderReceipt.count()).toBe(0);
+    });
+
+    it("refuses a delivery with an item Shopify does not stock at the location, naming the line", async () => {
+      const po = await orderedPo();
+      const lineItemId = po.lineId(RED);
+
+      const error = await apiError(
+        receiveAtPos(
+          contextFor(dbA),
+          po.id,
+          WAREHOUSE,
+          body([
+            { lineItemId: po.lineId(BLUE), acceptedQty: 4 },
+            { lineItemId, acceptedQty: 2 },
+          ]),
+          deps({
+            ...enabled(),
+            readAvailable: async (_locationId, inventoryItemIds) =>
+              new Map(
+                inventoryItemIds.map((id) => [id, id.endsWith(`/${RED_ITEM}`) ? null : 4]),
+              ),
+          }),
+        ),
+      );
+
+      expect(error.status).toBe(400);
+      expect(error.message).toMatch(/^Some items are not stocked at Warehouse in Shopify\. Nothing was received\./);
+      expect(error.fieldErrors).toEqual({
+        [`line:${lineItemId}`]: expect.stringMatching(/^Shopify does not stock this item at Warehouse/),
+      });
+      expect(await prisma.purchaseOrderReceipt.count()).toBe(0);
+      expect(shopify.requests).toHaveLength(0);
+      expect(stock(BLUE_ITEM)).toBe(4);
+    });
+
+    it("receives nothing when Shopify cannot be asked whether the items are stocked there", async () => {
+      const po = await orderedPo();
+
+      // No stand-in reader: the read goes to the Admin client, which fails.
+      const error = await apiError(
+        receiveAtPos(
+          contextFor(dbA),
+          po.id,
+          WAREHOUSE,
+          body([{ lineItemId: po.lineId(BLUE), acceptedQty: 4 }]),
+          deps({ sendBatch: shopify.send, isCapabilityEnabled: () => true }),
+        ),
+      );
+
+      expect(error.status).toBe(409);
+      expect(error.message).toBe(
+        "Shopify's stock at Warehouse could not be read, so nothing was received. Try again in a moment.",
+      );
+      expect(await prisma.purchaseOrderReceipt.count()).toBe(0);
+      expect(shopify.requests).toHaveLength(0);
     });
 
     it("answers 404 for an order that belongs to another shop", async () => {

@@ -16,8 +16,8 @@ import {
   createTenantDbLegacyWriter,
 } from "./legacy-writer";
 import {
-  mapInventoryLevelToLegacySnapshot,
   mapVariantToLegacyCache,
+  requireKnownInventoryLevel,
 } from "./mapping";
 import type {
   CanonicalExistenceState,
@@ -79,7 +79,6 @@ export async function projectCompatibilityFromCanonicalFacts(
     return failureResult(error);
   }
 
-  const now = request.now ?? new Date();
   const db = createTenantDb(request.authority);
   const writer = request.writer ?? createTenantDbLegacyWriter(db);
   try {
@@ -92,7 +91,6 @@ export async function projectCompatibilityFromCanonicalFacts(
     return projectIdentities({
       db,
       writer,
-      now,
       limit,
       identities: request.identities,
     });
@@ -101,7 +99,6 @@ export async function projectCompatibilityFromCanonicalFacts(
   return projectShopRebuild({
     db,
     writer,
-    now,
     limit,
     cursor: rebuildCursor,
   });
@@ -127,7 +124,6 @@ function resolveLimit(limit: number | undefined): number {
 async function projectIdentities(input: {
   db: ReturnType<typeof createTenantDb>;
   writer: LegacyCompatibilityWriter;
-  now: Date;
   limit: number;
   identities: CompatibilityProjectionIdentity[];
 }): Promise<CompatibilityProjectionResult> {
@@ -142,7 +138,6 @@ async function projectIdentities(input: {
       const outcome = await projectOneIdentity(
         input.db,
         input.writer,
-        input.now,
         identity,
       );
       queued.shift();
@@ -187,7 +182,6 @@ async function projectIdentities(input: {
 async function projectShopRebuild(input: {
   db: ReturnType<typeof createTenantDb>;
   writer: LegacyCompatibilityWriter;
-  now: Date;
   limit: number;
   cursor: ShopRebuildCursor | null;
 }): Promise<CompatibilityProjectionResult> {
@@ -217,7 +211,7 @@ async function projectShopRebuild(input: {
 
       for (const raw of variants) {
         const variant = coerceVariant(raw);
-        const plan = mapVariantToLegacyCache(variant, input.now);
+        const plan = mapVariantToLegacyCache(variant);
         await input.writer.applyVariantPlan(plan);
         processedVariantCount += 1;
         remaining -= 1;
@@ -284,8 +278,7 @@ async function projectShopRebuild(input: {
 
     for (const raw of levels) {
       const level = coerceLevel(raw);
-      const plan = mapInventoryLevelToLegacySnapshot(level, input.now);
-      await input.writer.applySnapshotPlan(plan);
+      requireKnownInventoryLevel(level);
       processedInventoryLevelCount += 1;
       remaining -= 1;
       afterItemGid = level.inventoryItemGid;
@@ -333,7 +326,6 @@ async function projectShopRebuild(input: {
 async function projectOneIdentity(
   db: ReturnType<typeof createTenantDb>,
   writer: LegacyCompatibilityWriter,
-  now: Date,
   identity: CompatibilityProjectionIdentity,
 ): Promise<{ skippedTombstoneCount: number }> {
   if (identity.kind === "ProductVariant") {
@@ -354,7 +346,7 @@ async function projectOneIdentity(
       );
     }
     const variant = coerceVariant(raw);
-    const plan = mapVariantToLegacyCache(variant, now);
+    const plan = mapVariantToLegacyCache(variant);
     await writer.applyVariantPlan(plan);
     return {
       skippedTombstoneCount: plan.action === "tombstone" ? 1 : 0,
@@ -379,8 +371,7 @@ async function projectOneIdentity(
     );
   }
   const level = coerceLevel(raw);
-  const plan = mapInventoryLevelToLegacySnapshot(level, now);
-  await writer.applySnapshotPlan(plan);
+  requireKnownInventoryLevel(level);
   return {
     skippedTombstoneCount: level.existenceState === "ABSENT" ? 1 : 0,
   };
@@ -679,6 +670,12 @@ function coerceLevel(raw: unknown): CanonicalInventoryLevelRead {
     location,
     variantExistenceState,
   };
+}
+
+export function coerceCanonicalInventoryLevel(
+  raw: unknown,
+): CanonicalInventoryLevelRead {
+  return coerceLevel(raw);
 }
 
 function identitiesEqual(

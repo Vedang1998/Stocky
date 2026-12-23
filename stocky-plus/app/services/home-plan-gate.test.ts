@@ -22,7 +22,11 @@ const {
         shopId: "shop-home",
         myshopifyDomain: "home.myshopify.com",
       },
-      shopSettings: { findUnique: vi.fn(), upsert: vi.fn() },
+      shopSettings: {
+        findUnique: vi.fn(),
+        upsert: vi.fn(),
+        updateMany: vi.fn(async () => ({ count: 1 })),
+      },
       purchaseOrder: { count: vi.fn(async () => 0) },
       supplier: { count: vi.fn(async () => 0) },
       shopifyVariantCache: { count: vi.fn(async () => 0) },
@@ -48,6 +52,7 @@ vi.mock("react-router", async () => {
     ...actual,
     useLoaderData: () => page.loaderData,
     useNavigation: () => ({ state: "idle" }),
+    useFetcher: () => ({ state: "idle", submit: vi.fn() }),
     useRevalidator: () => ({ revalidate: vi.fn() }),
     Form: (props: { children?: ReactNode }) =>
       createElement("form", null, props.children),
@@ -126,6 +131,9 @@ describe("Home page plan gate (SEC-18)", () => {
       worksheet: null,
       outOfStockCount: 0,
       lowCount: 0,
+      healthyCount: 0,
+      notSellingCount: 0,
+      overstockedCount: 0,
       lines: [],
     });
     readShopReportingProfile.mockResolvedValue({
@@ -171,6 +179,40 @@ describe("Home page plan gate (SEC-18)", () => {
     expect(enqueueCatalogSync).toHaveBeenCalledTimes(1);
     expect(enqueueOrderFactsSync).toHaveBeenCalledTimes(1);
   });
+
+  it.each([
+    ["an inactive plan", { subscriptionActive: false }],
+    ["an active plan", { subscriptionActive: true }],
+  ])("lets a shop with %s close the tour", async (_label, settings) => {
+    db.shopSettings.findUnique.mockResolvedValue(settings);
+
+    expect(await post({ intent: "closeTour" })).toEqual({ tourClosed: true });
+    expect(db.shopSettings.updateMany).toHaveBeenCalledWith({
+      where: { appTourClosedAt: null },
+      data: { appTourClosedAt: expect.any(Date) },
+    });
+    expect(enqueueCatalogSync).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["has not closed it", null, true],
+    ["closed it", new Date("2026-12-18T12:00:00Z"), false],
+  ])(
+    "Home shows the tour to a store that %s",
+    async (_label, appTourClosedAt, shown) => {
+      db.shopSettings.findUnique.mockResolvedValue({
+        subscriptionActive: true,
+        appTourClosedAt,
+      });
+      page.loaderData = await load();
+      const { default: Dashboard } = await import("../routes/app._index");
+
+      const html = renderToStaticMarkup(createElement(Dashboard));
+
+      expect(html.includes('heading="Tour ProPo"')).toBe(shown);
+      expect(html.includes("Take the tour")).toBe(!shown);
+    },
+  );
 
   it("ignores the retired alert dismissal: it changes nothing", async () => {
     db.shopSettings.findUnique.mockResolvedValue({ subscriptionActive: true });
@@ -254,6 +296,27 @@ describe("Home page plan gate (SEC-18)", () => {
       expect(html).toContain(`heading="${heading}"`);
     },
   );
+
+  it.each([
+    ["essentials", false],
+    ["growth", true],
+  ])("on %s, Home explains POS as included: %s", async (subscriptionPlan, included) => {
+    db.shopSettings.findUnique.mockResolvedValue({
+      subscriptionActive: true,
+      subscriptionPlan,
+    });
+    page.loaderData = await load();
+    const { default: Dashboard } = await import("../routes/app._index");
+
+    const html = renderToStaticMarkup(createElement(Dashboard));
+
+    expect(html.includes("tap Add tile")).toBe(included);
+    expect(
+      html.includes("ProPo in Shopify POS comes with the Growth and Pro plans."),
+    ).toBe(!included);
+    // The camera scan in the Shopify app is in the admin, on every plan.
+    expect(html).toContain("open Inventory in the Shopify app");
+  });
 
   describe("a shop over its plan's limits (owner decision 4)", () => {
     beforeEach(() => {
@@ -386,9 +449,15 @@ describe("Home page plan gate (SEC-18)", () => {
     loadLowStockPreview.mockResolvedValue({
       worksheet: {
         generatedAt: new Date("2026-12-04T10:00:00Z"),
+        allLocations: false,
+        locationName: "Main street",
+        selection: { vendor: "Acme", productType: null, supplierId: null },
       },
       outOfStockCount: 2,
       lowCount: 7,
+      healthyCount: 30,
+      notSellingCount: 5,
+      overstockedCount: 4,
       lines: [
         {
           variantGid: "gid://shopify/ProductVariant/1",
@@ -413,12 +482,16 @@ describe("Home page plan gate (SEC-18)", () => {
 
     const data = await load();
 
-    expect(loadLowStockPreview).toHaveBeenCalledWith(db, 5);
+    expect(loadLowStockPreview).toHaveBeenCalledWith(db, 5, 120);
     expect(data.lowStock).toEqual({
       hasWorksheet: true,
       generatedAt: "2026-12-04T10:00:00.000Z",
       outOfStockCount: 2,
       lowCount: 7,
+      healthyCount: 30,
+      notSellingCount: 5,
+      overstockedCount: 4,
+      limits: ["Main street only", "vendor Acme"],
       lines: [
         {
           variantGid: "gid://shopify/ProductVariant/1",

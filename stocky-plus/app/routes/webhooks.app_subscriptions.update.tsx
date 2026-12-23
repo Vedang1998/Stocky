@@ -10,7 +10,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
     const outcome = await refreshPlanForSubscriptionWebhook({
       verifiedShop: shop,
       adminFor: async (shopDomain) =>
-        (await unauthenticated.admin(shopDomain)).admin,
+        (await unauthenticated.admin(shopDomain, { whileRequestWaits: true })).admin,
     });
     console.log(`Received ${topic} webhook for ${shop}: ${outcome}`);
     return new Response();

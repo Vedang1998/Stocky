@@ -75,7 +75,7 @@ export default function ReplenishmentSettings() {
 
   return (
     <s-page heading="Replenishment settings">
-      <s-link slot="breadcrumb-actions" href="/app/replenishment">
+      <s-link slot="breadcrumb-actions" href="/app/replenishment/live">
         Replenishment
       </s-link>
 
@@ -106,8 +106,8 @@ export default function ReplenishmentSettings() {
           <s-section heading="What a new worksheet opens with">
             <s-stack direction="block" gap="base">
               <s-text color="subdued">
-                These fill in the form on the Replenishment page. You can change any of them for
-                one worksheet without changing them here.
+                New forecasts use these, and they fill in the Custom worksheet form. You can change
+                any of them for one worksheet there without changing them here.
               </s-text>
               <s-grid gridTemplateColumns="repeat(auto-fit, minmax(200px, 1fr))" gap="base">
                 <s-select

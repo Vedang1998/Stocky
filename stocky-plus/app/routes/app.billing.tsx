@@ -69,7 +69,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     const now = new Date();
     const [timeZone, usage] = await Promise.all([
       fetchShopTimeZone(admin),
-      getPlanUsage(db, entitlements.subscription, now),
+      getPlanUsage(db),
     ]);
     current = {
       state: "active",

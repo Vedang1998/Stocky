@@ -53,6 +53,12 @@ describe("requirePosPlanFor(\"start\")", () => {
     expect(requireActivePlanSnapshot.mock.lastCall?.[2]).toEqual({ limits: true });
   });
 
+  it("leaves the plan's limits out for a request that only reads", async () => {
+    requireActivePlanSnapshot.mockResolvedValueOnce(undefined);
+    await requirePosPlanFor("start", db, undefined, { limits: false });
+    expect(requireActivePlanSnapshot.mock.lastCall?.[2]).toEqual({ limits: false });
+  });
+
   it("lets any other failure through", async () => {
     const failure = new Error("database down");
     requireActivePlanSnapshot.mockRejectedValueOnce(failure);

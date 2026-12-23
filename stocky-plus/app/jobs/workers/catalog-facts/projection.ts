@@ -1,16 +1,28 @@
 import type { TenantAuthority } from "../../../tenant/authority.server";
-import { createTenantDb } from "../../../tenant/tenant-db.server";
+import { createTenantDb, type TenantDb } from "../../../tenant/tenant-db.server";
 import { getControlPlanePrisma } from "../../../sync/control-plane-db.server";
 import {
-  writeCompatibilityProjectionState,
-  type CanonicalApplyDb,
-} from "../../../lib/catalog-facts";
+  handOverParents,
+  lockProjectionPage,
+  queueNamedRows,
+  settleLevels,
+  settleVariants,
+  takePendingLevels,
+  takePendingVariants,
+  type PendingLevelScope,
+  type PendingVariantScope,
+  type ProjectionLevelKey,
+  type ProjectionParentKind,
+} from "../../../lib/catalog-facts/apply/projection-queue";
+import type { CanonicalApplyDb } from "../../../lib/catalog-facts";
 import type { CanonicalFactIdentity } from "../../../lib/catalog-facts/apply/types";
 import {
-  projectCompatibilityFromCanonicalFacts,
-  type CompatibilityProjectionIdentity,
-  type CompatibilityProjectionResult,
+  projectInventoryLevelPage,
+  projectVariantPage,
+  type ProjectedPage,
 } from "../../../lib/catalog-facts/compatibility-projection";
+import type { CompatibilityProjectionFailure } from "../../../lib/catalog-facts/compatibility-projection/types";
+import { retryOnWriteConflict } from "./write-conflict";
 
 export const MIN_PRODUCT_REVIVAL_OBSERVATION_CYCLES = 2;
 export const MAX_COMPATIBILITY_PROJECTION_ATTEMPTS = 3;
@@ -46,270 +58,298 @@ async function requireLiveProcessing(
   }
 }
 
-const PROJECTION_CHILD_PAGE = 100;
+/** Rows copied per transaction. A batch size only: pages follow until none is left. */
+const PROJECTION_PAGE_ROWS = 500;
 
-async function resolveProjectionIdentities(
-  authority: TenantAuthority,
-  identities: readonly CanonicalFactIdentity[],
-): Promise<{
-  identities: CompatibilityProjectionIdentity[];
-  truncated: boolean;
-}> {
-  const db = createTenantDb(authority);
-  const resolved: CompatibilityProjectionIdentity[] = [];
-  let truncated = false;
-  for (const identity of identities) {
-    if (identity.resourceKind === "ProductVariant") {
-      resolved.push({
-        kind: "ProductVariant",
-        shopifyGid: identity.shopifyGid,
-      });
-    } else if (identity.resourceKind === "InventoryLevel") {
-      resolved.push({
-        kind: "InventoryLevel",
-        inventoryItemGid: identity.inventoryItemGid,
-        locationGid: identity.locationGid,
-      });
-    } else if (identity.resourceKind === "Product") {
-      const variants = await db.shopifyVariantFact.findMany({
-        where: { shopifyProductGid: identity.shopifyGid },
-        select: { shopifyGid: true },
-        orderBy: { shopifyGid: "asc" },
-        take: PROJECTION_CHILD_PAGE + 1,
-      });
-      if (variants.length > PROJECTION_CHILD_PAGE) truncated = true;
-      resolved.push(
-        ...variants.slice(0, PROJECTION_CHILD_PAGE).map(
-          (variant: { shopifyGid: string }) => ({
-            kind: "ProductVariant" as const,
-            shopifyGid: variant.shopifyGid,
-          }),
-        ),
-      );
-    } else if (identity.resourceKind === "InventoryItem") {
-      const item = await db.shopifyInventoryItemFact.findUnique({
-        where: {
-          shopId_shopifyGid: {
-            shopId: authority.shopId,
-            shopifyGid: identity.shopifyGid,
-          },
-        },
-        select: { shopifyVariantGid: true },
-      });
-      if (item?.shopifyVariantGid) {
-        resolved.push({
-          kind: "ProductVariant",
-          shopifyGid: item.shopifyVariantGid,
-        });
-      }
-      const levels = await db.shopifyInventoryLevelFact.findMany({
-        where: { inventoryItemGid: identity.shopifyGid },
-        select: { inventoryItemGid: true, locationGid: true },
-        take: PROJECTION_CHILD_PAGE + 1,
-      });
-      if (levels.length > PROJECTION_CHILD_PAGE) truncated = true;
-      resolved.push(
-        ...levels.slice(0, PROJECTION_CHILD_PAGE).map(
-          (level: { inventoryItemGid: string; locationGid: string }) => ({
-            kind: "InventoryLevel" as const,
-            inventoryItemGid: level.inventoryItemGid,
-            locationGid: level.locationGid,
-          }),
-        ),
-      );
-    } else {
-      const levels = await db.shopifyInventoryLevelFact.findMany({
-        where: { locationGid: identity.shopifyGid },
-        select: { inventoryItemGid: true, locationGid: true },
-        take: PROJECTION_CHILD_PAGE + 1,
-      });
-      if (levels.length > PROJECTION_CHILD_PAGE) truncated = true;
-      resolved.push(
-        ...levels.slice(0, PROJECTION_CHILD_PAGE).map(
-          (level: { inventoryItemGid: string; locationGid: string }) => ({
-            kind: "InventoryLevel" as const,
-            inventoryItemGid: level.inventoryItemGid,
-            locationGid: level.locationGid,
-          }),
-        ),
-      );
-    }
-  }
-  const unique = new Map<string, CompatibilityProjectionIdentity>();
-  for (const identity of resolved) {
-    const key =
-      identity.kind === "ProductVariant"
-        ? `variant:${identity.shopifyGid}`
-        : `level:${identity.inventoryItemGid}:${identity.locationGid}`;
-    unique.set(key, identity);
-  }
-  return { identities: [...unique.values()], truncated };
+/**
+ * Parents handed over per transaction. A location is taken alone, because
+ * every item stocked there hangs off it.
+ */
+const PARENTS_PER_HAND_OVER: Record<ProjectionParentKind, number> = {
+  Product: 200,
+  InventoryItem: 500,
+  Location: 1,
+};
+
+const PROJECTION_TRANSACTION = { timeout: 120_000, maxWait: 10_000 } as const;
+
+type ProjectionTally = {
+  projected: number;
+  failed: number;
+  /** Why the first row that could not be projected was refused. */
+  firstFailure: CompatibilityProjectionFailure | null;
+};
+
+function emptyTally(): ProjectionTally {
+  return { projected: 0, failed: 0, firstFailure: null };
 }
 
-async function persistState(
+function count(tally: ProjectionTally, page: ProjectedPage<unknown>): void {
+  tally.projected += page.projected.length;
+  tally.failed += page.failed.length;
+  tally.firstFailure ??= page.failed[0]?.failure ?? null;
+}
+
+type ProjectionTx = TenantDb & CanonicalApplyDb;
+
+async function inProjectionTransaction<T>(
   authority: TenantAuthority,
-  identities: readonly CanonicalFactIdentity[],
-  state: "HEALTHY" | "DEGRADED",
-): Promise<void> {
-  if (identities.length === 0) return;
+  work: (tx: ProjectionTx) => Promise<T>,
+): Promise<T> {
   const db = createTenantDb(authority);
-  await db.$transaction((tx) =>
-    writeCompatibilityProjectionState(tx as unknown as CanonicalApplyDb, {
-      shopId: authority.shopId,
-      identities,
-      state,
-    }),
+  return retryOnWriteConflict(() =>
+    db.$transaction(
+      (tx) => work(tx as ProjectionTx),
+      PROJECTION_TRANSACTION,
+    ),
   );
 }
 
+function isPast(deadline: number | undefined): boolean {
+  return deadline !== undefined && Date.now() >= deadline;
+}
+
+/**
+ * Copies one kind of row, a page per transaction. Returns false when
+ * `deadline` came before the last pending row. It is looked at after a page,
+ * so every call gets some way.
+ */
+async function drain<Key>(input: {
+  authority: TenantAuthority;
+  tally: ProjectionTally;
+  deadline?: number;
+  first: Key;
+  take: (tx: ProjectionTx, after: Key) => Promise<Key[]>;
+  project: (tx: ProjectionTx, keys: Key[]) => Promise<ProjectedPage<Key>>;
+  settle: (
+    tx: ProjectionTx,
+    keys: Key[],
+    state: "HEALTHY" | "DEGRADED",
+  ) => Promise<void>;
+}): Promise<boolean> {
+  let after = input.first;
+  for (;;) {
+    const page = await inProjectionTransaction(input.authority, async (tx) => {
+      await lockProjectionPage(tx, input.authority.shopId);
+      const keys = await input.take(tx, after);
+      if (keys.length === 0) return null;
+      const outcome = await input.project(tx, keys);
+      await input.settle(tx, outcome.projected, "HEALTHY");
+      await input.settle(
+        tx,
+        outcome.failed.map(({ key }) => key),
+        "DEGRADED",
+      );
+      return { outcome, last: keys[keys.length - 1]! };
+    });
+    if (!page) return true;
+    count(input.tally, page.outcome);
+    after = page.last;
+    if (isPast(input.deadline)) return false;
+  }
+}
+
+type DrainInput<Scope> = {
+  authority: TenantAuthority;
+  scope: Scope;
+  tally: ProjectionTally;
+  deadline?: number;
+};
+
+function drainVariants(
+  input: DrainInput<PendingVariantScope>,
+): Promise<boolean> {
+  const { shopId } = input.authority;
+  return drain<string>({
+    ...input,
+    first: "",
+    take: (tx, afterGid) =>
+      takePendingVariants(tx, {
+        shopId,
+        scope: input.scope,
+        afterGid,
+        limit: PROJECTION_PAGE_ROWS,
+      }),
+    project: projectVariantPage,
+    settle: (tx, gids, state) => settleVariants(tx, shopId, gids, state),
+  });
+}
+
+function drainLevels(input: DrainInput<PendingLevelScope>): Promise<boolean> {
+  const { shopId } = input.authority;
+  return drain<ProjectionLevelKey>({
+    ...input,
+    first: { inventoryItemGid: "", locationGid: "" },
+    take: (tx, after) =>
+      takePendingLevels(tx, {
+        shopId,
+        scope: input.scope,
+        after,
+        limit: PROJECTION_PAGE_ROWS,
+      }),
+    project: projectInventoryLevelPage,
+    settle: (tx, levels, state) => settleLevels(tx, shopId, levels, state),
+  });
+}
+
+function gidsOf(
+  identities: readonly CanonicalFactIdentity[],
+  kind: Exclude<CanonicalFactIdentity["resourceKind"], "InventoryLevel">,
+): string[] {
+  const gids = new Set<string>();
+  for (const identity of identities) {
+    if (identity.resourceKind === kind) gids.add(identity.shopifyGid);
+  }
+  return [...gids];
+}
+
+function levelsOf(
+  identities: readonly CanonicalFactIdentity[],
+): ProjectionLevelKey[] {
+  const levels = new Map<string, ProjectionLevelKey>();
+  for (const identity of identities) {
+    if (identity.resourceKind !== "InventoryLevel") continue;
+    const { inventoryItemGid, locationGid } = identity;
+    levels.set(`${inventoryItemGid}\n${locationGid}`, {
+      inventoryItemGid,
+      locationGid,
+    });
+  }
+  return [...levels.values()];
+}
+
+export type AppliedProjectionResult = {
+  status: "SUCCEEDED" | "FAILED";
+  retryable: boolean;
+  projected: number;
+  failed: number;
+  failure?: CompatibilityProjectionFailure;
+};
+
+/**
+ * Projects the facts just applied and every row that shows them, however many
+ * there are. A row that cannot be projected becomes DEGRADED by itself.
+ * Returns null when nothing shows these facts.
+ */
 export async function projectAppliedCanonicalFacts(input: {
   authority: TenantAuthority;
   canonicalIdentities: readonly CanonicalFactIdentity[];
-  now?: Date;
-  completedObservationCycles?: number;
-}): Promise<CompatibilityProjectionResult | null> {
+}): Promise<AppliedProjectionResult | null> {
   await requireLiveProcessing(input.authority);
-  const resolved = await resolveProjectionIdentities(
-    input.authority,
-    input.canonicalIdentities,
-  );
-  if (resolved.identities.length === 0) {
-    await persistState(input.authority, input.canonicalIdentities, "HEALTHY");
-    return null;
+  const { authority, canonicalIdentities } = input;
+  const products = gidsOf(canonicalIdentities, "Product");
+  const variants = gidsOf(canonicalIdentities, "ProductVariant");
+  const items = gidsOf(canonicalIdentities, "InventoryItem");
+  const locations = gidsOf(canonicalIdentities, "Location");
+  const levels = levelsOf(canonicalIdentities);
+
+  if (variants.length > 0 || levels.length > 0) {
+    await inProjectionTransaction(authority, (tx) =>
+      queueNamedRows(tx, {
+        shopId: authority.shopId,
+        variantGids: variants,
+        levels,
+      }),
+    );
+  }
+  for (const [kind, gids] of [
+    ["Product", products],
+    ["InventoryItem", items],
+    ["Location", locations],
+  ] as const) {
+    if (gids.length === 0) continue;
+    await inProjectionTransaction(authority, (tx) =>
+      handOverParents(tx, {
+        shopId: authority.shopId,
+        kind,
+        select: { gids },
+      }),
+    );
   }
 
-  const result = await projectCompatibilityFromCanonicalFacts({
-    authority: input.authority,
-    processingEnabled: true,
-    mode: "identities",
-    identities: resolved.identities,
-    limit: 100,
-    now: input.now,
-  });
-  if (
-    result.status === "SUCCEEDED" &&
-    !result.hasMore &&
-    !resolved.truncated
-  ) {
-    await persistState(input.authority, input.canonicalIdentities, "HEALTHY");
-    return result;
+  const tally = emptyTally();
+  const shared = { authority, tally };
+  if (variants.length > 0) {
+    await drainVariants({ ...shared, scope: { by: "gids", gids: variants } });
   }
-  if (result.status === "SUCCEEDED") {
-    // A bounded partial page is not failure and cannot authorize whole-set
-    // HEALTHY. Existing PROJECTION_PENDING evidence remains authoritative.
-    return { ...result, hasMore: true };
+  if (products.length > 0) {
+    await drainVariants({
+      ...shared,
+      scope: { by: "products", gids: products },
+    });
+  }
+  if (items.length > 0) {
+    await drainVariants({ ...shared, scope: { by: "items", gids: items } });
+    await drainLevels({ ...shared, scope: { by: "items", gids: items } });
+  }
+  if (locations.length > 0) {
+    await drainLevels({
+      ...shared,
+      scope: { by: "locations", gids: locations },
+    });
+  }
+  if (levels.length > 0) {
+    await drainLevels({ ...shared, scope: { by: "levels", levels } });
   }
 
-  await persistState(input.authority, input.canonicalIdentities, "DEGRADED");
-  const code = result.failure?.code ?? "compatibility_projection_incomplete";
-  if (
-    result.retryable &&
-    shouldRetryCompatibilityProjection(
-      code,
-      input.completedObservationCycles ?? 0,
-    )
-  ) {
-    return result;
-  }
-  return result;
+  if (tally.projected + tally.failed === 0) return null;
+  return {
+    status: tally.failed > 0 ? "FAILED" : "SUCCEEDED",
+    retryable: tally.firstFailure?.retryable ?? false,
+    projected: tally.projected,
+    failed: tally.failed,
+    ...(tally.firstFailure ? { failure: tally.firstFailure } : {}),
+  };
 }
 
+/**
+ * Projects everything the shop still has pending, in pages, until nothing is
+ * left or `deadline` passes. The pending rows are the only record of what is
+ * left, so the next call continues where this one stopped.
+ *
+ * `through: "variants"` stops before the inventory levels. A sync uses it
+ * between its exports, because the inventory export queues every level again.
+ */
 export async function recoverPendingCompatibilityProjection(input: {
   authority: TenantAuthority;
-  completedObservationCycles: number;
-  limit?: number;
-}): Promise<{ attempted: number; failed: boolean }> {
-  const limit = input.limit ?? 32;
-  if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) {
-    throw new Error("projection_recovery_limit_invalid");
-  }
-  const db = createTenantDb(input.authority);
-  const pendingState = {
-    compatibilityProjectionState: {
-      in: ["PROJECTION_PENDING", "DEGRADED"],
-    },
-  };
-  const identities: CanonicalFactIdentity[] = [];
-  const products = await db.shopifyProductFact.findMany({
-    where: pendingState,
-    select: { shopifyGid: true },
-    take: limit,
+  through?: "variants" | "levels";
+  deadline?: number;
+}): Promise<{
+  handedOver: number;
+  projected: number;
+  failed: number;
+  finished: boolean;
+}> {
+  await requireLiveProcessing(input.authority);
+  const { authority, deadline } = input;
+  const tally = emptyTally();
+  let handedOver = 0;
+  const outcome = (finished: boolean) => ({
+    handedOver,
+    projected: tally.projected,
+    failed: tally.failed,
+    finished,
   });
-  identities.push(
-    ...products.map((row: { shopifyGid: string }) => ({
-      shopId: input.authority.shopId,
-      resourceKind: "Product" as const,
-      shopifyGid: row.shopifyGid,
-    })),
-  );
-  if (identities.length < limit) {
-    const variants = await db.shopifyVariantFact.findMany({
-      where: pendingState,
-      select: { shopifyGid: true },
-      take: limit - identities.length,
-    });
-    identities.push(
-      ...variants.map((row: { shopifyGid: string }) => ({
-        shopId: input.authority.shopId,
-        resourceKind: "ProductVariant" as const,
-        shopifyGid: row.shopifyGid,
-      })),
-    );
-  }
-  if (identities.length < limit) {
-    const items = await db.shopifyInventoryItemFact.findMany({
-      where: pendingState,
-      select: { shopifyGid: true },
-      take: limit - identities.length,
-    });
-    identities.push(
-      ...items.map((row: { shopifyGid: string }) => ({
-        shopId: input.authority.shopId,
-        resourceKind: "InventoryItem" as const,
-        shopifyGid: row.shopifyGid,
-      })),
-    );
-  }
-  if (identities.length < limit) {
-    const locations = await db.shopifyLocationFact.findMany({
-      where: pendingState,
-      select: { shopifyGid: true },
-      take: limit - identities.length,
-    });
-    identities.push(
-      ...locations.map((row: { shopifyGid: string }) => ({
-        shopId: input.authority.shopId,
-        resourceKind: "Location" as const,
-        shopifyGid: row.shopifyGid,
-      })),
-    );
-  }
-  if (identities.length < limit) {
-    const levels = await db.shopifyInventoryLevelFact.findMany({
-      where: pendingState,
-      select: { inventoryItemGid: true, locationGid: true },
-      take: limit - identities.length,
-    });
-    identities.push(
-      ...levels.map(
-        (row: { inventoryItemGid: string; locationGid: string }) => ({
-          shopId: input.authority.shopId,
-          resourceKind: "InventoryLevel" as const,
-          inventoryItemGid: row.inventoryItemGid,
-          locationGid: row.locationGid,
+
+  for (const kind of ["Product", "InventoryItem", "Location"] as const) {
+    for (;;) {
+      const parents = await inProjectionTransaction(authority, (tx) =>
+        handOverParents(tx, {
+          shopId: authority.shopId,
+          kind,
+          select: { nextPending: PARENTS_PER_HAND_OVER[kind] },
         }),
-      ),
-    );
+      );
+      if (parents === 0) break;
+      handedOver += parents;
+      if (isPast(deadline)) return outcome(false);
+    }
   }
 
-  if (identities.length === 0) return { attempted: 0, failed: false };
-  const result = await projectAppliedCanonicalFacts({
-    authority: input.authority,
-    canonicalIdentities: identities,
-    completedObservationCycles: input.completedObservationCycles,
-  });
-  return {
-    attempted: identities.length,
-    failed: result?.status === "FAILED",
-  };
+  const shared = { authority, tally, deadline };
+  if (!(await drainVariants({ ...shared, scope: { by: "shop" } }))) {
+    return outcome(false);
+  }
+  if (input.through === "variants") return outcome(true);
+  return outcome(await drainLevels({ ...shared, scope: { by: "shop" } }));
 }

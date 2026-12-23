@@ -51,6 +51,39 @@ function fakeDb(shopSettings: {
   return { db, shopSettings: delegate };
 }
 
+type SettingsRow = Record<string, unknown>;
+
+const sameValue = (a: unknown, b: unknown) =>
+  a instanceof Date && b instanceof Date
+    ? a.getTime() === b.getTime()
+    : a === b;
+
+/**
+ * One ShopSettings row that answers like the database: `select` returns only
+ * the fields asked for, and `updateMany` writes only when `where` matches.
+ */
+function rowDb(row: SettingsRow) {
+  const select = (fields: Record<string, boolean>) =>
+    Object.fromEntries(Object.keys(fields).map((key) => [key, row[key]]));
+  return fakeDb({
+    findUnique: vi.fn(async (args: { select: Record<string, boolean> }) =>
+      select(args.select),
+    ),
+    update: vi.fn(async (args: { data: SettingsRow }) =>
+      Object.assign(row, args.data),
+    ),
+    updateMany: vi.fn(
+      async (args: { where: SettingsRow; data: SettingsRow }) => {
+        const matches = Object.entries(args.where).every(([key, value]) =>
+          sameValue(row[key], value),
+        );
+        if (matches) Object.assign(row, args.data);
+        return { count: matches ? 1 : 0 };
+      },
+    ),
+  });
+}
+
 function fakeAdmin(activeSubscriptions: unknown[] | null) {
   return {
     graphql: vi.fn(async () => ({
@@ -427,6 +460,23 @@ describe("requireActivePlanSnapshot", () => {
       );
     });
 
+    it("keeps the stored plan when only its trial end changed while Shopify was read (S277-1)", async () => {
+      vi.spyOn(console, "info").mockImplementation(() => {});
+      const row: SettingsRow = { ...endedPlan, trialEndsAt: null };
+      const { db } = rowDb(row);
+      const laterTrialEnd = new Date("2027-01-15T00:00:00Z");
+      const admin = {
+        graphql: vi.fn(async () => {
+          // Another request stores a trial end while this one waits.
+          row.trialEndsAt = laterTrialEnd;
+          return fakeAdmin([adminSubscription()]).graphql();
+        }),
+      };
+
+      expect(((await gate(db, admin)) as Response).status).toBe(403);
+      expect(row).toMatchObject({ ...endedPlan, trialEndsAt: laterTrialEnd });
+    });
+
     it("makes a client from a function only when the plan has to be read again", async () => {
       const makeAdmin = vi.fn(async () => fakeAdmin([adminSubscription()]));
 
@@ -631,6 +681,39 @@ describe("requireActivePlanSnapshot", () => {
         const renewed = fakeAdmin([adminSubscription()]);
         expect(await gate(endedDb().db, renewed)).toBe("allowed");
         expect(renewed.graphql).toHaveBeenCalledTimes(1);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("lets a late failure of an abandoned client end only its own read (R299-6)", async () => {
+      vi.useFakeTimers();
+      try {
+        vi.spyOn(console, "error").mockImplementation(() => {});
+        let failBuild: (error: Error) => void = () => {};
+        const slowBuilder = vi.fn(
+          () =>
+            new Promise<never>((_, reject) => {
+              failBuild = reject;
+            }),
+        );
+        // No client in time: the first read is dropped, a second one starts.
+        const first = gate(endedDb().db, slowBuilder);
+        await vi.advanceTimersByTimeAsync(ENDED_PLAN_READ_TIMEOUT_MS);
+        await first;
+        const newer = { graphql: vi.fn(() => new Promise(() => {})) };
+        const second = gate(endedDb().db, newer);
+        await vi.advanceTimersByTimeAsync(0);
+
+        // The first client fails now: the second read stays the shared one.
+        failBuild(new Error("no offline session"));
+        await vi.advanceTimersByTimeAsync(0);
+        const joinerAdmin = fakeAdmin([adminSubscription()]);
+        const joiner = gate(endedDb().db, joinerAdmin);
+        await vi.advanceTimersByTimeAsync(ENDED_PLAN_READ_TIMEOUT_MS);
+        await second;
+        expect(((await joiner) as Response).status).toBe(403);
+        expect(joinerAdmin.graphql).not.toHaveBeenCalled();
       } finally {
         vi.useRealTimers();
       }
@@ -1162,6 +1245,26 @@ describe("getShopEntitlements", () => {
         where: { shop: SHOP_DOMAIN },
         data: { ...stored, trialEndsAt: null, hadPlan: true },
       });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("writes nothing on a second read of a shop whose trial is running (S277-1)", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date("2026-11-10T00:00:00Z"));
+      const { db, shopSettings } = rowDb({
+        subscriptionActive: true,
+        subscriptionPlan: "growth",
+        subscriptionEndsAt: null,
+        trialEndsAt: null,
+      });
+      const admin = fakeAdmin([adminSubscription()]);
+
+      await getShopEntitlements({ admin, db });
+      await getShopEntitlements({ admin, db });
+      expect(shopSettings.update).toHaveBeenCalledTimes(1);
     } finally {
       vi.useRealTimers();
     }
