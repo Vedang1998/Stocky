@@ -89,6 +89,13 @@ export type ReportData<Row> = {
   facets: ReadonlyArray<ReportFacet<Row>>;
   /** Column keys the free-text search matches against. */
   searchKeys: readonly string[];
+  /**
+   * Column keys to show right after the name column on screen, in the order
+   * the columns have here. Only the on-screen table moves: the CSV keeps the
+   * column order above. For the figures a report is opened for, so they stay
+   * in view on a wide report.
+   */
+  screenFirst?: readonly string[];
   /** Headline figures for the rows on screen, after filters and search. */
   summarize: (rows: readonly Row[]) => ReportTile[];
   notices: ReportNotice[];
