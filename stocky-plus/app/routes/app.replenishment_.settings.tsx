@@ -75,7 +75,7 @@ export default function ReplenishmentSettings() {
 
   return (
     <s-page heading="Replenishment settings">
-      <s-link slot="breadcrumb-actions" href="/app/replenishment">
+      <s-link slot="breadcrumb-actions" href="/app/replenishment/live">
         Replenishment
       </s-link>
 

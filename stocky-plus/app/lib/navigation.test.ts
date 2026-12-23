@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { APP_HOME, APP_NAV_ITEMS, SETTINGS_SECTIONS } from "./navigation";
@@ -7,15 +7,17 @@ const ROUTES_DIR = join(__dirname, "..", "routes");
 
 /**
  * Flat-routes files that can render an app path: /app -> app._index,
- * /app/x -> app.x, or app.x._index when the section has child routes.
+ * /app/x -> app.x, or app.x._index when the section has child routes, and
+ * /app/x/y -> app.x_.y when it does not nest in its section's page.
  */
 function routeFilesFor(href: string): string[] {
   const segments = href.split("/").filter(Boolean);
   if (segments.length === 1) return [join(ROUTES_DIR, `${segments[0]}._index.tsx`)];
   const name = segments.join(".");
-  return [`${name}.tsx`, `${name}._index.tsx`].map((file) =>
-    join(ROUTES_DIR, file),
-  );
+  const unnested = name.replace(/\.([^.]+)$/, "_.$1");
+  return [name, unnested]
+    .flatMap((base) => [`${base}.tsx`, `${base}._index.tsx`])
+    .map((file) => join(ROUTES_DIR, file));
 }
 
 describe("app navigation", () => {
@@ -25,6 +27,15 @@ describe("app navigation", () => {
     const file = routeFilesFor(href).find((candidate) => existsSync(candidate));
     expect(file, `${href} has no route module`).toBeDefined();
     expect(readFileSync(file!, "utf8")).toMatch(/^export default function /m);
+  });
+
+  it("sends every other page to the replenishment table, not to the custom worksheet form", () => {
+    const appDir = join(__dirname, "..");
+    const linking = readdirSync(appDir, { recursive: true, encoding: "utf8" })
+      .filter((file) => /\.tsx?$/.test(file) && !/\.test\.tsx?$/.test(file))
+      .filter((file) => readFileSync(join(appDir, file), "utf8").includes('"/app/replenishment"'))
+      .map((file) => file.replaceAll("\\", "/"));
+    expect(linking).toEqual(["routes/app.replenishment_.live._index.tsx"]);
   });
 
   it("keeps every destination inside the embedded app", () => {

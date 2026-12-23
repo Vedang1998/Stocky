@@ -33,11 +33,11 @@ export function StockHealth(props: StockHealthProps) {
       <s-section heading="Stock health">
         <s-stack direction="block" gap="small-200">
           <s-paragraph>
-            Make a replenishment worksheet to see which products are out of
+            Run a replenishment forecast to see which products are out of
             stock, running low or overstocked.
           </s-paragraph>
           <s-stack direction="inline">
-            <s-button variant="primary" href="/app/replenishment">
+            <s-button variant="primary" href="/app/replenishment/live">
               Open replenishment
             </s-button>
           </s-stack>
@@ -112,16 +112,16 @@ export function StockHealth(props: StockHealthProps) {
         {props.limits.length > 0 && (
           <s-banner
             tone="warning"
-            heading="This worksheet covers only part of your catalogue"
+            heading="This forecast covers only part of your catalogue"
           >
             <s-paragraph>
-              {`It was limited to: ${props.limits.join("; ")}. Make a new worksheet for all products to see the whole shop.`}
+              {`It was limited to: ${props.limits.join("; ")}. Run a forecast for all products to see the whole shop.`}
             </s-paragraph>
           </s-banner>
         )}
         {needsOrder > 0 && (
           <s-stack direction="inline">
-            <s-button variant="primary" href="/app/replenishment">
+            <s-button variant="primary" href="/app/replenishment/live">
               View products to reorder
             </s-button>
           </s-stack>

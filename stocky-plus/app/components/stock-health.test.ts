@@ -48,7 +48,8 @@ describe("StockHealth", () => {
 
   it("offers a first worksheet when there is none", () => {
     const html = render({ hasWorksheet: false });
-    expect(html).toContain("Make a replenishment worksheet");
+    expect(html).toContain("Run a replenishment forecast");
+    expect(html).toContain('href="/app/replenishment/live"');
     expect(html).toContain("Open replenishment");
     expect(html).not.toContain("View products to reorder");
   });
