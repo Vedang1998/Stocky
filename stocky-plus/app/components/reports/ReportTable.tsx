@@ -20,6 +20,7 @@ import type {
 } from "../../lib/reports/types";
 
 type Props = Pick<ReportPage, "columns" | "table"> & {
+  screenFirst?: readonly string[];
   basePath: string;
   linkState: ReportLinkState;
   filtered: boolean;
@@ -34,6 +35,7 @@ function headerFormat(kind: ColumnKind): "numeric" | "currency" | "base" {
 
 export function ReportTable({
   columns,
+  screenFirst = [],
   table,
   basePath,
   linkState,
@@ -107,44 +109,65 @@ export function ReportTable({
   };
 
   // On a phone each row is a card named by its product (or first label), with
-  // three figures; see phoneCard. The computer table lists every column.
+  // three figures; see phoneCard. The computer table lists every column except
+  // variant and SKU of a product, which sit under its name.
   const card = phoneCard(columns, table.sort);
   const indexOf = (key: string) => columns.findIndex((c) => c.key === key);
   const nameIndex = indexOf(card.nameKey);
   const nameColumn = columns[nameIndex];
-  const lineColumns: LineColumn<(typeof table.rows)[number]>[] = columns
-    .filter((column) => column.key !== card.nameKey)
-    .map((column) => ({
-      key: column.key,
-      label: column.label,
-      format: headerFormat(column.kind),
-      sort: sortOf(column),
-      render: (row) => row.cells[indexOf(column.key)],
-      phone: card.figureKeys.includes(column.key) ? "key" : "more",
-    }));
-  const subtitleOf = (row: (typeof table.rows)[number]) =>
-    card.subtitleKeys
+  // The report's headline figures come right after the name on screen, so they
+  // stay in view on a wide report. Only the on-screen order moves; the CSV
+  // keeps the report's column order.
+  const shown = columns.filter(
+    (column) =>
+      column.key !== card.nameKey && !card.foldedKeys.includes(column.key),
+  );
+  const first = screenFirst.flatMap((key) =>
+    shown.filter((column) => column.key === key),
+  );
+  const lineColumns: LineColumn<(typeof table.rows)[number]>[] = [
+    ...first,
+    ...shown.filter((column) => !first.includes(column)),
+  ].map((column) => ({
+    key: column.key,
+    label: column.label,
+    format: headerFormat(column.kind),
+    sort: sortOf(column),
+    render: (row) => row.cells[indexOf(column.key)],
+    phone: card.figureKeys.includes(column.key) ? "key" : "more",
+  }));
+  const subtitleOf = (row: (typeof table.rows)[number], keys: string[]) =>
+    keys
       .map((key) => row.cells[indexOf(key)])
       .filter((cell) => cell !== "" && cell !== EMPTY_CELL)
       .join(" · ") || null;
+  const phoneOnlyKeys = card.subtitleKeys.filter(
+    (key) => !card.foldedKeys.includes(key),
+  );
 
   return (
     <s-stack direction="block" gap="base">
+      {/* Variant and SKU have no column on a computer, so the pick list that a
+          phone needs is on every screen: it sorts by any column. */}
+      <s-box maxInlineSize="360px">
+        <SortPicker columns={columns} sort={table.sort} href={href} />
+      </s-box>
       <LineTable
         rows={table.rows}
         rowKey={(row) => row.key}
         product={(row) => ({
           name: row.cells[nameIndex],
-          phoneSubtitle: subtitleOf(row),
+          // Variant and SKU sit under the name on every screen; the location
+          // keeps its own column on a computer, so it is added on a phone only.
+          subtitle: subtitleOf(row, card.foldedKeys),
+          phoneSubtitle: subtitleOf(row, phoneOnlyKeys),
         })}
         productLabel={nameColumn.label}
         productSort={sortOf(nameColumn)}
         showPhoto={false}
-        productMinWidth="0px"
+        // A product name needs room to wrap in words; other names (a PO number) do not.
+        productMinWidth={card.nameKey === "product" ? "150px" : "0px"}
         columns={lineColumns}
-        phoneToolbar={
-          <PhoneSort columns={columns} sort={table.sort} href={href} />
-        }
       />
       <s-stack direction="inline" gap="base" alignItems="center">
         <s-button
@@ -174,8 +197,8 @@ export function ReportTable({
   );
 }
 
-/** Phones have no header to tap, so sorting is a pick list. */
-function PhoneSort({
+/** A pick list that sorts by any column: phones have no header to tap, and variant and SKU have no column on a computer. */
+function SortPicker({
   columns,
   sort,
   href,
