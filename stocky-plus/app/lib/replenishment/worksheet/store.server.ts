@@ -23,9 +23,10 @@ import {
 } from "../types";
 import type { WorksheetSummary } from "./generate.server";
 import { WORKSHEETS_KEPT } from "./limits";
-import { CHOOSE_SUPPLIER_REFUSALS, rowWithChosenSupplier } from "./choose-supplier";
+import { rowWithChosenSupplier } from "./choose-supplier";
 import type { WorksheetLineDetail } from "./line";
 import { readWorksheetSettings, type WorksheetSettings } from "./settings";
+import { CHOOSE_SUPPLIER_REFUSALS } from "./supplier-choice";
 import type { WorksheetSortKey, WorksheetView } from "./view";
 import { likeLiteral } from "../../like-literal";
 

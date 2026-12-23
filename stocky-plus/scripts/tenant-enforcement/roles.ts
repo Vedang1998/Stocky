@@ -28,6 +28,7 @@ import {
   TENANT_CONTEXT_VERSION_FN,
 } from "./manifest";
 import { grantHelpersToRuntimeSql, helperFunctionsSql, quoteIdent } from "./sql";
+import { createLoginRoleSql } from "./role-password";
 import {
   defaultMigrationRoleName,
   defaultRuntimeRoleName,
@@ -851,9 +852,7 @@ export async function provisionRoles(
           "STOCKY_RUNTIME_ROLE_PASSWORD is required to create the runtime role (refusing hardcoded fallback)",
         );
       }
-      await client.query(
-        `CREATE ROLE ${quoteIdent(runtimeRole)} LOGIN PASSWORD '${password.replace(/'/g, "''")}' NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS`,
-      );
+      await client.query(createLoginRoleSql(runtimeRole, password));
       createdRuntimeRole = true;
       const created = await client.query<{
         rolsuper: boolean;
