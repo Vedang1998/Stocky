@@ -5,8 +5,8 @@
 **Branch:** `phase-1/sync-control-plane`
 **Generator:** `scripts/sync-control-plane/inventory.ts` (deterministic)
 **Inventory version:** `phase1-pr4-sync-inventory-v3-d048-pr6d`
-**Content digest:** `f9ccc6f5aba136694c52b38ecc1cbe75653662fccb71591c1355ddcddc835625`
-**Surfaces:** 66
+**Content digest:** `aa24fda9b0eda9413700c6bcbfa000b72da0f171475e734636804ca64b90620a`
+**Surfaces:** 67
 
 > This file is mechanically generated. Do not edit by hand.
 > Regenerate with `npm run sync:inventory`.
@@ -24,7 +24,7 @@
 | replay_path | 1 |
 | sanitizer | 9 |
 | webhook_route | 12 |
-| worker | 16 |
+| worker | 17 |
 
 ## Surface inventory
 
@@ -51,6 +51,7 @@
 | worker | `worker:catalog-facts-capacity` | `app/jobs/workers/catalog-facts/capacity.ts` | `assertCanonicalWriterCapacityAtStartup` | F-CLAUDE-PR5F3EC-01 D*max(B, Σ worker concurrency) fail-closed envelope |
 | worker | `worker:order-facts-sync-jobs` | `app/jobs/workers/order-facts/sync-jobs.ts` | `runOrderFactsSyncJob` | Durable order-facts-sync, order-facts-reconcile and order-facts-history job steps |
 | worker | `worker:order-facts-history-state` | `app/lib/order-facts/sync/history-state.ts` | `readOrderHistoryState` | Reads one shop's install time, history cursor and first import, each by shopId |
+| worker | `worker:order-facts-skipped-orders` | `app/lib/order-facts/sync/skipped-orders.ts` | `readSkippedOrders` | Reads and updates one shop's open order_facts_history_orders_skipped issues, each by shopId |
 | worker | `worker:order-facts-control-plane` | `app/lib/order-facts/sync/control-plane.ts` | `recordOrderFactsDataIssue` | Authorized DataIssue / SyncCursor / SyncHealth for order facts |
 | worker | `worker:catalog-facts-projection` | `app/jobs/workers/catalog-facts/projection.ts` | `projectAppliedCanonicalFacts` | Post-commit compatibility projection; live processingEnabled read |
 | worker | `worker:catalog-facts-diagnostic-reconciler` | `app/jobs/workers/catalog-facts/diagnostic-reconciler.ts` | `reconcileCatalogDiagnostics` | Catalog health evidence and diagnostic DataIssue reconcile |
