@@ -18,7 +18,6 @@ const mocks = vi.hoisted(() => ({
   getOrderGroups: vi.fn(),
   loadPendingSelection: vi.fn(),
   createDraftOrders: vi.fn(),
-  checkPurchaseOrderAllowance: vi.fn(),
   draftOrderPort: vi.fn(),
   generateWorksheet: vi.fn(),
   getReplenishmentDefaults: vi.fn(),
@@ -66,9 +65,6 @@ vi.mock("./orders.server", async (original) => ({
   getOrderGroups: mocks.getOrderGroups,
   loadPendingSelection: mocks.loadPendingSelection,
   createDraftOrders: mocks.createDraftOrders,
-}));
-vi.mock("./order-limit.server", () => ({
-  checkPurchaseOrderAllowance: mocks.checkPurchaseOrderAllowance,
 }));
 vi.mock("./generate.server", async (original) => ({
   ...(await original<typeof import("./generate.server")>()),
@@ -200,7 +196,6 @@ beforeEach(() => {
   mocks.getOpenOrderNumbers.mockResolvedValue({});
   mocks.getOrderGroups.mockResolvedValue({ groups: [], linesWithoutSupplier: 0 });
   mocks.draftOrderPort.mockReturnValue({ maxLinesPerOrder: 1000, create: vi.fn() });
-  mocks.checkPurchaseOrderAllowance.mockResolvedValue({ allowed: true });
 });
 
 describe("opening the replenishment table", () => {
@@ -418,12 +413,6 @@ describe("the forecast table", () => {
       kind: "lines",
       lineIds: ["line_a"],
     });
-    expect(mocks.checkPurchaseOrderAllowance).toHaveBeenCalledWith(
-      context.db,
-      ACTIVE,
-      1,
-      expect.any(Date),
-    );
   });
 
   it("changes nothing on a forecast the shop does not have", async () => {

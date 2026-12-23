@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { MESSAGES, lookupCode, lookupVariant } from "./lookup";
+import { MESSAGES, lookupCode, lookupVariant, planRefusal } from "./lookup";
 import type { ResolvedVariant } from "./api-types";
 
 const variant: ResolvedVariant = {
@@ -112,5 +112,28 @@ describe("lookupVariant", () => {
       kind: "error",
       message: MESSAGES.removed,
     });
+  });
+});
+
+describe("a plan without ProPo in POS", () => {
+  const message = "ProPo in POS comes with the Growth and Pro plans.";
+  const refused = reply(403, { error: { code: "plan_not_included", message } });
+
+  it("is not an error, on the menu or on a product", async () => {
+    expect(await planRefusal(refused)).toBe(message);
+    expect(refused).toHaveBeenCalledWith("/api/pos/access", { signal: undefined });
+    expect(await lookupVariant(refused, variant.variantGid, 5)).toEqual({
+      kind: "not_included",
+      message,
+    });
+  });
+
+  it("leaves the menu open when POS is included or the answer is anything else", async () => {
+    expect(await planRefusal(reply(200, { included: true }))).toBeNull();
+    expect(await planRefusal(reply(500, {}))).toBeNull();
+    expect(
+      await planRefusal(reply(403, { error: { code: "forbidden", message: "No." } })),
+    ).toBeNull();
+    expect(await planRefusal(vi.fn().mockRejectedValue(new Error("offline")))).toBeNull();
   });
 });

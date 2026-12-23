@@ -29,7 +29,6 @@ describe("Billing limit badges", () => {
     const html = await render({
       locations: 1,
       activeVariants: 2_000,
-      monthlyPurchaseOrders: 10,
     });
 
     expect(html.match(/Near limit/g)).toHaveLength(1);
@@ -37,34 +36,18 @@ describe("Billing limit badges", () => {
     expect(html).toContain('<s-badge tone="warning">Near limit</s-badge>');
   });
 
-  it("marks the purchase order allowance a worksheet enforces (R267-1)", async () => {
-    const html = await render({
-      locations: 1,
-      activeVariants: 100,
-      monthlyPurchaseOrders: 49,
-    });
+  it("states no purchase order limit, and that POS is not part of Essentials", async () => {
+    const html = await render({ locations: 1, activeVariants: 100 });
 
-    expect(html.match(/Near limit/g)).toHaveLength(1);
-    expect(html).toContain("49 of 50 created this billing month");
-  });
-
-  it("says the purchase order allowance is reached at 50 of 50 (R294-1)", async () => {
-    const html = await render({
-      locations: 1,
-      activeVariants: 100,
-      monthlyPurchaseOrders: 50,
-    });
-
-    expect(html).toContain('<s-badge tone="warning">Limit reached</s-badge>');
-    expect(html).not.toContain("Near limit");
-    expect(html).not.toContain("Over limit");
+    expect(html).not.toMatch(/purchase orders?:|billing month/i);
+    expect(html).toContain("ProPo in Shopify POS: Not included");
+    expect(html.match(/ProPo in Shopify POS: Included/g)).toHaveLength(2);
   });
 
   it("shows only Over limit once a limit is exceeded", async () => {
     const html = await render({
       locations: 1,
       activeVariants: 2_501,
-      monthlyPurchaseOrders: 0,
     });
 
     expect(html).toContain('<s-badge tone="critical">Over limit</s-badge>');

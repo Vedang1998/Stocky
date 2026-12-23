@@ -36,6 +36,29 @@ export type ChargeView = {
   allocate: boolean;
 };
 
+/** Header fields printed on supplier documents; changing one bumps the version. */
+const DOCUMENT_HEADER_FIELDS = new Set<string>([
+  "locationId",
+  "currency",
+  "issuedOn",
+  "expectedOn",
+  "shipOn",
+  "cancelOn",
+  "paymentTerms",
+  "shippingTerms",
+  "shipToAddress",
+  "billToAddress",
+  "buyerName",
+  "supplierNotes",
+]);
+
+export const headerEditBumpsVersion = (fields: readonly string[]): boolean =>
+  fields.some((field) => DOCUMENT_HEADER_FIELDS.has(field));
+
+/** Editing only a line's note leaves the version, and so the approval, as it is. */
+export const lineEditBumpsVersion = (fields: readonly string[]): boolean =>
+  fields.some((field) => field !== "note");
+
 export const STALE_VERSION_MESSAGE =
   "This purchase order was changed by someone else. Reload the page to see the latest version, then try again.";
 
@@ -92,6 +115,19 @@ export async function lockPurchaseOrder(
   });
   if (locked.count === 0) throw notFound("Purchase order");
   return loadPurchaseOrder(tx, purchaseOrderId);
+}
+
+/**
+ * Take the row lock for the rest of the transaction if the order still
+ * stands. False when it was cancelled or deleted; either takes the same lock
+ * first, so an order held here cannot be withdrawn until the caller is done.
+ */
+export async function holdStandingOrder(tx: TenantDb, purchaseOrderId: string): Promise<boolean> {
+  const held: { count: number } = await tx.purchaseOrder.updateMany({
+    where: { id: purchaseOrderId, status: { not: "CANCELLED" } },
+    data: { updatedAt: new Date() },
+  });
+  return held.count > 0;
 }
 
 export function lifecycleStateOf(

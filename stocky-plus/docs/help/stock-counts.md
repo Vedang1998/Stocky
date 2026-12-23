@@ -28,12 +28,14 @@ Under **Finish the count**:
 
 The **Difference** column shows counted minus expected for each item. Completing the count applies each difference to Shopify's stock.
 
+A very large count is completed in several steps. Press **Complete count** once and keep the page open: ProPo shows **Completing the count** with what is left, and carries on by itself until the count is completed. **Pause** stops it after the current step. If you leave the page, complete the count again to pick it up; nothing is sent twice.
+
 If Shopify refuses part of the update, ProPo shows **This count is partly applied** and lists what is left. Complete the count again to send the rest.
+
+If an item with a difference is no longer stocked at the location in Shopify, ProPo does not complete the count and names the item. Nothing more is sent to Shopify. Stock the item at that location in Shopify, or clear its count and choose **Complete and leave them unchanged**, then complete the count again.
 
 **Print labels for the units counted** downloads labels for what you counted. **Cancel count** stops a count without changing Shopify.
 
 ## At Shopify POS (Growth and Pro plans)
-
-`OWNER TO CONFIRM: plan, see Plans and billing.`
 
 Tap the **ProPo** tile, then **Count stock**, to count at the location you are in.

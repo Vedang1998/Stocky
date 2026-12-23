@@ -16,7 +16,7 @@ export const APP_HOME: AppNavItem = { label: "Home", href: "/app" };
  * enforces that.
  */
 export const APP_NAV_ITEMS: readonly AppNavItem[] = [
-  { label: "Replenishment", href: "/app/replenishment" },
+  { label: "Replenishment", href: "/app/replenishment/live" },
   { label: "Purchase orders", href: "/app/purchase-orders" },
   { label: "Receiving", href: "/app/warehouse" },
   { label: "Suppliers", href: "/app/suppliers" },

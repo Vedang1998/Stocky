@@ -130,12 +130,12 @@ function lower(text: string): string {
   return text.toLocaleLowerCase("en-US");
 }
 
-/** Order-wide fields, with whether letter case counts when rows are compared. */
+/** Order-wide fields, with how a difference reads and whether letter case counts when rows are compared. */
 const ORDER_FIELDS = [
-  ["supplier", "supplier", false],
-  ["destination", "destination", false],
-  ["expectedOn", "expected date", true],
-  ["notes", "notes", true],
+  ["supplier", "a different supplier", false],
+  ["destination", "a different destination", false],
+  ["expectedOn", "a different expected date", true],
+  ["notes", "different notes", true],
 ] as const;
 
 function comparable(value: string | Date, caseMatters: boolean): string | number {
@@ -157,7 +157,7 @@ function groupOrders(rows: ImportRow[], problems: string[]): OrderGroup[] {
   for (const row of rows) {
     const key = lower(row.order);
     const group = groups.get(key) ?? { reference: row.order, rows: [] };
-    for (const [field, label, caseMatters] of ORDER_FIELDS) {
+    for (const [field, difference, caseMatters] of ORDER_FIELDS) {
       const value = row[field];
       const first = group.rows.find((earlier) => earlier[field] !== null);
       if (
@@ -166,7 +166,7 @@ function groupOrders(rows: ImportRow[], problems: string[]): OrderGroup[] {
         comparable(value, caseMatters) !== comparable(first[field]!, caseMatters)
       ) {
         problems.push(
-          `Row ${row.line}: PO ${group.reference} has a different ${label} from row ${first.line}.`,
+          `Row ${row.line}: PO ${group.reference} has ${difference} from row ${first.line}.`,
         );
       }
     }
