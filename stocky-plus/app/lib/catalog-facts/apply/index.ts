@@ -78,6 +78,7 @@ import {
   locationAttributesEqual,
   productAttributesEqual,
   variantAttributesEqual,
+  variantOwnAttributesEqual,
   type ExistenceWrite,
   type FactSnapshot,
 } from "./writers";
@@ -372,6 +373,9 @@ async function applyAttributes(
     incomingInterval: interval,
     storedInterval: storedIntervalFromFact(fact),
     attributesEqual: attributesMatchFact(observation, fact),
+    onlyParentTextDiffers:
+      identity.resourceKind === "ProductVariant" &&
+      variantOwnAttributesEqual(fact, attributes as VariantAttributes),
   });
   if (decision.apply) {
     await store.updateAttributes(
@@ -382,6 +386,12 @@ async function applyAttributes(
       interval,
       decision.freshness,
     );
+    if (
+      decision.freshness === "ORDERED" &&
+      fact.existenceDiagnosticState === DIAGNOSTIC.EQUAL_VERSION
+    ) {
+      await store.updateDiagnostic(identity, fact.id, null);
+    }
   } else {
     await persistClockNoop(store, identity, fact, decision);
   }

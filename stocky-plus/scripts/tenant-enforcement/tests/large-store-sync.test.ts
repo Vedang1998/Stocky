@@ -570,6 +570,35 @@ describe("catalog sync of a store of any size", () => {
     });
   });
 
+  it("brings a product's new name to its variants, which have no newer date", async () => {
+    const shopify = connect({
+      products: 2,
+      variantsPerProduct: 3,
+      locations: 1,
+    });
+    await attemptsUntilDone(shopify);
+    await prisma.syncRun.deleteMany({});
+    shopify.files.catalog.text = shopify.files.catalog.text.replaceAll(
+      '"displayName":"Variant',
+      '"displayName":"Renamed',
+    );
+
+    await attemptsUntilDone(shopify);
+
+    const variants = await prisma.shopifyVariantFact.findMany({
+      orderBy: { shopifyGid: "asc" },
+    });
+    expect(variants.map((variant) => variant.displayName)).toEqual(
+      [1001, 1002, 1003, 1004, 1005, 1006].map((id) => `Renamed ${id}`),
+    );
+    for (const variant of variants) {
+      expect(variant).toMatchObject({
+        attributeFreshnessState: "ORDERED",
+        existenceDiagnosticState: null,
+      });
+    }
+  });
+
   it("copies the stock a reconcile brought in before it ends", async () => {
     const shopify = connect({
       products: 1,

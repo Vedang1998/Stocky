@@ -1988,6 +1988,10 @@ For product, variant, inventory item, location, and inventory-level
    `EQUAL_VERSION_CONFLICT`, schedule authoritative refetch. Do not
    silently pick a side. `DataIssue` is a **derived** control-plane
    projection of that merchant-durable state (§6.F.12).
+   **Amended December 2026 (#372):** a variant's `displayName` holds the
+   product's title, and Shopify changes it without a new `updatedAt` on the
+   variant. When it is the only difference, the read with the higher request
+   generation wins and no conflict is recorded.
 5. If either side is missing `updatedAt`: **do not** use unrestricted
    last-writer-wins. Use the **nullable-version fallback** in §6.F.9.
 

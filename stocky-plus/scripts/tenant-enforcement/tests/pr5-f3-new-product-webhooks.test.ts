@@ -43,9 +43,13 @@ const QUANTITY_NAMES = [
 /**
  * Shopify's answers for one product that a merchant has just created as a
  * draft: one default variant, one tracked inventory item with no cost, stocked
- * at zero in both of the shop's locations.
+ * at zero in both of the shop's locations. A later name dates the product
+ * alone.
  */
-function newDraftProductAdmin(queries: string[] = []): CatalogAdminReadClient {
+function newDraftProductAdmin(
+  queries: string[] = [],
+  product = { title: "E2E Temp Product", updatedAt: CREATED_AT },
+): CatalogAdminReadClient {
   return {
     async graphql(query, options) {
       const variables = (options?.variables ?? {}) as Record<string, unknown>;
@@ -96,7 +100,7 @@ function newDraftProductAdmin(queries: string[] = []): CatalogAdminReadClient {
             id: VARIANT_GID,
             legacyResourceId: "9002",
             title: "Default Title",
-            displayName: "E2E Temp Product - Default Title",
+            displayName: `${product.title} - Default Title`,
             sku: null,
             barcode: null,
             position: 1,
@@ -120,7 +124,7 @@ function newDraftProductAdmin(queries: string[] = []): CatalogAdminReadClient {
                 product: {
                   id: PRODUCT_GID,
                   legacyResourceId: "9001",
-                  title: "E2E Temp Product",
+                  title: product.title,
                   handle: "e2e-temp-product",
                   vendor: "stocky-test-store",
                   productType: "",
@@ -128,7 +132,7 @@ function newDraftProductAdmin(queries: string[] = []): CatalogAdminReadClient {
                   status: "DRAFT",
                   featuredMedia: null,
                   createdAt: CREATED_AT,
-                  updatedAt: CREATED_AT,
+                  updatedAt: product.updatedAt,
                 },
               },
             };
@@ -357,6 +361,32 @@ describe("webhooks for a product created after install (#94)", () => {
       expect(await count).toBe(1);
     }
     expect(await openReads()).toBe(0);
+  });
+
+  it("gives the variants a renamed product's new name (#372)", async () => {
+    await deliver(PRODUCT_CREATE);
+    await applyCatalogFactWebhookRefetch({
+      ...job({ ...PRODUCT_CREATE, topic: "products/update" }, "rename"),
+      admin: newDraftProductAdmin([], {
+        title: "Better Name",
+        updatedAt: "2026-11-11T09:00:00Z",
+      }),
+    });
+
+    expect(
+      await prisma.shopifyProductFact.findFirst({
+        where: { shopifyGid: PRODUCT_GID },
+      }),
+    ).toMatchObject({ title: "Better Name" });
+    expect(
+      await prisma.shopifyVariantFact.findFirst({
+        where: { shopifyGid: VARIANT_GID },
+      }),
+    ).toMatchObject({
+      displayName: "Better Name - Default Title",
+      attributeFreshnessState: "ORDERED",
+      existenceDiagnosticState: null,
+    });
   });
 
   it("does not read a parent again when its fact is already stored", async () => {

@@ -73,6 +73,40 @@ describe("PR5-F2B clock A / nullable-version rules", () => {
     expect(decision.diagnostic).toBe("EQUAL_VERSION_CONFLICT");
   });
 
+  it.each([
+    ["later", later, earlier, true],
+    ["later although the answers crossed", overlapB, overlapA, true],
+    ["earlier", earlier, later, false],
+    ["at the same time", later, later, false],
+    ["for the first time", later, null, true],
+  ])(
+    "orders text from the parent, which has no date, by the read asked for %s",
+    (_asked, incomingInterval, storedInterval, apply) => {
+      const updatedAt = new Date("2026-08-01T00:00:00.000Z");
+      const decision = decideAttributeClock({
+        incomingUpdatedAt: updatedAt,
+        storedUpdatedAt: updatedAt,
+        incomingInterval,
+        storedInterval,
+        attributesEqual: false,
+        onlyParentTextDiffers: true,
+      });
+      expect(decision).toMatchObject({ apply, diagnostic: null });
+    },
+  );
+
+  it("does not let text from the parent decide about an older variant", () => {
+    const decision = decideAttributeClock({
+      incomingUpdatedAt: new Date("2026-08-01T00:00:00.000Z"),
+      storedUpdatedAt: new Date("2026-08-02T00:00:00.000Z"),
+      incomingInterval: later,
+      storedInterval: earlier,
+      attributesEqual: false,
+      onlyParentTextDiffers: true,
+    });
+    expect(decision).toMatchObject({ apply: false, reason: "stale_shopify" });
+  });
+
   it("lets Shopify updatedAt outrank a stored null-version fact", () => {
     const decision = decideAttributeClock({
       incomingUpdatedAt: new Date("2026-08-01T00:00:00.000Z"),

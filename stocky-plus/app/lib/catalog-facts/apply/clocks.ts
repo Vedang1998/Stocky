@@ -58,6 +58,11 @@ export type AttributeClockInput = {
   incomingInterval: GenerationInterval;
   storedInterval: GenerationInterval | null;
   attributesEqual: boolean;
+  /**
+   * The only difference is text that Shopify takes from the parent. It changes
+   * without a new `updatedAt`, so that date cannot order it.
+   */
+  onlyParentTextDiffers?: boolean;
 };
 
 export type AttributeClockDecision =
@@ -68,6 +73,20 @@ function timeMs(value: Date | null | undefined): number | null {
   if (value == null) return null;
   const ms = value.getTime();
   return Number.isFinite(ms) ? ms : null;
+}
+
+/**
+ * The read that was asked for last wins, in whatever order the answers are
+ * stored. Should it have missed a change, the webhook of that change asks again.
+ */
+function decideParentText(
+  incoming: GenerationInterval,
+  stored: GenerationInterval | null,
+): AttributeClockDecision {
+  if (stored == null || incoming.requestGen > stored.requestGen) {
+    return { apply: true, freshness: "ORDERED", diagnostic: null, reason: "later_parent_text" };
+  }
+  return { apply: false, freshness: null, diagnostic: null, reason: "earlier_parent_text" };
 }
 
 export function decideAttributeClock(input: AttributeClockInput): AttributeClockDecision {
@@ -83,6 +102,9 @@ export function decideAttributeClock(input: AttributeClockInput): AttributeClock
     }
     if (input.attributesEqual) {
       return { apply: false, freshness: null, diagnostic: null, reason: "equal_match" };
+    }
+    if (input.onlyParentTextDiffers) {
+      return decideParentText(input.incomingInterval, input.storedInterval);
     }
     return {
       apply: false,

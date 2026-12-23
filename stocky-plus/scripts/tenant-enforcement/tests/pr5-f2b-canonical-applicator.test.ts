@@ -227,6 +227,7 @@ function variantLive(
   responseGen: bigint,
   attrs: {
     title?: string;
+    displayName?: string;
     updatedAt?: Date | null;
     priceAmount?: string;
     compareAtPriceAmount?: string | null;
@@ -247,6 +248,7 @@ function variantLive(
     sourceKind: "INCREMENTAL_REFETCH",
     attributes: completeVariantAttrs(productGid, {
       title: attrs.title,
+      displayName: attrs.displayName,
       priceAmount: attrs.priceAmount,
       compareAtPriceAmount: attrs.compareAtPriceAmount,
       currencyCode: attrs.currencyCode,
@@ -2337,6 +2339,163 @@ describe("PR5-F2B canonical applicator PostgreSQL races", () => {
       );
       expect(row.rows[0].shopifyProductGid).toBe(productA);
       expect(String(row.rows[0].existenceDiagnosticState)).toContain("EQUAL_VERSION_CONFLICT");
+    });
+  });
+
+  describe("a renamed product, which leaves its variants' updatedAt as it was (#372)", () => {
+    /** A stored variant called "Old", and ways to observe it again. */
+    async function renamedProduct(client: Client, db: CanonicalApplyDb, id: string) {
+      const productGid = `gid://shopify/Product/${id}`;
+      const variantGid = `gid://shopify/ProductVariant/${id}`;
+      const startRead = async (
+        token: string,
+        resourceKind: "Product" | "ProductVariant",
+        shopifyGid: string,
+      ) => {
+        const requestGen = await allocateCatalogObservationGeneration(db);
+        await insertObservation(client, {
+          id: token,
+          shopId: shopAId,
+          resourceKind,
+          shopifyGid,
+          requestGen,
+          leaseMs: 60_000,
+        });
+        return requestGen;
+      };
+      const apply = async (observation: CanonicalObservation) => {
+        const { results } = await applyCanonicalFacts(db, {
+          shopId: shopAId,
+          observations: [observation],
+        });
+        return results[0]!;
+      };
+      const webhook = async (
+        token: string,
+        attrs: { displayName: string; priceAmount?: string },
+      ) => {
+        const requestGen = await startRead(token, "ProductVariant", variantGid);
+        return apply(
+          variantLive(
+            shopAId,
+            token,
+            variantGid,
+            productGid,
+            requestGen,
+            await allocateCatalogObservationGeneration(db),
+            attrs,
+          ),
+        );
+      };
+      const fullSync = (fenceGeneration: bigint, displayName: string) =>
+        apply({
+          identity: {
+            shopId: shopAId,
+            resourceKind: "ProductVariant",
+            shopifyGid: variantGid,
+          },
+          observationKind: "full_sync",
+          fenceGeneration,
+          epochId: `epoch-${fenceGeneration}`,
+          existenceKind: "LIVE_FULL_SYNC_PRESENT",
+          existenceObservedAt: new Date("2026-08-17T00:00:00.000Z"),
+          shopifyUpdatedAt: new Date("2026-08-01T00:00:00.000Z"),
+          sourceKind: "FULL_SYNC",
+          attributes: completeVariantAttrs(productGid, { displayName }),
+        });
+      const stored = async () => {
+        const { rows } = await client.query(
+          `SELECT "displayName", "priceAmount"::text AS price,
+                  "attributeFreshnessState" AS freshness,
+                  "existenceDiagnosticState" AS diagnostic
+           FROM "ShopifyVariantFact" WHERE "shopifyGid" = $1`,
+          [variantGid],
+        );
+        return rows[0];
+      };
+
+      const productRead = await startRead(`${id}-p`, "Product", productGid);
+      await apply(
+        productLive(
+          shopAId,
+          `${id}-p`,
+          productGid,
+          productRead,
+          await allocateCatalogObservationGeneration(db),
+          { title: "Old", handle: id },
+        ),
+      );
+      await webhook(`${id}-v`, { displayName: "Old - Blue" });
+      return { webhook, fullSync, stored };
+    }
+
+    it("gives the variant its new name when the change arrives", async () => {
+      await withTenant(async (client, db) => {
+        const variant = await renamedProduct(client, db, "rename-hook");
+        const result = await variant.webhook("rename-hook-2", {
+          displayName: "New - Blue",
+        });
+        expect(result).toMatchObject({
+          outcome: "applied",
+          attributesApplied: true,
+          diagnosticState: null,
+        });
+        expect(await variant.stored()).toMatchObject({
+          displayName: "New - Blue",
+          freshness: "ORDERED",
+          diagnostic: null,
+        });
+      });
+    });
+
+    it("corrects a name that was refused before, in a full sync", async () => {
+      await withTenant(async (client, db) => {
+        const variant = await renamedProduct(client, db, "rename-sync");
+        await client.query(
+          `UPDATE "ShopifyVariantFact"
+           SET "attributeFreshnessState" = 'DEGRADED',
+               "existenceDiagnosticState" = 'EQUAL_VERSION_CONFLICT'
+           WHERE "shopifyGid" = 'gid://shopify/ProductVariant/rename-sync'`,
+        );
+        const fence = await allocateCatalogObservationGeneration(db);
+        await variant.fullSync(fence, "New - Blue");
+        expect(await variant.stored()).toMatchObject({
+          displayName: "New - Blue",
+          freshness: "ORDERED",
+          diagnostic: null,
+        });
+      });
+    });
+
+    it("keeps the new name when an export from before the change is stored later", async () => {
+      await withTenant(async (client, db) => {
+        const variant = await renamedProduct(client, db, "rename-late");
+        const fence = await allocateCatalogObservationGeneration(db);
+        await variant.webhook("rename-late-2", { displayName: "New - Blue" });
+        await variant.fullSync(fence, "Old - Blue");
+        expect(await variant.stored()).toMatchObject({
+          displayName: "New - Blue",
+          freshness: "ORDERED",
+          diagnostic: null,
+        });
+      });
+    });
+
+    it("still refuses a different price with the same date", async () => {
+      await withTenant(async (client, db) => {
+        const variant = await renamedProduct(client, db, "rename-price");
+        const before = await variant.stored();
+        const result = await variant.webhook("rename-price-2", {
+          displayName: "New - Blue",
+          priceAmount: "99.00",
+        });
+        expect(result.attributesApplied).toBe(false);
+        expect(await variant.stored()).toEqual({
+          ...before,
+          freshness: "DEGRADED",
+          diagnostic: "EQUAL_VERSION_CONFLICT",
+        });
+      });
     });
   });
 
