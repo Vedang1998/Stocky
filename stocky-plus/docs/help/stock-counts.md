@@ -30,6 +30,8 @@ The **Difference** column shows counted minus expected for each item. Completing
 
 If Shopify refuses part of the update, ProPo shows **This count is partly applied** and lists what is left. Complete the count again to send the rest.
 
+If an item with a difference is no longer stocked at the location in Shopify, ProPo does not complete the count and names the item. Nothing is sent to Shopify. Stock the item at that location in Shopify, or clear its count and choose **Complete and leave them unchanged**, then complete the count again.
+
 **Print labels for the units counted** downloads labels for what you counted. **Cancel count** stops a count without changing Shopify.
 
 ## At Shopify POS (Growth and Pro plans)
