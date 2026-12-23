@@ -411,6 +411,8 @@ export function buildLowStockReport(
 
   return {
     columns: columnsFor(view),
+    // What the report is opened for; kept in view on a wide screen.
+    screenFirst: ["suggested", "onOrder"],
     rows,
     rowKey: (row) => row.key,
     defaultSort:

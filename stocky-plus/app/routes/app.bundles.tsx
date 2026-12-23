@@ -11,6 +11,7 @@ import { formatDecimal } from "../lib/decimal-format";
 import { serializeDecimals } from "../lib/decimal-wire.server";
 import { requireAdminTenant } from "../tenant/require-admin-tenant.server";
 import { PlanRequiredBanner } from "../components/PlanRequiredBanner";
+import { VariantSearchPicker } from "../components/bundles/VariantSearchPicker";
 import { readPlanAccess } from "../services/inventory-writes/plan-access.server";
 
 type Component = {
@@ -23,20 +24,36 @@ type Variant = { shopifyVariantId: string; title: string };
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   const { admin, db } = await requireAdminTenant({ request });
-  const [components, variants, { planActive, planEnded, overLimit }] = await Promise.all([
+  const [components, { planActive, planEnded, overLimit }] = await Promise.all([
     db.bomComponent.findMany({
       where: {},
       orderBy: { bundleVariantId: "asc" },
       select: { id: true, bundleVariantId: true, componentVariantId: true, quantity: true },
     }) as Promise<Component[]>,
-    db.shopifyVariantCache.findMany({
-      where: {},
-      orderBy: { title: "asc" },
-      take: 250,
-      select: { shopifyVariantId: true, title: true },
-    }) as Promise<Variant[]>,
     readPlanAccess(db, admin),
   ]);
+  // Names for the variants the mapped bundles name; the pickers find any
+  // other variant by search.
+  const named = [
+    ...new Set(components.flatMap((c) => [c.bundleVariantId, c.componentVariantId])),
+  ];
+  const [cached, facts] = named.length
+    ? await Promise.all([
+        db.shopifyVariantCache.findMany({
+          where: { shopifyVariantId: { in: named } },
+          select: { shopifyVariantId: true, title: true },
+        }) as Promise<Variant[]>,
+        db.shopifyVariantFact.findMany({
+          where: { shopifyGid: { in: named } },
+          select: { shopifyGid: true, displayName: true },
+        }) as Promise<Array<{ shopifyGid: string; displayName: string | null }>>,
+      ])
+    : [[], []];
+  const fullNames = new Map(facts.map((f) => [f.shopifyGid, f.displayName]));
+  const variants: Variant[] = cached.map((variant) => ({
+    shopifyVariantId: variant.shopifyVariantId,
+    title: fullNames.get(variant.shopifyVariantId) || variant.title,
+  }));
   return { ...serializeDecimals({ components, variants }), planActive, planEnded, overLimit };
 };
 
@@ -116,31 +133,17 @@ export default function Bundles() {
         </s-paragraph>
         <Form method="post">
           <input type="hidden" name="intent" value="add" />
-          <s-stack direction="inline" gap="base">
-            <s-select
+          <s-stack direction="block" gap="base">
+            <VariantSearchPicker
               label="Bundle variant"
               name="bundleVariantId"
-              required
               error={errors.bundleVariantId}
-            >
-              {variants.map((variant) => (
-                <s-option key={variant.shopifyVariantId} value={variant.shopifyVariantId}>
-                  {variant.title}
-                </s-option>
-              ))}
-            </s-select>
-            <s-select
+            />
+            <VariantSearchPicker
               label="Component variant"
               name="componentVariantId"
-              required
               error={errors.componentVariantId}
-            >
-              {variants.map((variant) => (
-                <s-option key={variant.shopifyVariantId} value={variant.shopifyVariantId}>
-                  {variant.title}
-                </s-option>
-              ))}
-            </s-select>
+            />
             <s-number-field
               label="Qty per bundle"
               name="quantity"
