@@ -23,7 +23,6 @@ import {
   PurchaseOrderStateError,
   type PurchaseOrderAction,
 } from "../../lib/purchasing/status";
-import { STOCKY_ORDER_KEY_PREFIX } from "../../lib/purchasing/stocky-orders";
 import {
   ALLOCATION_METHODS,
   CHARGE_KINDS,
@@ -549,11 +548,6 @@ export async function createPurchaseOrderDraft(
   const creationKey = input.creationKey ?? null;
   if (creationKey !== null && !CREATION_KEY_PATTERN.test(creationKey)) {
     throw invalidInput("The creation key may hold up to 128 letters, digits, dots, colons, dashes or underscores.");
-  }
-  // Billing leaves imported Stocky orders out of the plan's monthly count by
-  // this prefix, and the key can come from a form field.
-  if (creationKey?.startsWith(STOCKY_ORDER_KEY_PREFIX)) {
-    throw invalidInput("This creation key is kept for orders imported from Stocky.");
   }
   const lines = mergeDraftLines(input.lines ?? []);
   if (creationKey !== null) {

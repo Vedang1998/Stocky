@@ -10,7 +10,6 @@
 import type { TenantDb } from "../../tenant/tenant-db.server";
 import { roundMoney, ZERO } from "../../lib/purchasing/decimal";
 import type { PurchaseOrderStatus } from "../../lib/purchasing/status";
-import { STOCKY_ORDER_KEY_PREFIX } from "../../lib/purchasing/stocky-orders";
 import { computePurchaseOrderTotals, type ChargeInput } from "../../lib/purchasing/totals";
 import type { PurchasingActor } from "../purchasing/actor.server";
 import { recordPurchasingEvent } from "../purchasing/events.server";
@@ -51,7 +50,7 @@ export type PurchaseOrderSuppliers = {
 };
 
 function creationKeyOf(order: StockyPurchaseOrder): string {
-  return `${STOCKY_ORDER_KEY_PREFIX}${order.stockyId}`;
+  return `stocky-po:${order.stockyId}`;
 }
 
 function poNumberOf(order: StockyPurchaseOrder): string {

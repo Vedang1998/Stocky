@@ -35,8 +35,7 @@ it moves no stock and no average cost: Stocky already put received units on
 hand. Orders with "Purchase order deleted at" set are counted and left out, as
 are lines with nothing ordered and orders left with no lines. An order with more
 than 1,000 lines, the most a ProPo order can have, is listed and left out, and
-so is a line with no Shopify product. Imported orders do not count toward the
-plan's monthly purchase orders.
+so is a line with no Shopify product.
 
 | Stocky column | ProPo |
 |---|---|

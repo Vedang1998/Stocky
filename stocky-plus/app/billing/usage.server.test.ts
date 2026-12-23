@@ -75,7 +75,6 @@ describe("getPlanUsage", () => {
           gte: new Date("2026-11-01T00:00:00Z"),
           lt: new Date("2026-12-01T00:00:00Z"),
         },
-        OR: [{ creationKey: null }, { creationKey: { not: { startsWith: "stocky-po:" } } }],
       },
     });
   });
