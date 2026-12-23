@@ -150,6 +150,13 @@ function Summary({ result }: { result: Extract<ActionResult, { ok: true }> }) {
     `${plural(counts.supplierProducts.added, "supplier product", "supplier products")} ${
       will ? "will be added" : "added"
     }; ${counts.supplierProducts.alreadyLinked.toLocaleString("en-US")} already linked.`,
+    `${plural(counts.purchaseOrders.added, "purchase order", "purchase orders")} ${
+      will ? "will be added" : "added"
+    }${
+      counts.purchaseOrders.open > 0
+        ? ` (${counts.purchaseOrders.open.toLocaleString("en-US")} still open, counted as incoming stock)`
+        : ""
+    }; ${counts.purchaseOrders.alreadyImported.toLocaleString("en-US")} already imported.`,
   ];
   const { levels } = counts;
   if (levels.variants > 0) {
@@ -170,6 +177,20 @@ function Summary({ result }: { result: Extract<ActionResult, { ok: true }> }) {
     items.push(
       `${plural(levels.notInLocations, "level row names", "level rows name")} a location that is not in your synced Shopify locations, so ${
         levels.notInLocations === 1 ? "it is" : "they are"
+      } left out.`,
+    );
+  }
+  if (counts.suppliers.fromVendors > 0) {
+    items.push(
+      `${plural(counts.suppliers.fromVendors, "supplier", "suppliers")} ${
+        will ? "will be added" : "added"
+      } for purchase orders Stocky made out to a vendor.`,
+    );
+  }
+  if (counts.purchaseOrders.deleted > 0) {
+    items.push(
+      `${plural(counts.purchaseOrders.deleted, "purchase order", "purchase orders")} deleted in Stocky ${
+        will ? "will be" : "were"
       } left out.`,
     );
   }
@@ -212,13 +233,20 @@ export default function StockyImport() {
           <s-paragraph>
             Upload the data export Stocky emails you (a ZIP file). ProPo takes over your suppliers,
             the products each supplier sells with its supplier code, cost, minimum order and pack
-            size, and your planning levels (minimum stock, shelf limit, reorder point and lead
-            time). Nothing is changed in Shopify.
+            size, your planning levels (minimum stock, shelf limit, reorder point and lead
+            time), and your purchase orders. Nothing is changed in Shopify.
+          </s-paragraph>
+          <s-paragraph>
+            Purchase orders keep their Stocky number with &ldquo;STOCKY-&rdquo; in front. Importing
+            them does not change stock or average costs, since Stocky already counted what was
+            received. An order with units still to come stays open: it counts as incoming stock and
+            you can receive or close it in ProPo.
           </s-paragraph>
           <s-paragraph>
             Check the file first to see what will happen. Importing again later is safe for
-            suppliers: those already in ProPo keep their details and products they already sell
-            keep their terms. Planning levels are set to Stocky&apos;s values each time, so a level
+            suppliers and purchase orders: suppliers already in ProPo keep their details,
+            products they already sell keep their terms, and purchase orders already imported are
+            not added twice. Planning levels are set to Stocky&apos;s values each time, so a level
             changed in ProPo since then goes back to Stocky&apos;s; the level history keeps the
             earlier value.
           </s-paragraph>

@@ -1,12 +1,14 @@
 /**
  * Importing a Stocky data export against PostgreSQL through the tenant
  * database wrapper: what is created, what is reused, what is left out, that
- * a second import changes nothing, and that another shop is untouched. The
+ * a second import changes nothing, and that another shop is untouched,
+ * for suppliers, levels and purchase orders. The
  * export is synthetic (see test-utils/stocky-export.ts).
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import type { PurchasingActor } from "../../../services/purchasing/actor.server";
+import { persistAllocation } from "../../../services/purchasing/purchase-order-records.server";
 import { createSupplier, setSupplierArchived } from "../../../services/purchasing/suppliers.server";
 import { readStockyExport, type StockyExport } from "../../../services/stocky-import/stocky-export.server";
 import {
@@ -15,6 +17,7 @@ import {
 } from "../../../services/stocky-import/stocky-import.server";
 import {
   LOCATION_LEVEL_COLUMNS,
+  PURCHASE_ORDER_ITEM_COLUMNS,
   STOCKY_MANIFEST,
   stockyCsv,
   stockyZip,
@@ -69,7 +72,97 @@ function profile(name: string) {
   };
 }
 
-function stockyExport(): StockyExport {
+const DAY = 24 * 60 * 60 * 1000;
+
+function daysAgo(days: number): string {
+  return new Date(Date.now() - days * DAY).toISOString();
+}
+
+/** Stocky purchase order rows: a received order, open ones, a rejected and a deleted one. */
+function orderRows(): Array<Record<string, string>> {
+  const received = {
+    "Purchase order ID": "301",
+    "Purchase order number": "1001",
+    "Supplier ID": "11",
+    "Ordered at": daysAgo(20),
+    "Expected on": "2026-11-20",
+    Shipping: "12.5",
+    Adjustments: "-2",
+    "Receive location Shopify ID": "501",
+    "Purchase order comment": "Autumn restock",
+  };
+  const partial = {
+    "Purchase order ID": "303",
+    "Purchase order number": "1003",
+    "Vendor name": "ACME WHOLESALE",
+    "Ordered at": daysAgo(5),
+    "Receive location Shopify ID": "999",
+  };
+  return [
+    {
+      ...received,
+      "Variant Shopify ID": "1001",
+      "Product title": "Widget",
+      "Variant SKU": "W-1",
+      "Variant supplier code": "AC-1",
+      "Quantity ordered": "10",
+      "Expected quantity": "10",
+      Status: "delivered",
+      "Received at": daysAgo(10),
+      "Cost price locked": "4.5",
+    },
+    {
+      ...received,
+      "Variant Shopify ID": "1002",
+      "Quantity ordered": "5",
+      "Expected quantity": "3",
+      Status: "delivered",
+      "Received at": daysAgo(12),
+      "Cost price locked": "9",
+    },
+    {
+      "Purchase order ID": "302",
+      "Purchase order number": "1002",
+      "Vendor name": "Shoreline Goods",
+      "Ordered at": daysAgo(3),
+      "Variant Shopify ID": "1001",
+      "Quantity ordered": "4",
+      Status: "not delivered",
+      "Cost price locked": "4",
+    },
+    {
+      ...partial,
+      "Variant Shopify ID": "1001",
+      "Quantity ordered": "4",
+      "Expected quantity": "4",
+      Status: "delivered",
+      "Received at": daysAgo(1),
+    },
+    { ...partial, "Variant Shopify ID": "1002", "Quantity ordered": "2", Status: "not delivered" },
+    {
+      "Purchase order ID": "304",
+      "Purchase order number": "1004",
+      "Purchase order override number": "1001",
+      "Supplier ID": "12",
+      "Ordered at": daysAgo(30),
+      "Shipping local": "3",
+      "Variant Shopify ID": "1002",
+      "Quantity ordered": "6",
+      Status: "rejected",
+    },
+    {
+      "Purchase order ID": "305",
+      "Purchase order number": "1005",
+      "Purchase order deleted at": daysAgo(2),
+      "Vendor name": "Gone Vendor",
+      "Variant Shopify ID": "1001",
+      "Quantity ordered": "1",
+      Status: "not delivered",
+    },
+  ];
+}
+
+function stockyExport(orders: Array<Record<string, string>> = []): StockyExport {
   return readStockyExport(
     stockyZip({
       "manifest.json": STOCKY_MANIFEST,
@@ -106,6 +199,7 @@ function stockyExport(): StockyExport {
       "min_max_available.csv": stockyCsv(LOCATION_LEVEL_COLUMNS, [
         { "Location Shopify ID": "501", "Variant Shopify ID": "1001", "Maximum stock": "10" },
       ]),
+      "purchase_order_items.csv": stockyCsv(PURCHASE_ORDER_ITEM_COLUMNS, orders),
     }),
   );
 }
@@ -156,7 +250,7 @@ describe("Stocky import", () => {
 
   beforeEach(async () => {
     await prisma.$executeRawUnsafe(
-      `TRUNCATE TABLE "PurchasingEvent", "SupplierSkuMapping", "Supplier",
+      `TRUNCATE TABLE "PurchasingEvent", "SupplierSkuMapping", "Supplier", "PurchaseOrder", "LeadTimeSnapshot",
          "ReplenishmentVariantRule", "ReplenishmentLevelChange" CASCADE`,
     );
   });
@@ -275,7 +369,7 @@ describe("Stocky import", () => {
 
     const counts = await applyStockyImport(dbA, BUYER, stockyExport(), "CAD");
 
-    expect(counts.suppliers).toEqual({ created: 2, reused: 1, archived: 0 });
+    expect(counts.suppliers).toEqual({ created: 2, reused: 1, archived: 0, fromVendors: 0 });
     const kept = await prisma.supplier.findUniqueOrThrow({ where: { id } });
     expect(kept).toMatchObject({ name: "EURO GOODS", contactName: "Kept", currency: "USD" });
     // Stocky's cost is in EUR and the supplier in ProPo uses USD (R251-5).
@@ -306,6 +400,239 @@ describe("Stocky import", () => {
     ]);
     expect(await prisma.replenishmentVariantRule.count({ where: { shopId: dbB.authority.shopId } })).toBe(0);
   });
+
+  it("previews purchase orders without adding any", async () => {
+    const counts = await previewStockyImport(dbA, stockyExport(orderRows()), "CAD");
+
+    expect(counts.purchaseOrders).toEqual({ added: 4, alreadyImported: 0, open: 2, deleted: 1 });
+    expect(counts.suppliers.fromVendors).toBe(1);
+    expect(await prisma.purchaseOrder.count()).toBe(0);
+  });
+
+  it("imports purchase orders as a record, keeping open ones receivable, without touching stock", async () => {
+    const counts = await applyStockyImport(dbA, BUYER, stockyExport(orderRows()), "CAD");
+
+    expect(counts.purchaseOrders).toEqual({ added: 4, alreadyImported: 0, open: 2, deleted: 1 });
+    expect(counts.suppliers.fromVendors).toBe(1);
+    expect(counts.problems.map((p) => p.message)).toContain(
+      "3 purchase orders had no receive location in this store and were set to Location 501.",
+    );
+    const suppliers = await suppliersOf(dbA);
+    const byName = new Map(suppliers.map((s) => [s.name, s]));
+    expect(byName.get("Shoreline Goods")).toMatchObject({ status: "ACTIVE", currency: "CAD" });
+
+    const orders = (
+      await prisma.purchaseOrder.findMany({
+        include: { lineItems: { orderBy: { position: "asc" } }, charges: { orderBy: { position: "asc" } } },
+      })
+    ).sort((a, b) => (a.poNumber! < b.poNumber! ? -1 : 1));
+    expect(orders.map((o) => [o.poNumber, o.status, o.supplierId, o.currency, o.locationId, o.poSequence])).toEqual([
+      ["STOCKY-1001", "RECEIVED", byName.get("Acme Wholesale")!.id, "CAD", WAREHOUSE, null],
+      // Stocky let two orders share a number; the second keeps its Stocky ID.
+      ["STOCKY-1001-304", "CANCELLED", byName.get("Euro Goods")!.id, "EUR", WAREHOUSE, null],
+      ["STOCKY-1002", "ORDERED", byName.get("Shoreline Goods")!.id, "CAD", WAREHOUSE, null],
+      // Made out to a vendor named like a supplier: that supplier, any case.
+      ["STOCKY-1003", "PARTIAL", byName.get("Acme Wholesale")!.id, "CAD", WAREHOUSE, null],
+    ]);
+    const [received, rejected, ordered] = orders;
+    expect(received!.creationKey).toBe("stocky-po:301");
+    expect(received!.notes).toBe("Autumn restock");
+    expect(received!.expectedOn?.toISOString().slice(0, 10)).toBe("2026-11-20");
+    expect(received!.fullyReceivedAt?.getTime()).toBeGreaterThan(received!.orderedAt!.getTime());
+    expect(
+      received!.lineItems.map((l) => [l.shopifyVariantId, l.orderedQty, l.receivedQty, l.cancelledQty, l.unitCost.toFixed(), l.sku, l.vendorSku]),
+    ).toEqual([
+      [BLUE, 10, 10, 0, "4.5", "W-1", "AC-1"],
+      [RED, 5, 3, 2, "9", null, null],
+    ]);
+    expect(received!.charges.map((c) => [c.kind, c.amount.toFixed(2)])).toEqual([
+      ["SHIPPING", "12.50"],
+      ["DISCOUNT", "2.00"],
+    ]);
+    // Charges are spread over the lines like any other order's: 10.50 by cost, 45 to 27.
+    const shares = (lines: NonNullable<typeof received>["lineItems"]) =>
+      lines.map((l) => [l.allocatedChargesTotal?.toFixed(2), l.allocatedLandedCost?.toFixed(4)]);
+    expect(shares(received!.lineItems)).toEqual([
+      ["6.56", "0.6560"],
+      ["3.94", "1.3133"],
+    ]);
+    const { po: reallocated } = await persistAllocation(dbA, received!.id);
+    expect(shares(reallocated.lineItems)).toEqual(shares(received!.lineItems));
+    expect(rejected!.cancelledAt).not.toBeNull();
+    expect(rejected!.charges.map((c) => [c.kind, c.amount.toFixed(2)])).toEqual([["SHIPPING", "3.00"]]);
+    expect(ordered!.lineItems.map((l) => [l.orderedQty, l.receivedQty, l.cancelledQty])).toEqual([[4, 0, 0]]);
+
+    // The received order measured the supplier's lead time: ordered 20 days ago, last units 10 days ago.
+    const acme = await prisma.supplier.findUniqueOrThrow({ where: { id: byName.get("Acme Wholesale")!.id } });
+    expect(acme.leadTimeDays).toBeCloseTo(10, 3);
+    expect(await prisma.leadTimeSnapshot.count()).toBe(1);
+
+    expect(
+      await prisma.purchasingEvent.findFirst({
+        where: { subjectId: received!.id },
+        select: { action: true, details: true },
+      }),
+    ).toEqual({
+      action: "purchase_order.imported",
+      details: { poNumber: "STOCKY-1001", source: "stocky", lineCount: 2 },
+    });
+    // Nothing is received again: no receipts, nothing on hand changes.
+    expect(await prisma.purchaseOrderReceipt.count()).toBe(0);
+    expect(await prisma.purchaseOrder.count({ where: { shopId: dbB.authority.shopId } })).toBe(0);
+  });
+
+  it("adds no purchase order or vendor supplier twice", async () => {
+    await applyStockyImport(dbA, BUYER, stockyExport(orderRows()), "CAD");
+
+    const again = await applyStockyImport(dbA, BUYER, stockyExport(orderRows()), "CAD");
+
+    expect(again.purchaseOrders).toEqual({ added: 0, alreadyImported: 4, open: 0, deleted: 1 });
+    expect(again.suppliers.fromVendors).toBe(0);
+    expect(await prisma.purchaseOrder.count()).toBe(4);
+    expect(await prisma.supplier.count({ where: { name: "Shoreline Goods" } })).toBe(1);
+  });
+
+  it("uses a vendor supplier someone else created while the import ran", async () => {
+    const data = exportWith({
+      "purchase_order_items.csv": stockyCsv(PURCHASE_ORDER_ITEM_COLUMNS, [
+        {
+          "Purchase order ID": "501",
+          "Purchase order number": "5001",
+          "Vendor name": "Shoreline Goods",
+          "Ordered at": daysAgo(3),
+          "Variant Shopify ID": "1001",
+          "Quantity ordered": "4",
+          Status: "not delivered",
+        },
+      ]),
+    });
+    let theirs: { id: string } | null = null;
+    // The import's first transaction creates the vendor's supplier.
+    const racing = new Proxy(dbA, {
+      get(target, property, receiver) {
+        if (property !== "$transaction" || theirs) return Reflect.get(target, property, receiver);
+        return async (...args: Parameters<TenantDb["$transaction"]>) => {
+          theirs = await createSupplier(dbA, BUYER, profile("SHORELINE GOODS"));
+          return target.$transaction(...args);
+        };
+      },
+    });
+
+    const counts = await applyStockyImport(racing, BUYER, data, "CAD");
+
+    expect(counts.suppliers.fromVendors).toBe(0);
+    expect(counts.purchaseOrders).toMatchObject({ added: 1, open: 1 });
+    expect(await prisma.purchaseOrder.findFirstOrThrow({ select: { supplierId: true } })).toEqual({
+      supplierId: theirs!.id,
+    });
+    expect(await prisma.supplier.count()).toBe(1);
+  });
+
+  /** One purchase order of one line, open and made out to Euro Goods (EUR) unless the row says otherwise. */
+  function euroOrder(id: string, row: Record<string, string> = {}): Record<string, string> {
+    return {
+      "Purchase order ID": id,
+      "Purchase order number": id,
+      "Supplier ID": "12",
+      "Purchase order created at": "2025-03-01T10:00:00-05:00",
+      "Ordered at": daysAgo(3),
+      "Receive location Shopify ID": "501",
+      "Variant Shopify ID": "1001",
+      "Quantity ordered": "4",
+      Status: "not delivered",
+      "Cost price locked": "4",
+      ...row,
+    };
+  }
+
+  it("dates orders as Stocky did (R264-2)", async () => {
+    await applyStockyImport(dbA, BUYER, stockyExport([euroOrder("701")]), "CAD");
+    const imported = await prisma.purchaseOrder.findFirstOrThrow({ where: { creationKey: "stocky-po:701" } });
+    expect(imported.createdAt).toEqual(new Date("2025-03-01T15:00:00Z"));
+  });
+
+  it("brings archived orders in archived and not incoming (R264-3)", async () => {
+    const archived = { "Purchase order archived": "true" };
+    const counts = await applyStockyImport(
+      dbA,
+      BUYER,
+      stockyExport([
+        euroOrder("711", archived),
+        euroOrder("712", { ...archived, Status: "delivered", "Received at": daysAgo(1) }),
+        euroOrder("712", archived),
+      ]),
+      "CAD",
+    );
+    expect(counts.purchaseOrders).toMatchObject({ added: 2, open: 0 });
+    const orders = await prisma.purchaseOrder.findMany({ orderBy: { poNumber: "asc" } });
+    expect(orders.map((o) => [o.status, o.archivedAt !== null, o.closedAt !== null, o.cancelledAt !== null])).toEqual([
+      ["CANCELLED", true, false, true],
+      ["CLOSED", true, true, false],
+    ]);
+  });
+
+  it("says on an open order in another currency that it has no exchange rate, and flags a missing cost (R264-4, R264-5)", async () => {
+    const counts = await applyStockyImport(
+      dbA,
+      BUYER,
+      stockyExport([
+        euroOrder("721", { "Purchase order comment": "Call first", "Cost price locked": "" }),
+        euroOrder("722", { Status: "delivered", "Received at": daysAgo(1) }),
+        euroOrder("722"),
+        euroOrder("723", { Status: "delivered", "Received at": daysAgo(1) }),
+        euroOrder("724", { "Supplier ID": "11" }),
+      ]),
+      "CAD",
+    );
+    expect(counts.problems.map((p) => p.message)).toContain(
+      "2 open purchase orders are in another currency and came in without an exchange rate. The notes on each order say what to do.",
+    );
+    const orders = await prisma.purchaseOrder.findMany({
+      orderBy: { poNumber: "asc" },
+      include: { lineItems: true },
+    });
+    expect(orders.map((o) => o.notes)).toEqual([
+      "Imported from Stocky without an exchange rate. Set one before receiving, so that average costs are updated.\n\nCall first",
+      "Imported from Stocky without an exchange rate, so receiving the rest does not update average costs.",
+      null,
+      null,
+    ]);
+    expect(orders[0]!.lineItems.map((l) => [l.unitCost.toFixed(), l.manualCostOverride])).toEqual([["0", false]]);
+    expect(orders[3]!.lineItems.map((l) => [l.unitCost.toFixed(), l.manualCostOverride])).toEqual([["4", true]]);
+  });
+
+  it("adds up to 1,000 orders in one import and the rest in the next (R264-8)", async () => {
+    // Eight lines an order, as in a real export; the last order is a new vendor's.
+    const rows = Array.from({ length: 1_001 }, (_, i) =>
+      Array.from({ length: 8 }, () =>
+        euroOrder(String(10_000 + i), {
+          Shipping: "5",
+          "Shipping local": "5",
+          Status: "delivered",
+          "Received at": daysAgo(1),
+          ...(i === 1_000 ? { "Supplier ID": "", "Vendor name": "Last Vendor" } : {}),
+        }),
+      ),
+    ).flat();
+    const data = stockyExport(rows);
+    const rest = "One import adds up to 1,000 purchase orders. Import the file again to add the other 1.";
+
+    const preview = await previewStockyImport(dbA, data, "CAD");
+    expect(preview.purchaseOrders.added).toBe(1_000);
+    expect(preview.suppliers.fromVendors).toBe(0);
+    expect(preview.problems.map((p) => p.message)).toContain(rest);
+
+    const started = Date.now();
+    const first = await applyStockyImport(dbA, BUYER, data, "CAD");
+    const seconds = (Date.now() - started) / 1000;
+    console.info(`1,000 Stocky orders of 8 lines imported in ${seconds.toFixed(1)} s`);
+    expect(first.purchaseOrders).toMatchObject({ added: 1_000, alreadyImported: 0 });
+    expect(first.problems.map((p) => p.message)).toContain(rest);
+
+    const second = await applyStockyImport(dbA, BUYER, stockyExport(rows), "CAD");
+    expect(second.purchaseOrders).toMatchObject({ added: 1, alreadyImported: 1_000 });
+    expect(second.suppliers.fromVendors).toBe(1);
+  }, 600_000);
 
   function exportWith(files: Record<string, string>): StockyExport {
     return readStockyExport(

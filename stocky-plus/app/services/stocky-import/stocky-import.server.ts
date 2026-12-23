@@ -1,6 +1,7 @@
 /**
  * Takes over what a Stocky data export holds that ProPo keeps: suppliers,
- * the products each supplier sells with its terms, and planning levels.
+ * the products each supplier sells with its terms, planning levels and
+ * purchase orders.
  *
  * Running it again is safe. A supplier whose name matches one already in
  * ProPo (any case, active or archived) is reused and its details are left as
@@ -10,8 +11,10 @@
  * changed in ProPo since the last import is set back to Stocky's value.
  * Products and locations that are not in the synced Shopify catalog are
  * counted and left out. A supplier's product costs are kept only when they
- * are in the currency the supplier has in ProPo. Nothing is written to
- * Shopify.
+ * are in the currency the supplier has in ProPo. Purchase orders are imported
+ * as stocky-purchase-orders.server.ts describes; an order made out to a vendor
+ * goes to the supplier of that name, created when there is none. Nothing is
+ * written to Shopify.
  */
 import type { Supplier } from "@prisma/client";
 import type { TenantDb } from "../../tenant/tenant-db.server";
@@ -36,9 +39,15 @@ import {
 import type {
   StockyExport,
   StockyProblem,
+  StockyPurchaseOrder,
   StockySupplier,
   StockySupplierProduct,
 } from "./stocky-export.server";
+import {
+  applyStockyPurchaseOrders,
+  previewStockyPurchaseOrders,
+  type StockyPurchaseOrderCounts,
+} from "./stocky-purchase-orders.server";
 
 const LOOKUP_CHUNK = 500;
 const INSERT_CHUNK = 1000;
@@ -50,7 +59,8 @@ const SUPPLIERS_FILE = "suppliers.csv";
 const LOCATION_LEVELS_FILE = "min_max_available.csv";
 
 export type StockyImportCounts = {
-  suppliers: { created: number; reused: number; archived: number };
+  /** fromVendors: created for purchase orders Stocky made out to a vendor. */
+  suppliers: { created: number; reused: number; archived: number; fromVendors: number };
   supplierProducts: { added: number; alreadyLinked: number; notInCatalog: number };
   levels: {
     /** Distinct catalog variants with Stocky levels. */
@@ -64,6 +74,7 @@ export type StockyImportCounts = {
     /** After an import: every level already had Stocky's values, so nothing changed. */
     alreadySet: boolean;
   };
+  purchaseOrders: StockyPurchaseOrderCounts;
   problems: StockyProblem[];
 };
 
@@ -344,6 +355,19 @@ export async function previewStockyImport(
     }
   }
   countLevels(counts, data, live, locations);
+  const planned = new Set(suppliers.map((s) => s.source.stockyId));
+  const preview = await previewStockyPurchaseOrders(
+    db,
+    data.purchaseOrders,
+    data.deletedPurchaseOrders,
+    (stockyId) => planned.has(stockyId),
+    problems,
+  );
+  counts.purchaseOrders = preview.counts;
+  const { vendors, existing } = await vendorSuppliers(db, preview.orders, suppliers);
+  counts.suppliers.fromVendors = new Set(
+    vendors.map(lowerName).filter((name) => !existing.has(name)),
+  ).size;
   return counts;
 }
 
@@ -374,9 +398,29 @@ function countLevels(
   counts.levels.variants = variants.size;
 }
 
+/**
+ * Vendors purchase orders are made out to that no supplier in the export is
+ * named after, with the ProPo suppliers already named after them.
+ */
+async function vendorSuppliers(
+  db: TenantDb,
+  orders: readonly StockyPurchaseOrder[],
+  suppliers: readonly SupplierPlan[],
+) {
+  const names = new Set(suppliers.map((s) => lowerName(s.source.name)));
+  const vendors = [
+    ...new Set(
+      orders.flatMap((order) =>
+        order.vendorName !== null && !names.has(lowerName(order.vendorName)) ? [order.vendorName] : [],
+      ),
+    ),
+  ];
+  return { vendors, existing: await findSuppliersByName(db, vendors) };
+}
+
 function emptyCounts(problems: StockyProblem[]): StockyImportCounts {
   return {
-    suppliers: { created: 0, reused: 0, archived: 0 },
+    suppliers: { created: 0, reused: 0, archived: 0, fromVendors: 0 },
     supplierProducts: { added: 0, alreadyLinked: 0, notInCatalog: 0 },
     levels: {
       variants: 0,
@@ -386,6 +430,7 @@ function emptyCounts(problems: StockyProblem[]): StockyImportCounts {
       notInLocations: 0,
       alreadySet: false,
     },
+    purchaseOrders: { added: 0, alreadyImported: 0, open: 0, deleted: 0 },
     problems,
   };
 }
@@ -413,6 +458,7 @@ export async function applyStockyImport(
   const seen = new Set<string>();
   // Two Stocky suppliers with one name become one ProPo supplier.
   const createdByName = new Map<string, string>();
+  const idByStockyId = new Map<string, string>();
 
   for (const supplier of suppliers) {
     counts.supplierProducts.notInCatalog += supplier.products.filter((p) => !live.has(p.variantGid)).length;
@@ -434,6 +480,7 @@ export async function applyStockyImport(
       result = await importSupplier(db, actor, supplier, products, reuseId);
     }
     if (reuseId === null) createdByName.set(key, result.supplierId);
+    idByStockyId.set(supplier.source.stockyId, result.supplierId);
     counts.supplierProducts.added += result.added;
     counts.supplierProducts.alreadyLinked += products.length - result.added;
   }
@@ -470,8 +517,63 @@ export async function applyStockyImport(
       }
     }
   }
+
+  const stockyCurrency = new Map(data.suppliers.map((s) => [s.stockyId, s.currency]));
+  const { existing: existingVendors } = await vendorSuppliers(db, data.purchaseOrders, suppliers);
+  const idByName = new Map([
+    ...[...existingVendors].map(([key, supplier]) => [key, supplier.id] as const),
+    ...suppliers.map((s) => [lowerName(s.source.name), idByStockyId.get(s.source.stockyId)!] as const),
+  ]);
+  counts.purchaseOrders = await applyStockyPurchaseOrders(
+    db,
+    actor,
+    data.purchaseOrders,
+    data.deletedPurchaseOrders,
+    {
+      forSupplier: (stockyId) => idByStockyId.get(stockyId) ?? null,
+      currencyOf: (stockyId) => stockyCurrency.get(stockyId) ?? null,
+      forVendor: async (name) => {
+        const key = lowerName(name);
+        let id = idByName.get(key);
+        if (id === undefined) {
+          try {
+            id = await createVendorSupplier(db, actor, name, shopCurrency);
+            counts.suppliers.fromVendors++;
+          } catch (error) {
+            // Created by someone else in the meantime: use theirs (R251-7).
+            if (!isUniqueViolation(error)) throw error;
+            id = (await findSuppliersByName(db, [name])).get(key)?.id;
+            if (id === undefined) throw error;
+          }
+        }
+        idByName.set(key, id);
+        return id;
+      },
+    },
+    shopCurrency,
+    problems,
+  );
   counts.levels.alreadySet = counts.levels.variants > 0 && !levelsChanged;
   return counts;
+}
+
+async function createVendorSupplier(
+  db: TenantDb,
+  actor: PurchasingActor,
+  name: string,
+  currency: string,
+): Promise<string> {
+  return db.$transaction(async (tx) => {
+    const created: Supplier = await tx.supplier.create({ data: { name, currency } });
+    await recordPurchasingEvent(tx, {
+      subjectType: "SUPPLIER",
+      subjectId: created.id,
+      action: "supplier.imported",
+      actor,
+      details: { name, source: "stocky", products: 0 },
+    });
+    return created.id;
+  });
 }
 
 /** One supplier and the products it does not sell yet, in one transaction. */

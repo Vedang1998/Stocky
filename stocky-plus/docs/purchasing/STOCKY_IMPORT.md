@@ -27,24 +27,67 @@ takes fewer saves; each save is one entry in the level history. Every import
 sets the levels to Stocky's values, so a level changed in ProPo since the last
 import goes back to Stocky's; the level history keeps the earlier value.
 
+## Purchase orders
+
+`purchase_order_items.csv` has one row per order line. ProPo makes one purchase
+order per Stocky Purchase order ID, as a record of what was bought. Importing
+it moves no stock and no average cost: Stocky already put received units on
+hand. Orders with "Purchase order deleted at" set are counted and left out, as
+are lines with nothing ordered and orders left with no lines. An order with more
+than 1,000 lines, the most a ProPo order can have, is listed and left out, and
+so is a line with no Shopify product.
+
+| Stocky column | ProPo |
+|---|---|
+| Purchase order number (Purchase order override number when set) | Number `STOCKY-<number>`. A number two Stocky orders share gets `-<Purchase order ID>` on the second. No ProPo sequence number is used. |
+| Purchase order ID | Creation key `stocky-po:<ID>`; an order with that key is not added again. |
+| Purchase order created at | When the order was made, which dates it in the order list and reports; Ordered at, then Purchase order date, when it is empty. |
+| Purchase order archived = true | The order is archived. If it still had units to come it is Closed when some had arrived and Cancelled when none had, because ProPo archives only finished orders. |
+| Supplier ID | The supplier the supplier part of the import created or reused. An order whose supplier was skipped is listed and left out. |
+| Vendor name (orders with no Supplier ID) | The supplier with that name (any case); one is created, active, in the store's currency, when there is none. |
+| Receive location Shopify ID | Destination. When it is empty or not a location of the store, the store's first active location; the count is listed. |
+| Ordered at, Purchase order date, Expected on, Ship on, Cancel on, Invoice date, Payment due on, Supplier order number, Invoice number, Purchase order comment | Ordered at, issued, expected, ship, cancel, invoice and payment due dates, supplier order number, invoice number, internal notes. |
+| Currency (from `suppliers.csv`) | The order's currency; the store's for a vendor. An order whose supplier has a currency that is not a 3-letter code is listed and left out. |
+| Shipping (Shipping local for a supplier in its own currency) | A shipping charge. |
+| Adjustments (Adjustments local likewise) | An other charge, or a discount when below zero. |
+| Variant Shopify ID, Product title, Variant title, Variant SKU, Variant barcode, Variant supplier code, Item tax rate, Notes | The line, with its supplier SKU, tax rate and note. Lines are kept for products no longer in the catalog. |
+| Quantity ordered | Ordered quantity. |
+| Status delivered | Received: the Expected quantity (the ordered quantity when empty). Units ordered but not expected are cancelled. |
+| Status rejected | Every unit cancelled. |
+| Status not delivered | Units ordered but not expected are cancelled; the rest are still to come. |
+| Cost price locked | Unit cost, in the supplier's currency (the store's for a vendor). An empty or 0 cost is flagged as missing, like on any other order. |
+| Exchange rate | Not kept: neither Stocky's help nor the export says which way round it is. An open order in another currency says so in its internal notes. The rate can be set on the order until stock is received; without one, receiving does not update average costs. |
+
+The order's status follows its lines: units still to come make it Partially
+received when some arrived, Ordered when it has an Ordered at, and Draft
+otherwise. Open orders count as incoming stock and can be received or closed
+in ProPo. With nothing to come, it is Received when units arrived (received
+on the last line's Received at, which also records the supplier's lead time
+when the order has an Ordered at), and Cancelled when none did. Each order is
+recorded in its history as imported from Stocky.
+
 A value that cannot be read (not a whole number, not a cost, not a Shopify ID,
 a supplier ID missing from `suppliers.csv`) is listed with its file and line
 and left out; the rest is imported. Importing the same file again adds no
-suppliers or supplier products.
+suppliers, supplier products or purchase orders.
 
 ## Not taken over yet
 
-Purchase order history, stocktakes, adjustments and transfers, and average
-cost (`product_variants.csv` Average cost) are read by later work. Stocky
+Stocktakes, adjustments and transfers, and average cost
+(`product_variants.csv` Average cost) are read by later work. Stocky's paid
+and amount paid columns are not kept. Stocky
 suppliers set to "assign products by vendor" do not list their vendors in the
 export; link those with "Add products by vendor" on the supplier page.
 
 ## Limits
 
 The ZIP may be up to 25 MB with at most 100 entries. Each CSV may unpack to at
-most 30 MB. Rows are counted while each file is read, blank ones included, and
+most 30 MB, `purchase_order_items.csv` to 60 MB. Rows are counted while each file is read, blank ones included, and
 the file is refused past 1,000 suppliers, 100,000 supplier products, 250,000
-variants or 500,000 per-location level rows. The upload route raises the tenant
+variants or 500,000 per-location level rows. A purchase orders file that is too
+large, has more than 60,000 rows or cannot be read is listed as a problem and
+the rest of the export is imported. One import adds up to 1,000 purchase
+orders; importing the file again adds the next ones. The upload route raises the tenant
 guard's 1 MiB body ceiling to its own limit for this multipart form only.
 Because one export is held in memory several times while its request runs,
 each server reads one export at a time: a second upload meanwhile is refused at
@@ -60,4 +103,7 @@ from it). Level lookups go 5,000 variants at a time because in that case
 Postgres reads the shop's whole scope for each lookup. Each level save takes about 10 to 15 ms per group of variants,
 so levels that are all different from variant to variant (thousands of
 distinct values of one level) take longer; 3,000 variants with 350 different
-pairs of minimum and shelf limit take 120 saves, about 12 s locally.
+pairs of minimum and shelf limit take 120 saves, about 12 s locally. A purchase
+order of eight lines takes about 37 ms, so 1,000 take about 37 s. Each order is
+saved on its own: if the request is cut off, importing the file again adds the
+orders that are missing.
