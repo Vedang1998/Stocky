@@ -22,11 +22,9 @@ import {
 import { PurchaseOrderDetailsPanel } from "../components/purchasing/PurchaseOrderDetailsForm";
 import { PurchaseOrderLineEditor } from "../components/purchasing/PurchaseOrderLineEditor";
 import { ReceiptsSection } from "../components/purchasing/ReceiptsSection";
-import { formatMoney } from "../lib/decimal-format";
 import { pageActions, pendingConfirmation } from "../lib/purchasing/order-page";
 import { finishingWithoutPlan } from "../lib/purchasing/status";
 import { requirePurchasingContext } from "../services/purchasing/actor.server";
-import { loadLineStock } from "../services/purchasing/line-insights.server";
 import {
   loadPurchaseOrderPage,
   purchaseOrderPageAction,
@@ -34,16 +32,7 @@ import {
 
 export const loader = async ({ request, params }: LoaderFunctionArgs) => {
   const context = await requirePurchasingContext({ request, params });
-  const page = await loadPurchaseOrderPage({ context, request, params });
-  // Numbers beside the order never stop the order itself from opening. Recent
-  // sales come from their own request once the page is open (useLineSales).
-  const stock = await loadLineStock(context.db, page.order).catch(
-    (error: unknown) => {
-      console.error("Purchase order page: stock not read", error);
-      return null;
-    },
-  );
-  return { ...page, stock };
+  return loadPurchaseOrderPage({ context, request, params });
 };
 
 /** Opening a line or a confirmation shows what the page already has. */
@@ -100,9 +89,7 @@ export default function PurchaseOrderDetail() {
   const editedLine = editLines
     ? order.lines.find((line) => line.id === search.get("edit"))
     : undefined;
-  const { supplier } = order;
   const actions = pageActions(order);
-  const pageHref = `/app/purchase-orders/${order.id}`;
 
   return (
     <s-page heading={`Purchase order ${order.poNumber}`} inlineSize="large">
@@ -124,25 +111,10 @@ export default function PurchaseOrderDetail() {
       <OrderNotices
         order={order}
         pendingAction={pendingConfirmation(actions, confirm)}
-        pageHref={pageHref}
       />
-      {supplier.minimumOrder && supplier.belowMinimum && editLines && (
-        <s-banner tone="warning" heading="Below the supplier's minimum order">
-          <s-paragraph>
-            {supplier.name} asks for at least{" "}
-            {formatMoney(supplier.minimumOrder.amount, order.currency)}. The
-            products on this order come to{" "}
-            {formatMoney(order.totals.merchandiseAmount, order.currency)}.
-          </s-paragraph>
-        </s-banner>
-      )}
 
       <OrderHeader order={order}>
-        <OrderActionButtons
-          order={order}
-          actions={actions}
-          pageHref={pageHref}
-        />
+        <OrderActionButtons order={order} actions={actions} />
       </OrderHeader>
 
       {editedLine && (
@@ -154,7 +126,6 @@ export default function PurchaseOrderDetail() {
             ...errorsFor("saveLine"),
             ...errorsFor("cancelUnits"),
           }}
-          pageHref={pageHref}
         />
       )}
 
@@ -165,7 +136,6 @@ export default function PurchaseOrderDetail() {
           sales={sales}
           timeZone={timeZone}
           editLineId={editedLine?.id ?? null}
-          pageHref={pageHref}
         />
       </s-section>
 
@@ -176,14 +146,7 @@ export default function PurchaseOrderDetail() {
           alignItems="start"
         >
           <s-stack direction="block" gap="base">
-            {editLines && (
-              <AddProducts
-                pageHref={pageHref}
-                version={order.version}
-                currency={order.currency}
-                search={productSearch}
-              />
-            )}
+            {editLines && <AddProducts order={order} search={productSearch} />}
             <ChargesEditor
               key={order.version}
               order={order}
@@ -201,7 +164,6 @@ export default function PurchaseOrderDetail() {
               }
               timeZone={timeZone}
               receivingEnabled={receivingEnabled}
-              pageHref={pageHref}
             />
           </s-stack>
 

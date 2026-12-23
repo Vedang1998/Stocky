@@ -10,12 +10,10 @@ export function PurchaseOrderLineEditor({
   order,
   line,
   fieldErrors,
-  pageHref,
 }: {
   order: PurchaseOrderView;
   line: PurchaseOrderLineView;
   fieldErrors: FieldErrors;
-  pageHref: string;
 }) {
   const priceLocked = line.receivedQty > 0;
   const isDraft = order.status === "DRAFT";
@@ -97,7 +95,10 @@ export function PurchaseOrderLineEditor({
               <s-button type="submit" variant="primary">
                 Save line
               </s-button>
-              <s-button href={pageHref} variant="tertiary">
+              <s-button
+                href={`/app/purchase-orders/${order.id}`}
+                variant="tertiary"
+              >
                 Done
               </s-button>
             </s-stack>

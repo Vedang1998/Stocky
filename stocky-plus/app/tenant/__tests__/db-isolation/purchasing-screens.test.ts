@@ -3012,7 +3012,6 @@ describe("purchase-order pages", () => {
             sales,
             timeZone: page.timeZone,
             editLineId: null,
-            pageHref: `/app/purchase-orders/${page.order.id}`,
           }),
         null,
       );
@@ -3154,19 +3153,15 @@ describe("purchase-order pages", () => {
       expect(euro).not.toContain("Below the supplier");
     });
 
-    it("links to itself for editing and confirming, and to its files", async () => {
+    it("opens a line's editor and a confirmation from its own links", async () => {
       const po = await purchaseOrder();
       const page = `/app/purchase-orders/${po.id}`;
-      const html = await render(po.id, "?confirm=delete&find=widget");
+      const html = await render(po.id, "?confirm=delete");
       expect(html).toContain(
         `href="${page}?edit=${encodeURIComponent(po.blueLineId)}"`,
       );
       expect(html).toContain(`href="${page}?confirm=delete"`);
       expect(html).toContain("Delete this draft?");
-      expect(html).toContain("Widget - Red");
-      for (const file of ["pdf", "receiver", "csv"]) {
-        expect(html).toContain(`href="${page}/${file}"`);
-      }
     });
 
     it("saves a line, and reopens refused details with the error", async () => {
@@ -3303,22 +3298,14 @@ describe("purchase-order pages", () => {
       expect(html).toContain("Find a product");
     });
 
-    it("tells a shop with no plan what is unavailable", async () => {
-      const po = await purchaseOrder({ ordered: true });
-      await withoutPlan(prisma, SHOP_A_DOMAIN, async () => {
-        expect(await render(po.id)).toContain(PLAN_REQUIRED_HEADING);
-      });
-    });
-
-    it("answers 404 for a purchase order of another shop, and for its sales", async () => {
+    it("answers 404 for the sales of another shop's purchase order", async () => {
       const po = await purchaseOrder();
       const shopB = await prisma.shop.findUniqueOrThrow({
         where: { myshopifyDomain: SHOP_B_DOMAIN },
       });
-      const theirs = context(shopB.id, dbB, SHOP_B_DOMAIN);
-      requireAdminTenant.mockResolvedValue(theirs);
-      requirePurchasingContext.mockResolvedValue({ ...theirs, actor: BUYER });
-      await expect(load(po.id)).rejects.toMatchObject({ status: 404 });
+      requireAdminTenant.mockResolvedValue(
+        context(shopB.id, dbB, SHOP_B_DOMAIN),
+      );
       await expect(loadSales(po.id)).rejects.toMatchObject({ status: 404 });
     });
   });

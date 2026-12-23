@@ -83,8 +83,6 @@ it("submits the version of the order the form was given", () => {
     createElement(PurchaseOrderDetailsForm, {
       order,
       shopCurrency: "USD",
-      fieldErrors: {},
-      failed: true,
       onDiscard: () => {},
     }),
   );
@@ -135,15 +133,26 @@ describe("PurchaseOrderDetailsPanel", () => {
     // would write a changed value into the field, over the merchant's text.
     const refused = saveDetails(false);
     expect(panel(5, refused, "theirs").form).toMatchObject({
-      fieldErrors: ERRORS,
+      refusal: { fieldErrors: ERRORS },
       order: { version: 4, header: { notes: "old" } },
     });
     panel(5, refused, "theirs").form?.onDiscard();
     expect(panel(5, refused, "theirs").form).toMatchObject({
-      fieldErrors: {},
+      refusal: undefined,
       order: { version: 5, header: { notes: "theirs" } },
     });
     expect(panel(6, saveDetails(true)).form).toBeUndefined();
+  });
+
+  it("stays open on what was typed when the merchant opens a line after a refused save", () => {
+    const panel = openPanel();
+    panel(4).click("Edit details");
+    panel(5, saveDetails(false));
+    // Any navigation clears the page's action result.
+    expect(panel(5, undefined).form).toMatchObject({
+      refusal: { fieldErrors: ERRORS },
+      order: { version: 4 },
+    });
   });
 
   it("starts from the reloaded order, without the old errors, when closed and opened again after a refused save (R326-2, R326-5)", () => {
@@ -155,14 +164,12 @@ describe("PurchaseOrderDetailsPanel", () => {
     expect(panel(5, refused).form).toBeUndefined();
     panel(5, refused).click("Edit details");
     expect(panel(5, refused).form).toMatchObject({
-      failed: false,
-      fieldErrors: {},
+      refusal: undefined,
       order: { version: 5 },
     });
     // The next refusal is about this form again.
     expect(panel(6, saveDetails(false)).form).toMatchObject({
-      failed: true,
-      fieldErrors: ERRORS,
+      refusal: { fieldErrors: ERRORS },
       order: { version: 5 },
     });
   });
@@ -183,7 +190,7 @@ describe("PurchaseOrderDetailsPanel", () => {
       panel(5, { ok: true, intent: "addLine", notice: "Added." }).form,
     ).toBeUndefined();
     expect(openPanel()(4, saveDetails(false)).form).toMatchObject({
-      failed: true,
+      refusal: { fieldErrors: ERRORS },
       order: { version: 4 },
     });
   });

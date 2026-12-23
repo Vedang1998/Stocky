@@ -89,19 +89,18 @@ function ReadOnlyDetails({ order }: { order: PurchaseOrderView }) {
 export function PurchaseOrderDetailsForm({
   order,
   shopCurrency,
-  fieldErrors,
-  failed,
+  refusal,
   onDiscard,
 }: {
   order: PurchaseOrderView;
   shopCurrency: string | null;
-  fieldErrors: FieldErrors;
-  /** The server refused the last save of these details. */
-  failed: boolean;
+  /** Why the server refused the last save of these details. */
+  refusal?: { fieldErrors: FieldErrors };
   /** The save bar's Discard: start over from the order as loaded. */
   onDiscard: () => void;
 }) {
   const { editTerms } = order.permissions;
+  const fieldErrors = refusal?.fieldErrors ?? {};
   const destinationListed = order.locationOptions.some(
     (location) => location.gid === order.locationGid,
   );
@@ -110,7 +109,7 @@ export function PurchaseOrderDetailsForm({
     <s-section heading="Details">
       <SaveBarForm
         id="purchase-order-details-save-bar"
-        failed={failed}
+        failed={refusal !== undefined}
         onDiscard={onDiscard}
         onKeyDown={submitOnEnter}
       >
@@ -232,24 +231,22 @@ export function PurchaseOrderDetailsPanel({
 }) {
   const { editHeader } = order.permissions;
   const answer = result?.intent === "saveDetails" ? result : undefined;
-  const refusal = answer && !answer.ok ? answer : undefined;
-  // `after` is the result the form was opened on: not an answer to its edits.
+  // The order the form was opened on, and why its last save was refused.
   const [opened, setOpened] = useState<{
     order: PurchaseOrderView;
-    after: PurchasingActionResult | undefined;
-  } | null>(refusal ? { order, after: undefined } : null);
-  const open = () => setOpened({ order, after: result });
+    refusal?: Extract<PurchasingActionResult, { ok: false }>;
+  } | null>(answer && !answer.ok ? { order, refusal: answer } : null);
+  const open = () => setOpened({ order });
   // Some details are not part of the version, so a save is known by its result.
-  const [seenResult, setSeenResult] = useState(result);
-  if (result !== seenResult) {
-    setSeenResult(result);
-    if (answer?.ok) setOpened(null);
+  const [seenAnswer, setSeenAnswer] = useState(answer);
+  if (answer && answer !== seenAnswer) {
+    setSeenAnswer(answer);
+    setOpened(opened && (answer.ok ? null : { ...opened, refusal: answer }));
   }
-  const refused = refusal !== undefined && refusal !== opened?.after;
   if (
     editHeader &&
     opened &&
-    (refused || opened.order.version === order.version)
+    (opened.refusal || opened.order.version === order.version)
   ) {
     return (
       <>
@@ -257,8 +254,7 @@ export function PurchaseOrderDetailsPanel({
           key={opened.order.version}
           order={opened.order}
           shopCurrency={shopCurrency}
-          fieldErrors={refused ? refusal.fieldErrors : {}}
-          failed={refused}
+          refusal={opened.refusal}
           onDiscard={open}
         />
         <s-button variant="tertiary" onClick={() => setOpened(null)}>

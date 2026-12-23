@@ -54,7 +54,6 @@ type OrderLinesProps = {
   /** The shop's; dates the last order change behind the sales. */
   timeZone: string | null;
   editLineId: string | null;
-  pageHref: string;
 };
 
 /**
@@ -123,7 +122,6 @@ const LinesTable = memo(function LinesTable({
   stock,
   sales,
   editLineId,
-  pageHref,
   onExplain,
 }: OrderLinesProps & { onExplain: (lineId: string) => void }) {
   const rows = order.lines.map((line) => {
@@ -244,7 +242,7 @@ const LinesTable = memo(function LinesTable({
               <s-text color="subdued">Editing</s-text>
             ) : (
               <s-link
-                href={`${pageHref}?edit=${encodeURIComponent(line.id)}`}
+                href={`/app/purchase-orders/${order.id}?edit=${encodeURIComponent(line.id)}`}
                 accessibilityLabel={`Edit ${line.name}`}
               >
                 Edit
