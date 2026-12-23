@@ -372,8 +372,8 @@ export default function TransferSuggestions() {
                   cannot come from {only ? only.name : "another location"}. They
                   are candidates for{only ? " another source or" : ""} a
                   purchase order:{" "}
-                  <s-link href="/app/replenishment">
-                    open the replenishment worksheet
+                  <s-link href="/app/replenishment/live">
+                    open replenishment
                   </s-link>
                   .
                 </s-paragraph>

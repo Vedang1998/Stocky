@@ -35,6 +35,7 @@ import {
   type CatalogVariant,
 } from "../inventory-writes/variant-items.server";
 import { stocktakeLineDelta } from "./stocktake-delta";
+import type { CompletionRemainder } from "./completion-progress";
 import {
   MAX_ADDED_ITEMS,
   MAX_COUNTED_QUANTITY,
@@ -85,6 +86,8 @@ const LIVE_EXPECTED_LIMIT = 1_000;
 const LIVE_MOVEMENT_CHECK_LIMIT = 2_000;
 /** Lines flagged for movement review, or reviewed, in one request. */
 const MOVEMENT_BATCH_LIMIT = 500;
+/** Items named one by one when a count is refused for them; the message carries the full number. */
+const NAMED_PROBLEM_LIMIT = 50;
 
 export interface StocktakeOptions extends ExecuteInventoryOperationOptions {
   /** Live read of Shopify's quantities for the movement check; defaults to the Admin API. */
@@ -118,6 +121,8 @@ const COMPLETION_LIMITS: TransactionLimits = {
 };
 const NOT_CHECKED_IN_TIME =
   "This count could not be checked in time, so it was not completed and stays open.";
+const UNREADABLE_AT_COMPLETION =
+  "Shopify's current quantities could not be read, so the count was not completed. Nothing was sent to Shopify. Try again in a moment.";
 
 export type StocktakeActionResult = { ok: true } | { ok: false; error: string };
 
@@ -164,6 +169,8 @@ export type CompleteStocktakeResult =
       error: string;
       problems: StocktakeLineProblem[];
       blocker: CompletionBlocker | null;
+      /** Set only when completing again would get further without the merchant doing anything first. */
+      continues?: CompletionRemainder;
     };
 
 export type CancelStocktakeResult =
@@ -1552,6 +1559,8 @@ interface ShopifyCheck {
   unread: number;
   /** True when an expected quantity was replaced, so the variances changed. */
   expectedChanged: boolean;
+  /** What Shopify answered for the items read live; null for an item it does not stock at the location. */
+  live: Map<string, number | null>;
 }
 
 /**
@@ -1589,7 +1598,12 @@ async function checkAgainstShopify(
     (line) => line.countedQty !== null && line.movementReviewedAt === null,
   );
   if (unreviewed.length === 0) {
-    return { awaitingReview: 0, unread: 0, expectedChanged: false };
+    return {
+      awaitingReview: 0,
+      unread: 0,
+      expectedChanged: false,
+      live: new Map(),
+    };
   }
 
   const [variants, sent] = await Promise.all([
@@ -1646,8 +1660,8 @@ async function checkAgainstShopify(
         continue;
       }
       // No reading means Shopify does not stock the item here any more. The
-      // line counts as read, so it is not asked for again, and Shopify
-      // answers for the item itself if a change is sent for it.
+      // line counts as read, so it is not asked for again; completion
+      // refuses a change for it before anything is sent.
       const quantity = liveQuantities.get(itemId) ?? null;
       if (quantity === null) notStocked.push(line.id);
       else nowRead.push({ id: line.id, quantity });
@@ -1658,7 +1672,7 @@ async function checkAgainstShopify(
       ? liveQuantities.get(itemId)
       : level && basisQuantity(level, stocktake.quantityBasis);
     // No reading (not stocked any more, or not synced) is not evidence of
-    // movement; Shopify answers for such an item when the change is sent.
+    // movement; completion refuses a change for an item that is not stocked.
     if (current === null || current === undefined) continue;
     if (current !== line.expectedQty) {
       moved.push({ id: line.id, quantity: current });
@@ -1678,6 +1692,7 @@ async function checkAgainstShopify(
       awaitingReview: lines.filter(awaitsMovementReview).length,
       unread,
       expectedChanged: false,
+      live: liveQuantities,
     };
   }
 
@@ -1691,7 +1706,7 @@ async function checkAgainstShopify(
     return grouped;
   };
   const readAt = clock(options)();
-  return db.$transaction(async (tx: TenantDb) => {
+  const saved = await db.$transaction(async (tx: TenantDb) => {
     if (!(await lockOpenStocktake(tx, stocktake.id))) {
       return { awaitingReview: 0, unread: 0, expectedChanged: false };
     }
@@ -1734,6 +1749,95 @@ async function checkAgainstShopify(
     })) as number;
     return { awaitingReview, unread, expectedChanged };
   }, limits);
+  return { ...saved, live: liveQuantities };
+}
+
+/**
+ * The differences this count would still send for items Shopify does not
+ * stock at the location. Shopify accepts such a change, but makes it to a
+ * quantity it does not show there, so the count would read as applied where
+ * the merchant sees no stock (issue 288).
+ *
+ * Only a difference that is still to be sent is checked. One that Shopify
+ * has confirmed is not sent again, and a change that only puts an earlier
+ * difference back restores what Shopify held before the count. An operation
+ * Shopify has not finished answering is resumed as it was recorded, so an
+ * item is left out when that operation already holds its whole difference;
+ * if the count changed since, the rest is a new change and is checked.
+ *
+ * `read` is what the movement check read live in this request. Items it did
+ * not read are read now, as long as the request stays within
+ * `LIVE_MOVEMENT_CHECK_LIMIT` live reads; an item beyond that counts as
+ * stocked while its synced level is active.
+ *
+ * Returns null when Shopify could not be read, and nothing when there is no
+ * Admin client to read with. At most `NAMED_PROBLEM_LIMIT` items are named;
+ * `total` counts them all.
+ */
+async function findUnstockedDifferences(
+  db: TenantDb,
+  admin: AdminGraphQLClient | null,
+  stocktake: StocktakeRow,
+  built: Extract<BuiltDocument, { ok: true }>,
+  read: ReadonlyMap<string, number | null>,
+  options: StocktakeOptions,
+): Promise<{ total: number; problems: StocktakeLineProblem[] } | null> {
+  const none = { total: 0, problems: [] };
+  const readLive = liveReader(admin, stocktake.quantityBasis, options);
+  if (!readLive) return none;
+
+  const ledger = await readDocumentLedgerState(db, built.document);
+  const inFlight = new Map<string, number>();
+  if (ledger.unfinishedOperationId) {
+    const lines = (await db.inventoryOperationLine.findMany({
+      where: {
+        operationId: ledger.unfinishedOperationId,
+        status: { not: "APPLIED" },
+      },
+      select: { inventoryItemGid: true, delta: true },
+    })) as Array<{ inventoryItemGid: string; delta: number }>;
+    for (const line of lines) inFlight.set(line.inventoryItemGid, line.delta);
+  }
+  const toSend = ledger.outstanding
+    .filter(
+      (change) =>
+        built.lineByItem.has(change.inventoryItemId) &&
+        change.delta !== (inFlight.get(change.inventoryItemId) ?? 0),
+    )
+    .map((change) => change.inventoryItemId);
+
+  const unread = toSend.filter((itemId) => !read.has(itemId));
+  const readNow = unread.slice(
+    0,
+    Math.max(0, LIVE_MOVEMENT_CHECK_LIMIT - read.size),
+  );
+  let quantities = read;
+  if (readNow.length > 0) {
+    try {
+      quantities = new Map([
+        ...read,
+        ...(await readLive(stocktake.locationId, readNow)),
+      ]);
+    } catch {
+      return null;
+    }
+  }
+  const bySync = new Set(unread.slice(readNow.length));
+  const synced = await readStockedLevels(db, stocktake.locationId, [...bySync]);
+  const unstocked = toSend.filter((itemId) =>
+    bySync.has(itemId)
+      ? !synced.has(itemId)
+      : (quantities.get(itemId) ?? null) === null,
+  );
+
+  return {
+    total: unstocked.length,
+    problems: unstocked.slice(0, NAMED_PROBLEM_LIMIT).map((itemId) => ({
+      ...built.lineByItem.get(itemId)!,
+      message:
+        "Shopify does not stock this item at this location, so the count cannot change its stock there. Stock it at the location in Shopify first, or clear its count to leave it unchanged.",
+    })),
+  };
 }
 
 const itemsText = (count: number) =>
@@ -1806,12 +1910,14 @@ export async function completeStocktake(
     extra: {
       problems?: StocktakeLineProblem[];
       blocker?: CompletionBlocker;
+      continues?: CompletionRemainder;
     } = {},
   ): CompleteStocktakeResult => ({
     ok: false,
     error,
     problems: extra.problems ?? [],
     blocker: extra.blocker ?? null,
+    ...(extra.continues ? { continues: extra.continues } : {}),
   });
   const notOpen = async (): Promise<CompleteStocktakeResult> => {
     const now = await findStocktake(db, stocktakeId);
@@ -1893,14 +1999,11 @@ export async function completeStocktake(
       `${NOT_CHECKED_IN_TIME} Nothing was sent to Shopify. Try again in a moment.`,
     );
   }
-  if (check === null) {
-    return fail(
-      "Shopify's current quantities could not be read, so the count was not completed. Nothing was sent to Shopify. Try again in a moment.",
-    );
-  }
+  if (check === null) return fail(UNREADABLE_AT_COMPLETION);
   if (check.unread > 0) {
     return fail(
       `Shopify's current quantities still have to be read for ${itemsText(check.unread)} on this count. Complete the count again to continue. Nothing was sent to Shopify.`,
+      { continues: { step: "READ", remaining: check.unread } },
     );
   }
   const awaitingReview = check.awaitingReview;
@@ -1922,6 +2025,23 @@ export async function completeStocktake(
   }
 
   const document = built.document;
+  const unstocked = await findUnstockedDifferences(
+    db,
+    admin,
+    stocktake,
+    built,
+    check.live,
+    options,
+  );
+  if (unstocked === null) return fail(UNREADABLE_AT_COMPLETION);
+  if (unstocked.total > 0) {
+    const one = unstocked.total === 1;
+    return fail(
+      `${itemsText(unstocked.total)} on this count ${one ? "is" : "are"} not stocked at this location in Shopify. Nothing more was sent to Shopify and the count stays open. Stock ${one ? "it" : "them"} at the location in Shopify, or clear ${one ? "its count" : "their counts"}, then complete the count again.`,
+      { problems: unstocked.problems },
+    );
+  }
+
   let outOfDate: StayedOpen | null = null;
   let settle;
   try {
@@ -1970,8 +2090,20 @@ export async function completeStocktake(
     throw err;
   }
   if (!settle.settled) {
+    // Shopify took everything this request sent and more is left only
+    // because one request sends so much: the next one sends the rest.
+    const sentItsShare =
+      settle.operation?.status === "APPLIED" && settle.outstanding.length > 0;
     return fail(describeUnsettled(settle, "The count stays open."), {
       problems: describeLineProblems(settle.operation, built.lineByItem),
+      ...(sentItsShare
+        ? {
+            continues: {
+              step: "SEND",
+              remaining: settle.outstanding.length,
+            },
+          }
+        : {}),
     });
   }
 

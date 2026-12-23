@@ -10,7 +10,7 @@
  * Client-safe: no server or database imports.
  */
 
-export const PLAN_CATALOG_VERSION = "plan-catalog-v1";
+export const PLAN_CATALOG_VERSION = "plan-catalog-v2";
 
 export const TRIAL_DAYS = 14;
 
@@ -54,11 +54,7 @@ export interface PlanLimits {
   locations: number | null;
   activeVariants: number | null;
   users: number | null;
-  /** Purchase orders created per billing month. `null` = fair use only. */
-  monthlyPurchaseOrders: number | null;
 }
-
-export type LimitKey = keyof PlanLimits;
 
 export interface SelfServePlan {
   handle: SelfServePlanHandle;
@@ -114,7 +110,6 @@ export const SELF_SERVE_PLANS: readonly SelfServePlan[] = [
       locations: 1,
       activeVariants: 2_500,
       users: 3,
-      monthlyPurchaseOrders: 50,
     },
     aiCreditsPerMonth: 100,
     reportingHistoryMonths: 24,
@@ -131,7 +126,6 @@ export const SELF_SERVE_PLANS: readonly SelfServePlan[] = [
       locations: 5,
       activeVariants: 15_000,
       users: 10,
-      monthlyPurchaseOrders: null,
     },
     aiCreditsPerMonth: 500,
     reportingHistoryMonths: 36,
@@ -148,7 +142,6 @@ export const SELF_SERVE_PLANS: readonly SelfServePlan[] = [
       locations: 15,
       activeVariants: 50_000,
       users: null,
-      monthlyPurchaseOrders: null,
     },
     aiCreditsPerMonth: 1_500,
     reportingHistoryMonths: 60,
@@ -191,6 +184,15 @@ export function findSelfServePlan(
 
 export function annualSavingsCents(plan: SelfServePlan): number {
   return plan.monthlyPriceCents * 12 - plan.annualPriceCents;
+}
+
+/** The names of the self-serve plans that include a capability: "Growth and Pro". */
+export function planNamesWith(capability: CapabilityKey): string {
+  return new Intl.ListFormat("en-US").format(
+    SELF_SERVE_PLANS.filter((plan) => plan.capabilities.includes(capability)).map(
+      (plan) => plan.displayName,
+    ),
+  );
 }
 
 /** The least expensive self-serve plan that includes a capability. */

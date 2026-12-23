@@ -46,7 +46,7 @@ export const action = async ({ request, params }: ActionFunctionArgs) =>
     const { unauthenticated } = await import("../shopify.server");
     return posJson(
       await countAtPos(context, params.id ?? "", locationGid, body, {
-        adminFor: async (shopDomain) => (await unauthenticated.admin(shopDomain)).admin,
+        adminFor: async (shopDomain) => (await unauthenticated.admin(shopDomain, { whileRequestWaits: true })).admin,
       }),
     );
   });

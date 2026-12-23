@@ -800,6 +800,21 @@ export const ACCESS_EXCEPTIONS: AccessException[] = [
     expirationPhaseOrRemovalCondition:
       "Retain while the sync-integration suite requires disposable fixtures",
   },
+  {
+    id: "EX-SYNC-TEST-TOKEN-RENEWAL-001",
+    path: "app/sync/__tests__/offline-token-renewal.test.ts",
+    category: "migration_tests",
+    reason:
+      "#371 access token renewal test reads Session rows as stored on the disposable PostgreSQL harness",
+    permittedModelsOrOperations: [
+      "PrismaClient construction for test DB lifecycle",
+      "Session read and delete for the test shops",
+    ],
+    productionRuntime: "no",
+    owner: "platform-db",
+    expirationPhaseOrRemovalCondition:
+      "Retain while the sync-integration suite requires disposable fixtures",
+  },
   ...syncControlPlaneExceptions(),
   ...backfillExceptions(),
   ...indexExceptions(),
