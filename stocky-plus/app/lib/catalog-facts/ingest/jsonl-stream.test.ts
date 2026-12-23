@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { streamJsonlBatches } from "./jsonl-stream";
+import type { JsonlResumePoint } from "./types";
 
 async function* chunks(...values: Array<string | Uint8Array>) {
   for (const value of values) yield value;
@@ -302,4 +303,132 @@ describe("F3 bounded JSONL completeness", () => {
     expect(maxBatch).toBeLessThanOrEqual(500);
     expect(heapGrowth).toBeLessThan(256 * 1024 * 1024);
   }, 30_000);
+
+  describe("reading on from a saved point", () => {
+    // Multi-byte titles: an offset in characters would land inside a line.
+    const item = (id: number) =>
+      JSON.stringify({ id: `gid://shopify/InventoryItem/${id}`, note: "Größe ✓" });
+    const catalog = [
+      product(1),
+      variant(1, 1),
+      JSON.stringify({ id: "gid://shopify/Product/2", title: "Crème brûlée ✓" }),
+      variant(2, 2),
+      variant(3, 2),
+      product(3),
+    ];
+
+    async function readInTwo(input: {
+      domain: "catalog" | "inventory_levels";
+      lines: string[];
+      roots: string;
+      readBatchSize: number;
+    }) {
+      const bytes = Buffer.from(`${input.lines.join("\n")}\n`);
+      let point: JsonlResumePoint | undefined;
+      const common = {
+        domain: input.domain,
+        expectedObjectCount: String(input.lines.length),
+        expectedRootObjectCount: input.roots,
+        readBatchSize: input.readBatchSize,
+      };
+      const first = await streamJsonlBatches({
+        ...common,
+        // Cut into odd chunks, so lines and characters are split between them.
+        source: chunks(
+          ...Array.from({ length: Math.ceil(bytes.length / 7) }, (_, index) =>
+            bytes.subarray(index * 7, index * 7 + 7),
+          ),
+        ),
+        shouldPause: () => true,
+        onBatch: async (_batch, resumePoint) => {
+          point = resumePoint;
+        },
+      });
+      const second: Array<{ ordinal: number; id: unknown }> = [];
+      const rest = await streamJsonlBatches({
+        ...common,
+        source: chunks(bytes.subarray(point!.byteOffset)),
+        resumeFrom: point,
+        onBatch: async (batch) => {
+          for (const line of batch.lines) {
+            second.push({ ordinal: line.ordinal, id: line.value.id });
+          }
+        },
+      });
+      return { first, point, second, rest };
+    }
+
+    it("picks a catalog up again at the product it stopped in", async () => {
+      const { first, point, second, rest } = await readInTwo({
+        domain: "catalog",
+        lines: catalog,
+        roots: "3",
+        readBatchSize: 4,
+      });
+
+      expect(first).toMatchObject({
+        status: "PAUSED",
+        lastAppliedLineOrdinal: 4,
+      });
+      // Line 3 is the product whose variants were cut in two.
+      expect(point).toMatchObject({ lines: 2, roots: 1 });
+      expect(second).toEqual([
+        { ordinal: 3, id: "gid://shopify/Product/2" },
+        { ordinal: 4, id: "gid://shopify/ProductVariant/2" },
+        { ordinal: 5, id: "gid://shopify/ProductVariant/3" },
+        { ordinal: 6, id: "gid://shopify/Product/3" },
+      ]);
+      expect(rest).toMatchObject({
+        status: "COMPLETE",
+        streamedObjectCount: "6",
+        streamedRootObjectCount: "3",
+      });
+    });
+
+    it("picks stock levels up again at the very next line", async () => {
+      const { point, second, rest } = await readInTwo({
+        domain: "inventory_levels",
+        lines: [item(1), item(2), item(3)],
+        roots: "3",
+        readBatchSize: 2,
+      });
+
+      expect(point).toMatchObject({ lines: 2, roots: 2 });
+      expect(second).toEqual([
+        { ordinal: 3, id: "gid://shopify/InventoryItem/3" },
+      ]);
+      expect(rest).toMatchObject({
+        status: "COMPLETE",
+        streamedObjectCount: "3",
+      });
+    });
+
+    it("still refuses a file that is short, wherever it was picked up", async () => {
+      const result = await streamJsonlBatches({
+        domain: "catalog",
+        source: chunks(`${product(3)}\n`),
+        resumeFrom: { byteOffset: 1_000, lines: 2, roots: 2 },
+        expectedObjectCount: "4",
+        expectedRootObjectCount: "4",
+        onBatch: async () => undefined,
+      });
+      expect(result).toMatchObject({
+        status: "PARTIAL_FAILURE",
+        failureCode: "object_count_mismatch",
+        streamedObjectCount: "3",
+      });
+    });
+
+    it("finishes the last lines instead of pausing on them", async () => {
+      const result = await streamJsonlBatches({
+        domain: "catalog",
+        source: chunks(`${product(1)}\n`),
+        expectedObjectCount: "1",
+        expectedRootObjectCount: "1",
+        shouldPause: () => true,
+        onBatch: async () => undefined,
+      });
+      expect(result.status).toBe("COMPLETE");
+    });
+  });
 });

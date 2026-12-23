@@ -7,7 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { PrismaClient } from "@prisma/client";
 import { issueTenantAuthority } from "../../authority.server";
 import { TENANT_DB_CONTEXT_VERSION } from "../../db-context.server";
-import { createTenantDb } from "../../tenant-db.server";
+import { createTenantDb, type TenantDb } from "../../tenant-db.server";
 import {
   getReplenishmentDefaults,
   getWorksheetColumns,
@@ -464,6 +464,44 @@ describe("replenishment planning inputs", () => {
         safetyStockQuantity: null,
       });
     });
+
+    it.each(["commits", "rolls back"])(
+      "plans its queries afresh, and the pooled connection forgets it once the save %s",
+      async (ending) => {
+        type Session = { pid: number; mode: string };
+        const session = async (tx: TenantDb): Promise<Session> => {
+          const [row] = await (
+            tx as unknown as { $queryRaw: (sql: TemplateStringsArray) => Promise<Session[]> }
+          ).$queryRaw`SELECT pg_backend_pid() AS pid, current_setting('plan_cache_mode') AS mode`;
+          return row!;
+        };
+        const undo = new Error("undo");
+        let during: Session | undefined;
+        await startFrom([]);
+        const db = dbA();
+        await db
+          .$transaction(async (tx) => {
+            await applyRuleChanges(tx, {
+              variantGids: [VARIANT],
+              scopeKey: SHOP_SCOPE,
+              changes: { safetyStockQuantity: 6 },
+            });
+            during = await session(tx);
+            if (ending === "rolls back") throw undo;
+          })
+          .catch((error: unknown) => {
+            if (error !== undo) throw error;
+          });
+        expect(during?.mode).toBe("force_custom_plan");
+
+        // Whichever connections the pool hands out, look at the save's own.
+        let after = await db.$transaction(session);
+        for (let tries = 0; tries < 100 && after.pid !== during!.pid; tries++) {
+          after = await db.$transaction(session);
+        }
+        expect(after).toEqual({ pid: during!.pid, mode: "auto" });
+      },
+    );
 
     it("removes rules left with no levels when the changes only clear", async () => {
       await startFrom([
