@@ -38,6 +38,8 @@ import { readOrderHistoryState } from "../lib/order-facts/sync/history-state";
 import { orderHistoryNote } from "../lib/order-history-note";
 import { readCatalogSyncStatus } from "../sync/sync-status.server";
 import { planSummary } from "../billing/plan-display";
+import { storedPlanLacks } from "../billing/entitlements";
+import { planNamesWith } from "../billing/plans";
 import {
   planLimitRefusal,
   planLimitWarning,
@@ -126,6 +128,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     plan: planSummary(settings, now),
     planActive,
     planEnded: snapshotHasEnded(settings, now),
+    posIncluded: !storedPlanLacks(settings, "pos.receiving"),
     overLimit,
     nearLimit,
     lowStock: {
@@ -207,6 +210,7 @@ export default function Dashboard() {
     plan,
     planActive,
     planEnded,
+    posIncluded,
     overLimit,
     nearLimit,
     lowStock,
@@ -466,9 +470,9 @@ export default function Dashboard() {
 
       <s-section slot="aside" heading="On the shop floor">
         <s-paragraph>
-          Staff can check stock from Shopify POS. In the POS app, open the smart
-          grid, tap Add tile, choose App, then ProPo inventory. Stock also
-          appears on each product’s screen in POS.
+          {posIncluded
+            ? "Staff can check stock from Shopify POS. In the POS app, open the smart grid, tap Add tile, choose App, then ProPo inventory. Stock also appears on each product’s screen in POS."
+            : `ProPo in Shopify POS comes with the ${planNamesWith("pos.receiving")} plans.`}
         </s-paragraph>
         <s-paragraph>
           On a phone, open Inventory in the Shopify app and scan with the

@@ -34,6 +34,4 @@ ProPo reads your products, stock and orders from Shopify. It changes stock quant
 
 ## Shopify POS (Growth and Pro plans)
 
-`OWNER TO CONFIRM: plan, see Plans and billing.`
-
 Add the **ProPo** tile to your POS home screen to look up stock, receive deliveries, count stock and receive transfers at the store you are in. The **ProPo stock** block on a product's details shows its stock.

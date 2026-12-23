@@ -300,6 +300,27 @@ describe("Home page plan gate (SEC-18)", () => {
     },
   );
 
+  it.each([
+    ["essentials", false],
+    ["growth", true],
+  ])("on %s, Home explains POS as included: %s", async (subscriptionPlan, included) => {
+    db.shopSettings.findUnique.mockResolvedValue({
+      subscriptionActive: true,
+      subscriptionPlan,
+    });
+    page.loaderData = await load();
+    const { default: Dashboard } = await import("../routes/app._index");
+
+    const html = renderToStaticMarkup(createElement(Dashboard));
+
+    expect(html.includes("tap Add tile")).toBe(included);
+    expect(
+      html.includes("ProPo in Shopify POS comes with the Growth and Pro plans."),
+    ).toBe(!included);
+    // The camera scan in the Shopify app is in the admin, on every plan.
+    expect(html).toContain("open Inventory in the Shopify app");
+  });
+
   describe("a shop over its plan's limits (owner decision 4)", () => {
     beforeEach(() => {
       db.shopSettings.findUnique.mockResolvedValue({

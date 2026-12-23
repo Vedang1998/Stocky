@@ -37,6 +37,7 @@ import { planPerShopSchedulerJobs } from "../../tenant/scheduler.server";
 import type { TenantDb } from "../../tenant/tenant-db.server";
 import { TenantAuthorityError } from "../../tenant/errors";
 import { keepAttemptLease } from "./attempt-lease";
+import { requestCatalogDiagnostics } from "./catalog-facts/diagnostic-requests";
 import {
   CATALOG_REFETCH_LEASE_MS,
   CatalogFactNotStoredError,
@@ -672,6 +673,7 @@ export async function processWebhookJob(
             writerConfig.effectiveCanonicalIdentitiesPerTransaction,
           configuredWorstCaseConcurrentCanonicalTransactions:
             writerConfig.configuredWorstCaseConcurrentCanonicalTransactions,
+          refreshDiagnostics: requestCatalogDiagnostics,
         });
         await completeAttemptSuccess({
           durableJobId: durable.id,

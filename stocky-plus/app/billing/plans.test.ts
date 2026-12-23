@@ -6,7 +6,8 @@ import {
   SELF_SERVE_PLANS,
   annualSavingsCents,
   findSelfServePlan,
-  type LimitKey,
+  planNamesWith,
+  type PlanLimits,
 } from "./plans";
 
 /** §6 of docs/product/11_PRICING_AND_PACKAGING_STRATEGY.md. */
@@ -26,11 +27,10 @@ const APPROVED_CAPABILITY_KEYS = [
   "platform.api_access",
 ];
 
-const LIMIT_KEYS: LimitKey[] = [
+const LIMIT_KEYS: (keyof PlanLimits)[] = [
   "locations",
   "activeVariants",
   "users",
-  "monthlyPurchaseOrders",
 ];
 
 const ALL_PLANS = [...SELF_SERVE_PLANS, ENTERPRISE_PLAN];
@@ -112,6 +112,18 @@ describe("plan catalog", () => {
       expect(plan.limits.locations, plan.handle).not.toBeNull();
       expect(plan.limits.activeVariants, plan.handle).not.toBeNull();
     }
+  });
+
+  it("caps no plan's purchase orders (owner decision 2026-12-23)", () => {
+    for (const plan of SELF_SERVE_PLANS) {
+      expect(Object.keys(plan.limits).sort(), plan.handle).toEqual(
+        [...LIMIT_KEYS].sort(),
+      );
+    }
+  });
+
+  it("includes ProPo in POS on Growth and Pro only (2026-12-23)", () => {
+    expect(planNamesWith("pos.receiving")).toBe("Growth and Pro");
   });
 
   it("recommends Growth and only Growth", () => {

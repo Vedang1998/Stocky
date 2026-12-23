@@ -8,12 +8,28 @@ import { createElement, type ComponentType } from "react";
 import { describe, expect, it } from "vitest";
 import { INITIAL_DEFAULTS } from "../../lib/replenishment/settings.server";
 import { setupFormFromDefaults } from "../../lib/replenishment/worksheet/settings";
+import { parseWorksheetView } from "../../lib/replenishment/worksheet/view";
+import type { WorksheetLine } from "../../lib/replenishment/worksheet/store.server";
 import Replenishment from "../../routes/app.replenishment";
 import { renderRoute } from "../../test-utils/render-route";
 import { ChangesLockedContext } from "./changes-locked";
 import { ColumnsModal } from "./ColumnsModal";
 import { LevelsBulkModal } from "./LevelsBulkModal";
+import { LineDetailModal } from "./LineDetailModal";
 import { OrderPanel } from "./OrderPanel";
+import { WorksheetTable } from "./WorksheetTable";
+
+/**
+ * Whether a component's source can send a change: a fetcher typed with a
+ * change result, a form or submit that posts, or useSubmit.
+ */
+function sendsChange(source: string): boolean {
+  return (
+    /useFetcher<(?:WorksheetActionResult|LevelsActionResult)>/.test(source) ||
+    /method(?:=|:\s*)["']post["']/i.test(source) ||
+    /\buseSubmit\(/.test(source)
+  );
+}
 
 /** The buttons and fields of the rendered markup that carry `disabled`. */
 function disabledControls(html: string): string[] {
@@ -34,7 +50,90 @@ function render(locked: boolean, Component: ComponentType): Promise<string> {
   );
 }
 
-const forms: Array<[string, ComponentType, RegExp]> = [
+const supplier = (supplierId: string, supplierName: string) => ({
+  supplierId,
+  supplierName,
+  vendorSku: null,
+  moq: null,
+  packSize: null,
+  supplierCost: "8.50",
+  currency: "USD",
+  leadTimeDays: 7,
+  leadTimeSource: "supplier_default" as const,
+  isPreferred: false,
+});
+
+/** A row not yet ordered, its quantity edited, with two suppliers and none preferred. */
+const LINE: WorksheetLine = {
+  id: "line_1",
+  variantGid: "gid://shopify/ProductVariant/201",
+  productGid: "gid://shopify/Product/101",
+  productTitle: "Merlot",
+  variantTitle: "750 ml",
+  sku: "MER-750",
+  barcode: null,
+  vendor: "Acme",
+  productType: "Wine",
+  imageUrl: null,
+  priceAmount: "20",
+  priceCurrencyCode: "USD",
+  unitCostAmount: null,
+  unitCostCurrencyCode: null,
+  supplierCostAmount: null,
+  supplierCostCurrencyCode: null,
+  supplierId: null,
+  supplierName: null,
+  vendorSku: null,
+  minimumOrderQuantity: null,
+  packSize: null,
+  supplierCount: 2,
+  tracked: true,
+  availableQuantity: 10,
+  onHandQuantity: 12,
+  committedQuantity: 2,
+  incomingQuantity: 0,
+  netUnits: 30,
+  distinctOrders: 2,
+  revenueAmount: "600",
+  unitsPerDay: "1.00",
+  abcClass: "B",
+  stockStatus: "LOW",
+  daysOfStock: "10.0",
+  depletionDate: "2026-11-20",
+  leadTimeDays: 7,
+  leadTimeSource: "SUPPLIER_DEFAULT",
+  reorderPoint: 7,
+  reorderPointSource: "AUTOMATIC",
+  forecastDemand: "30.00",
+  parityQuantity: 17,
+  suggestedQuantity: 17,
+  finalQuantity: 20,
+  orderQuantity: 20,
+  warningCodes: [],
+  detail: {
+    trace: [],
+    healthTrace: [],
+    warnings: [],
+    adjustments: [],
+    lowStockReasons: [],
+    baseNeed: "17.0000",
+    levels: {
+      minimumQuantity: null,
+      shelfLimitQuantity: null,
+      safetyStockQuantity: null,
+      reorderPointQuantity: null,
+    },
+    suppliers: [
+      supplier("sup_acme", "Acme Wines"),
+      supplier("sup_bolt", "Bolt Imports"),
+    ],
+  },
+  purchaseOrderId: null,
+  purchaseOrderNumber: null,
+};
+
+/** Each form: what it does, the form, a label it shows, and its controls that send a change. */
+const forms: Array<[string, ComponentType, RegExp, number]> = [
   [
     "creating draft purchase orders",
     () =>
@@ -52,11 +151,13 @@ const forms: Array<[string, ComponentType, RegExp]> = [
         locations: [{ gid: "gid://shopify/Location/1", name: "Warehouse" }],
       }),
     /Create (?:draft|all 2 draft purchase orders)/,
+    3,
   ],
   [
     "saving the columns",
     () => createElement(ColumnsModal, { id: "columns", columns: [] }),
     /Save columns/,
+    1,
   ],
   [
     "setting planning levels",
@@ -69,17 +170,61 @@ const forms: Array<[string, ComponentType, RegExp]> = [
         query: "",
       }),
     /Apply to 3 variants/,
+    1,
+  ],
+  [
+    "changing a row's order quantity",
+    () =>
+      createElement(WorksheetTable, {
+        lines: [LINE],
+        columns: [],
+        currencyCode: "USD",
+        salesDays: 30,
+        smartForecast: { status: "OFF" },
+        view: parseWorksheetView(new URLSearchParams()),
+        path: "/app/replenishment/w1",
+        detailModalId: "detail",
+        onOpenDetail: () => {},
+      }),
+    /Use suggestion/,
+    2,
+  ],
+  [
+    "choosing a row's supplier and recalculating it",
+    () =>
+      createElement(LineDetailModal, {
+        id: "detail",
+        line: LINE,
+        context: {
+          worksheetId: "w1",
+          currencyCode: "USD",
+          salesPeriod: "Oct 12, 2026 to Nov 10, 2026",
+          salesDays: 30,
+          abcPeriod: null,
+          scope: { key: "SHOP", name: "All locations" },
+        },
+        previewDefaults: {
+          method: "LAST_X_DAYS",
+          sampleDays: "30",
+          suggestDays: "30",
+          startDate: "",
+          endDate: "",
+          targetQuantity: "",
+        },
+      }),
+    /Use this supplier[\s\S]*Calculate/,
+    2,
   ],
 ];
 
 describe("Replenishment forms over the plan's limits (R228-15)", () => {
-  it.each(forms)("disables %s", async (_name, Component, label) => {
+  it.each(forms)("disables %s", async (_name, Component, label, controls) => {
     const open = await render(false, Component);
     const locked = await render(true, Component);
 
     expect(open).toMatch(label);
     expect(disabledControls(open)).toEqual([]);
-    expect(disabledControls(locked).length).toBeGreaterThan(0);
+    expect(disabledControls(locked)).toHaveLength(controls);
   });
 
   it("disables generating and deleting a worksheet on the Replenishment page", async () => {
@@ -142,16 +287,9 @@ describe("Replenishment forms over the plan's limits (R228-15)", () => {
 
   it("is read by every Replenishment component that sends a change", () => {
     const dir = __dirname;
-    const senders = readdirSync(dir)
+    const forChanges = readdirSync(dir)
       .filter((file) => file.endsWith(".tsx"))
-      .filter((file) =>
-        readFileSync(join(dir, file), "utf8").includes("useFetcher<"),
-      );
-    const forChanges = senders.filter((file) =>
-      /useFetcher<(?:WorksheetActionResult|LevelsActionResult)>/.test(
-        readFileSync(join(dir, file), "utf8"),
-      ),
-    );
+      .filter((file) => sendsChange(readFileSync(join(dir, file), "utf8")));
 
     expect(forChanges.sort()).toEqual([
       "ColumnsModal.tsx",
@@ -166,6 +304,26 @@ describe("Replenishment forms over the plan's limits (R228-15)", () => {
       expect(readFileSync(join(dir, file), "utf8"), file).toContain(
         "useChangesLocked()",
       );
+    }
+  });
+
+  it("counts any way a component can post as sending a change (R238-2)", () => {
+    for (const source of [
+      "const fetcher = useFetcher<WorksheetActionResult>();",
+      "const save = useFetcher<LevelsActionResult>();",
+      '<fetcher.Form method="post">',
+      '<Form method="post" action="/app/replenishment">',
+      '<form method="POST">',
+      'fetcher.submit(form, { method: "post" });',
+      "const submit = useSubmit();",
+    ]) {
+      expect(sendsChange(source), source).toBe(true);
+    }
+    for (const source of [
+      "const stored = useFetcher<LevelsLoaderResult>(); stored.load(path);",
+      '<Form method="get">',
+    ]) {
+      expect(sendsChange(source), source).toBe(false);
     }
   });
 

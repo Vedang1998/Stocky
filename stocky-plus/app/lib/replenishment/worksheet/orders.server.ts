@@ -151,15 +151,6 @@ export async function loadPendingSelection(
   return { bySupplier, withoutSupplier };
 }
 
-/** Draft orders a selection makes, counting suppliers too big for one order. */
-export function draftOrderCount(selection: PendingSelection, maxLinesPerOrder: number): number {
-  let orders = 0;
-  for (const lines of selection.bySupplier.values()) {
-    orders += Math.ceil(lines.length / maxLinesPerOrder);
-  }
-  return orders;
-}
-
 /** What creating purchase orders from the worksheet would produce right now. */
 export async function getOrderGroups(db: TenantDb, worksheetId: string): Promise<OrderGroups> {
   const pending = await loadPendingLines(db, worksheetId);

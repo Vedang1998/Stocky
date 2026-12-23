@@ -39,8 +39,6 @@ You can choose a sales period of up to two years. ProPo imports the last 60 days
 
 Under **Purchase orders**, choose **Deliver to** and click **Create draft** on the supplier's row. Each line's cost comes from the supplier's terms and price tiers. The draft opens in **Purchase orders**, where you can add charges such as shipping and duties, then mark it as sent.
 
-The Essentials plan allows **50 purchase orders per billing month**; when they are used up, a worksheet cannot create more until the next billing month or a plan change. `OWNER TO CONFIRM: remove this sentence if the limit is dropped.`
-
 ## Smart Forecast (Pro plan)
 
 The Pro plan adds Smart Forecast, shown separately from the standard suggestion. It never changes the standard suggestion. `OWNER TO CONFIRM: keep this section only if Smart Forecast is on and tested in the production build.`

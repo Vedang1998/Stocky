@@ -4,6 +4,7 @@ import {
 } from "../../tenant/require-pos-tenant.server";
 import { TenantAccessError } from "../../tenant/errors";
 import { isProductVariantGid } from "../shopify-gid";
+import { POS_NOT_IN_PLAN_MESSAGE, planLeavesOutPos } from "./pos-access.server";
 import { checkPosRateLimit } from "./pos-rate-limit.server";
 
 /** Header POS reads to know it must re-authenticate the user. */
@@ -13,6 +14,8 @@ export type PosApiErrorCode =
   | "bad_request"
   | "not_found"
   | "forbidden"
+  /** The shop's plan does not include ProPo in POS. */
+  | "plan_not_included"
   | "conflict"
   /** The same delivery key was already used for different quantities. */
   | "different_counts"
@@ -74,9 +77,9 @@ function errorResponse(
 
 /**
  * Run a POS API handler with verified tenant authority, within the shop's and
- * staff member's request allowance. Authentication failures, tenant denials,
- * rate limiting and unexpected errors all come back as JSON the extension can
- * read.
+ * staff member's request allowance and only for a shop whose plan includes
+ * ProPo in POS. Authentication failures, tenant denials, rate limiting, plan
+ * refusals and unexpected errors all come back as JSON the extension can read.
  */
 export async function handlePosApiRequest(
   request: Request,
@@ -126,6 +129,9 @@ export async function handlePosApiRequest(
   }
 
   try {
+    if (await planLeavesOutPos(context.db)) {
+      throw new PosApiError(403, "plan_not_included", POS_NOT_IN_PLAN_MESSAGE);
+    }
     return context.cors(await handler(context));
   } catch (error) {
     if (error instanceof PosApiError) {

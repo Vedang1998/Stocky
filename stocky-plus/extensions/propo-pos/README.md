@@ -38,6 +38,13 @@ the staff member and needs a signed-in staff user. Expected quantities are
 never sent to POS, whether or not the count is blind. Stocktakes are started,
 reviewed and completed in the admin; completing is what changes stock.
 
+**On which plans.** ProPo in POS comes with the Growth and Pro plans
+(`pos.receiving` in `app/billing/plans.ts`). On Essentials the app refuses
+every POS request with `403 plan_not_included`, and the menu and the product
+block show the app's message, which names the plans, instead of an error. A
+shop without an active plan can still finish a document already in progress,
+but looking up stock and starting new work are refused.
+
 Looking up stock and browsing orders change nothing. Receiving changes stock
 in Shopify; counting changes only the stocktake until it is completed.
 
@@ -49,6 +56,7 @@ later):
 
 | Request | Purpose |
 |---|---|
+| `GET /api/pos/access` | Whether the store's plan includes ProPo in POS; the menu asks when it opens |
 | `GET /api/pos/scan?code=&location=` | Resolve a scanned code; includes stock when exactly one product matches |
 | `GET /api/pos/stock?variant=&location=` | Stock for a product picked from several matches |
 | `GET /api/pos/receiving?location=&search=` | Purchase orders on their way to the POS location |
@@ -87,8 +95,8 @@ a phone or tablet signed in as a staff member who can use the ProPo app.
    Shopify after the last sync.
 4. Check: camera scan, connected scanner, typed SKU, a barcode shared by two
    variants (candidate list), an unknown code, an untracked product, airplane
-   mode (offline message), and a staff member without app access (sign-in
-   message).
+   mode (offline message), a staff member without app access (sign-in
+   message), and a store on the Essentials plan (plan message).
 
 ## Checks
 
