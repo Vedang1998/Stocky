@@ -136,6 +136,11 @@ export function ReportTable({
 
   return (
     <s-stack direction="block" gap="base">
+      {/* Variant and SKU have no column on a computer, so the pick list that a
+          phone needs is on every screen: it sorts by any column. */}
+      <s-box maxInlineSize="360px">
+        <SortPicker columns={columns} sort={table.sort} href={href} />
+      </s-box>
       <LineTable
         rows={table.rows}
         rowKey={(row) => row.key}
@@ -151,9 +156,6 @@ export function ReportTable({
         showPhoto={false}
         productMinWidth="150px"
         columns={lineColumns}
-        phoneToolbar={
-          <PhoneSort columns={columns} sort={table.sort} href={href} />
-        }
       />
       <s-stack direction="inline" gap="base" alignItems="center">
         <s-button
@@ -183,8 +185,8 @@ export function ReportTable({
   );
 }
 
-/** Phones have no header to tap, so sorting is a pick list. */
-function PhoneSort({
+/** A pick list that sorts by any column: phones have no header to tap, and variant and SKU have no column on a computer. */
+function SortPicker({
   columns,
   sort,
   href,

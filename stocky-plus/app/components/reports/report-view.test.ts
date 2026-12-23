@@ -276,6 +276,9 @@ describe("ReportView table on a phone", () => {
     expect(computer).toContain("Blue / 9 · TS-9");
     expect(computer).not.toContain(">Variant</s-link>");
     expect(computer).not.toContain(">SKU</s-link>");
+    // Sorting by them is still possible: the pick list is above the table on a computer too.
+    expect(computer).toContain('label="Sort rows by"');
+    expect(computer).toContain("SKU, ascending");
     // The location keeps its column on a computer and joins the subtitle on a phone.
     expect(computer).toContain(">Location</s-link>");
     expect(computer).not.toContain("Blue / 9 · TS-9 · Main shop");
