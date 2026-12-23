@@ -54,8 +54,9 @@ describe("steps a lapsed plan may still take", () => {
     expect(adjustmentPlanStep("reverse")).toBe("start");
   });
 
-  it("on a purchase order: finishing a receipt, closing it short and cancelling, and nothing else", () => {
+  it("on a purchase order: finishing a receipt, approving, closing it short and cancelling, and nothing else", () => {
     expect([...PURCHASE_ORDER_FINISH_STEPS].sort()).toEqual([
+      "approve",
       "cancel",
       "close",
       "resumeReceipt",

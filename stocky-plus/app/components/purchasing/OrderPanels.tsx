@@ -9,6 +9,7 @@ import { partLabel, partQuery } from "../../lib/pdf/parts";
 import { formatMoment } from "../../lib/purchasing/display";
 import {
   ACTION_BUTTONS,
+  awaitsApproval,
   changedSinceSent,
   CONFIRMATIONS,
 } from "../../lib/purchasing/order-page";
@@ -27,8 +28,45 @@ export function OrderStatusBadges({ order }: { order: PurchaseOrderView }) {
       </s-badge>
       {order.archived && <s-badge>Archived</s-badge>}
       {order.overdue && <s-badge tone="warning">Overdue</s-badge>}
+      {order.approval && (
+        <s-badge tone={order.approval.approved ? "success" : "warning"}>
+          {order.approval.approved ? "Approved" : "Needs approval"}
+        </s-badge>
+      )}
       <s-text color="subdued">Version {order.version}</s-text>
     </s-stack>
+  );
+}
+
+function ApprovalNotice({
+  order,
+  denial,
+}: {
+  order: PurchaseOrderView;
+  /** Why the viewer cannot approve the order; null when they can. */
+  denial: string | null;
+}) {
+  return (
+    <s-banner tone="warning" heading="Needs approval">
+      <s-stack direction="block" gap="small-200">
+        <s-paragraph>
+          {order.status === "DRAFT"
+            ? "Your store asks for a staff member who did not create or change this order to approve it before it is sent or ordered."
+            : "This order needs approval from another staff member. Nothing more is sent to the supplier or marked as ordered until then, and a change that raised its cost also holds back receiving."}
+        </s-paragraph>
+        {denial === null ? (
+          <Form method="post">
+            <input type="hidden" name="intent" value="approve" />
+            <input type="hidden" name="version" value={order.version} />
+            <s-button type="submit" variant="primary">
+              Approve version {order.version}
+            </s-button>
+          </Form>
+        ) : (
+          <s-text color="subdued">{denial}</s-text>
+        )}
+      </s-stack>
+    </s-banner>
   );
 }
 
@@ -72,11 +110,17 @@ export function OrderNotices({
           <s-paragraph>Unarchive it to make changes.</s-paragraph>
         </s-banner>
       )}
+      {awaitsApproval(order) && (
+        <ApprovalNotice order={order} denial={order.approval.denial} />
+      )}
       {changedSinceSent(order) && (
         <s-banner tone="warning" heading="Changed since it was sent">
           <s-paragraph>
             The supplier has version {order.sentVersion}; this is version{" "}
-            {order.version}. Send the updated order, then mark it as sent again.
+            {order.version}.{" "}
+            {awaitsApproval(order)
+              ? "Once it is approved, send the updated order and mark it as sent again."
+              : "Send the updated order, then mark it as sent again."}
           </s-paragraph>
         </s-banner>
       )}
@@ -288,7 +332,9 @@ export function OrderDocuments({
       ) : (
         order.status !== "CANCELLED" && (
           <s-text color="subdued">
-            Add an email address to the supplier to email this order from here.
+            {awaitsApproval(order)
+              ? "This order can be emailed to the supplier once it is approved."
+              : "Add an email address to the supplier to email this order from here."}
           </s-text>
         )
       )}

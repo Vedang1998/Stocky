@@ -51,6 +51,13 @@ export function changedSinceSent(order: OrderState): boolean {
   );
 }
 
+/** The shop's approval rules hold this order back until someone approves it. */
+export function awaitsApproval<Approval extends { approved: boolean }>(order: {
+  approval: Approval | null;
+}): order is { approval: Approval } {
+  return order.approval !== null && !order.approval.approved;
+}
+
 /** After the first send, "Mark as sent" is offered only for an order changed since. */
 export function pageActions(order: OrderState): PurchaseOrderAction[] {
   const resend = changedSinceSent(order);

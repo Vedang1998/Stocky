@@ -30,22 +30,24 @@ import { ReceiptsSection } from "../components/purchasing/ReceiptsSection";
 import { formatMoney } from "../lib/decimal-format";
 import { pageActions, pendingConfirmation } from "../lib/purchasing/order-page";
 import { finishingWithoutPlan } from "../lib/purchasing/status";
+import { requirePurchasingContext } from "../services/purchasing/actor.server";
 import { loadLineStock } from "../services/purchasing/line-insights.server";
 import {
   loadPurchaseOrderPage,
   purchaseOrderPageAction,
 } from "../services/purchasing/purchase-order-page.server";
-import { requireAdminTenant } from "../tenant/require-admin-tenant.server";
 
 export const loader = async ({ request, params }: LoaderFunctionArgs) => {
-  const { admin, db } = await requireAdminTenant({ request, params });
-  const page = await loadPurchaseOrderPage({ admin, db, request, params });
+  const context = await requirePurchasingContext({ request, params });
+  const page = await loadPurchaseOrderPage({ context, request, params });
   // Numbers beside the order never stop the order itself from opening. Recent
   // sales come from their own request once the page is open (useLineSales).
-  const stock = await loadLineStock(db, page.order).catch((error: unknown) => {
-    console.error("Purchase order page: stock not read", error);
-    return null;
-  });
+  const stock = await loadLineStock(context.db, page.order).catch(
+    (error: unknown) => {
+      console.error("Purchase order page: stock not read", error);
+      return null;
+    },
+  );
   return { ...page, stock };
 };
 
@@ -221,7 +223,7 @@ export default function PurchaseOrderPreview() {
               order={order}
               shopCurrency={shopCurrency}
               fieldErrors={errorsFor("saveDetails")}
-              failed={failure?.intent === "saveDetails"}
+              result={actionData}
             />
             <s-section heading="Documents">
               <OrderDocuments

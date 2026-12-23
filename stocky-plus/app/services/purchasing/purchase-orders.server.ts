@@ -37,6 +37,13 @@ import {
   notFound,
   PurchasingError,
 } from "./errors";
+import {
+  getApprovalPolicy,
+  isApproved,
+  needsApproval,
+  NEEDS_APPROVAL_MESSAGE,
+  recheckApproval,
+} from "./approvals.server";
 import { recordPurchasingEvent } from "./events.server";
 import { lockSupplier } from "./supplier-records.server";
 import {
@@ -47,6 +54,8 @@ import {
 import {
   assertNoReceiptInFlight,
   claimPurchaseOrder,
+  headerEditBumpsVersion,
+  lineEditBumpsVersion,
   effectiveCharges,
   lifecycleStateOf,
   loadPurchaseOrder,
@@ -77,22 +86,6 @@ const FIRST_PO_SEQUENCE = 1001;
 const NUMBERING_ATTEMPTS = 10;
 const CREATION_KEY_PATTERN = /^[A-Za-z0-9._:-]{1,128}$/;
 const CURRENCY_PATTERN = /^[A-Z]{3}$/;
-
-/** Header fields printed on supplier documents; changing one bumps the version. */
-const DOCUMENT_HEADER_FIELDS = new Set<string>([
-  "locationId",
-  "currency",
-  "issuedOn",
-  "expectedOn",
-  "shipOn",
-  "cancelOn",
-  "paymentTerms",
-  "shippingTerms",
-  "shipToAddress",
-  "billToAddress",
-  "buyerName",
-  "supplierNotes",
-]);
 
 const COMMERCIAL_HEADER_FIELDS = new Set<string>(["locationId", "currency", "exchangeRate"]);
 
@@ -711,17 +704,21 @@ export async function updatePurchaseOrderHeader(
       pickActiveLocation(locations, changes.locationId);
     }
 
-    const bumpsVersion = fields.some((field) => DOCUMENT_HEADER_FIELDS.has(field));
+    const bumpsVersion = headerEditBumpsVersion(fields);
     await tx.purchaseOrder.update({
       where: { id: po.id },
       data: { ...changes, ...(bumpsVersion ? { version: { increment: 1 } } : {}) },
     });
+    const approval =
+      bumpsVersion || "exchangeRate" in changes
+        ? await recheckApproval(tx, po, await loadPurchaseOrder(tx, po.id))
+        : {};
     await recordPurchasingEvent(tx, {
       subjectType: "PURCHASE_ORDER",
       subjectId: po.id,
       action: "purchase_order.header_updated",
       actor,
-      details: { fields },
+      details: { fields, ...approval },
     });
   });
 }
@@ -741,6 +738,15 @@ async function bumpVersion(tx: TenantDb, purchaseOrderId: string): Promise<void>
     where: { id: purchaseOrderId },
     data: { version: { increment: 1 } },
   });
+}
+
+/**
+ * Reprice the order after its lines or charges changed, then re-check its
+ * approval. The result goes into the edit's history event.
+ */
+async function settleEdit(tx: TenantDb, before: PurchaseOrderRecord) {
+  const { po } = await persistAllocation(tx, before.id);
+  return recheckApproval(tx, before, po);
 }
 
 /**
@@ -814,13 +820,13 @@ export async function addPurchaseOrderLines(
     }
 
     await bumpVersion(tx, po.id);
-    await persistAllocation(tx, po.id);
+    const approval = await settleEdit(tx, po);
     await recordPurchasingEvent(tx, {
       subjectType: "PURCHASE_ORDER",
       subjectId: po.id,
       action: "purchase_order.lines_added",
       actor,
-      details: { added, merged },
+      details: { added, merged, ...approval },
     });
     return { added, merged, missingCostVariantGids: missingCost };
   }, PURCHASE_ORDER_TRANSACTION);
@@ -918,14 +924,14 @@ export async function updatePurchaseOrderLine(
     const fields = Object.keys(data);
     if (fields.length === 0) return;
     await tx.pOLineItem.update({ where: { id: line.id }, data });
-    if (fields.some((field) => field !== "note")) await bumpVersion(tx, po.id);
-    await persistAllocation(tx, po.id);
+    if (lineEditBumpsVersion(fields)) await bumpVersion(tx, po.id);
+    const approval = await settleEdit(tx, po);
     await recordPurchasingEvent(tx, {
       subjectType: "PURCHASE_ORDER",
       subjectId: po.id,
       action: "purchase_order.line_updated",
       actor,
-      details: { lineId: line.id, variantGid: line.shopifyVariantId, fields },
+      details: { lineId: line.id, variantGid: line.shopifyVariantId, fields, ...approval },
     });
   }, PURCHASE_ORDER_TRANSACTION);
 }
@@ -947,13 +953,13 @@ export async function removePurchaseOrderLine(
     const line = requireLine(po, lineId);
     await tx.pOLineItem.delete({ where: { id: line.id } });
     await bumpVersion(tx, po.id);
-    await persistAllocation(tx, po.id);
+    const approval = await settleEdit(tx, po);
     await recordPurchasingEvent(tx, {
       subjectType: "PURCHASE_ORDER",
       subjectId: po.id,
       action: "purchase_order.line_removed",
       actor,
-      details: { variantGid: line.shopifyVariantId, quantity: line.orderedQty },
+      details: { variantGid: line.shopifyVariantId, quantity: line.orderedQty, ...approval },
     });
   }, PURCHASE_ORDER_TRANSACTION);
 }
@@ -990,7 +996,7 @@ export async function setLineCancelledQuantity(
     await assertNoReceiptInFlight(tx, po.id);
     await tx.pOLineItem.update({ where: { id: line.id }, data: { cancelledQty } });
     await bumpVersion(tx, po.id);
-    await persistAllocation(tx, po.id);
+    const approval = await settleEdit(tx, po);
     await recordPurchasingEvent(tx, {
       subjectType: "PURCHASE_ORDER",
       subjectId: po.id,
@@ -1001,6 +1007,7 @@ export async function setLineCancelledQuantity(
         variantGid: line.shopifyVariantId,
         cancelledQty,
         previousCancelledQty: line.cancelledQty,
+        ...approval,
       },
     });
   }, PURCHASE_ORDER_TRANSACTION);
@@ -1077,7 +1084,7 @@ export async function replacePurchaseOrderCharges(
         ...(unchanged ? {} : { version: { increment: 1 } }),
       },
     });
-    await persistAllocation(tx, po.id);
+    const approval = await settleEdit(tx, po);
     if (!unchanged) {
       await recordPurchasingEvent(tx, {
         subjectType: "PURCHASE_ORDER",
@@ -1087,6 +1094,7 @@ export async function replacePurchaseOrderCharges(
         details: {
           chargeCount: input.charges.length,
           landedCostMethod: input.landedCostMethod,
+          ...approval,
         },
       });
     }
@@ -1103,6 +1111,17 @@ export const TRANSITION_EVENTS: Record<Exclude<PurchaseOrderAction, "delete">, s
   archive: "purchase_order.archived",
   unarchive: "purchase_order.unarchived",
 };
+
+/**
+ * Opens the forecast rows that went on an order which no longer stands, so
+ * they can be ordered again and never name a later order given its number.
+ */
+async function releaseForecastRows(tx: TenantDb, purchaseOrderId: string): Promise<void> {
+  await tx.replenishmentWorksheetLine.updateMany({
+    where: { purchaseOrderId },
+    data: { purchaseOrderId: null, purchaseOrderNumber: null },
+  });
+}
 
 function toStateError(error: unknown): never {
   if (error instanceof PurchaseOrderStateError) {
@@ -1142,6 +1161,9 @@ export async function transitionPurchaseOrder(
           "Add at least one product before sending or ordering.",
         );
       }
+      if (needsApproval(po, await getApprovalPolicy(tx)) && !isApproved(po)) {
+        throw new PurchasingError("invalid_state", NEEDS_APPROVAL_MESSAGE);
+      }
       // A duplicate or an old draft can point at a location closed since.
       if (po.status === "DRAFT") pickActiveLocation(locations, po.locationId);
       if (po.issuedOn === null && options.today) {
@@ -1153,7 +1175,12 @@ export async function transitionPurchaseOrder(
       data.sentVersion = po.version;
     }
     if (action === "markOrdered") data.orderedAt = now;
-    if (action === "cancel") data.cancelledAt = now;
+    if (action === "cancel") {
+      data.cancelledAt = now;
+      await releaseForecastRows(tx, po.id);
+      // Ordering the same rows again must make a new order, not find this one.
+      if (po.creationKey?.startsWith("replenishment:")) data.creationKey = null;
+    }
     if (action === "close") data.closedAt = now;
     if (action === "archive") data.archivedAt = now;
     if (action === "unarchive") data.archivedAt = null;
@@ -1190,6 +1217,7 @@ export async function deletePurchaseOrderDraft(
     } catch (error) {
       toStateError(error);
     }
+    await releaseForecastRows(tx, po.id);
     await tx.purchaseOrder.delete({ where: { id: po.id } });
     await recordPurchasingEvent(tx, {
       subjectType: "PURCHASE_ORDER",

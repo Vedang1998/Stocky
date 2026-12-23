@@ -222,6 +222,54 @@ describe("tenant-bound database contract (PR 2)", () => {
     expect(await dbA.supplierSkuMapping.count()).toBe(3);
   });
 
+  it("child-model createMany does not take one model's owned id for another model's (S274-1)", async () => {
+    // A caller may choose a row's id, so shop A can give its supplier the id
+    // of shop B's purchase order.
+    const supplierB = await dbB.supplier.create({ data: { name: "Other" } });
+    const foreignOrder = await dbB.purchaseOrder.create({
+      data: { supplierId: supplierB.id, locationId: "loc" },
+    });
+    const own = await dbA.supplier.create({
+      data: { id: foreignOrder.id, name: "Acme" },
+    });
+    expect(own.id).toBe(foreignOrder.id);
+
+    await expect(
+      dbA.leadTimeSnapshot.createMany({
+        data: [
+          {
+            supplierId: own.id,
+            purchaseOrderId: foreignOrder.id,
+            leadTimeDays: 3,
+          },
+        ],
+      }),
+    ).rejects.toMatchObject({ code: "foreign_parent" });
+    expect(await dbA.leadTimeSnapshot.count()).toBe(0);
+  });
+
+  it("child-model createMany checks a parent again in the next call and for the next shop (S274-1)", async () => {
+    const own = await dbA.supplier.create({ data: { name: "Acme" } });
+    const mapping = (n: number) => ({
+      supplierId: own.id,
+      shopifyVariantId: `gid://shopify/ProductVariant/${n}`,
+    });
+    expect(
+      (await dbA.supplierSkuMapping.createMany({ data: [mapping(1)] })).count,
+    ).toBe(1);
+
+    await expect(
+      dbB.supplierSkuMapping.createMany({ data: [mapping(2)] }),
+    ).rejects.toMatchObject({ code: "foreign_parent" });
+    expect(await dbB.supplierSkuMapping.count()).toBe(0);
+
+    // The same shop after the parent is gone: the earlier check must not count.
+    await dbA.supplier.delete({ where: { id: own.id } });
+    await expect(
+      dbA.supplierSkuMapping.createMany({ data: [mapping(3)] }),
+    ).rejects.toMatchObject({ code: "foreign_parent" });
+  });
+
   it("update cannot assign a different shopId", async () => {
     const row = await dbA.supplier.create({ data: { name: "Acme" } });
     await expect(

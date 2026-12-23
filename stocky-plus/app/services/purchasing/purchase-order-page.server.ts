@@ -6,6 +6,7 @@
 import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
 import { isInventoryWriteEnabled } from "../../lib/feature-flags.server";
 import { describePurchasingEvent } from "../../lib/purchasing/history";
+import { awaitsApproval } from "../../lib/purchasing/order-page";
 import {
   ALLOCATION_METHOD_LABELS,
   ALLOCATION_METHODS,
@@ -17,9 +18,8 @@ import {
   requirePlanFor,
 } from "../inventory-writes/plan-access.server";
 import { purchaseOrderPlanStep } from "../inventory-writes/plan-steps";
-import type { AdminGraphQLClient } from "../shopify-gql.server";
-import type { TenantDb } from "../../tenant/tenant-db.server";
 import { actionFailure } from "./action-result.server";
+import type { PurchasingContext } from "./actor.server";
 import { purchaseOrderPdfParts, supplierEmailHref } from "./documents.server";
 import { PurchasingError } from "./errors";
 import { listPurchasingEvents } from "./events.server";
@@ -33,13 +33,11 @@ import { searchVariants, variantDisplayName } from "./variants.server";
 const HISTORY_LENGTH = 30;
 
 export async function loadPurchaseOrderPage({
-  admin,
-  db,
+  context: { admin, db, actor },
   request,
   params,
 }: {
-  admin: AdminGraphQLClient;
-  db: TenantDb;
+  context: PurchasingContext;
   request: LoaderFunctionArgs["request"];
   params: LoaderFunctionArgs["params"];
 }) {
@@ -51,6 +49,7 @@ export async function loadPurchaseOrderPage({
     admin,
     today: profile.today,
     shopCurrency: profile.currencyCode,
+    viewer: actor,
   }).catch((error: unknown) => {
     if (error instanceof PurchasingError && error.code === "not_found") {
       throw new Response("Purchase order not found", { status: 404 });
@@ -101,7 +100,7 @@ export async function loadPurchaseOrderPage({
     timeZone: profile.ianaTimezone,
     shopCurrency: profile.currencyCode,
     emailHref:
-      order.status === "CANCELLED"
+      order.status === "CANCELLED" || awaitsApproval(order)
         ? null
         : supplierEmailHref(order, profile.name),
     pdfParts: purchaseOrderPdfParts(order),

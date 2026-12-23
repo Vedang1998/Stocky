@@ -1,4 +1,4 @@
-import { memo, useEffect, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import { useFetcher } from "react-router";
 import { leftOutText } from "../../lib/analytics/recent-sales";
 import { formatMoney, MISSING_VALUE } from "../../lib/decimal-format";
@@ -32,19 +32,18 @@ export type LineSalesState = LineSalesRead | "loading" | "failed";
 
 /**
  * Recent sales of the order's products, asked for once the page is open and
- * again only when its products change. The earlier numbers stay until the new
- * ones arrive.
+ * again when a product is added. The earlier numbers stay until the new ones
+ * arrive.
  */
-export function useLineSales(order: PurchaseOrderView): LineSalesState {
+export function useLineSales({ id, lines }: PurchaseOrderView): LineSalesState {
   const { data, load } = useFetcher<typeof clientLoader>();
-  const { id, lines } = order;
-  const products = [...new Set(lines.map((line) => line.variantGid))]
-    .sort()
-    .join();
+  const asked = useRef<ReadonlySet<string>>(new Set());
   useEffect(() => {
-    if (products) void load(`/app/purchase-orders/${id}/sales`);
-  }, [id, products, load]);
-  return data === undefined ? "loading" : (data ?? "failed");
+    if (lines.every((line) => asked.current.has(line.variantGid))) return;
+    asked.current = new Set(lines.map((line) => line.variantGid));
+    void load(`/app/purchase-orders/${id}/sales`);
+  }, [id, lines, load]);
+  return data ?? "loading";
 }
 
 type OrderLinesProps = {

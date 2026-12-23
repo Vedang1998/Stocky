@@ -9,7 +9,7 @@ import { requireAdminTenant } from "../tenant/require-admin-tenant.server";
 import { AnalyticsPrerequisiteError } from "../lib/analytics/errors";
 import { loadLowStockPreview } from "../lib/analytics/low-stock.server";
 import { describeWorksheetLimits } from "../lib/analytics/worksheet-limits";
-import { DEFAULT_OVERSTOCK_COVER_DAYS } from "../lib/reports/overstock-report";
+import { DEFAULT_OVERSTOCK_COVER_DAYS } from "../lib/reports/overstock-days";
 import { loadOverdueOrdersPreview } from "../lib/analytics/overdue-orders.server";
 import {
   activityWindow,
@@ -290,20 +290,20 @@ export default function Dashboard() {
         {!lowStock.hasWorksheet ? (
           <s-paragraph>
             Nothing to show yet. Low stock comes from the replenishment
-            worksheet, so{" "}
-            <s-link href="/app/replenishment">create a worksheet</s-link> to see
+            forecast, so{" "}
+            <s-link href="/app/replenishment/live">run a forecast</s-link> to see
             which variants are low or out of stock.
           </s-paragraph>
         ) : lowStock.lines.length === 0 ? (
           <s-paragraph>
-            Nothing is low or out of stock on the worksheet from{" "}
+            Nothing is low or out of stock in the forecast from{" "}
             {formatAge(lowStock.generatedAt, now) ?? "earlier"}.
           </s-paragraph>
         ) : (
           <>
             <s-paragraph>
               {lowStock.outOfStockCount} out of stock, {lowStock.lowCount} low,
-              from the replenishment worksheet created{" "}
+              from the forecast run{" "}
               {formatAge(lowStock.generatedAt, now) ?? "earlier"}.
             </s-paragraph>
             <s-table>
@@ -439,7 +439,7 @@ export default function Dashboard() {
       <s-section slot="aside" heading="Quick links">
         <s-unordered-list>
           <s-list-item>
-            <s-link href="/app/replenishment">Replenishment</s-link>
+            <s-link href="/app/replenishment/live">Replenishment</s-link>
           </s-list-item>
           <s-list-item>
             <s-link href="/app/purchase-orders">Purchase orders</s-link>

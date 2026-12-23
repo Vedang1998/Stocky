@@ -182,3 +182,26 @@ describe("readBoundedBytes", () => {
     await expect(readBoundedBytes(new Request(URL_), -1)).rejects.toThrow(RangeError);
   });
 });
+
+describe("a request without a body", () => {
+  it("is empty whatever length its headers declare", async () => {
+    const request = new Request(URL_, {
+      method: "GET",
+      headers: { "content-length": String(WEBHOOK_MAX_BODY_BYTES + 1) },
+    });
+
+    expect(await readBoundedBytes(request, WEBHOOK_MAX_BODY_BYTES)).toEqual(
+      new Uint8Array(0),
+    );
+  });
+
+  it("still refuses a body whose declared length is over the limit", async () => {
+    const request = new Request(URL_, {
+      method: "POST",
+      headers: { "content-length": String(WEBHOOK_MAX_BODY_BYTES + 1) },
+      body: "x",
+    });
+
+    expect(await readBoundedBytes(request, WEBHOOK_MAX_BODY_BYTES)).toBeNull();
+  });
+});

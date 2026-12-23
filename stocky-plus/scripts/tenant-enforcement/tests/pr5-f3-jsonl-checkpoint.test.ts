@@ -634,7 +634,6 @@ describe("PR5-F3 JSONL completeness through catalog-sync", () => {
       admin,
       durableJobId: "catalog-job",
       correlationId: input.correlationId,
-      durableAttemptCount: 0,
       canonicalBatchSize: 32,
       canonicalConcurrency: 50,
     });
@@ -644,7 +643,6 @@ describe("PR5-F3 JSONL completeness through catalog-sync", () => {
       admin,
       durableJobId: "catalog-job",
       correlationId: input.correlationId,
-      durableAttemptCount: 0,
       canonicalBatchSize: 32,
       canonicalConcurrency: 50,
     });
@@ -780,7 +778,6 @@ describe("PR5-F3 JSONL completeness through catalog-sync", () => {
         admin,
         durableJobId: "catalog-job",
         correlationId,
-        durableAttemptCount: 0,
         canonicalBatchSize: 32,
         canonicalConcurrency: 50,
       });
@@ -844,7 +841,6 @@ describe("PR5-F3 JSONL completeness through catalog-sync", () => {
       admin,
       durableJobId: "catalog-job",
       correlationId,
-      durableAttemptCount: 0,
       canonicalBatchSize: 32,
       canonicalConcurrency: 50,
     });

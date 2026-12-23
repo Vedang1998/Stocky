@@ -28,15 +28,15 @@ import {
 import { ReceiptsSection } from "../components/purchasing/ReceiptsSection";
 import { pageActions, pendingConfirmation } from "../lib/purchasing/order-page";
 import { finishingWithoutPlan } from "../lib/purchasing/status";
+import { requirePurchasingContext } from "../services/purchasing/actor.server";
 import {
   loadPurchaseOrderPage,
   purchaseOrderPageAction,
 } from "../services/purchasing/purchase-order-page.server";
-import { requireAdminTenant } from "../tenant/require-admin-tenant.server";
 
 export const loader = async ({ request, params }: LoaderFunctionArgs) => {
-  const { admin, db } = await requireAdminTenant({ request, params });
-  return loadPurchaseOrderPage({ admin, db, request, params });
+  const context = await requirePurchasingContext({ request, params });
+  return loadPurchaseOrderPage({ context, request, params });
 };
 
 export const action = (args: ActionFunctionArgs) =>

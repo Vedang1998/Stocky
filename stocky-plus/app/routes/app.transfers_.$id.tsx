@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import type {
   ActionFunctionArgs,
   HeadersFunction,
@@ -12,10 +12,12 @@ import {
 } from "react-router";
 import { boundary } from "@shopify/shopify-app-react-router/server";
 import { ActionFeedback } from "../components/ActionFeedback";
+import { ScanResults } from "../components/ScanResults";
 import { PlanRequiredBanner } from "../components/PlanRequiredBanner";
 import { isInventoryWriteEnabled } from "../lib/feature-flags.server";
 import { partLabel, partQuery, pdfPartCount } from "../lib/pdf/parts";
 import { submitOnEnter } from "../lib/submit-on-enter";
+import { useScanQueue } from "../lib/use-scan-queue";
 import { requireAdminTenant } from "../tenant/require-admin-tenant.server";
 import {
   requireAdminTenantWithActor,
@@ -646,6 +648,9 @@ function ItemCell({ line }: { line: TransferLineView }) {
   );
 }
 
+/** Part buttons the title bar holds before the parts fold into the card. */
+const MAX_HEADER_PARTS = 1;
+
 export default function TransferDetail() {
   const {
     transfer,
@@ -663,7 +668,11 @@ export default function TransferDetail() {
     writesEnabled,
   } = useLoaderData<typeof loader>();
   const actionData = useActionData<typeof action>();
-  const busy = useNavigation().state !== "idle";
+  const scan = useScanQueue();
+  const navigating = useNavigation().state !== "idle";
+  // The page's other buttons wait for the scans being saved; the scan forms
+  // themselves keep taking codes.
+  const busy = navigating || scan.busy;
   // Nothing is submitted twice, and without an active plan nothing new is
   // started. A transfer already under way can still be counted in, closed
   // or cancelled without one (owner decision 2026-12-11): the steps the
@@ -709,17 +718,8 @@ export default function TransferDetail() {
     actionData && "blocker" in actionData
       ? actionData.blocker === "SOURCE_SHORT"
       : false;
-  const scannedAt =
-    actionData && "scannedAt" in actionData ? actionData.scannedAt : undefined;
   const pastedItems =
     actionData && "items" in actionData ? (actionData.items ?? "") : "";
-
-  // A scanner sends one code after another: the field is emptied and focused
-  // again after every scan so the next code lands in it.
-  const scanField = useRef<HTMLElementTagNameMap["s-text-field"]>(null);
-  useEffect(() => {
-    if (scannedAt !== undefined) scanField.current?.focus();
-  }, [scannedAt]);
 
   const view = (
     change: Partial<{ filter: TransferLineFilter; page: number }>,
@@ -729,6 +729,9 @@ export default function TransferDetail() {
   // A long transfer prints as several documents; one button for each.
   const partCount = pdfPartCount(totals.lineCount);
   const paperParts = Array.from({ length: partCount }, (_, index) => index + 1);
+  // A long transfer would fill the title bar with part buttons; its parts are
+  // listed in the Transfer card instead.
+  const foldParts = partCount > MAX_HEADER_PARTS;
 
   const count = (units: number) => units.toLocaleString("en-US");
   // The counts that matter once a transfer has shipped, as tiles; the rarer
@@ -765,6 +768,7 @@ export default function TransferDetail() {
       {totals.lineCount > 0 && (
         <>
           {draft &&
+            !foldParts &&
             paperParts.map((part) => (
               <s-button
                 key={`pick-list-${part}`}
@@ -776,17 +780,18 @@ export default function TransferDetail() {
                 Print pick list{partLabel(part, partCount)} (PDF)
               </s-button>
             ))}
-          {paperParts.map((part) => (
-            <s-button
-              key={`document-${part}`}
-              slot="secondary-actions"
-              href={`/app/transfers/${transfer.id}/document${partQuery(part, partCount)}`}
-              target="_blank"
-              variant="secondary"
-            >
-              Print transfer document{partLabel(part, partCount)} (PDF)
-            </s-button>
-          ))}
+          {!foldParts &&
+            paperParts.map((part) => (
+              <s-button
+                key={`document-${part}`}
+                slot="secondary-actions"
+                href={`/app/transfers/${transfer.id}/document${partQuery(part, partCount)}`}
+                target="_blank"
+                variant="secondary"
+              >
+                Print transfer document{partLabel(part, partCount)} (PDF)
+              </s-button>
+            ))}
           <s-button
             slot="secondary-actions"
             href={`/app/transfers/${transfer.id}/export`}
@@ -852,6 +857,17 @@ export default function TransferDetail() {
         </s-banner>
       )}
       <ActionFeedback data={actionData} errorHeading="Transfer issue" />
+      {!draft && !receivable && (
+        <ScanResults
+          pending={scan.pending}
+          refused={scan.shown.refused}
+          last={scan.shown.last}
+          onClear={scan.clearRefused}
+          leftOver={scan.leftOver}
+          onClearLeftOver={scan.clearLeftOver}
+          leaving={scan.leaving}
+        />
+      )}
 
       <s-section heading="Transfer">
         <s-stack direction="block" gap="small">
@@ -931,17 +947,43 @@ export default function TransferDetail() {
             </>
           )}
           {valueLine && <s-text>{valueLine}</s-text>}
+          {foldParts && totals.lineCount > 0 && (
+            <details>
+              <summary>Print in {partCount} parts (PDF)</summary>
+              <s-stack direction="block" gap="small-200">
+                {paperParts.flatMap((part) => [
+                  ...(draft
+                    ? [
+                        <s-link
+                          key={`pick-list-${part}`}
+                          href={`/app/transfers/${transfer.id}/pick-list${partQuery(part, partCount)}`}
+                          target="_blank"
+                        >
+                          Print pick list{partLabel(part, partCount)} (PDF)
+                        </s-link>,
+                      ]
+                    : []),
+                  <s-link
+                    key={`document-${part}`}
+                    href={`/app/transfers/${transfer.id}/document${partQuery(part, partCount)}`}
+                    target="_blank"
+                  >
+                    Print transfer document{partLabel(part, partCount)} (PDF)
+                  </s-link>,
+                ])}
+              </s-stack>
+            </details>
+          )}
         </s-stack>
       </s-section>
 
       {draft && (
         <s-section heading="Add items">
           <s-stack direction="block" gap="base">
-            <Form method="post" onKeyDown={onEnter} key={scannedAt ?? 0}>
+            <Form method="post" onKeyDown={onEnter} onSubmit={scan.onSubmit}>
               <input type="hidden" name="intent" value="addItem" />
               <s-stack direction="inline" gap="base" alignItems="end">
                 <s-text-field
-                  ref={scanField}
                   label="Barcode or SKU"
                   name="code"
                   autocomplete="off"
@@ -956,12 +998,21 @@ export default function TransferDetail() {
                 <s-button
                   type="submit"
                   variant="primary"
-                  {...disabledWhen(locked)}
+                  {...disabledWhen(navigating || !planActive)}
                 >
                   Add
                 </s-button>
               </s-stack>
             </Form>
+            <ScanResults
+              pending={scan.pending}
+              refused={scan.shown.refused}
+              last={scan.shown.last}
+              onClear={scan.clearRefused}
+              leftOver={scan.leftOver}
+              onClearLeftOver={scan.clearLeftOver}
+              leaving={scan.leaving}
+            />
             <s-text color="subdued">
               Each scan adds its units to the item&apos;s line on the transfer.
             </s-text>
@@ -1001,12 +1052,11 @@ export default function TransferDetail() {
             <Form
               method="post"
               onKeyDown={enterFor("scan")}
-              key={scannedAt ?? 0}
+              onSubmit={scan.onSubmit}
             >
               <input type="hidden" name="intent" value="scan" />
               <s-stack direction="inline" gap="base" alignItems="end">
                 <s-text-field
-                  ref={scanField}
                   label="Barcode or SKU"
                   name="code"
                   autocomplete="off"
@@ -1021,12 +1071,21 @@ export default function TransferDetail() {
                 <s-button
                   type="submit"
                   variant="primary"
-                  {...disabledWhen(lockedFor("scan"))}
+                  {...disabledWhen(navigating || !stepOpen("scan"))}
                 >
                   Count in
                 </s-button>
               </s-stack>
             </Form>
+            <ScanResults
+              pending={scan.pending}
+              refused={scan.shown.refused}
+              last={scan.shown.last}
+              onClear={scan.clearRefused}
+              leftOver={scan.leftOver}
+              onClearLeftOver={scan.clearLeftOver}
+              leaving={scan.leaving}
+            />
             <s-text color="subdued">
               Scanning counts units in at {destinationName}. Nothing changes in
               Shopify until the receipt is posted.

@@ -111,53 +111,36 @@ describe("PurchaseOrderDetailsForm", () => {
     expect(html).toContain('<input type="hidden" name="version" value="3"/>');
     expect(html).not.toContain('name="version" value="4"');
   });
-
-  it("keeps what was typed when the same field was changed by someone else", () => {
-    hooks.states = [];
-    const paymentTermsWith = (paymentTerms: string) =>
-      renderDirectly(() =>
-        PurchaseOrderDetailsForm({
-          order: { ...order, header: { ...order.header, paymentTerms } },
-          shopCurrency: "USD",
-          fieldErrors: {},
-          failed: true,
-          editedVersion: 4,
-        }),
-      ).find(({ props }) => props.name === "paymentTerms")?.props.value;
-    expect(paymentTermsWith("Net 30")).toBe("Net 30");
-    // React writes a changed value into the field, over the merchant's text.
-    expect(paymentTermsWith("Net 15")).toBe("Net 30");
-  });
 });
 
 describe("PurchaseOrderDetailsPanel", () => {
-  type Shown = {
-    editedVersion: number | null;
-    discard: () => void;
-    click: (button: string) => void;
-  };
+  type Save = Parameters<typeof PurchaseOrderDetailsPanel>[0]["result"];
+  const saveDetails = (ok: boolean): Save =>
+    ok
+      ? { ok, intent: "saveDetails", notice: "Details saved." }
+      : { ok, intent: "saveDetails", error: "Changed", fieldErrors: {} };
 
   /** The panel as the page renders it again and again, keeping its state. */
   function openPanel() {
     hooks.states = [];
-    return (version: number, failed: boolean): Shown => {
+    return (version: number, result?: Save, notes = "") => {
       const render = () =>
         renderDirectly(() =>
           PurchaseOrderDetailsPanel({
-            order: { ...order, version },
+            order: { ...order, version, header: { ...order.header, notes } },
             shopCurrency: "USD",
             fieldErrors: {},
-            failed,
+            result,
           }),
         );
       // React renders again until a render sets no state.
       render();
       const shown = render();
-      const form = shown.find(({ type }) => type === PurchaseOrderDetailsForm);
+      const form = shown.find(({ type }) => type === PurchaseOrderDetailsForm)
+        ?.props as Parameters<typeof PurchaseOrderDetailsForm>[0] | undefined;
       return {
-        editedVersion: (form?.props.editedVersion as number) ?? null,
-        discard: () => (form?.props.onDiscard as () => void)(),
-        click: (label) => {
+        form,
+        click: (label: string) => {
           const button = shown.find(({ props }) => props.children === label);
           if (!button) throw new Error(`No "${label}" button`);
           (button.props.onClick as () => void)();
@@ -166,30 +149,51 @@ describe("PurchaseOrderDetailsPanel", () => {
     };
   }
 
-  it("closes after a save and stays open, on its version, after a refused one", () => {
+  it("stays open after a refused save, with the values and version it was opened on", () => {
     const panel = openPanel();
-    expect(panel(4, false).editedVersion).toBeNull();
-    panel(4, false).click("Edit details");
-    expect(panel(4, false).editedVersion).toBe(4);
-    // Another person changed the order (4 -> 5), so this save is refused.
-    expect(panel(5, true).editedVersion).toBe(4);
-    panel(5, true).discard();
-    expect(panel(5, true).editedVersion).toBe(5);
-    // Saved (5 -> 6).
-    expect(panel(6, false).editedVersion).toBeNull();
+    expect(panel(4, undefined, "old").form).toBeUndefined();
+    panel(4, undefined, "old").click("Edit details");
+    // Another person changed the version and the same field (4 -> 5). React
+    // would write a changed value into the field, over the merchant's text.
+    const refused = saveDetails(false);
+    expect(panel(5, refused, "theirs").form).toMatchObject({
+      editedVersion: 4,
+      order: { header: { notes: "old" } },
+    });
+    panel(5, refused, "theirs").form?.onDiscard?.();
+    expect(panel(5, refused, "theirs").form).toMatchObject({
+      editedVersion: 5,
+      order: { header: { notes: "theirs" } },
+    });
+    expect(panel(6, saveDetails(true)).form).toBeUndefined();
   });
 
   it("starts from the reloaded order when closed and opened again after a refused save (R326-2)", () => {
     const panel = openPanel();
-    panel(4, false).click("Edit details");
-    expect(panel(5, true).editedVersion).toBe(4);
-    panel(5, true).click("Close without saving");
-    expect(panel(5, true).editedVersion).toBeNull();
-    panel(5, true).click("Edit details");
-    expect(panel(5, true).editedVersion).toBe(5);
+    const refused = saveDetails(false);
+    panel(4).click("Edit details");
+    expect(panel(5, refused).form?.editedVersion).toBe(4);
+    panel(5, refused).click("Close without saving");
+    expect(panel(5, refused).form).toBeUndefined();
+    panel(5, refused).click("Edit details");
+    expect(panel(5, refused).form?.editedVersion).toBe(5);
   });
 
-  it("opens on a page that loads with the save refused", () => {
-    expect(openPanel()(4, true).editedVersion).toBe(4);
+  it("closes after a save that leaves the version as it is, and opens again on what was saved", () => {
+    const panel = openPanel();
+    panel(4, undefined, "old").click("Edit details");
+    const saved = saveDetails(true);
+    expect(panel(4, saved, "new").form).toBeUndefined();
+    panel(4, saved, "new").click("Edit details");
+    expect(panel(4, saved, "new").form?.order.header.notes).toBe("new");
+  });
+
+  it("closes when another change moves the order on, and opens on a page that loads with the save refused", () => {
+    const panel = openPanel();
+    panel(4).click("Edit details");
+    expect(
+      panel(5, { ok: true, intent: "addLine", notice: "Added." }).form,
+    ).toBeUndefined();
+    expect(openPanel()(4, saveDetails(false)).form?.editedVersion).toBe(4);
   });
 });

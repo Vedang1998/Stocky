@@ -147,7 +147,8 @@ function purchaseOrderSteps(intent: string): Write[] {
 
 /**
  * Steps that finish an order already sent or ordered: receiving a delivery,
- * finishing a receipt Shopify has not confirmed, closing short, cancelling.
+ * finishing a receipt Shopify has not confirmed, approving, closing short,
+ * cancelling.
  * The services behind them refuse an order in the wrong status.
  */
 const FINISHING: Write[] = [
@@ -157,7 +158,7 @@ const FINISHING: Write[] = [
     params: { id: "po-1" },
     fields: { idempotencyKey: "key-2" },
   },
-  ...["resumeReceipt", "close", "cancel"].flatMap((intent) =>
+  ...["resumeReceipt", "approve", "close", "cancel"].flatMap((intent) =>
     purchaseOrderSteps(intent),
   ),
 ];

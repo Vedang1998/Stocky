@@ -3,6 +3,7 @@ import { destinationName, formatDay } from "../../lib/purchasing/display";
 import type { FieldErrors } from "../../lib/purchasing/form-input";
 import { submitOnEnter } from "../../lib/submit-on-enter";
 import { SaveBarForm } from "../SaveBarForm";
+import type { PurchasingActionResult } from "../../services/purchasing/action-result.server";
 import type { PurchaseOrderView } from "../../services/purchasing/purchase-order-view.server";
 
 type HeaderKey = keyof PurchaseOrderView["header"];
@@ -84,9 +85,8 @@ function ReadOnlyDetails({ order }: { order: PurchaseOrderView }) {
   );
 }
 
-/** Render it with the edited version as its key. */
 export function PurchaseOrderDetailsForm({
-  order: loadedOrder,
+  order,
   shopCurrency,
   fieldErrors,
   failed,
@@ -103,9 +103,6 @@ export function PurchaseOrderDetailsForm({
   /** The save bar's Discard: start over from the order as loaded. */
   onDiscard?: () => void;
 }) {
-  // The order as this form opened on it. When someone else changed a field
-  // being edited, the reloaded order would put their value over what was typed.
-  const [order] = useState(loadedOrder);
   if (!order.permissions.editHeader) {
     return (
       <s-section heading="Details">
@@ -227,35 +224,44 @@ export function PurchaseOrderDetailsForm({
 }
 
 /**
- * The details as a summary that opens into the form. The form is open for the
- * order version it was opened on: a saved change is a new version, which closes
- * it, and a refused save keeps the version and so the form and what was typed.
+ * The details as a summary that opens into the form. The form works on the
+ * order as it was when opened, so a refused save keeps what was typed and the
+ * version it was typed on, whatever someone else changed meanwhile. A saved
+ * change closes it, and so does any other change to the order.
  */
-export function PurchaseOrderDetailsPanel(
-  props: Omit<
-    Parameters<typeof PurchaseOrderDetailsForm>[0],
-    "editedVersion" | "onDiscard"
-  >,
-) {
-  const { order, failed } = props;
+export function PurchaseOrderDetailsPanel({
+  order,
+  result,
+  ...form
+}: {
+  order: PurchaseOrderView;
+  shopCurrency: string | null;
+  fieldErrors: FieldErrors;
+  /** The page's last action result. */
+  result: PurchasingActionResult | undefined;
+}) {
   const { editHeader } = order.permissions;
-  const { version, release } = useEditedVersion(order.version, failed);
-  const [openVersion, setOpenVersion] = useState(failed ? version : null);
-  /** Start from the order as loaded, not from the version a save was refused on. */
-  const startOver = (stayOpen: boolean) => {
-    release();
-    setOpenVersion(stayOpen ? order.version : null);
-  };
-  if (openVersion === version && editHeader) {
+  const saved = result?.intent === "saveDetails" && result.ok;
+  const failed = result?.intent === "saveDetails" && !result.ok;
+  const [opened, setOpened] = useState(failed ? order : null);
+  // Some details are not part of the version, so a save is known by its result.
+  const [seenResult, setSeenResult] = useState(result);
+  if (result !== seenResult) {
+    setSeenResult(result);
+    if (saved) setOpened(null);
+  }
+  if (editHeader && opened && (failed || opened.version === order.version)) {
     return (
       <>
         <PurchaseOrderDetailsForm
-          key={version}
-          {...props}
-          editedVersion={version}
-          onDiscard={() => startOver(true)}
+          key={opened.version}
+          {...form}
+          order={opened}
+          failed={failed}
+          editedVersion={opened.version}
+          onDiscard={() => setOpened(order)}
         />
-        <s-button variant="tertiary" onClick={() => startOver(false)}>
+        <s-button variant="tertiary" onClick={() => setOpened(null)}>
           Close without saving
         </s-button>
       </>
@@ -266,7 +272,7 @@ export function PurchaseOrderDetailsPanel(
       <s-stack direction="block" gap="base">
         <ReadOnlyDetails order={order} />
         {editHeader && (
-          <s-button onClick={() => startOver(true)}>Edit details</s-button>
+          <s-button onClick={() => setOpened(order)}>Edit details</s-button>
         )}
       </s-stack>
     </s-section>

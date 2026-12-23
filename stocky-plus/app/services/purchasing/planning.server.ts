@@ -4,7 +4,7 @@
  */
 import type { Supplier, SupplierSkuMapping } from "@prisma/client";
 import type { TenantDb } from "../../tenant/tenant-db.server";
-import { INCOMING_STATUSES } from "../../lib/purchasing/status";
+import { INCOMING_STATUSES, OPEN_STATUSES } from "../../lib/purchasing/status";
 import { isLocationGid } from "./locations.server";
 import { remainingQuantity } from "./purchase-order-records.server";
 import { assertVariantGids } from "./variants.server";
@@ -106,6 +106,49 @@ export async function getIncomingQuantities(
     }
   }
   return incoming;
+}
+
+/**
+ * The numbers of the open purchase orders, drafts included, that still have
+ * units to come for each variant, oldest order first. Unlike incoming stock
+ * this counts drafts, so a buyer sees what is already being ordered.
+ */
+export async function getOpenOrderNumbers(
+  db: TenantDb,
+  variantGids: readonly string[],
+): Promise<Record<string, string[]>> {
+  const numbers: Record<string, string[]> = {};
+  if (variantGids.length === 0) return numbers;
+  assertVariantGids([...variantGids]);
+  const orders: Array<{ id: string; poNumber: string | null; lineItems: IncomingLine[] }> =
+    await db.purchaseOrder.findMany({
+      where: {
+        status: { in: [...OPEN_STATUSES] },
+        archivedAt: null,
+        lineItems: { some: { shopifyVariantId: { in: [...variantGids] } } },
+      },
+      orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+      select: {
+        id: true,
+        poNumber: true,
+        lineItems: {
+          where: { shopifyVariantId: { in: [...variantGids] } },
+          select: {
+            shopifyVariantId: true,
+            orderedQty: true,
+            receivedQty: true,
+            cancelledQty: true,
+          },
+        },
+      },
+    });
+  for (const order of orders) {
+    const waiting = order.lineItems.filter((line) => remainingQuantity(line) > 0);
+    for (const variantGid of new Set(waiting.map((line) => line.shopifyVariantId))) {
+      (numbers[variantGid] ??= []).push(order.poNumber ?? order.id);
+    }
+  }
+  return numbers;
 }
 
 function leadTimeFor(

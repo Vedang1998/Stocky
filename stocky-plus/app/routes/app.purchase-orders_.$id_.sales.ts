@@ -17,13 +17,10 @@ import { requireAdminTenant } from "../tenant/require-admin-tenant.server";
  */
 export const loader = async ({ request, params }: LoaderFunctionArgs) => {
   const { admin, tenant, db } = await requireAdminTenant({ request, params });
-  const [{ ianaTimezone }, { installedAt }] = await Promise.all([
-    // The page's time zone; the stored one is empty until the first order sync.
-    readShopProfile(admin),
-    readShopReportingProfile(tenant),
-  ]);
+  const { ianaTimezone, installedAt } = await readShopReportingProfile(tenant);
   return loadLineSales(db, params.id ?? "", {
-    timeZone: ianaTimezone,
+    // Stored with the first order sync; until then, ask Shopify.
+    timeZone: ianaTimezone ?? (await readShopProfile(admin)).ianaTimezone,
     installedAt,
   }).catch((error: unknown) => {
     if (error instanceof PurchasingError && error.code === "not_found") {
@@ -33,15 +30,15 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
   });
 };
 
-/** Null when the sales could not be read, which must not close the order. */
+/** A failed read is an answer, so that it never replaces the order page. */
 export async function clientLoader({
   serverLoader,
-}: ClientLoaderFunctionArgs): Promise<LineSalesRead | null> {
+}: ClientLoaderFunctionArgs): Promise<LineSalesRead | "failed"> {
   try {
     return await serverLoader<typeof loader>();
   } catch (error) {
     console.error("Recent sales not read", error);
-    return null;
+    return "failed";
   }
 }
 

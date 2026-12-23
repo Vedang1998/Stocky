@@ -69,10 +69,13 @@ export type PreflightResult = {
    * dangerous_definition_drift — policy/trigger/FK tampering
    * dangerous_privilege_drift — grants/membership/default ACL
    * repair_authorization_required — needs --acknowledge-dangerous-drift-repair
+   * policy_upgrade_pending — complete, but policies carry the previous
+   *   approved tenant predicate; apply rewrites them
    */
   driftClass?:
     | "incomplete_enforcement"
     | "known_safe_partial_state"
+    | "policy_upgrade_pending"
     | "dangerous_definition_drift"
     | "dangerous_privilege_drift"
     | "repair_authorization_required"
@@ -444,16 +447,11 @@ export async function runPreflight(
 
   // F-PR3C-07: resume/final preflight must distinguish incomplete vs dangerous drift.
   const dangerousDriftCodes: string[] = [];
-  let driftClass:
-    | "incomplete_enforcement"
-    | "known_safe_partial_state"
-    | "dangerous_definition_drift"
-    | "dangerous_privilege_drift"
-    | "repair_authorization_required"
-    | "clean" = "clean";
+  let driftClass: NonNullable<PreflightResult["driftClass"]> = "clean";
 
   if (mode === "resume" || mode === "final") {
-    const { verifyEnforcement } = await import("./verify");
+    const { SUPERSEDED_POLICY_PREDICATE_CODE, verifyEnforcement } =
+      await import("./verify");
     const {
       verifyRoles,
       collectDefaultAclFailures,
@@ -553,6 +551,11 @@ export async function runPreflight(
       driftClass = "incomplete_enforcement";
     } else if (progress.notStarted) {
       driftClass = "incomplete_enforcement";
+    } else if (
+      def.issues.some((i) => i.code === SUPERSEDED_POLICY_PREDICATE_CODE)
+    ) {
+      driftClass = "policy_upgrade_pending";
+      if (mode === "final") globalFailures.push("policy_upgrade_pending");
     } else {
       driftClass = "clean";
     }
@@ -592,6 +595,8 @@ export async function runPreflight(
       ? "Dangerous definition/privilege drift detected — re-run with --acknowledge-dangerous-drift-repair only after reviewing exact codes; verifiers remain read-only"
       : progress.partial
         ? "Partial enforcement detected — resume apply is allowed; Prisma drift gate skipped"
+        : driftClass === "policy_upgrade_pending"
+          ? "Policies carry the previous tenant predicate — enforcement apply rewrites them"
         : progress.complete
           ? "Enforcement complete — use tenant:enforcement:drift for final definition checks"
           : undefined,
