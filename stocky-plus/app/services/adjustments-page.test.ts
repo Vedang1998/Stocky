@@ -1075,7 +1075,9 @@ describe("Adjustments without an active plan", () => {
   });
 
   it("offers a product search above the Items box and keeps the typed lines", () => {
-    const html = render({ locations: [{ id: LOCATION, name: "Main" }] });
+    const html = render({
+      locations: [{ id: LOCATION, name: "Main", isActive: true }],
+    });
     const search = html.indexOf("Search by product name, SKU or barcode");
     const items = html.indexOf('name="lines"');
 
