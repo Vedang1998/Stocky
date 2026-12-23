@@ -22,7 +22,11 @@ import {
 } from "../../../app/lib/order-facts/sync/constants";
 import { enqueueOrderFactsHistory } from "../../../app/jobs/queue.server";
 import type { TenantAuthority } from "../../../app/tenant/authority.server";
-import { recordSkippedOrders } from "../../../app/lib/order-facts/sync/skipped-orders";
+import {
+  hasSkippedOrders,
+  readSkippedOrders,
+  recordSkippedOrders,
+} from "../../../app/lib/order-facts/sync/skipped-orders";
 import { operationNameOf } from "../../../app/lib/order-facts/admin-read/__tests__/mock-admin";
 import {
   D_NOW,
@@ -51,9 +55,10 @@ const PAGE_SIZE = 2;
 
 let prisma: PrismaClient;
 let shopId: string;
+let otherShopId: string;
 
 beforeAll(async () => {
-  ({ prisma, shopAId: shopId } = await setupPr6DDatabase());
+  ({ prisma, shopAId: shopId, shopBId: otherShopId } = await setupPr6DDatabase());
 }, 120_000);
 afterAll(() => prisma?.$disconnect());
 afterEach(() => vi.restoreAllMocks());
@@ -61,7 +66,7 @@ beforeEach(async () => {
   unstorable.clear();
   failNextTransaction = false;
   await prisma.syncCursor.deleteMany({ where: { shopId } });
-  await prisma.dataIssue.deleteMany({ where: { shopId } });
+  await prisma.dataIssue.deleteMany({ where: { shopId: { in: [shopId, otherShopId] } } });
   await prisma.shop.update({
     where: { id: shopId },
     data: { createdAt: INSTALLED, reinstalledAt: null },
@@ -367,23 +372,83 @@ describe("order history import", () => {
     ]);
   });
 
+  it("keeps only the orders that still cannot be stored on the list", async () => {
+    await saveOrderHistoryState(shopId, { ...NEAR_TARGET, progress: "complete", from: "2025-11-17" });
+    const [fine, broken] = ["7800", "7801"].map((name) => order(name, "2025-11-19T10:00:00Z"));
+    const shop = shopify([fine, broken]);
+    shop.malformed.add(broken.id);
+    await recordSkippedOrders({
+      shopId,
+      durableJobId: "h-earlier",
+      day: "2025-11-19",
+      orders: [fine.id, broken.id],
+    });
+    expect(await runPass(shop.admin, "h-partial")).toEqual({ status: "SUCCEEDED" });
+    expect(await stored([fine.id])).toBe(1);
+    expect(await skippedIssues()).toMatchObject([
+      { status: "OPEN", redactedEvidence: { orders: [broken.id], triedBy: "h-partial" } },
+    ]);
+    expect(await hasSkippedOrders(shopId)).toBe(true);
+
+    shop.malformed.clear();
+    expect(await runPass(shop.admin, "h-partial-2")).toEqual({ status: "SUCCEEDED" });
+    expect(await hasSkippedOrders(shopId)).toBe(false);
+  });
+
+  it("leaves another store's left-out orders alone", async () => {
+    await saveOrderHistoryState(shopId, { ...NEAR_TARGET, progress: "complete", from: "2025-11-17" });
+    const theirs = order("7900", "2025-11-19T10:00:00Z");
+    await recordSkippedOrders({
+      shopId: otherShopId,
+      durableJobId: "h-earlier",
+      day: "2025-11-19",
+      orders: [theirs.id],
+    });
+    expect(await hasSkippedOrders(shopId)).toBe(false);
+    expect(await readSkippedOrders(shopId, "h-stores")).toEqual([]);
+
+    const shop = shopify([theirs]);
+    expect(await runPass(shop.admin, "h-stores")).toEqual({ status: "SUCCEEDED" });
+    expect(shop.read).toEqual([]);
+    expect(await hasSkippedOrders(otherShopId)).toBe(true);
+  });
+
+  it("reads nothing for a store whose processing is off", async () => {
+    await nearTarget();
+    const shop = shopify([order("7950", "2025-11-19T10:00:00Z")]);
+    await prisma.shop.update({ where: { id: shopId }, data: { processingEnabled: false } });
+    try {
+      await expect(runPass(shop.admin, "h-off")).rejects.toThrow("shop_processing_disabled");
+      expect(shop.queries).toEqual([]);
+      expect(shop.read).toEqual([]);
+    } finally {
+      await prisma.shop.update({ where: { id: shopId }, data: { processingEnabled: true } });
+    }
+  });
+
   it("counts back from the start of the first import, not from when it was queued (R353-4)", async () => {
-    const run = await prisma.syncRun.create({
-      data: {
-        shopId,
-        syncDomain: ORDER_FACTS_SYNC_DOMAIN,
-        source: ORDER_FACTS_SYNC_JOB_TYPE,
-        status: "SUCCEEDED",
-        correlationId: "h-late-import",
-        createdAt: new Date("2026-01-24T10:00:00Z"),
-      },
+    const run = (status: "SUCCEEDED" | "FAILED", createdAt: string) => ({
+      shopId,
+      syncDomain: ORDER_FACTS_SYNC_DOMAIN,
+      source: ORDER_FACTS_SYNC_JOB_TYPE,
+      status,
+      correlationId: "h-late-import",
+      createdAt: new Date(createdAt),
+    });
+    await prisma.syncRun.createMany({
+      data: [
+        run("SUCCEEDED", "2026-01-10T10:00:00Z"), // before the install
+        run("FAILED", "2026-01-20T10:00:00Z"),
+        run("SUCCEEDED", "2026-01-24T10:00:00Z"),
+        run("SUCCEEDED", "2026-01-26T10:00:00Z"),
+      ],
     });
     try {
       const shop = shopify([], ["read_orders"]);
       await runPass(shop.admin, "h-late-import");
       expect(await state()).toMatchObject({ from: "2025-11-25" });
     } finally {
-      await prisma.syncRun.delete({ where: { id: run.id } });
+      await prisma.syncRun.deleteMany({ where: { correlationId: "h-late-import" } });
     }
   });
 
