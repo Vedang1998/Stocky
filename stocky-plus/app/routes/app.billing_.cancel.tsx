@@ -73,7 +73,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
       ? { notice: "Your plan is cancelled." }
       : {
           error:
-            "Shopify did not confirm the cancellation, so your plan is still active. Try again in a few minutes, or write to ProPo support.",
+            "Shopify did not confirm the cancellation. Check your plan again in a few minutes, and cancel once more if it still renews, or write to ProPo support.",
         };
   }
   return { error: "That action is not available." };
@@ -118,7 +118,10 @@ export default function CancelPlan() {
       <s-link slot="breadcrumb-actions" href="/app/billing">
         Plans & Billing
       </s-link>
-      <ActionFeedback data={actionData} errorHeading="Nothing was changed" />
+      <ActionFeedback
+        data={actionData}
+        errorHeading="That did not go through"
+      />
 
       {(!plan || plan.ending) && (
         <s-section heading="Your plan is cancelled">
@@ -138,9 +141,9 @@ export default function CancelPlan() {
           <s-section heading="Cancel plan">
             <s-stack direction="block" gap="base">
               <s-paragraph>
-                You can use ProPo {until}, and you will not be charged again.
-                After that your records stay readable, but you need a plan to
-                make changes.
+                You can use ProPo {until}, and your plan will not renew. After
+                that your records stay readable, but you need a plan to make
+                changes.
               </s-paragraph>
               {running && (
                 <s-paragraph>

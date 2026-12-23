@@ -5,8 +5,8 @@
 **Branch:** `phase-1/sync-control-plane`
 **Generator:** `scripts/sync-control-plane/inventory.ts` (deterministic)
 **Inventory version:** `phase1-pr4-sync-inventory-v3-d048-pr6d`
-**Content digest:** `f27dcce617220e54ac74848f583ff5c0db219268c323324d7c918a1a58b77911`
-**Surfaces:** 67
+**Content digest:** `6e5dfdd4c5c8b8cda694c05e601475f3bba9bbc1dc695eb34beffb41ca1db5a4`
+**Surfaces:** 68
 
 > This file is mechanically generated. Do not edit by hand.
 > Regenerate with `npm run sync:inventory`.
@@ -19,7 +19,7 @@
 | control_plane_table | 15 |
 | dispatcher | 2 |
 | merchant_table | 1 |
-| producer | 9 |
+| producer | 10 |
 | queue | 2 |
 | replay_path | 1 |
 | sanitizer | 9 |
@@ -80,6 +80,7 @@
 | worker | `worker:privacy-maintenance` | `app/privacy/maintenance.server.ts` | `runPrivacyMaintenance` | Worker loop: retention sweep, due shop/redact requests, overdue report |
 | worker | `worker:privacy-erasure` | `app/privacy/erasure.server.ts` | `processShopRedactRequest` | Leases a shop/redact request and erases the shop in bounded batches |
 | worker | `worker:privacy-retention` | `app/privacy/retention.server.ts` | `openRetentionErasureRequests` | Opens erasure requests for shops uninstalled past the retention window |
+| producer | `producer:save-offer` | `app/billing/save-offer.server.ts` | `acceptSaveOffer` | Billing page: reads and records the authenticated shop's save offer (control plane only) |
 | worker | `worker:save-offer-credits` | `app/billing/save-offer-credits.server.ts` | `runSaveOfferPass` | Leases running save offers and sends their app credits (FEATURE_SAVE_OFFER) |
 | control_plane_table | `table:PrivacyRequest` | `prisma/schema.prisma` | `PrivacyRequest` | platform_control_plane |
 | control_plane_table | `table:SaveOffer` | `prisma/schema.prisma` | `SaveOffer` | platform_control_plane |

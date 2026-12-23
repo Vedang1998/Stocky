@@ -719,3 +719,13 @@ Owner product decision by Vedang, given in the project chat on 2026-12-18 at 19:
 2. **Shopify's cost per item is not changed by default.** Sending the average to Shopify's cost per item is built behind `FEATURE_COST_SYNC`, which stays off by default; a shop turns it on for itself only where the flag is on. Turning the flag on anywhere other than local development is the owner's call.
 
 This decision does not authorize a deploy, a Shopify configuration or scope change, or a live-store mutation.
+
+## Owner save offer decision, 2026-12-23
+
+Owner product decision by the owner (Vee), given in the project chat on 2026-12-18 at 21:49 UTC (amounts) and on 2026-12-23 at 03:54 UTC ("I would say a credit? … I don’t want any manual reviews at all"). Like the 2026-12-11 decisions, it is an owner product decision and not an item under D-054.
+
+1. A store that starts to cancel is offered 50% for 3 months the first time and 25% the second time. There is no third offer. The count is per store and survives a reinstall.
+2. It is paid as an automatic Shopify app credit, with nobody checking it first.
+3. Proposed in the implementing pull request, for the owner to change: the 25% offer also covers 3 monthly bills.
+
+Rules, abuse cases and the steps to turn it on: `SAVE_OFFER.md`. It is off until the owner grants the Partner API permission it needs.

@@ -383,6 +383,13 @@ export const SYNC_SURFACES: readonly SyncSurface[] = [
     notes: "Opens erasure requests for shops uninstalled past the retention window",
   },
   {
+    kind: "producer",
+    id: "producer:save-offer",
+    path: "app/billing/save-offer.server.ts",
+    symbol: "acceptSaveOffer",
+    notes: "Billing page: reads and records the authenticated shop's save offer (control plane only)",
+  },
+  {
     kind: "worker",
     id: "worker:save-offer-credits",
     path: "app/billing/save-offer-credits.server.ts",

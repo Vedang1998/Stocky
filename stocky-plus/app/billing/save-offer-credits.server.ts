@@ -10,6 +10,7 @@
  *   for again only if Shopify shows no such credit, and only once.
  */
 import { Prisma, type SaveOffer, type SaveOfferCredit } from "@prisma/client";
+import { featureFlags } from "../lib/feature-flags.server";
 import { getControlPlanePrisma } from "../sync/control-plane-db.server";
 import { describeFailure } from "./entitlements.server";
 import { PartnerApiError, type PartnerApiConfig } from "./partner-api.server";
@@ -360,10 +361,25 @@ export async function runSaveOfferPass(
   }
 }
 
-/** Starts the loop in the worker process; off while the offer is off. */
+/**
+ * Starts the loop in the worker process; off while the offer is off. Missing
+ * settings are reported, not thrown: the worker's other jobs must run.
+ */
 export function startSaveOfferLoop(): NodeJS.Timeout | null {
-  const config = saveOfferConfig();
-  if (!config) return null;
+  if (!featureFlags.saveOffer()) return null;
+  let config: PartnerApiConfig | null = null;
+  let problem = "no Partner API settings";
+  try {
+    config = saveOfferConfig();
+  } catch (error) {
+    problem = error instanceof Error ? error.message : problem;
+  }
+  if (!config) {
+    console.error(
+      `[save offer] FEATURE_SAVE_OFFER is on, but no credit can be sent: ${problem}`,
+    );
+    return null;
+  }
   const deps = partnerSaveOfferDeps(config);
 
   let running = false;
