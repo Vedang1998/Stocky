@@ -1,7 +1,6 @@
 /**
- * Pieces of the purchase-order page that the current and redesigned layouts
- * share: the notices above the lines, the lifecycle buttons, totals,
- * documents and history.
+ * Pieces of the purchase-order page: the notices above the lines, the
+ * lifecycle buttons, totals, documents and history.
  */
 import { Form } from "react-router";
 import { formatMoney } from "../../lib/decimal-format";
@@ -179,15 +178,13 @@ export function OrderActionButtons({
   order,
   actions,
   pageHref,
-  direction = "block",
 }: {
   order: PurchaseOrderView;
   actions: readonly PurchaseOrderAction[];
   pageHref: string;
-  direction?: "block" | "inline";
 }) {
   return (
-    <s-stack direction={direction} gap="small-200">
+    <s-stack direction="inline" gap="small-200">
       {actions.map((name) => {
         const button = ACTION_BUTTONS[name];
         if (CONFIRMATIONS[name]) {

@@ -1,8 +1,4 @@
-/**
- * Loader and action of the purchase-order page. The current page and the
- * redesigned one (shipped beside it until it replaces it) share both, so a
- * change to what an order page reads or accepts happens in one place.
- */
+/** Loader and action of the purchase-order page. */
 import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
 import { isInventoryWriteEnabled } from "../../lib/feature-flags.server";
 import { describePurchasingEvent } from "../../lib/purchasing/history";
@@ -95,8 +91,6 @@ export async function loadPurchaseOrderPage({
         onOrder: onOrder.has(variant.variantGid),
       })),
     },
-    editLineId: url.searchParams.get("edit"),
-    confirm: url.searchParams.get("confirm"),
     timeZone: profile.ianaTimezone,
     shopCurrency: profile.currencyCode,
     emailHref:

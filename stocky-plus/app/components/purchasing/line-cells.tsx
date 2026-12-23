@@ -1,4 +1,4 @@
-/** How an order line reads in a table, on the current and redesigned pages. */
+/** How an order line reads in the table. */
 import { formatDecimal, formatMoney } from "../../lib/decimal-format";
 import type { PurchaseOrderLineView } from "../../services/purchasing/purchase-order-view.server";
 import { percent } from "../replenishment/format";

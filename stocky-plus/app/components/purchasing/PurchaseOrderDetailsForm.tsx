@@ -85,12 +85,12 @@ function ReadOnlyDetails({ order }: { order: PurchaseOrderView }) {
   );
 }
 
+/** The details as a form, on the order it is given and that order's version. */
 export function PurchaseOrderDetailsForm({
   order,
   shopCurrency,
   fieldErrors,
   failed,
-  editedVersion,
   onDiscard,
 }: {
   order: PurchaseOrderView;
@@ -98,19 +98,9 @@ export function PurchaseOrderDetailsForm({
   fieldErrors: FieldErrors;
   /** The server refused the last save of these details. */
   failed: boolean;
-  /** The order version these edits started from (`useEditedVersion`). */
-  editedVersion: number;
   /** The save bar's Discard: start over from the order as loaded. */
-  onDiscard?: () => void;
+  onDiscard: () => void;
 }) {
-  if (!order.permissions.editHeader) {
-    return (
-      <s-section heading="Details">
-        <ReadOnlyDetails order={order} />
-      </s-section>
-    );
-  }
-
   const { editTerms } = order.permissions;
   const destinationListed = order.locationOptions.some(
     (location) => location.gid === order.locationGid,
@@ -125,7 +115,7 @@ export function PurchaseOrderDetailsForm({
         onKeyDown={submitOnEnter}
       >
         <input type="hidden" name="intent" value="saveDetails" />
-        <input type="hidden" name="version" value={editedVersion} />
+        <input type="hidden" name="version" value={order.version} />
         <s-stack direction="block" gap="base">
           {editTerms ? (
             <s-stack direction="inline" gap="base">
@@ -226,40 +216,50 @@ export function PurchaseOrderDetailsForm({
 /**
  * The details as a summary that opens into the form. The form works on the
  * order as it was when opened, so a refused save keeps what was typed and the
- * version it was typed on, whatever someone else changed meanwhile. A saved
- * change closes it, and so does any other change to the order.
+ * version it was typed on, whatever someone else changed meanwhile (PR 258
+ * store test, item 8b). A saved change closes it, and so does any other change
+ * to the order.
  */
 export function PurchaseOrderDetailsPanel({
   order,
+  shopCurrency,
   result,
-  ...form
 }: {
   order: PurchaseOrderView;
   shopCurrency: string | null;
-  fieldErrors: FieldErrors;
   /** The page's last action result. */
   result: PurchasingActionResult | undefined;
 }) {
   const { editHeader } = order.permissions;
-  const saved = result?.intent === "saveDetails" && result.ok;
-  const failed = result?.intent === "saveDetails" && !result.ok;
-  const [opened, setOpened] = useState(failed ? order : null);
+  const answer = result?.intent === "saveDetails" ? result : undefined;
+  const refusal = answer && !answer.ok ? answer : undefined;
+  // `after` is the result the form was opened on: not an answer to its edits.
+  const [opened, setOpened] = useState<{
+    order: PurchaseOrderView;
+    after: PurchasingActionResult | undefined;
+  } | null>(refusal ? { order, after: undefined } : null);
+  const open = () => setOpened({ order, after: result });
   // Some details are not part of the version, so a save is known by its result.
   const [seenResult, setSeenResult] = useState(result);
   if (result !== seenResult) {
     setSeenResult(result);
-    if (saved) setOpened(null);
+    if (answer?.ok) setOpened(null);
   }
-  if (editHeader && opened && (failed || opened.version === order.version)) {
+  const refused = refusal !== undefined && refusal !== opened?.after;
+  if (
+    editHeader &&
+    opened &&
+    (refused || opened.order.version === order.version)
+  ) {
     return (
       <>
         <PurchaseOrderDetailsForm
-          key={opened.version}
-          {...form}
-          order={opened}
-          failed={failed}
-          editedVersion={opened.version}
-          onDiscard={() => setOpened(order)}
+          key={opened.order.version}
+          order={opened.order}
+          shopCurrency={shopCurrency}
+          fieldErrors={refused ? refusal.fieldErrors : {}}
+          failed={refused}
+          onDiscard={open}
         />
         <s-button variant="tertiary" onClick={() => setOpened(null)}>
           Close without saving
@@ -271,39 +271,8 @@ export function PurchaseOrderDetailsPanel({
     <s-section heading="Details">
       <s-stack direction="block" gap="base">
         <ReadOnlyDetails order={order} />
-        {editHeader && (
-          <s-button onClick={() => setOpened(order)}>Edit details</s-button>
-        )}
+        {editHeader && <s-button onClick={open}>Edit details</s-button>}
       </s-stack>
     </s-section>
   );
-}
-
-/**
- * The order version the details form was opened on. It follows the order,
- * except after a refused save: a refusal because someone else changed the
- * order reloads the page data at a newer version, and following it would
- * remount the form and lose the merchant's unsaved edits with the save bar
- * (PR 258 store test, item 8b). The form keeps them and its old version, so
- * saving again is refused again, never applied over the other change.
- * Discard starts over from the order as loaded, so `release` moves the held
- * version up to it (R258-2).
- */
-export function useEditedVersion(
-  version: number,
-  failed: boolean,
-): { version: number; release: () => void } {
-  const [held, setHeld] = useState(version);
-  const next = editedVersion(held, version, failed);
-  if (next !== held) setHeld(next);
-  return { version: next, release: () => setHeld(version) };
-}
-
-/** `useEditedVersion`'s rule: hold the version while the save is refused. */
-export function editedVersion(
-  held: number,
-  version: number,
-  failed: boolean,
-): number {
-  return failed ? held : version;
 }
