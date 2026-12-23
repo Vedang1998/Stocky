@@ -157,6 +157,9 @@ function Summary({ result }: { result: Extract<ActionResult, { ok: true }> }) {
         ? ` (${counts.purchaseOrders.open.toLocaleString("en-US")} still open, counted as incoming stock)`
         : ""
     }; ${counts.purchaseOrders.alreadyImported.toLocaleString("en-US")} already imported.`,
+    `${plural(counts.averageCosts.set, "variant", "variants")} ${
+      will ? "will start" : "started"
+    } from Stocky's average cost; ${counts.averageCosts.alreadySet.toLocaleString("en-US")} already had an average in ProPo, kept as it is.`,
   ];
   const { levels } = counts;
   if (levels.variants > 0) {
@@ -194,7 +197,10 @@ function Summary({ result }: { result: Extract<ActionResult, { ok: true }> }) {
       } left out.`,
     );
   }
-  const notInCatalog = counts.supplierProducts.notInCatalog + counts.levels.notInCatalog;
+  const notInCatalog =
+    counts.supplierProducts.notInCatalog +
+    counts.levels.notInCatalog +
+    counts.averageCosts.notInCatalog;
   return (
     <s-banner tone={will ? "info" : "success"} heading={will ? "What the import will do" : "Import finished"}>
       <s-stack direction="block" gap="small-200">
@@ -234,7 +240,9 @@ export default function StockyImport() {
             Upload the data export Stocky emails you (a ZIP file). ProPo takes over your suppliers,
             the products each supplier sells with its supplier code, cost, minimum order and pack
             size, your planning levels (minimum stock, shelf limit, reorder point and lead
-            time), and your purchase orders. Nothing is changed in Shopify.
+            time), your purchase orders, and each product&rsquo;s average cost as the starting point
+            for <s-link href="/app/average-costs">Average costs</s-link>. Nothing is changed in
+            Shopify.
           </s-paragraph>
           <s-paragraph>
             Purchase orders keep their Stocky number with &ldquo;STOCKY-&rdquo; in front. Importing
@@ -244,11 +252,11 @@ export default function StockyImport() {
           </s-paragraph>
           <s-paragraph>
             Check the file first to see what will happen. Importing again later is safe for
-            suppliers and purchase orders: suppliers already in ProPo keep their details,
-            products they already sell keep their terms, and purchase orders already imported are
-            not added twice. Planning levels are set to Stocky&apos;s values each time, so a level
-            changed in ProPo since then goes back to Stocky&apos;s; the level history keeps the
-            earlier value.
+            suppliers, purchase orders and average costs: suppliers already in ProPo keep their
+            details, products they already sell keep their terms, purchase orders already imported
+            are not added twice, and an average ProPo already has is kept. Planning levels are set
+            to Stocky&apos;s values each time, so a level changed in ProPo since then goes back to
+            Stocky&apos;s; the level history keeps the earlier value.
           </s-paragraph>
           <fetcher.Form method="post" encType="multipart/form-data">
             <input type="hidden" name="intent" defaultValue="check" />

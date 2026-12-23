@@ -2,8 +2,8 @@
  * Reads the data export Stocky emails a merchant (a ZIP of CSV files with a
  * manifest.json) into the parts ProPo can take over: suppliers, the products
  * each supplier sells with its terms, planning levels per variant and per
- * location, and purchase orders. Nothing is written here;
- * `stocky-import.server.ts` does that.
+ * location, purchase orders, and each variant's average cost. Nothing is
+ * written here; `stocky-import.server.ts` does that.
  *
  * Columns are found by their Stocky header names. A value that cannot be read
  * is reported with its file and line and left out; the rest of the file is
@@ -11,6 +11,8 @@
  * anything is imported.
  */
 import { Prisma } from "@prisma/client";
+import { AVERAGE_COST_SCALE } from "../../lib/purchasing/average-cost";
+import { roundTo } from "../../lib/purchasing/decimal";
 import { readZipEntries, ZipReadError } from "../../lib/zip.server";
 import { PurchasingError } from "../purchasing/errors";
 import { parseCsvRecords } from "../purchasing/csv-import.server";
@@ -103,6 +105,9 @@ export type StockyLevels = {
 
 export type StockyLocationLevels = StockyLevels & { locationGid: string };
 
+/** A variant's average cost in Stocky, in the store's currency. */
+export type StockyAverageCost = { variantGid: string; cost: Prisma.Decimal };
+
 /** What happened to a purchase order line in Stocky. */
 export type StockyLineStatus = "delivered" | "not delivered" | "rejected";
 
@@ -165,6 +170,7 @@ export type StockyExport = {
   supplierProducts: StockySupplierProduct[];
   variantLevels: StockyLevels[];
   locationLevels: StockyLocationLevels[];
+  averageCosts: StockyAverageCost[];
   purchaseOrders: StockyPurchaseOrder[];
   /** Purchase orders deleted in Stocky, left out. */
   deletedPurchaseOrders: number;
@@ -173,7 +179,13 @@ export type StockyExport = {
 
 type Row = { line: number; get(column: string): string };
 
-function rowsOf(file: string, text: string, columns: readonly string[]): Row[] {
+/** Rows of a file by column name. A column of `optional` that is missing reads as blank. */
+function rowsOf(
+  file: string,
+  text: string,
+  columns: readonly string[],
+  optional: readonly string[] = [],
+): Row[] {
   let records: string[][];
   try {
     records = parseCsvRecords(text, MAX_ROWS[file]);
@@ -190,6 +202,7 @@ function rowsOf(file: string, text: string, columns: readonly string[]): Row[] {
     }
     indexes.set(column, index);
   }
+  for (const column of optional) indexes.set(column, header.indexOf(column));
   const rows: Row[] = [];
   for (let i = 1; i < records.length; i++) {
     const record = records[i]!;
@@ -237,6 +250,14 @@ class Reader {
       return this.problem(row.line, `${column} "${value}" is not a cost this app can store.`);
     }
     return new Prisma.Decimal(value);
+  }
+
+  /** A calculated cost, which can have any number of decimals; six are kept. */
+  averageCost(row: Row, column: string): Prisma.Decimal | null {
+    const match = /^(\d{1,9}\.\d{4})\d{1,26}$/.exec(row.get(column));
+    if (!match) return this.cost(row, column);
+    const fourDecimals = this.cost({ line: row.line, get: () => match[1]! }, column);
+    return fourDecimals && roundTo(new Prisma.Decimal(match[0]), AVERAGE_COST_SCALE);
   }
 
   /** A cost that may be below zero, such as an adjustment. */
@@ -384,23 +405,35 @@ function levelsSet(changes: Partial<VariantRuleValues>): Partial<VariantRuleValu
   return set.length > 0 ? Object.fromEntries(set) : null;
 }
 
-function readVariantLevels(text: string, problems: StockyProblem[]): StockyLevels[] {
+/**
+ * Each variant's planning levels and average cost. Stocky leaves the average
+ * blank, or writes 0, for a variant it has no cost for; those are left out.
+ */
+function readVariants(
+  text: string,
+  problems: StockyProblem[],
+): { levels: StockyLevels[]; averageCosts: StockyAverageCost[] } {
   const reader = new Reader(VARIANTS, problems);
   const levels: StockyLevels[] = [];
+  const averageCosts: StockyAverageCost[] = [];
   for (const row of rowsOf(VARIANTS, text, [
     "Variant Shopify ID", "Minimum stock", "Shelf limit", "Manual reorder point", "Lead time",
-  ])) {
+  ], ["Average cost"])) {
     const changes = levelsSet({
       minimumQuantity: reader.quantity(row, "Minimum stock", 0, MAX_QUANTITY),
       shelfLimitQuantity: reader.quantity(row, "Shelf limit", 0, MAX_QUANTITY),
       reorderPointQuantity: reader.quantity(row, "Manual reorder point", 0, MAX_QUANTITY),
       leadTimeDays: reader.quantity(row, "Lead time", 0, MAX_LEAD_TIME_DAYS),
     });
-    if (!changes) continue;
+    const cost = reader.averageCost(row, "Average cost");
+    const average = cost?.gt(0) ? cost : null;
+    if (!changes && !average) continue;
     const variantGid = reader.gid(row, "Variant Shopify ID", "ProductVariant");
-    if (variantGid) levels.push({ variantGid, changes });
+    if (!variantGid) continue;
+    if (changes) levels.push({ variantGid, changes });
+    if (average) averageCosts.push({ variantGid, cost: average });
   }
-  return levels;
+  return { levels, averageCosts };
 }
 
 function readLocationLevels(text: string, problems: StockyProblem[]): StockyLocationLevels[] {
@@ -659,7 +692,7 @@ export function readStockyExport(zip: Buffer): StockyExport {
   const problems: StockyProblem[] = [];
   const suppliers = readSuppliers(text(SUPPLIERS)!, problems);
   const supplierProducts = readSupplierProducts(text(SUPPLIER_PRODUCTS)!, suppliers, problems);
-  const variantLevels = readVariantLevels(text(VARIANTS)!, problems);
+  const variants = readVariants(text(VARIANTS)!, problems);
   const locationText = text(LOCATION_LEVELS);
   const locationLevels = locationText === undefined ? [] : readLocationLevels(locationText, problems);
   const purchaseOrders = readPurchaseOrdersFile(zip, suppliers, problems);
@@ -667,8 +700,9 @@ export function readStockyExport(zip: Buffer): StockyExport {
     generatedAt,
     suppliers,
     supplierProducts,
-    variantLevels,
+    variantLevels: variants.levels,
     locationLevels,
+    averageCosts: variants.averageCosts,
     purchaseOrders: purchaseOrders.orders,
     deletedPurchaseOrders: purchaseOrders.deleted,
     problems,
