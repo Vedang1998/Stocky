@@ -113,7 +113,7 @@ function tagsFrom(value: unknown): string[] | null {
   return null;
 }
 
-function mapSnapshot(row: Record<string, unknown>): FactSnapshot {
+export function mapSnapshot(row: Record<string, unknown>): FactSnapshot {
   const quantities: FactSnapshot["quantities"] = {};
   for (const spec of QUANTITY_COLUMN_SPECS) {
     quantities[spec.name] = {
