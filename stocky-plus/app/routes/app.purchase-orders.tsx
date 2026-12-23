@@ -166,6 +166,9 @@ export default function PurchaseOrders() {
       <s-button slot="secondary-actions" href="/app/average-costs">
         Average costs
       </s-button>
+      <s-button slot="secondary-actions" href="/app/purchase-orders/settings">
+        Settings
+      </s-button>
 
       {!firstSteps && (
         <s-box paddingBlockEnd="base">

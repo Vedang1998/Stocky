@@ -171,6 +171,7 @@ const order = (
     actions: [],
     receivingDenial: null,
   },
+  approval: null,
   ...extra,
 });
 

@@ -41,6 +41,7 @@ import {
 } from "../services/inventory-writes/plan-access.server";
 import { purchaseOrderPlanStep } from "../services/inventory-writes/plan-steps";
 import { actionFailure } from "../services/purchasing/action-result.server";
+import { requirePurchasingContext } from "../services/purchasing/actor.server";
 import { requireUploadContext } from "../services/purchasing/upload-context.server";
 import {
   purchaseOrderPdfParts,
@@ -56,12 +57,11 @@ import {
   searchVariants,
   variantDisplayName,
 } from "../services/purchasing/variants.server";
-import { requireAdminTenant } from "../tenant/require-admin-tenant.server";
 
 const HISTORY_LENGTH = 30;
 
 export const loader = async ({ request, params }: LoaderFunctionArgs) => {
-  const { admin, db } = await requireAdminTenant({ request, params });
+  const { admin, db, actor } = await requirePurchasingContext({ request, params });
   const purchaseOrderId = params.id ?? "";
   const url = new URL(request.url);
   const profile = await readShopProfile(admin);
@@ -70,6 +70,7 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
     admin,
     today: profile.today,
     shopCurrency: profile.currencyCode,
+    viewer: actor,
   }).catch((error: unknown) => {
     if (error instanceof PurchasingError && error.code === "not_found") {
       throw new Response("Purchase order not found", { status: 404 });
@@ -92,6 +93,7 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
         : { variants: [], hasMore: false },
     ]);
   const onOrder = new Set(order.lines.map((line) => line.variantGid));
+  const awaitingApproval = order.approval !== null && !order.approval.approved;
 
   return {
     order,
@@ -119,8 +121,9 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
     confirm: url.searchParams.get("confirm"),
     timeZone: profile.ianaTimezone,
     shopCurrency: profile.currencyCode,
+    awaitingApproval,
     emailHref:
-      order.status === "CANCELLED"
+      order.status === "CANCELLED" || awaitingApproval
         ? null
         : supplierEmailHref(order, profile.name),
     pdfParts: purchaseOrderPdfParts(order),
@@ -199,6 +202,7 @@ export default function PurchaseOrderDetail() {
     confirm,
     timeZone,
     shopCurrency,
+    awaitingApproval,
     emailHref,
     pdfParts,
     receivingEnabled,
@@ -280,11 +284,36 @@ export default function PurchaseOrderDetail() {
           <s-paragraph>Unarchive it to make changes.</s-paragraph>
         </s-banner>
       )}
+      {order.approval && awaitingApproval && (
+        <s-banner tone="warning" heading="Needs approval">
+          <s-stack direction="block" gap="small-200">
+            <s-paragraph>
+              {order.status === "DRAFT"
+                ? "Your store asks for a staff member who did not create or change this order to approve it before it is sent or ordered."
+                : "This order needs approval from another staff member. Nothing more is sent to the supplier or marked as ordered until then, and a change that raised its cost also holds back receiving."}
+            </s-paragraph>
+            {order.approval.denial === null ? (
+              <Form method="post">
+                <input type="hidden" name="intent" value="approve" />
+                <input type="hidden" name="version" value={order.version} />
+                <s-button type="submit" variant="primary">
+                  Approve version {order.version}
+                </s-button>
+              </Form>
+            ) : (
+              <s-text color="subdued">{order.approval.denial}</s-text>
+            )}
+          </s-stack>
+        </s-banner>
+      )}
       {changedSinceSent && (
         <s-banner tone="warning" heading="Changed since it was sent">
           <s-paragraph>
             The supplier has version {order.sentVersion}; this is version{" "}
-            {order.version}. Send the updated order, then mark it as sent again.
+            {order.version}.{" "}
+            {awaitingApproval
+              ? "Once it is approved, send the updated order and mark it as sent again."
+              : "Send the updated order, then mark it as sent again."}
           </s-paragraph>
         </s-banner>
       )}
@@ -343,6 +372,11 @@ export default function PurchaseOrderDetail() {
             </s-badge>
             {order.archived && <s-badge>Archived</s-badge>}
             {order.overdue && <s-badge tone="warning">Overdue</s-badge>}
+            {order.approval && (
+              <s-badge tone={order.approval.approved ? "success" : "warning"}>
+                {order.approval.approved ? "Approved" : "Needs approval"}
+              </s-badge>
+            )}
             <s-text color="subdued">Version {order.version}</s-text>
           </s-stack>
           <PurchaseOrderLines
@@ -520,8 +554,9 @@ export default function PurchaseOrderDetail() {
           ) : (
             order.status !== "CANCELLED" && (
               <s-text color="subdued">
-                Add an email address to the supplier to email this order from
-                here.
+                {awaitingApproval
+                  ? "This order can be emailed to the supplier once it is approved."
+                  : "Add an email address to the supplier to email this order from here."}
               </s-text>
             )
           )}

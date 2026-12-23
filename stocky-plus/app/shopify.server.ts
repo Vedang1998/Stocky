@@ -5,7 +5,11 @@ import {
   shopifyApp,
 } from "@shopify/shopify-app-react-router/server";
 import type { SessionStorage } from "@shopify/shopify-app-session-storage";
-import { shopifySessionStorage } from "./tenant/bootstrap.server";
+import {
+  requireUsableOfflineToken,
+  shopifySessionStorage,
+} from "./tenant/bootstrap.server";
+import { REQUEST_RENEWAL_WAIT_MS } from "./lib/session-tokens/offline-token-renewal.server";
 import { runAfterAuthTenantBootstrap } from "./tenant/after-auth.server";
 import { createTenantDb } from "./tenant/tenant-db.server";
 import { refreshPlanSnapshotAfterAuth } from "./billing/entitlements.server";
@@ -123,7 +127,35 @@ export const authenticate: typeof shopify.authenticate = {
       await readBoundedRequest(request, WEBHOOK_MAX_BODY_BYTES),
     ),
 };
-export const unauthenticated = shopify.unauthenticated;
+type UnauthenticatedAdmin = (
+  shop: string,
+  options?: {
+    /**
+     * Set by a caller that a person or Shopify is waiting on (a POS request,
+     * a webhook delivery): it then waits only briefly for a token renewal.
+     */
+    whileRequestWaits?: boolean;
+  },
+) => ReturnType<typeof shopify.unauthenticated.admin>;
+
+/**
+ * Renews an expiring access token here, one renewal per store at a time,
+ * before the library looks at it. Left to the library, every job that found
+ * the token close to expiry renewed it by itself, and Shopify refused most of
+ * them (#371).
+ */
+export const unauthenticated: Omit<typeof shopify.unauthenticated, "admin"> & {
+  admin: UnauthenticatedAdmin;
+} = {
+  ...shopify.unauthenticated,
+  admin: async (shop, options) => {
+    await requireUsableOfflineToken(
+      shop,
+      options?.whileRequestWaits ? REQUEST_RENEWAL_WAIT_MS : undefined,
+    );
+    return shopify.unauthenticated.admin(shop);
+  },
+};
 export const login = shopify.login;
 export const registerWebhooks = shopify.registerWebhooks;
 export const sessionStorage = shopify.sessionStorage;
