@@ -362,6 +362,7 @@ function input(settings: Partial<WorksheetSettings> = {}): GenerateWorksheetInpu
  * order it already made when a creation key is repeated.
  */
 function recordingPort(
+  db: TenantDb,
   options: {
     maxLinesPerOrder?: number;
     afterCreate?: (request: DraftOrderRequest) => Promise<void>;
@@ -384,6 +385,7 @@ function recordingPort(
       await options.afterCreate?.(request);
       return order;
     },
+    whileStanding: async (_orderId, run) => run(db),
   };
   return { port, requests };
 }
@@ -1339,7 +1341,7 @@ describe("replenishment worksheets", () => {
       expect(ticked.withoutSupplier).toBe(1);
       expect([...ticked.bySupplier.keys()]).toEqual(["sup_acme"]);
 
-      const { port, requests } = recordingPort();
+      const { port, requests } = recordingPort(dbA());
       await createDraftOrders(dbA(), port, {
         worksheet,
         selection: await loadPendingSelection(dbA(), worksheet.id, {
@@ -1404,7 +1406,7 @@ describe("replenishment worksheets", () => {
 
     it("sends the worksheet's quantities to purchasing and locks the ordered rows", async () => {
       const worksheet = await worksheetToOrder();
-      const { port, requests } = recordingPort();
+      const { port, requests } = recordingPort(dbA());
 
       const created = await createForSuppliers(dbA(), port, acmeOrder(worksheet, WAREHOUSE));
       expect(created).toEqual([
@@ -1416,6 +1418,7 @@ describe("replenishment worksheets", () => {
           lines: 2,
           changedLines: 0,
           created: true,
+          withdrawn: false,
         },
       ]);
       expect(requests).toEqual([
@@ -1462,7 +1465,7 @@ describe("replenishment worksheets", () => {
     it("finishes the same order when a request failed before its rows were linked", async () => {
       const worksheet = await worksheetToOrder();
       let failures = 1;
-      const { port, requests } = recordingPort({
+      const { port, requests } = recordingPort(dbA(), {
         afterCreate: async () => {
           if (failures-- > 0) throw new Error("connection lost");
         },
@@ -1483,7 +1486,7 @@ describe("replenishment worksheets", () => {
 
     it("never reuses an order for different quantities or another destination", async () => {
       const worksheet = await worksheetToOrder();
-      const { port, requests } = recordingPort({
+      const { port, requests } = recordingPort(dbA(), {
         afterCreate: async () => {
           throw new Error("connection lost");
         },
@@ -1506,7 +1509,7 @@ describe("replenishment worksheets", () => {
 
     it("splits a supplier's rows across orders when one order cannot hold them", async () => {
       const worksheet = await worksheetToOrder();
-      const { port, requests } = recordingPort({ maxLinesPerOrder: 1 });
+      const { port, requests } = recordingPort(dbA(), { maxLinesPerOrder: 1 });
 
       const created = await createForSuppliers(dbA(), port, acmeOrder(worksheet, WAREHOUSE));
       expect(created.map((order) => [order.purchaseOrderNumber, order.lines])).toEqual([
@@ -1525,7 +1528,7 @@ describe("replenishment worksheets", () => {
     it("leaves a row open when its quantity changed while the order was being created", async () => {
       const worksheet = await worksheetToOrder();
       const before = await linesOf(dbA(), worksheet.id);
-      const { port } = recordingPort({
+      const { port } = recordingPort(dbA(), {
         afterCreate: async () => {
           await setFinalQuantity(dbA(), {
             worksheetId: worksheet.id,
@@ -1545,7 +1548,7 @@ describe("replenishment worksheets", () => {
     it("leaves a row open when its supplier changed while the order was being created", async () => {
       const worksheet = await worksheetToOrder();
       const before = await linesOf(dbA(), worksheet.id);
-      const { port } = recordingPort({
+      const { port } = recordingPort(dbA(), {
         afterCreate: async () => {
           // Same quantity, another supplier: not what went on this order.
           await migrationPrisma.replenishmentWorksheetLine.update({
@@ -1564,7 +1567,7 @@ describe("replenishment worksheets", () => {
 
     it("delivers a shop-wide worksheet only to an active location the merchant chose", async () => {
       const worksheet = await worksheetToOrder();
-      const { port, requests } = recordingPort();
+      const { port, requests } = recordingPort(dbA());
       const to = (locationGid: string | null) =>
         createForSuppliers(dbA(), port, acmeOrder(worksheet, locationGid));
 
@@ -1588,7 +1591,7 @@ describe("replenishment worksheets", () => {
 
     it("delivers a one-location worksheet to that location whatever is asked for", async () => {
       const { id } = await generateWorksheet(dbA(), fakeSources(), input({ scopeKey: MAIN }));
-      const { port, requests } = recordingPort();
+      const { port, requests } = recordingPort(dbA());
 
       await createForSuppliers(dbA(), port, acmeOrder({ id, scopeKey: MAIN }, WAREHOUSE));
       // 30 sold less 4 available and 3 incoming at the main store.
@@ -1599,7 +1602,7 @@ describe("replenishment worksheets", () => {
 
     it("creates nothing from another shop's worksheet", async () => {
       const worksheet = await worksheetToOrder();
-      const { port, requests } = recordingPort();
+      const { port, requests } = recordingPort(dbA());
 
       expect(await createForSuppliers(dbB(), port, acmeOrder(worksheet, WAREHOUSE))).toEqual([]);
       expect(requests).toEqual([]);
@@ -1722,6 +1725,47 @@ describe("replenishment worksheets", () => {
         expect(await rowOrder()).toBeNull();
         const reused = await duplicatePurchaseOrder(dbA(), STAFF, purchaseOrder.id);
         expect(reused.poNumber).toBe("PO-1002");
+        expect(await rowOrder()).toBeNull();
+
+        // Someone cancels or deletes the draft after it was created and before
+        // its row is linked: the row stays open and the answer says so.
+        const withdrawAfterCreate = (withdraw: (order: DraftOrder) => Promise<void>) => ({
+          ...port,
+          create: async (request: DraftOrderRequest) => {
+            const made = await port.create(request);
+            await withdraw(made);
+            return made;
+          },
+        });
+        const cancelIt = async ({ id: orderId }: DraftOrder) => {
+          const { version } = await loadPurchaseOrder(dbA(), orderId);
+          await transitionPurchaseOrder(dbA(), STAFF, orderId, version, "cancel");
+        };
+        const deleteIt = async ({ id: orderId }: DraftOrder) => {
+          const { version } = await loadPurchaseOrder(dbA(), orderId);
+          await deletePurchaseOrderDraft(dbA(), STAFF, orderId, version);
+        };
+        for (const withdraw of [cancelIt, deleteIt]) {
+          expect(await createForSuppliers(dbA(), withdrawAfterCreate(withdraw), order)).toMatchObject([
+            { lines: 0, changedLines: 0, withdrawn: true },
+          ]);
+          expect(await rowOrder()).toBeNull();
+        }
+
+        // The cancel is still running when the row is about to be linked.
+        let cancelling: Promise<unknown> = Promise.resolve();
+        const cancelMeanwhile = ({ id: orderId }: DraftOrder) =>
+          new Promise<void>((started) => {
+            cancelling = migrationPrisma.$transaction(async (tx) => {
+              await tx.purchaseOrder.update({ where: { id: orderId }, data: { status: "CANCELLED" } });
+              started();
+              await new Promise((resolve) => setTimeout(resolve, 300));
+            });
+          });
+        expect(
+          await createForSuppliers(dbA(), withdrawAfterCreate(cancelMeanwhile), order),
+        ).toMatchObject([{ lines: 0, withdrawn: true }]);
+        await cancelling;
         expect(await rowOrder()).toBeNull();
       } finally {
         await migrationPrisma.$transaction([
