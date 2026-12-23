@@ -5,9 +5,10 @@
  * for suppliers, levels and purchase orders. The
  * export is synthetic (see test-utils/stocky-export.ts).
  */
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import type { PurchasingActor } from "../../../services/purchasing/actor.server";
+import { setOpeningAverages } from "../../../services/purchasing/average-cost.server";
 import { persistAllocation } from "../../../services/purchasing/purchase-order-records.server";
 import { createSupplier, setSupplierArchived } from "../../../services/purchasing/suppliers.server";
 import { readStockyExport, type StockyExport } from "../../../services/stocky-import/stocky-export.server";
@@ -358,7 +359,7 @@ describe("Stocky import", () => {
 
     expect(first.averageCosts).toEqual({ set: 1, alreadySet: 0, notInCatalog: 1 });
     const average = await prisma.variantAverageCost.findFirstOrThrow({ where: { variantGid: BLUE } });
-    expect(average).toMatchObject({ currencyCode: "CAD", shopifyCostPending: true });
+    expect(average).toMatchObject({ currencyCode: "CAD", shopifyCostPending: false });
     expect(average.averageCost?.toFixed()).toBe("9.3333");
     const opening = await prisma.averageCostEvent.findUniqueOrThrow({ where: { id: average.lastEventId! } });
     expect(opening).toMatchObject({
@@ -384,6 +385,64 @@ describe("Stocky import", () => {
     expect(kept.averageCost?.toFixed()).toBe("9.3333");
     expect(await prisma.averageCostEvent.count()).toBe(1);
     expect(await prisma.variantAverageCost.count({ where: { shopId: dbB.authority.shopId } })).toBe(0);
+  });
+
+  it("replaces an average kept in another currency, and keeps one in the shop's (R260-6)", async () => {
+    const start = (variantGid: string, currencyCode: string) =>
+      prisma.variantAverageCost.create({
+        data: { shopId: dbA.authority.shopId, variantGid, averageCost: "3", currencyCode, lastEventId: "delivery", shopifyCostPending: true },
+      });
+    await start(BLUE, "USD");
+    await start(RED, "CAD");
+    const costs = [BLUE, RED].map((variantGid) => ({ variantGid, cost: new Prisma.Decimal("9.5") }));
+
+    expect(
+      await dbA.$transaction((tx) =>
+        setOpeningAverages(tx, { costs, currencyCode: "CAD", source: "stocky_import", actor: BUYER }),
+      ),
+    ).toEqual({ set: 1, kept: 1 });
+
+    const [blue, red] = await prisma.variantAverageCost.findMany({ orderBy: { variantGid: "asc" } });
+    expect([blue!.averageCost?.toFixed(), blue!.currencyCode, blue!.shopifyCostPending]).toEqual(["9.5", "CAD", false]);
+    expect([red!.averageCost?.toFixed(), red!.currencyCode, red!.shopifyCostPending]).toEqual(["3", "CAD", true]);
+    expect(await prisma.averageCostEvent.count()).toBe(1);
+  });
+
+  it.each([
+    ["creates the variant's first row", false],
+    ["fills an empty row", true],
+  ])("keeps an average that a delivery sets meanwhile, when it %s (R260-6)", async (_name, rowExists) => {
+    const shopId = dbA.authority.shopId;
+    if (rowExists) await prisma.variantAverageCost.create({ data: { shopId, variantGid: BLUE } });
+    let importing!: Promise<{ set: number; kept: number }>;
+    await prisma.$transaction(async (tx) => {
+      const data = { averageCost: "3", currencyCode: "CAD", lastEventId: "delivery" };
+      await tx.variantAverageCost.upsert({
+        where: { shopId_variantGid: { shopId, variantGid: BLUE } },
+        create: { shopId, variantGid: BLUE, ...data },
+        update: data,
+      });
+      importing = dbA.$transaction((importTx) =>
+        setOpeningAverages(importTx, {
+          costs: [BLUE, RED].map((variantGid) => ({ variantGid, cost: new Prisma.Decimal("9.5") })),
+          currencyCode: "CAD",
+          source: "stocky_import",
+          actor: BUYER,
+        }),
+      );
+      // Commit only once the import is waiting for this row.
+      await vi.waitFor(async () => {
+        const [{ waiting }] = await prisma.$queryRaw<[{ waiting: number }]>`
+          SELECT count(*)::int AS waiting FROM pg_locks WHERE NOT granted`;
+        expect(waiting).toBeGreaterThan(0);
+      }, 4_000);
+    });
+
+    expect(await importing).toEqual({ set: 1, kept: 1 });
+    const [blue, red] = await prisma.variantAverageCost.findMany({ orderBy: { variantGid: "asc" } });
+    expect([blue!.averageCost?.toFixed(), blue!.lastEventId]).toEqual(["3", "delivery"]);
+    expect(red!.averageCost?.toFixed()).toBe("9.5");
+    expect(await prisma.averageCostEvent.findMany({ select: { variantGid: true } })).toEqual([{ variantGid: RED }]);
   });
 
   it("changes nothing when the same export is imported again", async () => {
@@ -748,7 +807,7 @@ describe("Stocky import", () => {
       // empty while this import fills it, as on a new or emptied database.
       // Postgres then reads the shop's whole scope for each lookup (90 s here
       // with 1,000-variant lookups, 108 s to 259 s on CI).
-      await prisma.$executeRawUnsafe(`ANALYZE "ReplenishmentVariantRule"`);
+      await prisma.$executeRawUnsafe(`ANALYZE "ReplenishmentVariantRule", "VariantAverageCost"`);
       const data = readStockyExport(
         stockyZip({
           "manifest.json": STOCKY_MANIFEST,
@@ -761,7 +820,7 @@ describe("Stocky import", () => {
           ),
           "product_variants.csv": stockyCsv(
             VARIANT_COLUMNS,
-            ids.map((id, i) => ({ "Variant Shopify ID": id, "Minimum stock": String(i % 7), "Shelf limit": "50" })),
+            ids.map((id, i) => ({ "Variant Shopify ID": id, "Minimum stock": String(i % 7), "Shelf limit": "50", "Average cost": "9.123456" })),
           ),
         }),
       );
@@ -774,6 +833,7 @@ describe("Stocky import", () => {
         suppliers: { created: 1 },
         supplierProducts: { added: COUNT, notInCatalog: 0 },
         levels: { variants: COUNT, storeWide: COUNT, atLocations: 0, notInCatalog: 0 },
+        averageCosts: { set: COUNT, alreadySet: 0, notInCatalog: 0 },
       });
       expect(await prisma.supplierSkuMapping.count()).toBe(COUNT);
       // A bound for CI runners, well above what a merchant would wait for an upload.

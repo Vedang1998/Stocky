@@ -59,8 +59,8 @@ const SUPPLIER_TRANSACTION = { timeout: 60_000, maxWait: 10_000 };
 const NAME_CHUNK = 100;
 const SUPPLIERS_FILE = "suppliers.csv";
 const LOCATION_LEVELS_FILE = "min_max_available.csv";
-/** Averages set per transaction; each one locks its variant's row. */
-const AVERAGE_CHUNK = 100;
+/** Averages set per transaction, which holds their rows until it ends. */
+const AVERAGE_CHUNK = 500;
 const AVERAGE_TRANSACTION = { timeout: 30_000, maxWait: 10_000 };
 
 export type StockyImportCounts = {

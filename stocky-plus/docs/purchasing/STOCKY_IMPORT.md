@@ -20,7 +20,7 @@ nothing), then imports. Nothing is written to Shopify.
 | Base cost price (Local cost price for a supplier in another currency) | Supplier cost. A supplier in another currency takes only its Local cost price; without one the cost is left empty and listed. When the supplier's currency in ProPo differs from the currency of Stocky's costs (a supplier reused by name, or a currency the supplier form refuses), its costs are left empty and listed. |
 | `product_variants.csv` Minimum stock, Shelf limit, Manual reorder point, Lead time | Store-wide planning levels. |
 | `min_max_available.csv` Minimum stock, Maximum stock | Planning levels at that location (minimum, shelf limit). Rows for a location that is not in the synced locations are counted, listed and left out. |
-| `product_variants.csv` Average cost | The variant's starting average cost, in the store's currency, recorded as an `OPENING` event with source `stocky_import` (see [AVERAGE_COST.md](AVERAGE_COST.md)). Only a variant with no average in ProPo yet takes it; a blank or 0 is left out. |
+| `product_variants.csv` Average cost | The variant's starting average cost, in the store's currency, recorded as an `OPENING` event with source `stocky_import` (see [AVERAGE_COST.md](AVERAGE_COST.md)). Only a variant with no average in ProPo yet takes it; a blank or 0 is left out, and more than six decimals are rounded. An export without this column is read without averages. The average is not sent to Shopify's cost per item. |
 
 Levels are set with the same bulk save the worksheet uses. Variants are grouped
 either by all their levels together or by each level and value, whichever

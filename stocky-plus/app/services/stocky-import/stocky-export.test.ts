@@ -188,6 +188,37 @@ describe("readStockyExport", () => {
     ]);
   });
 
+  it("rounds an average with many decimals to the six ProPo keeps (R260-2)", () => {
+    const read = (average: string) =>
+      readStockyExport(
+        exportZip({
+          "product_variants.csv": stockyCsv(VARIANT_COLUMNS, [
+            { "Variant Shopify ID": "1001", "Average cost": average },
+          ]),
+        }),
+      );
+
+    expect(read("9.333333333333").averageCosts[0]!.cost.toFixed()).toBe("9.333333");
+    expect(read("12.4567895").averageCosts[0]!.cost.toFixed()).toBe("12.45679");
+    expect(read("0.00000001").averageCosts).toEqual([]);
+    const tooHigh = read("1000000.123456");
+    expect(tooHigh.averageCosts).toEqual([]);
+    expect(tooHigh.problems.at(-1)!.message).toMatch(/^Average cost "1000000\.1234\d*" is not a cost/);
+  });
+
+  it("reads the rest of an export that has no average cost column (R260-4)", () => {
+    const data = readStockyExport(
+      exportZip({
+        "product_variants.csv": stockyCsv(
+          VARIANT_COLUMNS.filter((column) => column !== "Average cost"),
+          [{ "Variant Shopify ID": "1001", "Minimum stock": "5" }],
+        ),
+      }),
+    );
+    expect(data.averageCosts).toEqual([]);
+    expect(data.variantLevels).toHaveLength(1);
+  });
+
   it("lists every value it cannot read, with its file and line, and leaves it out", () => {
     const { problems } = readStockyExport(exportZip());
 

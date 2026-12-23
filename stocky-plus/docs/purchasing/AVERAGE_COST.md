@@ -93,7 +93,9 @@ Off by default (Q-005). Code: `app/services/purchasing/average-cost-sync.server.
   (`ReplenishmentSettings.syncAverageCostToShopify`). The page says that
   sending overwrites Shopify's cost per item and cannot be undone. Switching
   it on, or sending now, needs an active plan; switching it off never does.
-- A receipt or reversal that moves an average marks the variant pending.
+- A receipt or reversal that moves an average marks the variant pending. A
+  starting average from the Stocky import does not: Shopify's cost stays as it
+  is until a delivery moves the average.
   Right after it settles, its variants are sent with `inventoryItemUpdate`
   (cost rounded to the cent, `write_inventory` scope), one request each,
   within ten seconds.
