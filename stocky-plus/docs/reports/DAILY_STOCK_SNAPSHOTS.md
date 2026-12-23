@@ -74,6 +74,9 @@ complete.
   what was stored of it is removed when the next day starts.
 - A day older than one that is captured or under way is never added: the days
   after it are stored as changes to what came before them.
+- A shop's days are started one at a time, under a database lock named after
+  the shop, so the days a new day is compared with are settled before its
+  first part is stored.
 
 ## Deploying
 

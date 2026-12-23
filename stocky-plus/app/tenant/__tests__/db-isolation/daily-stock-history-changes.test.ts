@@ -26,6 +26,7 @@ import {
 import { addLocalDays } from "../../../lib/analytics/shop-calendar";
 import {
   CAPTURE_PART_VARIANTS,
+  DAY_START_LOCK,
   captureStockSnapshot,
   captureStockSnapshotPart,
   hasStockSnapshot,
@@ -591,6 +592,30 @@ describe("daily stock history stored as changes", () => {
       // The day under way is untouched and finishes.
       expect(await capture(dbA(), "2026-03-06", 3)).toEqual({ captured: true, levelCount: 20 });
       expect(await stockOn(dbA(), "2026-03-06")).toEqual(await stockNow(shopAId));
+    });
+
+    it("starts a shop's days one after the other, and another shop's day meanwhile", async () => {
+      await capture(dbA(), "2026-03-01");
+      await withMigrationPg(async (client) => {
+        // Stands for a day of shop A whose start has not been committed yet.
+        await client.query("BEGIN");
+        await client.query(
+          "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))",
+          [DAY_START_LOCK + shopAId],
+        );
+        let finished = false;
+        const waiting = capture(dbA(), "2026-03-02").finally(() => {
+          finished = true;
+        });
+
+        expect(await capture(dbB(), "2026-03-02")).toEqual({ captured: true, levelCount: 20 });
+        expect(finished).toBe(false);
+        expect(await headerOf(dbA(), "2026-03-02")).toBeNull();
+
+        await client.query("COMMIT");
+        expect(await waiting).toEqual({ captured: true, levelCount: 20 });
+      });
+      expect(await daysOf(dbA())).toEqual(["2026-03-01", "2026-03-02"]);
     });
   });
 

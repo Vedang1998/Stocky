@@ -26,7 +26,10 @@ import {
   type SnapshotDay,
 } from "./snapshot-day";
 
-/** One part, or the removal of one day: far below this on any catalog. */
+/**
+ * One part, or the removal of one day: seconds on a large catalog. A part
+ * that runs into this is rolled back and stored by the next run.
+ */
 const TRANSACTION_OPTIONS = { timeout: 120_000, maxWait: 10_000 } as const;
 
 /**
@@ -37,6 +40,14 @@ export const CAPTURE_PART_VARIANTS = 2_500;
 
 /** Days removed by one retention run; the rest go on the next day's run. */
 const PRUNE_DAYS_PER_RUN = 120;
+
+/**
+ * Names the lock a shop's day is started under: the shop id follows. Days of
+ * one shop start one after the other, so each start sees every day started
+ * before it, and the days a day's parts compare with are settled before its
+ * first part is stored.
+ */
+export const DAY_START_LOCK = "propo:stock-history-day-start:";
 
 export type CaptureResult =
   | { captured: true; levelCount: number }
@@ -103,6 +114,12 @@ async function startDay(
   input: CaptureInput,
 ): Promise<void> {
   const { localDate } = input.day;
+  await tx.$queryRaw`
+    SELECT 1 AS "locked"
+    FROM pg_advisory_xact_lock(
+      hashtextextended(${DAY_START_LOCK + tx.authority.shopId}, 0)
+    )
+  `;
   const newer: { id: string } | null = await tx.dailyStockSnapshot.findFirst({
     where: { localDate: { gte: localDate } },
     select: { id: true },
@@ -131,8 +148,6 @@ async function startDay(
       ? fullCopyDate
       : null;
 
-  // Another run may have started the day since the look above; then its
-  // header stands.
   await tx.$queryRaw`
     INSERT INTO "DailyStockSnapshot" (
       "id", "shopId", "localDate", "timeZone", "dayEndedAt", "capturedAt",
@@ -145,7 +160,6 @@ async function startDay(
       ${input.capturedAt.toISOString()}::timestamptz AT TIME ZONE 'UTC',
       ${baseLocalDate}, true
     )
-    ON CONFLICT ("shopId", "localDate") DO NOTHING
   `;
 }
 

@@ -206,8 +206,9 @@ type AvailabilityRow = {
 /**
  * Follows the selected variants through `days` and calls `visit` for each
  * variant on each day from `start` on: whether it was listed anywhere, and
- * whether it was out of stock (`isOutOfStock`). The days before `start` are
- * the ones the first day builds on; they are followed and not reported.
+ * whether it was out of stock, as `loadVariantsByStockOn` defines it. The
+ * days before `start` are the ones the first day builds on; they are
+ * followed and not reported.
  */
 async function followVariants(
   tx: TenantTransaction,
