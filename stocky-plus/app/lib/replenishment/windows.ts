@@ -11,6 +11,7 @@ import {
   MAX_SAMPLE_DAYS,
   MAX_SUGGEST_DAYS,
   MIN_DAYS,
+  type HistoryCoverage,
   type MethodParameters,
   type SampleWindow,
 } from "./types";
@@ -117,6 +118,24 @@ export function validateMethodParameters(
   return errors;
 }
 
+/** The `days` complete days ending yesterday. */
+export function lastDaysWindow(asOf: LocalDate, days: number): SampleWindow {
+  const end = addDays(asOf, -1);
+  return { start: addDays(end, -(days - 1)), end, days };
+}
+
+/** How much of a sales window the stored order history covers. */
+export function coverageForWindow(
+  window: SampleWindow,
+  historyStart: LocalDate | null,
+): HistoryCoverage {
+  if (historyStart == null || compareLocalDates(historyStart, window.end) > 0) {
+    return { kind: "NONE" };
+  }
+  if (compareLocalDates(historyStart, window.start) <= 0) return { kind: "FULL" };
+  return { kind: "PARTIAL", coveredDays: inclusiveDayCount(historyStart, window.end) };
+}
+
 /**
  * The calendar days whose sales feed a sales-based method, or null for
  * methods that only look at stock levels.
@@ -131,11 +150,8 @@ export function sampleWindowFor(
   asOf: LocalDate,
 ): SampleWindow | null {
   switch (params.method) {
-    case "LAST_X_DAYS": {
-      const end = addDays(asOf, -1);
-      const start = addDays(end, -(params.sampleDays - 1));
-      return { start, end, days: params.sampleDays };
-    }
+    case "LAST_X_DAYS":
+      return lastDaysWindow(asOf, params.sampleDays);
     case "CUSTOM_RANGE":
       return {
         start: params.startDate,

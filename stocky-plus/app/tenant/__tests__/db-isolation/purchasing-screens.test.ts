@@ -1375,6 +1375,11 @@ describe("purchase-order pages", () => {
       expect(html).toContain("$25.00");
       expect(html).toContain("0 of 10");
       expect(html).toContain("Open (1)");
+      // Three counts lead the page, each opening its view.
+      expect(html).toContain('href="/app/purchase-orders?view=incoming"');
+      expect(html).toContain('href="/app/purchase-orders?view=overdue"');
+      expect(html).toContain('href="/app/purchase-orders?view=draft"');
+      expect(html).toContain("Incoming purchase orders: 1");
       expect(empty).toContain("No open purchase orders match “nothing-here”.");
       expect(html + empty).not.toMatch(/NaN|\[object Object\]|undefined/);
     });
@@ -1595,6 +1600,7 @@ describe("purchase-order pages", () => {
       );
 
       expect(noSupplier).toContain("Make your first purchase order");
+      expect(noSupplier).not.toContain("Overdue purchase orders");
       expect(noSupplier).toContain('href="/app/suppliers/new"');
       expect(noSupplier).not.toContain('href="/app/replenishment"');
       expect(withSupplier).toContain('href="/app/replenishment"');
@@ -1614,6 +1620,21 @@ describe("purchase-order pages", () => {
 
       expect(cancelledView).not.toContain("Make your first purchase order");
       expect(cancelledView).toContain("No cancelled purchase orders.");
+    });
+
+    it("shows the result of an import next to the import form, not at the top of the page", async () => {
+      await purchaseOrder();
+      const route = await import("../../../routes/app.purchase-orders");
+
+      const html = await renderRoute(
+        route.default,
+        await route.loader(loaderArgs("/app/purchase-orders")),
+        { ok: true, notice: "1 draft purchase order created: PO-1001 (A-1)." },
+      );
+
+      const notice = html.indexOf("1 draft purchase order created");
+      expect(notice).toBeGreaterThan(html.indexOf("Import purchase orders"));
+      expect(notice).toBeLessThan(html.indexOf("Purchase orders file"));
     });
 
     it("warns on a draft when its products are already on another open order", async () => {

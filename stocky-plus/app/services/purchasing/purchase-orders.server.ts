@@ -44,6 +44,7 @@ import {
   NEEDS_APPROVAL_MESSAGE,
 } from "./approvals.server";
 import { recordPurchasingEvent } from "./events.server";
+import { lockSupplier } from "./supplier-records.server";
 import {
   listLocations,
   pickActiveLocation,
@@ -497,9 +498,22 @@ function newLineData(
   };
 }
 
+/** Outside a transaction: an early check before the slower ones, without a lock. */
 async function requireOrderableSupplier(db: TenantDb, supplierId: string): Promise<Supplier> {
   const supplier: Supplier | null = await db.supplier.findFirst({ where: { id: supplierId } });
   if (!supplier) throw notFound("Supplier");
+  return assertOrderable(supplier);
+}
+
+/**
+ * Checked again under the supplier's lock in the transaction that creates the
+ * order, so a supplier deleted or archived in between is reported as such.
+ */
+async function lockOrderableSupplier(tx: TenantDb, supplierId: string): Promise<Supplier> {
+  return assertOrderable(await lockSupplier(tx, supplierId));
+}
+
+function assertOrderable(supplier: Supplier): Supplier {
   if (supplier.status !== "ACTIVE") {
     throw new PurchasingError(
       "invalid_state",
@@ -568,6 +582,7 @@ export async function createPurchaseOrderDraft(
   for (let attempt = 1; attempt <= NUMBERING_ATTEMPTS; attempt++) {
     try {
       return await db.$transaction(async (tx) => {
+        await lockOrderableSupplier(tx, supplier.id);
         const terms = await loadSupplierTerms(tx, supplier.id, variantGids);
         const sequence = await nextSequence(tx);
         const poNumber = `PO-${sequence}`;
@@ -1217,6 +1232,7 @@ export async function duplicatePurchaseOrder(
   for (let attempt = 1; attempt <= NUMBERING_ATTEMPTS; attempt++) {
     try {
       return await db.$transaction(async (tx) => {
+        await lockOrderableSupplier(tx, source.supplierId);
         const sequence = await nextSequence(tx);
         const poNumber = `PO-${sequence}`;
         const po: { id: string } = await tx.purchaseOrder.create({

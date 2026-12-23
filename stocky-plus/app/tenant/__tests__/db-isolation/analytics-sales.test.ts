@@ -23,9 +23,12 @@ import {
   loadSmallWins,
 } from "../../../lib/analytics/small-wins.server";
 import { isOverdue } from "../../../lib/reports/purchase-order-reports";
-import { loadSalesHistory } from "../../../lib/analytics/sales-history.server";
+import { loadRecentVariantSales } from "../../../lib/analytics/recent-sales.server";
 import {
-  DemandHistoryTooLargeError,
+  loadSalesHistory,
+  SalesHistoryTooLargeError,
+} from "../../../lib/analytics/sales-history.server";
+import {
   loadDemandHistories,
   loadDemandHistory,
 } from "../../../lib/smart-forecast/history.server";
@@ -570,6 +573,49 @@ describe("reports analytics over canonical facts (RLS enforced)", () => {
     expect(historyB.events.map((e) => [e.orderGid, e.units])).toEqual([
       ["gid://shopify/Order/1", 500],
     ]);
+  });
+
+  it("counts units sold in the last 30, 60 and 90 days for this shop only", async () => {
+    // 10-20 locally: windows end 10-19 and start 09-20, 08-21 and 07-22.
+    const now = new Date("2026-10-20T16:00:00Z");
+    const variantGids = [VARIANT_OLD, VARIANT_MID, VARIANT_NEW];
+    const salesA = await loadRecentVariantSales(dbA, {
+      variantGids,
+      timeZone: TZ,
+      installedAt: new Date("2026-08-01T00:00:00Z"),
+      now,
+    });
+    expect(salesA.endLocalDate).toBe("2026-10-19");
+    // Order 2 (09-19) is outside the 30-day window; order 1 (09-20) is inside.
+    expect(salesA.byVariant.get(VARIANT_OLD)).toEqual({ 30: 4, 60: 5, 90: 5 });
+    // 3 ordered less 1 refunded, plus 2 added by an edit; order 4 (09-01) only from 60 days.
+    expect(salesA.byVariant.get(VARIANT_MID)).toEqual({ 30: 4, 60: 5, 90: 5 });
+    expect(salesA.byVariant.get(VARIANT_NEW)).toEqual({ 30: 2, 60: 2, 90: 2 });
+    expect(salesA.byVariant.has(VARIANT_GONE)).toBe(false);
+    expect(salesA.windows[90].coveredDays).toBe(90);
+
+    // Shop B's history starts with its only order, on 09-25.
+    const salesB = await loadRecentVariantSales(dbB, {
+      variantGids,
+      timeZone: TZ,
+      installedAt: null,
+      now,
+    });
+    expect(salesB.byVariant.get(VARIANT_OLD)).toEqual({ 30: 500, 60: 500, 90: 500 });
+    expect(salesB.byVariant.get(VARIANT_MID)).toEqual({ 30: 0, 60: 0, 90: 0 });
+    expect(salesB.windows[30].coveredDays).toBe(25);
+    expect(salesA.leftOut).toEqual({ inconsistentOrders: 0, stillSyncing: 0 });
+    expect(salesA.latestOrderChangeAt).toBeInstanceOf(Date);
+
+    // A page is told when there is too much to read (R322-6).
+    const tooMany = loadRecentVariantSales(dbA, {
+      variantGids,
+      timeZone: TZ,
+      installedAt: null,
+      now,
+      maxOrders: 1,
+    });
+    await expect(tooMany).rejects.toBeInstanceOf(SalesHistoryTooLargeError);
   });
 
   it("scopes order child facts to the canonical shop", async () => {
@@ -2341,7 +2387,8 @@ describe("reports analytics over canonical facts (RLS enforced)", () => {
 
       describe("on Home", () => {
         beforeAll(async () => {
-          // Shop B's newest worksheet: three out of stock, three low, one fine.
+          // Shop B's newest worksheet: three out of stock, three low, one fine
+          // and one well stocked for far longer than the overstock cover.
           await seedWorksheet(shopBId, "2026-11-10T09:00:00Z", [
             { variantGid: "gid://shopify/ProductVariant/11", title: "Slow seller", status: "OUT_OF_STOCK", unitsPerDay: "1" },
             { variantGid: "gid://shopify/ProductVariant/12", title: "Fast seller", status: "OUT_OF_STOCK", unitsPerDay: "9" },
@@ -2350,17 +2397,25 @@ describe("reports analytics over canonical facts (RLS enforced)", () => {
             { variantGid: "gid://shopify/ProductVariant/15", title: "Later", status: "LOW", daysOfStock: "30.0" },
             { variantGid: "gid://shopify/ProductVariant/16", title: "Days unknown", status: "LOW", daysOfStock: null },
             { variantGid: "gid://shopify/ProductVariant/17", title: "Fine", status: "OK" },
+            { variantGid: "gid://shopify/ProductVariant/18", title: "Heavy", status: "OK", daysOfStock: "200.0" },
+            { variantGid: "gid://shopify/ProductVariant/19", title: "Steady", status: "OK", daysOfStock: "30.0" },
           ]);
         });
 
         it("counts every low and out-of-stock variant but lists only the first few, out of stock first", async () => {
-          const preview = await loadLowStockPreview(dbB, 4);
+          const preview = await loadLowStockPreview(dbB, 4, 120);
 
           expect(preview.worksheet?.generatedAt.toISOString()).toBe(
             "2026-11-10T09:00:00.000Z",
           );
           expect(preview.outOfStockCount).toBe(3);
           expect(preview.lowCount).toBe(3);
+          // "Fine" has no days of stock, so it is not selling (neither healthy
+          // nor overstocked); "Steady" lasts 30 days; "Heavy" lasts 200 days,
+          // past the 120-day cover.
+          expect(preview.healthyCount).toBe(1);
+          expect(preview.notSellingCount).toBe(1);
+          expect(preview.overstockedCount).toBe(1);
           // Fastest sellers first; a variant with no selling rate sorts last.
           // Low ones follow, running out soonest first.
           expect(preview.lines.map((line) => line.productTitle)).toEqual([
@@ -2379,7 +2434,7 @@ describe("reports analytics over canonical facts (RLS enforced)", () => {
         });
 
         it("puts low variants with unknown days of stock after the known ones", async () => {
-          const preview = await loadLowStockPreview(dbB, 10);
+          const preview = await loadLowStockPreview(dbB, 10, 120);
 
           expect(preview.lines.map((line) => line.productTitle)).toEqual([
             "Fast seller",
@@ -2392,7 +2447,7 @@ describe("reports analytics over canonical facts (RLS enforced)", () => {
         });
 
         it("reads the shop's own newest worksheet only", async () => {
-          const preview = await loadLowStockPreview(dbA, 5);
+          const preview = await loadLowStockPreview(dbA, 5, 120);
 
           expect(preview.outOfStockCount).toBe(1);
           expect(preview.lowCount).toBe(1);
@@ -2411,12 +2466,15 @@ describe("reports analytics over canonical facts (RLS enforced)", () => {
             where: { shopId: shopBId },
           });
 
-          const preview = await loadLowStockPreview(dbB, 5);
+          const preview = await loadLowStockPreview(dbB, 5, 120);
 
           expect(preview).toEqual({
             worksheet: null,
             outOfStockCount: 0,
             lowCount: 0,
+            healthyCount: 0,
+            notSellingCount: 0,
+            overstockedCount: 0,
             lines: [],
           });
         });
@@ -2474,7 +2532,7 @@ describe("reports analytics over canonical facts (RLS enforced)", () => {
     };
     // Shop A has orders in the window: a cap of 1 is exceeded, a large one is not.
     await expect(loadDemandHistories(dbA, { ...input, maxOrders: 1 })).rejects.toBeInstanceOf(
-      DemandHistoryTooLargeError,
+      SalesHistoryTooLargeError,
     );
     const allowed = await loadDemandHistories(dbA, { ...input, maxOrders: 20_000 });
     expect(allowed.byVariant.get(VARIANT_OLD)?.length).toBeGreaterThan(0);

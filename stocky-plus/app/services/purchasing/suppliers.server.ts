@@ -14,6 +14,7 @@ import type { AdminGraphQLClient } from "../shopify-gql.server";
 import type { PurchasingActor } from "./actor.server";
 import { invalidInput, isUniqueViolation, notFound, PurchasingError } from "./errors";
 import { recordPurchasingEvent } from "./events.server";
+import { lockSupplier, tryLockSupplier } from "./supplier-records.server";
 import {
   assertVariantGids,
   isVariantGid,
@@ -219,16 +220,19 @@ function assertPriceTier(input: PriceTierInput): void {
   assertCost(input.unitCost, "Unit cost");
 }
 
-async function requireSupplier(db: TenantDb, supplierId: string): Promise<Supplier> {
-  const supplier: Supplier | null = await db.supplier.findFirst({
-    where: { id: supplierId },
-  });
-  if (!supplier) throw notFound("Supplier");
-  return supplier;
+/** Inside a transaction: the supplier, locked for the rest of it. */
+export async function lockActiveSupplier(tx: TenantDb, supplierId: string): Promise<Supplier> {
+  return assertActive(await lockSupplier(tx, supplierId));
 }
 
-export async function requireActiveSupplier(db: TenantDb, supplierId: string): Promise<Supplier> {
-  const supplier = await requireSupplier(db, supplierId);
+/** Outside a transaction: an early check before slower work, without a lock. */
+export async function requireActiveSupplier(db: TenantDb, supplierId: string): Promise<void> {
+  const supplier: Supplier | null = await db.supplier.findFirst({ where: { id: supplierId } });
+  if (!supplier) throw notFound("Supplier");
+  assertActive(supplier);
+}
+
+function assertActive(supplier: Supplier): Supplier {
   if (supplier.status !== "ACTIVE") {
     throw new PurchasingError(
       "invalid_state",
@@ -491,7 +495,7 @@ export async function updateSupplier(
   input: SupplierProfileInput,
 ): Promise<void> {
   await claimingName(input.name, () => db.$transaction(async (tx) => {
-    const supplier = await requireActiveSupplier(tx, supplierId);
+    const supplier = await lockActiveSupplier(tx, supplierId);
     const fields = changedFields(supplier, input);
     if (fields.length === 0) return;
     if (fields.includes("name")) {
@@ -515,7 +519,7 @@ export async function setSupplierArchived(
   archived: boolean,
 ): Promise<void> {
   await db.$transaction(async (tx) => {
-    const supplier = await requireSupplier(tx, supplierId);
+    const supplier = await lockSupplier(tx, supplierId);
     const target: SupplierStatus = archived ? "ARCHIVED" : "ACTIVE";
     if (supplier.status === target) return;
     if (!archived) await assertNameAvailable(tx, supplier.name, supplierId);
@@ -540,8 +544,20 @@ export async function deleteSupplier(
   actor: PurchasingActor,
   supplierId: string,
 ): Promise<void> {
+  // A second delete of the same supplier at the same moment (a double
+  // submit) waits for the first one's lock and then finds the supplier gone.
+  // The merchant asked for it to be gone, so that is done: the request that
+  // deleted it recorded the event. One that never existed is still not found.
+  const seen: { id: string } | null = await db.supplier.findFirst({
+    where: { id: supplierId },
+    select: { id: true },
+  });
   await db.$transaction(async (tx) => {
-    const supplier = await requireSupplier(tx, supplierId);
+    const supplier = await tryLockSupplier(tx, supplierId);
+    if (!supplier) {
+      if (seen) return;
+      throw notFound("Supplier");
+    }
     const orders: number = await tx.purchaseOrder.count({ where: { supplierId } });
     if (orders > 0) {
       throw new PurchasingError(
@@ -549,11 +565,7 @@ export async function deleteSupplier(
         "This supplier has purchase orders and cannot be deleted. Archive it instead.",
       );
     }
-    // A second delete of the same supplier at the same moment (a double
-    // submit) finds it already gone. The merchant asked for it to be gone,
-    // so that is done: the request that deleted it recorded the event.
-    const deleted: { count: number } = await tx.supplier.deleteMany({ where: { id: supplierId } });
-    if (deleted.count === 0) return;
+    await tx.supplier.deleteMany({ where: { id: supplierId } });
     await recordPurchasingEvent(tx, {
       subjectType: "SUPPLIER",
       subjectId: supplierId,
@@ -585,7 +597,7 @@ export async function addSupplierProducts(
   const available = requested.filter((gid) => variants.has(gid));
 
   return db.$transaction(async (tx) => {
-    await requireActiveSupplier(tx, supplierId);
+    await lockActiveSupplier(tx, supplierId);
     const existing: Array<{ shopifyVariantId: string }> =
       available.length === 0
         ? []
@@ -708,7 +720,7 @@ export async function saveSupplierProduct(
   }
 
   return db.$transaction(async (tx) => {
-    await requireActiveSupplier(tx, supplierId);
+    await lockActiveSupplier(tx, supplierId);
     const mapping: SupplierSkuMapping = await tx.supplierSkuMapping.upsert({
       where: {
         shopId_supplierId_shopifyVariantId: {
@@ -748,19 +760,23 @@ export async function removeSupplierProduct(
   supplierId: string,
   mappingId: string,
 ): Promise<void> {
+  // A second remove of the same product (a double submit) waits for the
+  // first one's lock and then finds the row gone: that is done, and only the
+  // request that deleted the row removes the tiers and records the event.
+  const seen: { id: string } | null = await db.supplierSkuMapping.findFirst({
+    where: { id: mappingId, supplierId },
+    select: { id: true },
+  });
   await db.$transaction(async (tx) => {
-    await requireActiveSupplier(tx, supplierId);
+    await lockActiveSupplier(tx, supplierId);
     const mapping: SupplierSkuMapping | null = await tx.supplierSkuMapping.findFirst({
       where: { id: mappingId, supplierId },
     });
-    if (!mapping) throw notFound("Supplier product");
-    // A second remove of the same product (a double submit) can read the row
-    // before the first one deletes it. Only the request that deleted the row
-    // removes the tiers and records the event; the other one is already done.
-    const removed: { count: number } = await tx.supplierSkuMapping.deleteMany({
-      where: { id: mappingId, supplierId },
-    });
-    if (removed.count === 0) return;
+    if (!mapping) {
+      if (seen) return;
+      throw notFound("Supplier product");
+    }
+    await tx.supplierSkuMapping.deleteMany({ where: { id: mappingId, supplierId } });
     await tx.volumePriceTier.deleteMany({
       where: { supplierId, variantId: mapping.shopifyVariantId },
     });
@@ -790,59 +806,47 @@ export async function addPriceTier(
   input: PriceTierInput,
 ): Promise<{ id: string }> {
   assertPriceTier(input);
-  try {
-    return await db.$transaction(
-      async (tx) => {
-        await requireActiveSupplier(tx, supplierId);
-        const mapping: { id: string } | null = await tx.supplierSkuMapping.findFirst({
-          where: { supplierId, shopifyVariantId: input.variantGid },
-          select: { id: true },
-        });
-        if (!mapping) {
-          throw invalidInput("Add the product to this supplier before pricing it.");
-        }
-        const tiers: Array<{ minQty: number; maxQty: number | null }> =
-          await tx.volumePriceTier.findMany({
-            where: { supplierId, variantId: input.variantGid },
-            select: { minQty: true, maxQty: true },
-          });
-        const clash = tiers.find((tier) => tiersOverlap(tier, input));
-        if (clash) {
-          const range = clash.maxQty === null ? `${clash.minQty}+` : `${clash.minQty}-${clash.maxQty}`;
-          throw invalidInput("Fix the highlighted field.", {
-            minQty: `This range overlaps the existing ${range} tier.`,
-          });
-        }
-        const tier: VolumePriceTier = await tx.volumePriceTier.create({
-          data: {
-            supplierId,
-            variantId: input.variantGid,
-            minQty: input.minQty,
-            maxQty: input.maxQty,
-            unitCost: input.unitCost,
-          },
-        });
-        await recordPurchasingEvent(tx, {
-          subjectType: "SUPPLIER",
-          subjectId: supplierId,
-          action: "supplier.price_tier_added",
-          actor,
-          details: { variantGid: input.variantGid, minQty: input.minQty, maxQty: input.maxQty },
-        });
-        return { id: tier.id };
-      },
-      // Two overlapping tiers added at once must not both pass the overlap check.
-      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
-    );
-  } catch (error) {
-    if ((error as { code?: unknown }).code === "P2034") {
-      throw new PurchasingError(
-        "conflict",
-        "Pricing for this product was changed at the same time. Try again.",
-      );
+  // The supplier's lock keeps two overlapping tiers added at once from both
+  // passing the overlap check.
+  return db.$transaction(async (tx) => {
+    await lockActiveSupplier(tx, supplierId);
+    const mapping: { id: string } | null = await tx.supplierSkuMapping.findFirst({
+      where: { supplierId, shopifyVariantId: input.variantGid },
+      select: { id: true },
+    });
+    if (!mapping) {
+      throw invalidInput("Add the product to this supplier before pricing it.");
     }
-    throw error;
-  }
+    const tiers: Array<{ minQty: number; maxQty: number | null }> =
+      await tx.volumePriceTier.findMany({
+        where: { supplierId, variantId: input.variantGid },
+        select: { minQty: true, maxQty: true },
+      });
+    const clash = tiers.find((tier) => tiersOverlap(tier, input));
+    if (clash) {
+      const range = clash.maxQty === null ? `${clash.minQty}+` : `${clash.minQty}-${clash.maxQty}`;
+      throw invalidInput("Fix the highlighted field.", {
+        minQty: `This range overlaps the existing ${range} tier.`,
+      });
+    }
+    const tier: VolumePriceTier = await tx.volumePriceTier.create({
+      data: {
+        supplierId,
+        variantId: input.variantGid,
+        minQty: input.minQty,
+        maxQty: input.maxQty,
+        unitCost: input.unitCost,
+      },
+    });
+    await recordPurchasingEvent(tx, {
+      subjectType: "SUPPLIER",
+      subjectId: supplierId,
+      action: "supplier.price_tier_added",
+      actor,
+      details: { variantGid: input.variantGid, minQty: input.minQty, maxQty: input.maxQty },
+    });
+    return { id: tier.id };
+  });
 }
 
 export async function removePriceTier(
@@ -851,17 +855,21 @@ export async function removePriceTier(
   supplierId: string,
   tierId: string,
 ): Promise<void> {
+  // As with a product: a double submit waits, then finds the tier gone.
+  const seen: { id: string } | null = await db.volumePriceTier.findFirst({
+    where: { id: tierId, supplierId },
+    select: { id: true },
+  });
   await db.$transaction(async (tx) => {
-    await requireActiveSupplier(tx, supplierId);
+    await lockActiveSupplier(tx, supplierId);
     const tier: VolumePriceTier | null = await tx.volumePriceTier.findFirst({
       where: { id: tierId, supplierId },
     });
-    if (!tier) throw notFound("Price tier");
-    // As with a product: a double submit records the removal once.
-    const removed: { count: number } = await tx.volumePriceTier.deleteMany({
-      where: { id: tierId, supplierId },
-    });
-    if (removed.count === 0) return;
+    if (!tier) {
+      if (seen) return;
+      throw notFound("Price tier");
+    }
+    await tx.volumePriceTier.deleteMany({ where: { id: tierId, supplierId } });
     await recordPurchasingEvent(tx, {
       subjectType: "SUPPLIER",
       subjectId: supplierId,

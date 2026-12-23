@@ -69,6 +69,12 @@ function wholeOrNull(value: number | null): number | null {
     : null;
 }
 
+/**
+ * A hundred years. A date past it says nothing to a merchant, and stock typed
+ * as "unlimited" (9,999,999) over a slow seller is past the last valid date.
+ */
+const MAX_DEPLETION_DAYS = 36_500n;
+
 export function computeStockHealth(input: StockHealthInput): StockHealth {
   const trace: TraceStep[] = [];
   const warnings: Warning[] = [];
@@ -109,11 +115,14 @@ export function computeStockHealth(input: StockHealthInput): StockHealth {
       const cover = div(rational(available), velocity);
       daysOfStock = toFixed(cover, 1);
       // Whole days of cover, then the day stock is expected to run out.
-      const wholeDays = toSafeInteger(cover.num / cover.den, "Days of stock");
-      depletionDate = addDays(input.asOf, wholeDays);
+      const wholeDays = cover.num / cover.den;
+      if (wholeDays <= MAX_DEPLETION_DAYS) {
+        depletionDate = addDays(input.asOf, Number(wholeDays));
+      }
+      const runsOut = depletionDate ? ` (runs out around ${depletionDate})` : "";
       trace.push({
         key: "health.depletion",
-        text: `${available} available ÷ ${toFixed(velocity, 2)} per day = ${daysOfStock} days of stock (runs out around ${depletionDate}).`,
+        text: `${available} available ÷ ${toFixed(velocity, 2)} per day = ${daysOfStock} days of stock${runsOut}.`,
       });
     }
   } else {

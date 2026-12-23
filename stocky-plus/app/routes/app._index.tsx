@@ -8,6 +8,8 @@ import { boundary } from "@shopify/shopify-app-react-router/server";
 import { requireAdminTenant } from "../tenant/require-admin-tenant.server";
 import { AnalyticsPrerequisiteError } from "../lib/analytics/errors";
 import { loadLowStockPreview } from "../lib/analytics/low-stock.server";
+import { describeWorksheetLimits } from "../lib/analytics/worksheet-limits";
+import { DEFAULT_OVERSTOCK_COVER_DAYS } from "../lib/reports/overstock-days";
 import { loadOverdueOrdersPreview } from "../lib/analytics/overdue-orders.server";
 import {
   activityWindow,
@@ -22,11 +24,13 @@ import { readShopReportingProfile } from "../tenant/bootstrap.server";
 import { formatAge } from "../lib/stock-format";
 import { variantLabel } from "../lib/replenishment/worksheet/labels";
 import { loadSetupGuide } from "../services/setup-guide.server";
+import { closeAppTour, loadAppTour } from "../services/app-tour.server";
 import {
   enqueueCatalogSync,
   enqueueOrderFactsSync,
 } from "../jobs/queue.server";
 import { SetupGuide } from "../components/SetupGuide";
+import { AppTour, CLOSE_TOUR_INTENT, useAppTour } from "../components/AppTour";
 import { SyncAttentionBanner, SyncStatus } from "../components/SyncStatus";
 import { buildSyncStatusView } from "../lib/sync-status";
 import { useRevalidateWhile } from "../lib/use-revalidate-while";
@@ -41,6 +45,7 @@ import {
   snapshotHasEnded,
 } from "../billing/entitlements.server";
 import { PlanRequiredBanner } from "../components/PlanRequiredBanner";
+import { StockHealth } from "../components/StockHealth";
 import { TrialEndBanner } from "../components/TrialEndBanner";
 import { trialEndNotice } from "../lib/trial-end-notice";
 
@@ -77,7 +82,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
       // plan only when one whose recorded end has passed is read from
       // Shopify again (R180-5).
       readPlanSnapshot(db, admin),
-      loadLowStockPreview(db, LOW_STOCK_ON_HOME),
+      loadLowStockPreview(db, LOW_STOCK_ON_HOME, DEFAULT_OVERSTOCK_COVER_DAYS),
       // The same orders as the Open view of the purchase-order list.
       db.purchaseOrder.count({
         where: {
@@ -91,11 +96,12 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   // One clock for the plan card, the gate, the banner and "overdue".
   const now = new Date();
   const range = activityWindow(now);
-  const [setupGuide, syncDomains, today, activity] = await Promise.all([
+  const [setupGuide, syncDomains, today, activity, tour] = await Promise.all([
     loadSetupGuide(db),
     readCatalogSyncStatus(tenant),
     readShopToday(tenant, now),
     loadActivitySummary(db, range.since, range.until),
+    loadAppTour(db),
   ]);
   const [overdue, smallWins] = today
     ? await Promise.all([
@@ -124,6 +130,10 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
       generatedAt: lowStock.worksheet?.generatedAt.toISOString() ?? null,
       outOfStockCount: lowStock.outOfStockCount,
       lowCount: lowStock.lowCount,
+      healthyCount: lowStock.healthyCount,
+      notSellingCount: lowStock.notSellingCount,
+      limits: lowStock.worksheet ? describeWorksheetLimits(lowStock.worksheet) : [],
+      overstockedCount: lowStock.overstockedCount,
       lines: lowStock.lines.map((line) => ({
         variantGid: line.variantGid,
         name: variantLabel(line),
@@ -140,6 +150,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     supplierCount,
     cachedVariants,
     setupGuide,
+    tour,
     syncStatus: buildSyncStatusView(
       syncDomains.map((domain) => ({
         ...domain,
@@ -159,12 +170,20 @@ const SYNC_REFRESH = { intervalMs: 5000, maxMs: 15 * 60 * 1000 };
 
 export const action = async ({ request }: ActionFunctionArgs) => {
   const { admin, tenant, db } = await requireAdminTenant({ request });
-  // Every action here starts work or changes a record (SEC-18). A shop over
+  const form = await request.formData();
+  const intent = form.get("intent") as string;
+
+  // Closing the tour only records a preference, so a store without a plan
+  // can close it too.
+  if (intent === CLOSE_TOUR_INTENT) {
+    await closeAppTour(db, new Date());
+    return { tourClosed: true };
+  }
+
+  // Every other action here starts work or changes a record (SEC-18). A shop over
   // its plan's limits may still sync: the sync is what brings the counts
   // back within the plan (owner decision 4).
   await requireActivePlanSnapshot(db, admin, { limits: false });
-  const form = await request.formData();
-  const intent = form.get("intent") as string;
 
   if (intent === "syncCatalog") {
     // Each does nothing when a sync of its kind for this shop is already
@@ -194,10 +213,12 @@ export default function Dashboard() {
     supplierCount,
     cachedVariants,
     setupGuide,
+    tour,
     syncStatus,
     trialNotice,
     now,
   } = useLoaderData<typeof loader>();
+  const appTour = useAppTour(tour.closed);
   const navigation = useNavigation();
   const syncing =
     navigation.state === "submitting" &&
@@ -226,14 +247,27 @@ export default function Dashboard() {
       {syncStatus.attention && (
         <SyncAttentionBanner attention={syncStatus.attention} />
       )}
+      {appTour.open && <AppTour stops={tour.stops} onClose={appTour.close} />}
       {!setupGuide.complete && (
         <SetupGuide guide={setupGuide} syncing={syncing} locked={!planActive} />
       )}
 
+      <StockHealth
+        hasWorksheet={lowStock.hasWorksheet}
+        outOfStock={lowStock.outOfStockCount}
+        atRisk={lowStock.lowCount}
+        healthy={lowStock.healthyCount}
+        notSelling={lowStock.notSellingCount}
+        age={formatAge(lowStock.generatedAt, now) ?? "earlier"}
+        limits={lowStock.limits}
+        overstocked={lowStock.overstockedCount}
+        overstockDays={DEFAULT_OVERSTOCK_COVER_DAYS}
+      />
+
       <s-section heading="Overview">
         <s-query-container>
           <s-grid
-            gridTemplateColumns="@container (inline-size > 480px) 1fr 1fr 1fr 1fr, 1fr 1fr"
+            gridTemplateColumns="@container (inline-size > 480px) 1fr 1fr 1fr, 1fr 1fr"
             gap="base"
           >
             <s-box padding="base" borderWidth="base" borderRadius="base">
@@ -247,14 +281,6 @@ export default function Dashboard() {
             <s-box padding="base" borderWidth="base" borderRadius="base">
               <s-heading>{cachedVariants}</s-heading>
               <s-paragraph>Variants synced</s-paragraph>
-            </s-box>
-            <s-box padding="base" borderWidth="base" borderRadius="base">
-              <s-heading>
-                {lowStock.hasWorksheet
-                  ? lowStock.outOfStockCount + lowStock.lowCount
-                  : "-"}
-              </s-heading>
-              <s-paragraph>Low or out of stock</s-paragraph>
             </s-box>
           </s-grid>
         </s-query-container>
@@ -425,6 +451,11 @@ export default function Dashboard() {
             <s-link href="/app/inventory">Look up stock</s-link>
           </s-list-item>
         </s-unordered-list>
+        {!appTour.open && (
+          <s-button variant="tertiary" onClick={appTour.reopen}>
+            Take the tour
+          </s-button>
+        )}
       </s-section>
 
       <s-section slot="aside" heading="On the shop floor">
