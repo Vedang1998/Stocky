@@ -132,6 +132,14 @@ export function facetChoices<Row>(
   facet: ReportData<Row>["facets"][number],
   rows: readonly Row[],
 ): FacetChoices {
+  return facetChoiceList(facet, rows).choices;
+}
+
+/** The facet's choices, and whether the list stops at the limit and leaves some out. */
+export function facetChoiceList<Row>(
+  facet: ReportData<Row>["facets"][number],
+  rows: readonly Row[],
+): { choices: FacetChoices; cut: boolean } {
   const values = new Set<string>();
   let hasNone = false;
   for (const row of rows) {
@@ -139,14 +147,14 @@ export function facetChoices<Row>(
     if (value === null || value === "") hasNone = true;
     else values.add(value);
   }
-  const choices = [...values]
-    .sort((a, b) =>
-      a.localeCompare(b, "en", { numeric: true, sensitivity: "base" }),
-    )
+  const sorted = [...values].sort((a, b) =>
+    a.localeCompare(b, "en", { numeric: true, sensitivity: "base" }),
+  );
+  const choices = sorted
     .slice(0, FACET_CHOICE_LIMIT)
     .map((value) => ({ value, label: value }));
   if (hasNone) choices.push({ value: FACET_NONE, label: "None" });
-  return choices;
+  return { choices, cut: sorted.length > FACET_CHOICE_LIMIT };
 }
 
 /** A count with its noun, such as "1 order" or "1,250 orders". */

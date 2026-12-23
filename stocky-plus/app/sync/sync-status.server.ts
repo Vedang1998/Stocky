@@ -7,7 +7,7 @@
  * (job IDs, failure summaries) stays in the control plane; callers get a
  * state, a reason code and a timestamp.
  */
-import type { SyncHealthState } from "@prisma/client";
+import type { DurableJobState, SyncHealthState } from "@prisma/client";
 import {
   assertTenantAuthority,
   type TenantAuthority,
@@ -22,6 +22,8 @@ export const CATALOG_SYNC_DOMAINS = [
   "inventory_levels",
 ] as const;
 
+const LAST_DOMAIN = "inventory_levels" satisfies (typeof CATALOG_SYNC_DOMAINS)[number];
+
 export type CatalogSyncDomain = (typeof CATALOG_SYNC_DOMAINS)[number];
 
 /** The one job type that fills every catalog domain (jobs/queue.server.ts). */
@@ -29,13 +31,13 @@ const CATALOG_SYNC_JOB_TYPE = "catalog-sync";
 
 // RETRY_WAIT is included: a catalog sync waits in it between polls of
 // Shopify's bulk export, so it is still working.
-const UNFINISHED_JOB_STATES = [
+const UNFINISHED_JOB_STATES: ReadonlySet<DurableJobState> = new Set([
   "PENDING",
   "DISPATCH_LEASED",
   "ENQUEUED",
   "RUNNING",
   "RETRY_WAIT",
-] as const;
+]);
 
 export type SyncDomainStatus = {
   domain: CatalogSyncDomain;
@@ -44,7 +46,7 @@ export type SyncDomainStatus = {
   lastSucceededAt: Date | null;
   /**
    * A catalog sync is queued or running and has not finished this domain.
-   * SyncHealth is recomputed only when a sync ends, so it cannot say this.
+   * SyncHealth is recomputed only when a domain is done, so it cannot say this.
    */
   syncing: boolean;
 };
@@ -56,19 +58,15 @@ export async function readCatalogSyncStatus(
   const prisma = getControlPlanePrisma();
   const shopId = authority.shopId;
 
-  const [health, unfinishedJob, lastSuccesses] = await Promise.all([
+  const [health, newestJob, lastSuccesses] = await Promise.all([
     prisma.syncHealth.findMany({
       where: { shopId, syncDomain: { in: [...CATALOG_SYNC_DOMAINS] } },
       select: { syncDomain: true, state: true, detailCode: true },
     }),
     prisma.durableJob.findFirst({
-      where: {
-        shopId,
-        jobType: CATALOG_SYNC_JOB_TYPE,
-        state: { in: [...UNFINISHED_JOB_STATES] },
-      },
+      where: { shopId, jobType: CATALOG_SYNC_JOB_TYPE },
       orderBy: { createdAt: "desc" },
-      select: { createdAt: true },
+      select: { createdAt: true, state: true, deadLetteredAt: true },
     }),
     Promise.all(
       CATALOG_SYNC_DOMAINS.map((syncDomain) =>
@@ -81,19 +79,31 @@ export async function readCatalogSyncStatus(
     ),
   ]);
 
+  const syncIsUnderWay =
+    newestJob !== null && UNFINISHED_JOB_STATES.has(newestJob.state);
+
   return CATALOG_SYNC_DOMAINS.map((domain, index) => {
     const row = health.find((h) => h.syncDomain === domain);
     const lastSucceededAt = lastSuccesses[index]?.completedAt ?? null;
+    // The sync fills the domains one after another; a domain is done once it
+    // has succeeded since the newest sync was requested. The last one is done
+    // only when the job is: it still copies what the sync brought in.
+    const doneSince =
+      domain === LAST_DOMAIN ? newestJob?.deadLetteredAt : newestJob?.createdAt;
+    const done =
+      doneSince != null &&
+      lastSucceededAt !== null &&
+      lastSucceededAt >= doneSince;
+    // SyncHealth keeps the state from the last time a sync step ended, and a
+    // sync can also give up without one: in a crash, or on its last attempt.
+    const gaveUp =
+      newestJob?.state === "DEAD_LETTERED" && !done && row?.state !== "DISABLED";
     return {
       domain,
-      state: row?.state ?? "NEVER_STARTED",
-      detailCode: row?.detailCode ?? null,
+      state: gaveUp ? "FAILED" : (row?.state ?? "NEVER_STARTED"),
+      detailCode: gaveUp ? "sync_gave_up" : (row?.detailCode ?? null),
       lastSucceededAt,
-      // The sync fills the domains one after another; a domain is done once
-      // it has succeeded since the newest unfinished job was created.
-      syncing:
-        unfinishedJob !== null &&
-        (lastSucceededAt === null || lastSucceededAt < unfinishedJob.createdAt),
+      syncing: syncIsUnderWay && !done,
     };
   });
 }

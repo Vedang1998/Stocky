@@ -35,6 +35,13 @@ function stepStartingWith(job: WorkflowJob, firstLine: string): string {
   return next < 0 ? job.body.slice(start) : job.body.slice(start, next + 1);
 }
 
+/** The anchors and aliases of a job's steps, in order. */
+function stepIds(job: WorkflowJob): string[] {
+  return [...job.body.matchAll(/^ {6}- [&*]([a-z_]+)\s*$/gm)].map(
+    (match) => match[1],
+  );
+}
+
 /** The step's `run: |` block, as the shell receives it. */
 function scriptOf(step: string): string {
   const [, block] = step.split(/^ {8}run: \|\n/m);
@@ -136,6 +143,12 @@ describe("CI Gate", () => {
     );
   });
 
+  it("runs even when a job it waits for failed", () => {
+    // Without `if: always()` a failed job leaves the gate skipped, and the
+    // branch rule counts a skipped required check as passed.
+    expect(workflowJob(yaml, "gate").body).toMatch(/^ {4}if: always\(\)\s*$/m);
+  });
+
   it("passes when every full-CI job succeeded", () => {
     expect(gateExitCode(yaml, fullCiRun(yaml))).toBe(0);
   });
@@ -183,6 +196,12 @@ describe("CI Gate", () => {
   });
 });
 
+describe("the workflow", () => {
+  it("lets no step or job fail without failing its job", () => {
+    expect(readCiWorkflow()).not.toMatch(/continue-on-error/);
+  });
+});
+
 describe("the jobs on the production versions", () => {
   const yaml = readCiWorkflow();
   const suites = workflowJob(yaml, "production_versions");
@@ -214,7 +233,6 @@ describe("the jobs on the production versions", () => {
     return exitCode(scriptOf(versionCheck), {
       PATH: `${stubs}:${process.env.PATH ?? ""}`,
       DATABASE_URL: "postgresql://ci@localhost:5432/ci",
-      REDIS_CONTAINER: "redis",
       STUB_POSTGRES_VERSION: postgres,
       STUB_REDIS_VERSION: redis,
     });
@@ -223,25 +241,25 @@ describe("the jobs on the production versions", () => {
   it("run under full CI on the PostgreSQL 18 and Redis 8.2 images", () => {
     expect(runsUnderFullCi(suites)).toBe(true);
     expect(runsUnderFullCi(migrations)).toBe(true);
-    expect(suites.body).toMatch(/^ {4}services: &production_services\s*$/m);
-    expect(
-      [...suites.body.matchAll(/^ {8}image: (\S+)\s*$/gm)].map(
-        (match) => match[1],
-      ),
-    ).toEqual([
-      "public.ecr.aws/docker/library/postgres:18-alpine",
-      "public.ecr.aws/docker/library/redis:8.2-alpine",
-    ]);
-    expect(migrations.body).toMatch(
-      /^ {4}services: \*production_services\s*$/m,
+    const start = stepStartingWith(suites, "&start_production_services");
+    expect(start).toMatch(
+      /^ {10}POSTGRES_IMAGE: postgres:18-alpine@sha256:[0-9a-f]{64}$/m,
     );
+    expect(start).toMatch(
+      /^ {10}REDIS_IMAGE: redis:8\.2-alpine@sha256:[0-9a-f]{64}$/m,
+    );
+    for (const job of [suites, migrations]) {
+      const steps = stepIds(job);
+      expect(steps.indexOf("start_production_services"), job.id).toBe(
+        steps.indexOf("checkout") + 1,
+      );
+      expect(job.body, job.id).not.toMatch(/^ {4}services:/m);
+    }
   });
 
   it("check the server versions before the first step that changes the database", () => {
     for (const job of [suites, migrations]) {
-      const steps = [...job.body.matchAll(/^ {6}- [&*]([a-z_]+)\s*$/gm)].map(
-        (match) => match[1],
-      );
+      const steps = stepIds(job);
       const check = steps.indexOf("verify_production_versions");
 
       expect(check, job.id).toBeGreaterThanOrEqual(0);
@@ -250,7 +268,7 @@ describe("the jobs on the production versions", () => {
     // No `if:` and no `continue-on-error:`: the step always runs and counts.
     expect(
       [...versionCheck.matchAll(/^ {8}([a-z-]+):/gm)].map((match) => match[1]),
-    ).toEqual(["name", "env", "run"]);
+    ).toEqual(["name", "run"]);
   });
 
   it("pass the version check on PostgreSQL 18 with Redis 8 and on nothing else", () => {
@@ -270,5 +288,35 @@ describe("the jobs on the production versions", () => {
       "test:tenant-access",
     ]);
     expect(wholeSuites(migrations)).toEqual(["test:migrations"]);
+  });
+});
+
+describe("the database jobs on PostgreSQL 16", () => {
+  const yaml = readCiWorkflow();
+  const jobs = [
+    "validate",
+    "tenant_enforcement",
+    "sync_control_plane",
+    "tenant_access",
+    "migrations",
+  ].map((id) => workflowJob(yaml, id));
+
+  // A job that declares `services:` again fails before its first step when
+  // the one registry it names refuses the pull.
+  it("start their pinned containers right after checkout", () => {
+    const start = stepStartingWith(jobs[0], "&start_ci_services");
+    expect(start).toMatch(
+      /^ {10}POSTGRES_IMAGE: postgres:16-alpine@sha256:[0-9a-f]{64}$/m,
+    );
+    expect(start).toMatch(
+      /^ {10}REDIS_IMAGE: redis:7-alpine@sha256:[0-9a-f]{64}$/m,
+    );
+    for (const job of jobs) {
+      const steps = stepIds(job);
+      expect(steps.indexOf("start_ci_services"), job.id).toBe(
+        steps.indexOf("checkout") + 1,
+      );
+      expect(job.body, job.id).not.toMatch(/^ {4}services:/m);
+    }
   });
 });

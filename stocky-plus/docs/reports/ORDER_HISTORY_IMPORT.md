@@ -9,7 +9,9 @@ worksheet's sales period can be, and it holds two of every season.
 1. **Recent orders first.** The import at install (`order-facts-sync`) exports
    the orders of the 62 days before it starts. That is the 60 days it accounts
    for, plus two so that the oldest day is complete in every time zone. The
-   store can work with ProPo as soon as this is in.
+   store can work with ProPo as soon as this is in. It waits for Shopify's
+   export as long as that keeps growing, without using up its attempts, and
+   gives up after about an hour without growth.
 2. **Older orders behind it.** The worker's ten-minute pass over the shops
    (`STOCKY_ORDER_RECONCILE_CHECK_INTERVAL_MS`) then creates one
    `order-facts-history` job per shop. It reads back from the recent orders,
@@ -28,6 +30,9 @@ in a connection.
 - Passes that read on are free. Only failed ones count towards the job's 25
   attempts, ten minutes apart. If a job gives up, a new one starts the next
   UTC day at the saved position.
+- If the worker stops in the middle of a pass, the job is handed back within
+  about two minutes and goes on from the saved position (R-196 in
+  `docs/RISK_REGISTER.md`). That costs one attempt.
 - An order that cannot be written (another job is reading it, or Shopify
   returned an incomplete answer) is tried in five passes. The import then goes
   on without it and records the data issue
@@ -61,7 +66,8 @@ older orders are still being added.
 ## How long it takes
 
 Each order takes a few Shopify requests, one order after another. No store
-measurement exists yet. A store with tens of orders a day should take hours,
+measurement exists yet. Against a stand-in that answers in 80 ms it read 4 to
+5 orders a second. A store with tens of orders a day should take hours,
 and one with hundreds a day should take a day or more.
 
 Code: `app/lib/order-facts/sync/history.ts`, `history-state.ts` and

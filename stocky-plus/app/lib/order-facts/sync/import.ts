@@ -10,6 +10,7 @@ import {
   attachBulkOperationGid,
   completeSyncRunAndCursor,
   markSyncRunPartialFailure,
+  nextPollDelay,
   persistBulkCounts,
   persistBulkSubmitIntentAndFence,
 } from "../../catalog-facts/ingest/checkpoint";
@@ -33,9 +34,6 @@ import { SyncControlPlaneError } from "../../../sync/errors";
 import { submitOrderFactsBulkA } from "./bulk";
 import { recentOrdersBulkAQuery } from "./bulk-a-query";
 import {
-  ORDER_FACTS_BULK_POLL_INTERVAL_MS,
-  ORDER_FACTS_BULK_POLL_MAX_ATTEMPTS,
-  ORDER_FACTS_BULK_POLL_WALL_CLOCK_MAX_MS,
   BULK_OPERATION_GID_PREFIX,
   ORDER_FACTS_D_API_VERSION,
   ORDER_FACTS_OBSERVATION_WAIT_EXHAUSTED_CODE,
@@ -55,7 +53,6 @@ import {
 import {
   assertShopProcessingEnabled,
   createOrderFactsSyncRun,
-  incrementOrderFactsPollExaminedCount,
   persistOrderFactsCoverageHealth,
   recordOrderFactsDataIssue,
 } from "./control-plane";
@@ -101,7 +98,13 @@ export type OrderFactsImportStepResult =
       fallbackOrders: number;
       fallbackTransportAttempts: number;
     }
-  | { status: "CONTINUE"; backoffMs: number; reason: string }
+  | {
+      status: "CONTINUE";
+      backoffMs: number;
+      reason: string;
+      /** Shopify is still writing the export, so the wait costs no attempt. */
+      waitsForExport?: true;
+    }
   | { status: "PARTIAL_FAILURE"; reason: string };
 
 async function defaultFetchJsonl(url: string): Promise<JsonlByteSource> {
@@ -113,29 +116,6 @@ async function defaultFetchJsonl(url: string): Promise<JsonlByteSource> {
     );
   }
   return response.body;
-}
-
-async function consumePollBudget(input: {
-  shopId: string;
-  syncRunId: string;
-  examinedCount: number;
-  startedAt: Date;
-  bulkSubmitIntentAt: Date | null;
-}): Promise<"ok" | "exhausted"> {
-  const elapsed =
-    Date.now() -
-    (input.bulkSubmitIntentAt ?? input.startedAt).getTime();
-  if (
-    input.examinedCount >= ORDER_FACTS_BULK_POLL_MAX_ATTEMPTS ||
-    elapsed >= ORDER_FACTS_BULK_POLL_WALL_CLOCK_MAX_MS
-  ) {
-    return "exhausted";
-  }
-  await incrementOrderFactsPollExaminedCount({
-    shopId: input.shopId,
-    syncRunId: input.syncRunId,
-  });
-  return "ok";
 }
 
 async function failImport(input: {
@@ -294,39 +274,13 @@ export async function runOrderFactsImportStep(input: {
       );
       const submitted = await submitOrderFactsBulkA(
         countRunAdmin as CatalogAdminReadClient,
-        {
-          shopId: input.shopId,
-          fenceGeneration: fence.fenceGeneration,
-          innerQuery: bulkQuery,
-        },
+        syncRun.createdAt,
       );
       bulkOperationGid = submitted.id;
       await attachBulkOperationGid({
         shopId: input.shopId,
         syncRunId: syncRun.id,
         bulkOperationGid,
-      });
-    }
-    // The allowance bounds the wait for Shopify's export. The counts are
-    // stored only once a pass has seen the export finished, and from then on
-    // a later pass is not waiting for it: the job's own attempts bound it.
-    const exportSeenFinished = syncRun.bulkObjectCount != null;
-    const budget = exportSeenFinished
-      ? "ok"
-      : await consumePollBudget({
-          shopId: input.shopId,
-          syncRunId: syncRun.id,
-          examinedCount: syncRun.examinedCount,
-          startedAt: syncRun.startedAt ?? syncRun.createdAt,
-          bulkSubmitIntentAt: syncRun.bulkSubmitIntentAt,
-        });
-    if (budget === "exhausted") {
-      return failImport({
-        shopId: input.shopId,
-        scratchRoot: input.scratchRoot,
-        syncRunId: syncRun.id,
-        errorCode: "ORDER_FACTS_BULK_POLL_EXHAUSTED",
-        reason: "bulk_poll_budget_exhausted",
       });
     }
     const polled = await readBulkOperationById(
@@ -402,10 +356,24 @@ export async function runOrderFactsImportStep(input: {
         reason: polled.snapshot.status,
       });
     } else {
+      const backoffMs = await nextPollDelay(
+        { ...syncRun, bulkOperationGid },
+        polled.snapshot,
+      );
+      if (backoffMs === null) {
+        return failImport({
+          shopId: input.shopId,
+          scratchRoot: input.scratchRoot,
+          syncRunId: syncRun.id,
+          errorCode: "ORDER_FACTS_BULK_POLL_EXHAUSTED",
+          reason: "bulk_poll_budget_exhausted",
+        });
+      }
       return {
         status: "CONTINUE",
-        backoffMs: ORDER_FACTS_BULK_POLL_INTERVAL_MS,
+        backoffMs,
         reason: `bulk_status_${polled.snapshot.status}`,
+        waitsForExport: true,
       };
     }
   }

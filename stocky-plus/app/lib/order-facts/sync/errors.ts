@@ -22,13 +22,6 @@ export class OrderFactsSchemaDispatchError extends OrderFactsSyncError {
   }
 }
 
-export class OrderFactsBulkDisabledError extends OrderFactsSyncError {
-  constructor(message: string) {
-    super("order_facts_bulk_disabled", message);
-    this.name = "OrderFactsBulkDisabledError";
-  }
-}
-
 export class OrderFactsJsonlError extends OrderFactsSyncError {
   constructor(code: string, message: string) {
     super(code, message);

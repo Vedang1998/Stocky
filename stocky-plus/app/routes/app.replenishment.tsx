@@ -36,6 +36,7 @@ import {
 import { generateWorksheet, WorksheetError } from "../lib/replenishment/worksheet/generate.server";
 import { MAX_WORKSHEET_VARIANTS, WORKSHEETS_KEPT } from "../lib/replenishment/worksheet/limits";
 import { loadSetupOptions } from "../lib/replenishment/worksheet/options.server";
+import { CUT_LIST_NOTE } from "../lib/list-cut-note";
 import { purchasingSources } from "../lib/replenishment/worksheet/purchasing.server";
 import {
   ALL_FILTER_OPTION,
@@ -257,6 +258,7 @@ export default function Replenishment() {
                 name="vendor"
                 value={filterOptionValue(form.vendor)}
                 error={errors.vendor}
+                {...(options.vendorsCut ? { details: CUT_LIST_NOTE } : {})}
               >
                 <s-option value={ALL_FILTER_OPTION}>All vendors</s-option>
                 {options.vendors.map((vendor) => (
@@ -270,6 +272,7 @@ export default function Replenishment() {
                 name="productType"
                 value={filterOptionValue(form.productType)}
                 error={errors.productType}
+                {...(options.productTypesCut ? { details: CUT_LIST_NOTE } : {})}
               >
                 <s-option value={ALL_FILTER_OPTION}>All product types</s-option>
                 {options.productTypes.map((productType) => (

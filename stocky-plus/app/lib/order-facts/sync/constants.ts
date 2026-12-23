@@ -27,8 +27,6 @@ export const ORDER_FACTS_CURSOR_SWEEP = "order_facts_window_sweep" as const;
  */
 export const ORDER_FACTS_CURSOR_RECONCILE_RESUME =
   "order_facts_reconcile_resume" as const;
-/** A history import pass that failed is tried again after this long. */
-export const ORDER_FACTS_HISTORY_ERROR_RETRY_MS = 10 * 60 * 1000;
 /** How far back the shop's order history goes (`history-state.ts`). */
 export const ORDER_FACTS_CURSOR_HISTORY = "order_facts_history" as const;
 export type OrderFactsCursorDomain =
@@ -171,13 +169,10 @@ export const ORDER_FACTS_OBSERVATION_WAIT_EXHAUSTED_CODE =
   "ORDER_FACTS_OBSERVATION_WAIT_EXHAUSTED" as const;
 export const ORDER_FACTS_OBSERVATION_WAIT_EXHAUSTED_REASON =
   "order_observation_wait_exhausted" as const;
-export const ORDER_FACTS_BULK_POLL_WALL_CLOCK_MAX_MS = 600_000;
 export const ORDER_FACTS_WINDOW_PAGE_SIZE = 50;
 export const ORDER_FACTS_MAX_WINDOW_PAGES = 200;
 export const ORDER_FACTS_RECONCILE_COALESCE_MS = 15 * 60 * 1000;
 export const ORDER_LINE_IMPORT_ENVELOPE = 1_000_000;
-export const ORDER_FACTS_BULK_POLL_INTERVAL_MS = 5_000;
-export const ORDER_FACTS_BULK_POLL_MAX_ATTEMPTS = 120;
 export const ORDER_FACTS_CRON_QUEUE = "stocky-cron" as const;
 export const ORDER_FACTS_SYNC_DOMAIN = "order_facts" as const;
 

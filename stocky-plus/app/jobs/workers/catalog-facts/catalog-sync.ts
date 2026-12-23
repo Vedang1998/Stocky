@@ -24,11 +24,16 @@ import {
   acknowledgeJsonlBatch,
   assertPolledBulkOperationMatches,
   attachBulkOperationGid,
+  BULK_POLL_INTERVAL_MS,
+  BULK_POLL_MAX_ATTEMPTS,
   completeSyncRunAndCursor,
   markSyncRunPartialFailure,
+  nextPollDelay,
   persistBulkCounts,
   persistBulkSubmitIntentAndFence,
   persistFullSyncFence,
+  readResumePoint,
+  setIdlePolls,
 } from "../../../lib/catalog-facts/ingest/checkpoint";
 import {
   fingerprintBulkQuery,
@@ -44,17 +49,28 @@ import type {
 import { nominateAbsenceCandidates } from "./absence";
 import { applyCanonicalObservationBatches } from "./canonical-batch";
 import { reconcileCatalogDiagnostics } from "./diagnostic-reconciler";
-import {
-  projectAppliedCanonicalFacts,
-  recoverPendingCompatibilityProjection,
-} from "./projection";
+import { fetchBulkResult } from "./bulk-result";
+import { recoverPendingCompatibilityProjection } from "./projection";
 
 const DOMAIN_ORDER = ["locations", "catalog", "inventory_levels"] as const;
 type CatalogSyncDomain = (typeof DOMAIN_ORDER)[number];
 
-export const BULK_POLL_INTERVAL_MS = 5_000;
-export const BULK_POLL_MAX_ATTEMPTS = 120;
+/** How long an export that was asked for may stay out of sight. */
 export const BULK_POLL_WALL_CLOCK_MAX_MS = 600_000;
+
+/**
+ * How long one attempt works before it steps aside. The next attempt continues
+ * at the same place, so the size of a store decides how many attempts its sync
+ * takes, not whether it finishes, and other shops get their turn in between.
+ */
+export const SYNC_ATTEMPT_WORK_MS = 30_000;
+
+/**
+ * A sync that was given a turn lets waiting webhooks go first for this long
+ * after its own last work. Then it works for one attempt anyway, so webhooks
+ * that keep coming cannot make it step aside at every turn.
+ */
+export const WEBHOOK_PREFERENCE_MS = 30_000;
 
 export type CatalogSyncStepResult =
   | { status: "SUCCEEDED" }
@@ -76,13 +92,14 @@ async function assertProcessingEnabled(
   }
 }
 
-async function domainRun(input: {
+type DomainRunKey = {
   authority: TenantAuthority;
   domain: CatalogSyncDomain;
   correlationId: string;
-}): Promise<SyncRun> {
-  const prisma = getControlPlanePrisma();
-  const latest = await prisma.syncRun.findFirst({
+};
+
+function latestDomainRun(input: DomainRunKey): Promise<SyncRun | null> {
+  return getControlPlanePrisma().syncRun.findFirst({
     where: {
       shopId: input.authority.shopId,
       syncDomain: input.domain,
@@ -90,15 +107,19 @@ async function domainRun(input: {
     },
     orderBy: { createdAt: "desc" },
   });
-  if (
-    latest &&
-    (latest.status === "PENDING" ||
-      latest.status === "RUNNING" ||
-      latest.status === "SUCCEEDED")
-  ) {
-    return latest;
-  }
-  return prisma.syncRun.create({
+}
+
+function isUnfinished(run: SyncRun | null): run is SyncRun {
+  return run?.status === "PENDING" || run?.status === "RUNNING";
+}
+
+/** The run to continue, or a new one when the last one failed. */
+async function domainRun(
+  input: DomainRunKey,
+  latest: SyncRun | null,
+): Promise<SyncRun> {
+  if (isUnfinished(latest)) return latest;
+  return getControlPlanePrisma().syncRun.create({
     data: {
       shopId: input.authority.shopId,
       syncDomain: input.domain,
@@ -262,7 +283,8 @@ async function chooseCatalogQuery(
   };
 }
 
-async function incrementPollAttempt(run: SyncRun): Promise<boolean> {
+/** Records one more look for an export that is not visible yet, within limits. */
+async function mayWaitForExport(run: SyncRun): Promise<boolean> {
   const elapsed =
     Date.now() -
     (run.bulkSubmitIntentAt ?? run.startedAt ?? run.createdAt).getTime();
@@ -272,11 +294,21 @@ async function incrementPollAttempt(run: SyncRun): Promise<boolean> {
   ) {
     return false;
   }
-  await getControlPlanePrisma().syncRun.updateMany({
-    where: { id: run.id, shopId: run.shopId },
-    data: { examinedCount: { increment: 1 } },
-  });
+  await setIdlePolls(run, run.examinedCount + 1);
   return true;
+}
+
+/** Ways a read can break off that say nothing against the export itself. */
+const INTERRUPTIONS: ReadonlySet<string> = new Set([
+  "stream_aborted",
+  "batch_apply_failed",
+]);
+
+function countOutcome(
+  results: ReadonlyArray<{ outcome: string }>,
+  outcome: "applied" | "noop",
+): number {
+  return results.filter((result) => result.outcome === outcome).length;
 }
 
 async function runBulkDomain(input: {
@@ -287,6 +319,7 @@ async function runBulkDomain(input: {
   durableJobId: string;
   canonicalBatchSize: number;
   canonicalConcurrency: number;
+  deadline: number;
 }): Promise<CatalogSyncStepResult> {
   const prisma = getControlPlanePrisma();
   const choice =
@@ -360,7 +393,7 @@ async function runBulkDomain(input: {
         reason: "orphan_bulk_adopted",
       };
     }
-    if (recovered.status === "WAIT" && (await incrementPollAttempt(run))) {
+    if (recovered.status === "WAIT" && (await mayWaitForExport(run))) {
       return {
         status: "CONTINUE",
         backoffMs: BULK_POLL_INTERVAL_MS,
@@ -378,7 +411,7 @@ async function runBulkDomain(input: {
 
   const polled = await readBulkOperationById(input.admin, run.bulkOperationGid);
   if (!polled) {
-    if (await incrementPollAttempt(run)) {
+    if (await mayWaitForExport(run)) {
       return {
         status: "CONTINUE",
         backoffMs: BULK_POLL_INTERVAL_MS,
@@ -400,12 +433,9 @@ async function runBulkDomain(input: {
     polled.snapshot.status === "RUNNING" ||
     polled.snapshot.status === "CANCELING"
   ) {
-    if (await incrementPollAttempt(run)) {
-      return {
-        status: "CONTINUE",
-        backoffMs: BULK_POLL_INTERVAL_MS,
-        reason: "bulk_running",
-      };
+    const backoffMs = await nextPollDelay(run, polled.snapshot);
+    if (backoffMs !== null) {
+      return { status: "CONTINUE", backoffMs, reason: "bulk_running" };
     }
   }
 
@@ -433,17 +463,6 @@ async function runBulkDomain(input: {
     objectCount: polled.snapshot.objectCount,
     rootObjectCount: polled.snapshot.rootObjectCount,
   });
-  const response = await fetch(polled.snapshot.url);
-  if (!response.ok || !response.body) {
-    await markSyncRunPartialFailure({
-      shopId: input.authority.shopId,
-      syncRunId: run.id,
-      errorCode: "bulk_result_unavailable",
-      failureSummary: `Bulk result HTTP ${response.status}`,
-    });
-    return { status: "PARTIAL_FAILURE", reason: "bulk_result_unavailable" };
-  }
-
   run = (await prisma.syncRun.findUnique({ where: { id: run.id } }))!;
   const checkpoint = run.jsonlCommittedLineOrdinal ?? 0;
   const currencyCode =
@@ -460,15 +479,35 @@ async function runBulkDomain(input: {
     return { status: "PARTIAL_FAILURE", reason: "shop_currency_missing" };
   }
 
+  const result = await fetchBulkResult(
+    polled.snapshot.url,
+    readResumePoint(run),
+  );
+  if (!result.ok) {
+    // Shopify signs a new address at the next look, so a busy or broken file
+    // host is asked again. Only a refusal means this file cannot be had.
+    if (result.transient) {
+      return { status: "PARTIAL_FAILURE", reason: "bulk_result_unavailable" };
+    }
+    await markSyncRunPartialFailure({
+      shopId: input.authority.shopId,
+      syncRunId: run.id,
+      errorCode: "bulk_result_unavailable",
+      failureSummary: `Bulk result HTTP ${result.httpStatus}`,
+    });
+    return { status: "PARTIAL_FAILURE", reason: "bulk_result_unavailable" };
+  }
+
   const collections = new ProductCollectionAccumulator();
-  let appliedCount = 0;
-  let skippedCount = 0;
+  let movedOn = false;
   const streamed = await streamJsonlBatches({
     domain: input.domain,
-    source: response.body,
+    source: result.source,
+    resumeFrom: result.resumeFrom,
     expectedObjectCount: polled.snapshot.objectCount,
     expectedRootObjectCount: polled.snapshot.rootObjectCount,
-    onBatch: async (batch) => {
+    shouldPause: () => movedOn && Date.now() >= input.deadline,
+    onBatch: async (batch, resumePoint) => {
       const completeSets =
         input.domain === "catalog" ? collections.accept(batch.lines) : [];
       if (batch.endLineOrdinal <= checkpoint) {
@@ -502,38 +541,43 @@ async function runBulkDomain(input: {
           input.canonicalConcurrency,
         assertProcessingEnabled: () => assertProcessingEnabled(input.authority),
       });
-      appliedCount += applied.results.filter(
-        (result) => result.outcome === "applied",
-      ).length;
-      skippedCount += applied.results.filter(
-        (result) => result.outcome === "noop",
-      ).length;
       for (const set of completeSets) {
         await replaceProductCollectionMemberships(input.authority, set);
-      }
-      try {
-        await projectAppliedCanonicalFacts({
-          authority: input.authority,
-          canonicalIdentities: applied.projectionIdentities,
-        });
-      } catch (error) {
-        if (
-          error instanceof Error &&
-          error.message === "shop_processing_disabled"
-        ) {
-          throw error;
-        }
-        // Projection failure must not roll back canonical facts or lead the
-        // checkpoint. Pending/DEGRADED rows remain honest until retry.
       }
       await acknowledgeJsonlBatch({
         shopId: input.authority.shopId,
         syncRunId: run.id,
         bulkOperationGid: run.bulkOperationGid!,
         endLineOrdinal: batch.endLineOrdinal,
+        resumePoint,
+        appliedCount: countOutcome(applied.results, "applied"),
+        skippedCount: countOutcome(applied.results, "noop"),
       });
+      movedOn = true;
     },
   });
+
+  if (streamed.status === "PAUSED") {
+    return { status: "CONTINUE", backoffMs: 1, reason: "export_partly_read" };
+  }
+  if (
+    streamed.status === "PARTIAL_FAILURE" &&
+    INTERRUPTIONS.has(streamed.failureCode)
+  ) {
+    // The run and its export stay as they are, so the next attempt reads on
+    // from the last applied line. Work done since the last one is progress,
+    // not a failure.
+    return movedOn
+      ? {
+          status: "CONTINUE",
+          backoffMs: BULK_POLL_INTERVAL_MS,
+          reason: streamed.failureCode,
+        }
+      : {
+          status: "PARTIAL_FAILURE",
+          reason: `${streamed.failureCode}: ${streamed.failureSummary}`,
+        };
+  }
 
   await persistBulkCounts({
     shopId: input.authority.shopId,
@@ -572,10 +616,23 @@ async function runBulkDomain(input: {
     syncRunId: run.id,
     syncDomain: input.domain,
     examinedCount: streamed.lastParsedLineOrdinal,
-    appliedCount,
-    skippedCount,
   });
   return { status: "SUCCEEDED" };
+}
+
+/**
+ * Copies what the sync brought in to the tables the rest of ProPo reads.
+ * Returns null once nothing is left.
+ */
+async function copyPendingFacts(input: {
+  authority: TenantAuthority;
+  deadline: number;
+  through: "variants" | "levels";
+}): Promise<CatalogSyncStepResult | null> {
+  const { finished } = await recoverPendingCompatibilityProjection(input);
+  return finished
+    ? null
+    : { status: "CONTINUE", backoffMs: 1, reason: "projection_continues" };
 }
 
 export async function runCatalogFactsSyncStep(input: {
@@ -583,79 +640,78 @@ export async function runCatalogFactsSyncStep(input: {
   admin: CatalogAdminReadClient;
   durableJobId: string;
   correlationId: string;
-  durableAttemptCount: number;
   canonicalBatchSize: number;
   canonicalConcurrency: number;
+  workMs?: number;
 }): Promise<CatalogSyncStepResult> {
   await assertProcessingEnabled(input.authority);
-
-  const recovery = await recoverPendingCompatibilityProjection({
-    authority: input.authority,
-    completedObservationCycles: input.durableAttemptCount,
-  });
-  if (recovery.attempted > 0) {
-    if (recovery.failed) {
-      return {
-        status: "CONTINUE",
-        backoffMs: BULK_POLL_INTERVAL_MS,
-        reason: "projection_retry",
-      };
-    }
-    return {
-      status: "CONTINUE",
-      backoffMs: 1,
-      reason: "projection_page_completed",
-    };
-  }
-
-  if (await hasWebhookClassBacklog(input.authority.shopId)) {
-    return {
-      status: "CONTINUE",
-      backoffMs: BULK_POLL_INTERVAL_MS,
-      reason: "webhook_backlog_preferred",
-    };
-  }
+  if (await webhooksGoFirst(input)) return WEBHOOKS_FIRST;
+  const deadline = Date.now() + (input.workMs ?? SYNC_ATTEMPT_WORK_MS);
 
   for (const domain of DOMAIN_ORDER) {
-    const run = await domainRun({
-      authority: input.authority,
-      domain,
-      correlationId: input.correlationId,
-    });
-    if (run.status === "SUCCEEDED") continue;
+    const latest = await latestDomainRun({ ...input, domain });
+    if (latest?.status === "SUCCEEDED") continue;
+    if (domain === "inventory_levels" && !isUnfinished(latest)) {
+      // Products show up while the much longer stock export is still running.
+      const unfinished = await copyPendingFacts({
+        authority: input.authority,
+        deadline,
+        through: "variants",
+      });
+      if (unfinished) return unfinished;
+      await reconcileCatalogDiagnostics(input.authority, "locations");
+      await reconcileCatalogDiagnostics(input.authority, "catalog");
+    }
+    const run = await domainRun({ ...input, domain }, latest);
     const result =
       domain === "locations"
-        ? await runLocations({
-            ...input,
-            run,
-          })
-        : await runBulkDomain({
-            ...input,
-            run,
-            domain,
-          });
-    if (result.status !== "SUCCEEDED") {
+        ? await runLocations({ ...input, run })
+        : await runBulkDomain({ ...input, run, domain, deadline });
+    if (result.status === "PARTIAL_FAILURE") {
       await reconcileCatalogDiagnostics(input.authority, domain);
-      return result;
     }
-    const projection = await recoverPendingCompatibilityProjection({
-      authority: input.authority,
-      completedObservationCycles: input.durableAttemptCount,
-    });
-    if (projection.attempted > 0) {
-      await reconcileCatalogDiagnostics(input.authority, domain);
-      return {
-        status: "CONTINUE",
-        backoffMs: projection.failed ? BULK_POLL_INTERVAL_MS : 1,
-        reason: projection.failed
-          ? "projection_retry"
-          : "projection_page_completed",
-      };
-    }
-    await reconcileCatalogDiagnostics(input.authority, domain);
+    if (result.status !== "SUCCEEDED") return result;
   }
 
+  const unfinished = await copyPendingFacts({
+    authority: input.authority,
+    deadline,
+    through: "levels",
+  });
+  if (unfinished) return unfinished;
+  for (const domain of DOMAIN_ORDER) {
+    await reconcileCatalogDiagnostics(input.authority, domain);
+  }
   return { status: "SUCCEEDED" };
+}
+
+const WEBHOOKS_FIRST: CatalogSyncStepResult = {
+  status: "CONTINUE",
+  backoffMs: BULK_POLL_INTERVAL_MS,
+  reason: "webhook_backlog_preferred",
+};
+
+async function webhooksGoFirst(input: {
+  authority: TenantAuthority;
+  durableJobId: string;
+  correlationId: string;
+}): Promise<boolean> {
+  const { shopId } = input.authority;
+  if (!(await hasWebhookClassBacklog(shopId))) return false;
+  const prisma = getControlPlanePrisma();
+  const [lastWork, job] = await Promise.all([
+    prisma.syncRun.findFirst({
+      where: { shopId, correlationId: input.correlationId },
+      orderBy: { updatedAt: "desc" },
+      select: { updatedAt: true },
+    }),
+    prisma.durableJob.findFirst({
+      where: { id: input.durableJobId, shopId },
+      select: { createdAt: true },
+    }),
+  ]);
+  const since = lastWork?.updatedAt ?? job?.createdAt;
+  return !since || Date.now() - since.getTime() < WEBHOOK_PREFERENCE_MS;
 }
 
 export async function hasWebhookClassBacklog(shopId: string): Promise<boolean> {
@@ -678,24 +734,28 @@ export async function runInventoryStateReconcileStep(input: {
   correlationId: string;
   canonicalBatchSize: number;
   canonicalConcurrency: number;
+  workMs?: number;
 }): Promise<CatalogSyncStepResult> {
   await assertProcessingEnabled(input.authority);
-  if (await hasWebhookClassBacklog(input.authority.shopId)) {
-    return {
-      status: "CONTINUE",
-      backoffMs: BULK_POLL_INTERVAL_MS,
-      reason: "webhook_backlog_preferred",
-    };
+  if (await webhooksGoFirst(input)) return WEBHOOKS_FIRST;
+  const deadline = Date.now() + (input.workMs ?? SYNC_ATTEMPT_WORK_MS);
+  const domain = "inventory_levels" as const;
+  const latest = await latestDomainRun({ ...input, domain });
+  if (latest?.status !== "SUCCEEDED") {
+    const result = await runBulkDomain({
+      ...input,
+      run: await domainRun({ ...input, domain }, latest),
+      domain,
+      deadline,
+    });
+    if (result.status !== "SUCCEEDED") return result;
   }
-  const run = await domainRun({
+  const unfinished = await copyPendingFacts({
     authority: input.authority,
-    domain: "inventory_levels",
-    correlationId: input.correlationId,
+    deadline,
+    through: "levels",
   });
-  if (run.status === "SUCCEEDED") return { status: "SUCCEEDED" };
-  return runBulkDomain({
-    ...input,
-    run,
-    domain: "inventory_levels",
-  });
+  if (unfinished) return unfinished;
+  await reconcileCatalogDiagnostics(input.authority, domain);
+  return { status: "SUCCEEDED" };
 }

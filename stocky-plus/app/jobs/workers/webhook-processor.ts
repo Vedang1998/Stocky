@@ -36,6 +36,7 @@ import { SyncControlPlaneError } from "../../sync/errors";
 import { planPerShopSchedulerJobs } from "../../tenant/scheduler.server";
 import type { TenantDb } from "../../tenant/tenant-db.server";
 import { TenantAuthorityError } from "../../tenant/errors";
+import { keepAttemptLease } from "./attempt-lease";
 import {
   CATALOG_REFETCH_LEASE_MS,
   CatalogFactNotStoredError,
@@ -58,7 +59,6 @@ import {
 import {
   ORDER_FACTS_DIRECT_LEASE_MS,
   ORDER_FACTS_FIRST_CONFIRMATION_RETRY_MS,
-  ORDER_FACTS_HISTORY_ERROR_RETRY_MS,
   ORDER_FACTS_OBSERVATION_WAIT_REASON,
   ORDER_FACTS_OBSERVATION_WAIT_FREE_RETRIES,
   ORDER_FACTS_OBSERVATION_WAIT_WEBHOOK_RETRY_MS,
@@ -611,6 +611,11 @@ export async function processWebhookJob(
       idempotencyKey: durable.idempotencyKey,
     });
     let expectedApplicationDigest = durable.payloadDigest;
+    const releaseLease = keepAttemptLease({
+      attemptId: attempt.id,
+      shopId: durable.shopId,
+      workerId,
+    });
 
     try {
       const handlerPayload =
@@ -795,6 +800,8 @@ export async function processWebhookJob(
         });
       }
       throw err;
+    } finally {
+      releaseLease();
     }
     return;
   }
@@ -877,6 +884,11 @@ export async function processWebhookJob(
       jobType: durable.jobType,
       webhookDeliveryId: durable.webhookDeliveryId,
       idempotencyKey: durable.idempotencyKey,
+    });
+    const releaseLease = keepAttemptLease({
+      attemptId: attempt.id,
+      shopId: durable.shopId,
+      workerId,
     });
 
     try {
@@ -988,6 +1000,8 @@ export async function processWebhookJob(
         });
       }
       throw err;
+    } finally {
+      releaseLease();
     }
     return;
   }
@@ -1100,6 +1114,11 @@ export async function processCronJob(job: Job, token?: string) {
         },
       );
 
+      const releaseLease = keepAttemptLease({
+        attemptId: attempt.id,
+        shopId: durable.shopId,
+        workerId,
+      });
       try {
         if (job.name === "abc-analysis-shop") {
           await runAbcAnalysis(ctx.db, "REVENUE");
@@ -1145,6 +1164,10 @@ export async function processCronJob(job: Job, token?: string) {
           ctx.tenant.myshopifyDomain,
         );
         const writerConfig = await assertCanonicalWriterCapacityAtStartup();
+        const boundsOwnPasses =
+          job.name === "catalog-sync" ||
+          job.name === "inventory-state-reconcile" ||
+          job.name === "order-facts-history";
         // On a job's last attempt an order job cannot ask to continue later,
         // so it records where it stopped instead.
         const finalAttempt = claimedJob.attemptCount >= claimedJob.maxAttempts;
@@ -1155,7 +1178,6 @@ export async function processCronJob(job: Job, token?: string) {
                 admin,
                 durableJobId: durable.id,
                 correlationId: durable.correlationId,
-                durableAttemptCount: claimedJob.attemptCount,
                 canonicalBatchSize:
                   writerConfig.effectiveCanonicalIdentitiesPerTransaction,
                 canonicalConcurrency:
@@ -1230,12 +1252,19 @@ export async function processCronJob(job: Job, token?: string) {
                 ? "catalog_domain_partial_failure"
                 : "catalog_continuation",
             failureSummary: result.reason,
-            backoffMs: result.status === "CONTINUE" ? result.backoffMs : 5_000,
+            backoffMs:
+              result.status === "CONTINUE"
+                ? result.backoffMs
+                : boundsOwnPasses
+                  ? undefined
+                  : 5_000,
             retryClassification: result.status.toLowerCase(),
-            // Two years of orders take as many passes as the store needs. Each
-            // one moves on, or uses up a try of its page (history.ts).
+            // The next page of a large store is progress, and so is an export
+            // Shopify is still writing. Only a failure costs one of the job's
+            // attempts.
             freeRetryLimit:
-              job.name === "order-facts-history" && result.status === "CONTINUE"
+              result.status === "CONTINUE" &&
+              (boundsOwnPasses || ("waitsForExport" in result && result.waitsForExport))
                 ? "unlimited"
                 : undefined,
           });
@@ -1249,13 +1278,10 @@ export async function processCronJob(job: Job, token?: string) {
           workerId,
           errorCode: "processor_error",
           failureSummary: message,
-          // Its attempts run into the thousands, too many for a delay that
-          // doubles with each one.
-          ...(job.name === "order-facts-history"
-            ? { backoffMs: ORDER_FACTS_HISTORY_ERROR_RETRY_MS }
-            : {}),
         });
         throw err;
+      } finally {
+        releaseLease();
       }
       return;
     }

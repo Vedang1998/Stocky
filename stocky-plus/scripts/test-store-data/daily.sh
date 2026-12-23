@@ -17,7 +17,9 @@ log="$HOME/Library/Logs/$label.log"
 tsx_version="4.19.3"
 
 if [ "${1:-}" = install ]; then
-  repo="$(cd "$(dirname "$0")/../../.." && pwd)"
+  # The main checkout, also when install is run from one of its worktrees.
+  git_dir="$(git -C "$(dirname "$0")" rev-parse --path-format=absolute --git-common-dir)"
+  repo="$(dirname "$git_dir")"
   mkdir -p "$home_dir"
   cp "$0" "$home_dir/daily.sh"
   chmod +x "$home_dir/daily.sh"

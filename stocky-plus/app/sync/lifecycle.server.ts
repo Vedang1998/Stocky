@@ -13,6 +13,8 @@ import {
 import { assertTransition } from "./state-machine.server";
 
 const DEFAULT_BACKOFF_MS = 1000;
+/** The doubling delay stops here, or a job's later tries would be days apart. */
+const MAX_DEFAULT_BACKOFF_MS = 5 * 60_000;
 export const DEFAULT_ATTEMPT_LEASE_MS = 60_000;
 export const DEFAULT_HEARTBEAT_RENEW_MS = 20_000;
 
@@ -22,6 +24,26 @@ export type ClaimAttemptResult = {
 };
 
 type Tx = Prisma.TransactionClient;
+
+/**
+ * Only an open attempt may decide what happens to its job. One that recovery
+ * has closed belongs to a worker presumed dead; its job may be running again.
+ */
+async function requireOpenAttempt(
+  tx: Tx,
+  input: { attemptId: string; shopId: string },
+): Promise<void> {
+  const attempt = await tx.jobAttempt.findFirst({
+    where: { id: input.attemptId, shopId: input.shopId },
+    select: { finishedAt: true },
+  });
+  if (!attempt || attempt.finishedAt) {
+    throw new SyncControlPlaneError(
+      "attempt_conflict",
+      "Attempt missing or already finished",
+    );
+  }
+}
 
 async function lockDurableJob(
   tx: Tx,
@@ -300,6 +322,7 @@ export async function completeAttemptRetry(input: {
     if (!job) {
       throw new SyncControlPlaneError("job_not_found", "DurableJob not found");
     }
+    await requireOpenAttempt(tx, input);
 
     const strategy =
       job.executionStrategy ?? executionStrategyForJobType(job.jobType);
@@ -332,8 +355,7 @@ export async function completeAttemptRetry(input: {
     }
 
     assertTransition(job.state, "RETRY_WAIT");
-    const backoff =
-      input.backoffMs ?? DEFAULT_BACKOFF_MS * 2 ** (job.attemptCount - 1);
+    const backoff = input.backoffMs ?? (await defaultBackoffMs(tx, job));
 
     await tx.jobAttempt.update({
       where: { id: input.attemptId },
@@ -391,6 +413,15 @@ export function countFreeRetries(
   });
 }
 
+/** Doubles with every attempt that failed. Attempts given back do not count. */
+async function defaultBackoffMs(tx: Tx, job: DurableJob): Promise<number> {
+  const failures = job.attemptCount - (await countFreeRetries(tx, job));
+  return Math.min(
+    DEFAULT_BACKOFF_MS * 2 ** Math.max(0, failures - 1),
+    MAX_DEFAULT_BACKOFF_MS,
+  );
+}
+
 export async function completeAttemptFail(input: {
   durableJobId: string;
   shopId: string;
@@ -406,6 +437,7 @@ export async function completeAttemptFail(input: {
     if (!job) {
       throw new SyncControlPlaneError("job_not_found", "DurableJob not found");
     }
+    await requireOpenAttempt(tx, input);
     return completeAttemptDeadLetterInTx(tx, {
       job,
       attemptId: input.attemptId,
@@ -430,6 +462,7 @@ export async function completeAttemptDeadLetter(input: {
     if (!job) {
       throw new SyncControlPlaneError("job_not_found", "DurableJob not found");
     }
+    await requireOpenAttempt(tx, input);
     return completeAttemptDeadLetterInTx(tx, {
       job,
       attemptId: input.attemptId,
@@ -437,6 +470,36 @@ export async function completeAttemptDeadLetter(input: {
       errorCode: input.errorCode,
       failureSummary: input.failureSummary,
     });
+  });
+}
+
+/** Jobs that keep SyncRuns open from one attempt to the next. */
+const SYNC_RUN_JOB_TYPES: ReadonlySet<string> = new Set([
+  "catalog-sync",
+  "inventory-state-reconcile",
+]);
+
+/**
+ * Nothing will continue the runs of a job that has given up. Left open, they
+ * would read as still running, and the shop's sync health as merely behind.
+ */
+async function failOpenSyncRuns(
+  tx: Tx,
+  job: DurableJob,
+  errorCode: string,
+): Promise<void> {
+  await tx.syncRun.updateMany({
+    where: {
+      shopId: job.shopId,
+      correlationId: job.correlationId,
+      source: "catalog-facts-v1",
+      status: { in: ["PENDING", "RUNNING", "PARTIAL_FAILURE"] },
+    },
+    data: {
+      status: "FAILED",
+      failedAt: new Date(),
+      errorCode: errorCode.slice(0, 64),
+    },
   });
 }
 
@@ -544,6 +607,10 @@ async function completeAttemptDeadLetterInTx(
     );
   }
 
+  if (SYNC_RUN_JOB_TYPES.has(job.jobType)) {
+    await failOpenSyncRuns(tx, job, input.errorCode ?? input.terminalReason);
+  }
+
   if (job.webhookDeliveryId) {
     await tx.webhookDelivery.updateMany({
       where: { id: job.webhookDeliveryId, shopId: job.shopId },
@@ -616,7 +683,12 @@ export async function recoverExpiredRunningAttempts(options?: {
 
         // Concurrent reaper claim: only one updater wins.
         const closed = await tx.jobAttempt.updateMany({
-          where: { id: attempt.id, finishedAt: null },
+          where: {
+            id: attempt.id,
+            finishedAt: null,
+            // Not when the worker renewed it after the list above was read.
+            leaseExpiresAt: { lt: now },
+          },
           data: {
             finishedAt: now,
             outcome: "LEASE_EXPIRED",
@@ -739,7 +811,7 @@ export async function recoverExpiredRunningAttempts(options?: {
           return "dead_lettered" as const;
         }
 
-        const backoff = DEFAULT_BACKOFF_MS * 2 ** Math.max(0, job.attemptCount - 1);
+        const backoff = await defaultBackoffMs(tx, job);
         const rows = await tx.$queryRaw<Array<{ id: string }>>`
           UPDATE "DurableJob"
           SET

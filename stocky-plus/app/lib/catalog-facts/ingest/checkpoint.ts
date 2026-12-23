@@ -1,5 +1,6 @@
 import type { Prisma, PrismaClient, SyncRun } from "@prisma/client";
 import { getControlPlanePrisma } from "../../../sync/control-plane-db.server";
+import type { JsonlResumePoint } from "./types";
 
 type ControlPlaneClient = Pick<
   PrismaClient,
@@ -28,6 +29,44 @@ function requireOrdinal(ordinal: number): void {
       "JSONL checkpoint ordinal must be a 1-based safe integer",
     );
   }
+}
+
+/**
+ * The saved resume point of an export, or null to read it from the start. A
+ * point is only good for the export it was saved with, and never lies past the
+ * last applied line.
+ */
+export function readResumePoint(
+  run: Pick<
+    SyncRun,
+    "cursorAfter" | "bulkOperationGid" | "jsonlCommittedLineOrdinal"
+  >,
+): JsonlResumePoint | null {
+  if (!run.cursorAfter || run.jsonlCommittedLineOrdinal == null) return null;
+  let saved: unknown;
+  try {
+    saved = JSON.parse(run.cursorAfter);
+  } catch {
+    return null;
+  }
+  if (typeof saved !== "object" || saved === null) return null;
+  const point = saved as Record<string, unknown>;
+  const { byteOffset, lines, roots } = point;
+  if (
+    point.bulkOperationGid !== run.bulkOperationGid ||
+    !isCount(byteOffset) ||
+    !isCount(lines) ||
+    !isCount(roots) ||
+    roots > lines ||
+    lines > run.jsonlCommittedLineOrdinal
+  ) {
+    return null;
+  }
+  return { byteOffset, lines, roots };
+}
+
+function isCount(value: unknown): value is number {
+  return Number.isSafeInteger(value) && (value as number) >= 0;
 }
 
 async function lockSyncRun(
@@ -151,6 +190,7 @@ export async function attachBulkOperationGid(
       data: {
         bulkOperationGid: input.bulkOperationGid,
         jsonlCommittedLineOrdinal: null,
+        cursorAfter: null,
         bulkObjectCount: null,
         bulkRootObjectCount: null,
         streamedObjectCount: null,
@@ -178,6 +218,10 @@ export async function acknowledgeJsonlBatch(
     syncRunId: string;
     bulkOperationGid: string;
     endLineOrdinal: number;
+    resumePoint?: JsonlResumePoint;
+    /** Facts this batch changed or left as they were, added to the run's totals. */
+    appliedCount?: number;
+    skippedCount?: number;
   },
   prisma: ControlPlaneClient = getControlPlanePrisma(),
 ): Promise<void> {
@@ -199,7 +243,17 @@ export async function acknowledgeJsonlBatch(
     if (current === input.endLineOrdinal) return;
     await tx.syncRun.update({
       where: { id: input.syncRunId },
-      data: { jsonlCommittedLineOrdinal: input.endLineOrdinal },
+      data: {
+        jsonlCommittedLineOrdinal: input.endLineOrdinal,
+        appliedCount: { increment: input.appliedCount ?? 0 },
+        skippedCount: { increment: input.skippedCount ?? 0 },
+        cursorAfter: input.resumePoint
+          ? JSON.stringify({
+              bulkOperationGid: input.bulkOperationGid,
+              ...input.resumePoint,
+            })
+          : null,
+      },
     });
   });
 }
@@ -235,6 +289,53 @@ export async function persistBulkCounts(
           : {}),
       },
     });
+  });
+}
+
+export const BULK_POLL_INTERVAL_MS = 5_000;
+/** Longest wait between two looks at an export Shopify is still writing. */
+export const BULK_POLL_MAX_INTERVAL_MS = 30_000;
+/**
+ * Looks in a row at which an export had not grown before it counts as stuck,
+ * about an hour. An export that keeps growing is waited for however long it
+ * takes: Shopify itself ends one after ten days.
+ */
+export const BULK_POLL_MAX_ATTEMPTS = 120;
+
+/**
+ * How long to wait before looking again at an export Shopify is writing, or
+ * null when it has stopped growing. While an export runs, `examinedCount`
+ * holds the looks in a row that found it no larger.
+ */
+export async function nextPollDelay(
+  run: SyncRun,
+  snapshot: { objectCount: string | null; rootObjectCount: string | null },
+): Promise<number | null> {
+  const grew =
+    snapshot.objectCount != null &&
+    snapshot.objectCount !== run.bulkObjectCount;
+  const idlePolls = grew ? 0 : run.examinedCount;
+  if (idlePolls >= BULK_POLL_MAX_ATTEMPTS) return null;
+  if (grew) {
+    await persistBulkCounts({
+      shopId: run.shopId,
+      syncRunId: run.id,
+      bulkOperationGid: run.bulkOperationGid!,
+      objectCount: snapshot.objectCount,
+      rootObjectCount: snapshot.rootObjectCount,
+    });
+  }
+  await setIdlePolls(run, idlePolls + 1);
+  return Math.min(
+    BULK_POLL_INTERVAL_MS * (idlePolls + 1),
+    BULK_POLL_MAX_INTERVAL_MS,
+  );
+}
+
+export async function setIdlePolls(run: SyncRun, idlePolls: number): Promise<void> {
+  await getControlPlanePrisma().syncRun.updateMany({
+    where: { id: run.id, shopId: run.shopId },
+    data: { examinedCount: idlePolls },
   });
 }
 
@@ -281,8 +382,9 @@ export async function completeSyncRunAndCursor(
     syncRunId: string;
     syncDomain: string;
     examinedCount: number;
-    appliedCount: number;
-    skippedCount: number;
+    /** Left out when the run added them up batch by batch. */
+    appliedCount?: number;
+    skippedCount?: number;
     /**
      * Also close, in the same transaction, the open records the run wrote
      * about itself, so a run is never done with its own failure still open.
@@ -311,6 +413,7 @@ export async function completeSyncRunAndCursor(
         status: "SUCCEEDED",
         partialFailure: false,
         completedAt: now,
+        cursorAfter: null,
         failedAt: null,
         errorCode: null,
         failureSummary: null,

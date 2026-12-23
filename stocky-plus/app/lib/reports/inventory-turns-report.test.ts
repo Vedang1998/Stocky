@@ -99,6 +99,14 @@ function rowsOf<Row>(data: ReportData<Row>) {
 }
 
 describe("buildInventoryTurnsReport", () => {
+  it("shows turns, gross profit and GMROI first on screen, leaving the CSV order alone", () => {
+    const data = build();
+    const keys = data.columns.map((c) => c.key);
+    expect(data.screenFirst).toEqual(["turns", "grossProfit", "gmroi"]);
+    for (const key of data.screenFirst ?? []) expect(keys).toContain(key);
+    expect(keys.indexOf("gmroi")).toBeGreaterThan(keys.indexOf("turns"));
+  });
+
   it("divides net units sold by the average of opening and closing units", () => {
     const rows = rowsOf(build());
     // Trail Shoe: sold 6, average (10 + 6) / 2 = 8, 10 days.
