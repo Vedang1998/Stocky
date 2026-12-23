@@ -57,7 +57,7 @@ import {
   FACET_NONE,
   REPORT_EXPORT_ROW_LIMIT,
   exportTable,
-  facetChoices,
+  facetChoiceList,
   freshnessNote,
   orderHistoryNotices,
   tablePage,
@@ -82,11 +82,8 @@ import { buildLeadTimeReport } from "./lead-time-report";
 import { buildCountAccuracyReport } from "./count-accuracy-report";
 import { buildInventoryTurnsReport } from "./inventory-turns-report";
 import { buildStockoutDaysReport } from "./stockout-days-report";
-import {
-  DEFAULT_OVERSTOCK_COVER_DAYS,
-  OVERSTOCK_COVER_DAYS,
-  buildOverstockReport,
-} from "./overstock-report";
+import { DEFAULT_OVERSTOCK_COVER_DAYS, OVERSTOCK_COVER_DAYS } from "./overstock-days";
+import { buildOverstockReport } from "./overstock-report";
 import { buildCostChangeReport } from "./cost-change-report";
 import { buildVendorSalesReport } from "./vendor-sales-report";
 import { buildDataQualityReport } from "./data-quality-report";
@@ -298,6 +295,8 @@ export type ReportPage = {
     key: string;
     label: string;
     choices: FacetChoices;
+    /** The list stops at its limit and leaves some values out. */
+    cut: boolean;
     selected: string;
   }>;
   table: ReportTablePage;
@@ -406,12 +405,16 @@ function register<Row>(definition: ReportDefinition<Row>): RegisteredReport {
           definition: column.definition ?? null,
         })),
         screenFirst: [...(data.screenFirst ?? [])],
-        facets: data.facets.map((facet) => ({
-          key: facet.key,
-          label: facet.label,
-          choices: facetChoices(facet, data.rows),
-          selected: view.facets[facet.key] ?? FACET_ALL,
-        })),
+        facets: data.facets.map((facet) => {
+          const { choices, cut } = facetChoiceList(facet, data.rows);
+          return {
+            key: facet.key,
+            label: facet.label,
+            choices,
+            cut,
+            selected: view.facets[facet.key] ?? FACET_ALL,
+          };
+        }),
         table,
         searchLabels: data.columns
           .filter((column) => data.searchKeys.includes(column.key))
