@@ -12,6 +12,7 @@ import { PurchasingError } from "../../../services/purchasing/errors";
 import { listPurchasingEvents } from "../../../services/purchasing/events.server";
 import {
   getIncomingQuantities,
+  getOpenOrderNumbers,
   getSupplierTerms,
   listSupplierVariantGids,
 } from "../../../services/purchasing/planning.server";
@@ -1118,6 +1119,31 @@ describe("purchasing ledger", () => {
       expect((await getIncomingQuantities(dbB)).size).toBe(0);
     });
 
+    it("lists the open orders a variant is on, drafts included, for this shop only", async () => {
+      const supplierId = await acme();
+      const lines = [{ variantGid: WIDGET, quantity: 10 }];
+      const first = await draft(supplierId, lines);
+      const sent = await draft(supplierId, lines);
+      await transitionPurchaseOrder(dbA, STAFF, sent.id, 1, "markSent");
+      const received = await draft(supplierId, [...lines, { variantGid: GADGET, quantity: 3 }]);
+      await transitionPurchaseOrder(dbA, STAFF, received.id, 1, "markOrdered");
+      await receiveUnits(received.id, WIDGET, 10, "PARTIAL");
+      const cancelled = await draft(supplierId, lines);
+      await transitionPurchaseOrder(dbA, STAFF, cancelled.id, 1, "cancel");
+      const archived = await draft(supplierId, lines);
+      await migrationPrisma.purchaseOrder.update({
+        where: { id: archived.id },
+        data: { archivedAt: new Date() },
+      });
+
+      expect(await getOpenOrderNumbers(dbA, [WIDGET, GADGET])).toEqual({
+        [WIDGET]: [first.poNumber, sent.poNumber],
+        [GADGET]: [received.poNumber],
+      });
+      expect(await getOpenOrderNumbers(dbB, [WIDGET, GADGET])).toEqual({});
+      expect(await getOpenOrderNumbers(dbA, [])).toEqual({});
+    });
+
     it("reports supplier terms with the preferred supplier and the lead time in use", async () => {
       const acmeId = await acme({ defaultLeadTimeDays: 7 });
       const boltId = await acme({ name: "Bolt Brothers", defaultLeadTimeDays: null });
@@ -1213,9 +1239,10 @@ describe("purchasing ledger", () => {
       expect((await listPurchaseOrders(dbA, { view: "overdue" })).items).toEqual([]);
       const bySupplier = await listPurchaseOrders(dbA, { view: "all", search: "bolt", today: TODAY });
       expect(bySupplier.items.map((item) => item.id)).toEqual([late.id]);
-      // Many other suppliers matching the text do not hide the order's own.
-      const fillers = Array.from({ length: 205 }, (_, i) => ({
-        id: `0-bolt-filler-${String(i).padStart(3, "0")}`,
+      // Many other suppliers matching the text do not hide the order's own,
+      // even past PostgreSQL's 32,767 bind-parameter limit (R209-3).
+      const fillers = Array.from({ length: 33_000 }, (_, i) => ({
+        id: `0-bolt-filler-${String(i).padStart(5, "0")}`,
         shop: SHOP_A_DOMAIN,
         shopId: shopAId,
         name: `Bolt Filler ${i}`,
@@ -1223,7 +1250,7 @@ describe("purchasing ledger", () => {
       await migrationPrisma.supplier.createMany({ data: fillers });
       const amongMany = await listPurchaseOrders(dbA, { view: "all", search: "bolt", today: TODAY });
       expect(amongMany.items.map((item) => item.id)).toEqual([late.id]);
-      await migrationPrisma.supplier.deleteMany({ where: { id: { in: fillers.map((f) => f.id) } } });
+      await migrationPrisma.supplier.deleteMany({ where: { id: { startsWith: "0-bolt-filler-" } } });
       const byNumber = await listPurchaseOrders(dbA, { view: "all", search: archived.poNumber });
       expect(byNumber.items.map((item) => [item.id, item.archived])).toEqual([[archived.id, true]]);
       expect((await listPurchaseOrders(dbB, { view: "all", today: TODAY })).items).toEqual([]);

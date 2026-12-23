@@ -226,7 +226,8 @@ No customer data is read or shown.
 
 **Sales by vendor** groups the same events by the vendor on the variant's
 catalog entry today (the vendor recorded on the order line when the variant has
-left the catalog); sales with no vendor are grouped as "No vendor". Net units,
+left the catalog); names that differ only in capital letters or end spaces are one
+vendor; sales with no vendor are grouped as "No vendor". Net units,
 net revenue and share of revenue are as above; **Products sold** and **Variants
 sold** count those with at least one sale or return in the range; **Orders**
 counts orders in which the vendor's net units are above zero, so an order with

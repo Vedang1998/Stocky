@@ -51,7 +51,7 @@ export function WhyThisNumberBanner({
           ))}
         </s-ordered-list>
         <s-paragraph>
-          Every row&apos;s View button shows the same steps for that variant.
+          Every row&apos;s details show the same steps for that variant.
         </s-paragraph>
       </s-stack>
       <s-button

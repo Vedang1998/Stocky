@@ -28,6 +28,7 @@ import {
   TENANT_CONTEXT_VERSION_FN,
 } from "./manifest";
 import { grantHelpersToRuntimeSql, helperFunctionsSql, quoteIdent } from "./sql";
+import { createLoginRoleSql } from "./role-password";
 import {
   defaultMigrationRoleName,
   defaultRuntimeRoleName,
@@ -37,6 +38,7 @@ import {
   defaultControlPlaneRoleName,
   provisionControlPlaneRole,
 } from "../sync-control-plane/roles";
+import { withPrivilegesOfRole } from "../sync-control-plane/owner-role";
 export { defaultControlPlaneRoleName, provisionControlPlaneRole };
 
 const MERCHANT_DML_PRIVS = ["SELECT", "INSERT", "UPDATE", "DELETE"] as const;
@@ -396,6 +398,25 @@ export async function collectFunctionPrivilegeFailures(
   }
 
   return [...new Set(failures)];
+}
+
+/**
+ * Keep future tables and sequences of an object-creating role away from
+ * PUBLIC and the runtime role.
+ */
+async function revokeDefaultTableAndSequencePrivileges(
+  client: Client,
+  creatorRole: string,
+  runtimeRole: string,
+): Promise<void> {
+  const creator = quoteIdent(creatorRole);
+  for (const objects of ["TABLES", "SEQUENCES"]) {
+    for (const grantee of ["PUBLIC", quoteIdent(runtimeRole)]) {
+      await client.query(
+        `ALTER DEFAULT PRIVILEGES FOR ROLE ${creator} IN SCHEMA public REVOKE ALL ON ${objects} FROM ${grantee}`,
+      );
+    }
+  }
 }
 
 /**
@@ -831,9 +852,7 @@ export async function provisionRoles(
           "STOCKY_RUNTIME_ROLE_PASSWORD is required to create the runtime role (refusing hardcoded fallback)",
         );
       }
-      await client.query(
-        `CREATE ROLE ${quoteIdent(runtimeRole)} LOGIN PASSWORD '${password.replace(/'/g, "''")}' NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS`,
-      );
+      await client.query(createLoginRoleSql(runtimeRole, password));
       createdRuntimeRole = true;
       const created = await client.query<{
         rolsuper: boolean;
@@ -1061,19 +1080,14 @@ export async function provisionRoles(
       for (const owner of creators) {
         if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(owner)) continue;
         try {
-          await establishSafeFunctionDefaultPrivileges(client, owner);
-          await client.query(
-            `ALTER DEFAULT PRIVILEGES FOR ROLE ${quoteIdent(owner)} IN SCHEMA public REVOKE ALL ON TABLES FROM PUBLIC`,
-          );
-          await client.query(
-            `ALTER DEFAULT PRIVILEGES FOR ROLE ${quoteIdent(owner)} IN SCHEMA public REVOKE ALL ON TABLES FROM ${quoteIdent(runtimeRole)}`,
-          );
-          await client.query(
-            `ALTER DEFAULT PRIVILEGES FOR ROLE ${quoteIdent(owner)} IN SCHEMA public REVOKE ALL ON SEQUENCES FROM PUBLIC`,
-          );
-          await client.query(
-            `ALTER DEFAULT PRIVILEGES FOR ROLE ${quoteIdent(owner)} IN SCHEMA public REVOKE ALL ON SEQUENCES FROM ${quoteIdent(runtimeRole)}`,
-          );
+          await withPrivilegesOfRole(client, owner, async () => {
+            await establishSafeFunctionDefaultPrivileges(client, owner);
+            await revokeDefaultTableAndSequencePrivileges(
+              client,
+              owner,
+              runtimeRole,
+            );
+          });
         } catch (err) {
           const message = err instanceof Error ? err.message : String(err);
           errors.push(
@@ -1098,25 +1112,20 @@ export async function provisionRoles(
       } else {
         for (const owner of creators) {
           if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(owner)) continue;
-          await client.query(
-            `ALTER DEFAULT PRIVILEGES FOR ROLE ${quoteIdent(owner)} IN SCHEMA public REVOKE ALL ON TABLES FROM PUBLIC`,
-          );
-          await client.query(
-            `ALTER DEFAULT PRIVILEGES FOR ROLE ${quoteIdent(owner)} IN SCHEMA public REVOKE ALL ON TABLES FROM ${quoteIdent(runtimeRole)}`,
-          );
-          await client.query(
-            `ALTER DEFAULT PRIVILEGES FOR ROLE ${quoteIdent(owner)} IN SCHEMA public REVOKE ALL ON SEQUENCES FROM PUBLIC`,
-          );
-          await client.query(
-            `ALTER DEFAULT PRIVILEGES FOR ROLE ${quoteIdent(owner)} IN SCHEMA public REVOKE ALL ON SEQUENCES FROM ${quoteIdent(runtimeRole)}`,
-          );
-          await client.query(
-            `ALTER DEFAULT PRIVILEGES FOR ROLE ${quoteIdent(owner)} IN SCHEMA public REVOKE ALL ON FUNCTIONS FROM PUBLIC`,
-          );
-          await client.query(
-            `ALTER DEFAULT PRIVILEGES FOR ROLE ${quoteIdent(owner)} IN SCHEMA public REVOKE ALL ON FUNCTIONS FROM ${quoteIdent(runtimeRole)}`,
-          );
-          await establishSafeFunctionDefaultPrivileges(client, owner);
+          await withPrivilegesOfRole(client, owner, async () => {
+            await revokeDefaultTableAndSequencePrivileges(
+              client,
+              owner,
+              runtimeRole,
+            );
+            await client.query(
+              `ALTER DEFAULT PRIVILEGES FOR ROLE ${quoteIdent(owner)} IN SCHEMA public REVOKE ALL ON FUNCTIONS FROM PUBLIC`,
+            );
+            await client.query(
+              `ALTER DEFAULT PRIVILEGES FOR ROLE ${quoteIdent(owner)} IN SCHEMA public REVOKE ALL ON FUNCTIONS FROM ${quoteIdent(runtimeRole)}`,
+            );
+            await establishSafeFunctionDefaultPrivileges(client, owner);
+          });
         }
         const after = await collectDefaultAclFailures(client, runtimeRole);
         const probe = await verifyFutureFunctionDefaultsWithProbe(
@@ -1141,19 +1150,14 @@ export async function provisionRoles(
       for (const owner of creators) {
         if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(owner)) continue;
         try {
-          await client.query(
-            `ALTER DEFAULT PRIVILEGES FOR ROLE ${quoteIdent(owner)} IN SCHEMA public REVOKE ALL ON TABLES FROM PUBLIC`,
-          );
-          await client.query(
-            `ALTER DEFAULT PRIVILEGES FOR ROLE ${quoteIdent(owner)} IN SCHEMA public REVOKE ALL ON TABLES FROM ${quoteIdent(runtimeRole)}`,
-          );
-          await client.query(
-            `ALTER DEFAULT PRIVILEGES FOR ROLE ${quoteIdent(owner)} IN SCHEMA public REVOKE ALL ON SEQUENCES FROM PUBLIC`,
-          );
-          await client.query(
-            `ALTER DEFAULT PRIVILEGES FOR ROLE ${quoteIdent(owner)} IN SCHEMA public REVOKE ALL ON SEQUENCES FROM ${quoteIdent(runtimeRole)}`,
-          );
-          await establishSafeFunctionDefaultPrivileges(client, owner);
+          await withPrivilegesOfRole(client, owner, async () => {
+            await revokeDefaultTableAndSequencePrivileges(
+              client,
+              owner,
+              runtimeRole,
+            );
+            await establishSafeFunctionDefaultPrivileges(client, owner);
+          });
         } catch (err) {
           const message = err instanceof Error ? err.message : String(err);
           errors.push(

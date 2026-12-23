@@ -78,26 +78,6 @@ export async function shopifyGraphQL<T = unknown>(
   throw new Error("GraphQL request failed after retries");
 }
 
-export async function fetchLocations(admin: AdminGraphQLClient) {
-  const result = await shopifyGraphQL<{
-    locations: { edges: Array<{ node: { id: string; name: string } }> };
-  }>(
-    admin,
-    `#graphql
-      query StockyLocations {
-        locations(first: 50) {
-          edges {
-            node {
-              id
-              name
-            }
-          }
-        }
-      }`,
-  );
-  return result.data?.locations.edges.map((e) => e.node) ?? [];
-}
-
 export async function fetchInventoryLevels(
   admin: AdminGraphQLClient,
   inventoryItemId: string,

@@ -22,7 +22,7 @@ import {
   todayInTimeZone,
 } from "../../../lib/purchasing/form-input";
 import { STAFF_REQUIRED_MESSAGE } from "../../../services/inventory-writes/actor.server";
-import type { ExecuteInventoryOperationOptions } from "../../../services/inventory-writes/execute.server";
+import type { ReceivingOptions } from "../../../services/purchasing/receiving.server";
 import type { InventoryActor } from "../../../services/inventory-writes/types";
 import {
   STALE_PAGE_MESSAGE,
@@ -201,9 +201,10 @@ describe("purchase-order pages", () => {
     actor: BUYER,
     inventoryActor: RECEIVER,
   });
-  const stockOn = (): ExecuteInventoryOperationOptions => ({
+  const stockOn = (): ReceivingOptions => ({
     sendBatch: shopify.send,
     isCapabilityEnabled: () => true,
+    readAvailable: shopify.readAvailable,
   });
 
   beforeAll(async () => {
@@ -383,7 +384,7 @@ describe("purchase-order pages", () => {
   const receive = (
     id: string,
     fields: Record<string, string>,
-    stock: ExecuteInventoryOperationOptions = stockOn(),
+    stock: ReceivingOptions = stockOn(),
     context:
       | ReturnType<typeof shopA>
       | (Omit<ReturnType<typeof shopA>, "inventoryActor"> & {
@@ -1229,6 +1230,11 @@ describe("purchase-order pages", () => {
       expect(html).toContain("$25.00");
       expect(html).toContain("0 of 10");
       expect(html).toContain("Open (1)");
+      // Three counts lead the page, each opening its view.
+      expect(html).toContain('href="/app/purchase-orders?view=incoming"');
+      expect(html).toContain('href="/app/purchase-orders?view=overdue"');
+      expect(html).toContain('href="/app/purchase-orders?view=draft"');
+      expect(html).toContain("Incoming purchase orders: 1");
       expect(empty).toContain("No open purchase orders match “nothing-here”.");
       expect(html + empty).not.toMatch(/NaN|\[object Object\]|undefined/);
     });
@@ -1449,9 +1455,10 @@ describe("purchase-order pages", () => {
       );
 
       expect(noSupplier).toContain("Make your first purchase order");
+      expect(noSupplier).not.toContain("Overdue purchase orders");
       expect(noSupplier).toContain('href="/app/suppliers/new"');
-      expect(noSupplier).not.toContain('href="/app/replenishment"');
-      expect(withSupplier).toContain('href="/app/replenishment"');
+      expect(noSupplier).not.toContain('href="/app/replenishment/live"');
+      expect(withSupplier).toContain('href="/app/replenishment/live"');
       expect(withSupplier).not.toContain('href="/app/suppliers/new"');
       expect(searched).not.toContain("Make your first purchase order");
       expect(searched).toContain("No open purchase orders match “acme”.");
@@ -1468,6 +1475,21 @@ describe("purchase-order pages", () => {
 
       expect(cancelledView).not.toContain("Make your first purchase order");
       expect(cancelledView).toContain("No cancelled purchase orders.");
+    });
+
+    it("shows the result of an import next to the import form, not at the top of the page", async () => {
+      await purchaseOrder();
+      const route = await import("../../../routes/app.purchase-orders");
+
+      const html = await renderRoute(
+        route.default,
+        await route.loader(loaderArgs("/app/purchase-orders")),
+        { ok: true, notice: "1 draft purchase order created: PO-1001 (A-1)." },
+      );
+
+      const notice = html.indexOf("1 draft purchase order created");
+      expect(notice).toBeGreaterThan(html.indexOf("Import purchase orders"));
+      expect(notice).toBeLessThan(html.indexOf("Purchase orders file"));
     });
 
     it("warns on a draft when its products are already on another open order", async () => {
@@ -1761,8 +1783,9 @@ describe("purchase-order pages", () => {
       requireAdminTenant.mockResolvedValue({ admin, db: dbB });
       const otherShop = await page("/app/warehouse");
       expect(otherShop.data.orders).toEqual([]);
+      expect(otherShop.html).toContain("Nothing to receive");
       expect(otherShop.html).toContain(
-        "Nothing to receive. Purchase orders appear here once they are sent to the supplier.",
+        "Purchase orders appear here once they are sent to the supplier.",
       );
     });
 

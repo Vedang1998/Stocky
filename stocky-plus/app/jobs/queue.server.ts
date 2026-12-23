@@ -193,10 +193,17 @@ export async function enqueueWebhook(
 }
 
 /**
+ * Failed attempts before a catalog or inventory sync gives up. Going on to the
+ * next page of a large store costs none. The wait between tries grows to five
+ * minutes, so a sync rides out about an hour of trouble.
+ */
+export const CATALOG_SYNC_MAX_ATTEMPTS = 20;
+
+/**
  * Create durable catalog-sync job; dispatcher enqueues to BullMQ.
  *
  * Merchant-triggered, so it is single-flight per shop: every request used to
- * create its own job with up to 125 attempts, which let one shop queue an
+ * create its own job with many attempts, which let one shop queue an
  * unbounded number of full catalog syncs. A request is skipped while a
  * catalog sync for the shop is queued or running, or when one was requested
  * within CATALOG_SYNC_MIN_ENQUEUE_INTERVAL_MS. The time-bucketed idempotency
@@ -247,14 +254,14 @@ export async function enqueueCatalogSync(
     idempotencyKey: `catalog-sync:${auth.shopId}:${bucket}`,
     correlationId: auth.correlationId,
     causationId: auth.causationId,
-    maxAttempts: 125,
+    maxAttempts: CATALOG_SYNC_MAX_ATTEMPTS,
   });
   await kickDispatcher();
   return { enqueued: true };
 }
 
 /**
- * Shortest gap between a catalog sync that succeeded and the next one the
+ * Shortest gap between the end of a catalog sync and the next one the
  * afterAuth hook may queue for the same shop.
  */
 export const AFTER_AUTH_CATALOG_SYNC_MIN_INTERVAL_MS = 6 * 60 * 60 * 1000;
@@ -264,11 +271,13 @@ export const AFTER_AUTH_CATALOG_SYNC_MIN_INTERVAL_MS = 6 * 60 * 60 * 1000;
  *
  * afterAuth runs on every token exchange, not only at install: with expiring
  * offline tokens that is about once an hour for a shop in use. Every run used
- * to create its own job with up to 125 attempts, so a request is now skipped
- * while a catalog sync for the shop is queued or running, or when one
- * succeeded within AFTER_AUTH_CATALOG_SYNC_MIN_INTERVAL_MS. A sync from before
- * the shop's latest reinstall does not count, because the catalog was not
- * followed while the app was uninstalled, and neither does a failed one. The
+ * to create its own job with many attempts, so a request is now skipped
+ * while a catalog sync for the shop is queued or running, or when one ended
+ * within AFTER_AUTH_CATALOG_SYNC_MIN_INTERVAL_MS. One that gave up counts too:
+ * it has had its tries, and a shop whose sync always fails would otherwise run
+ * one after the other all day (#352). The merchant can still ask for one at
+ * any time. A sync from before the shop's latest reinstall does not count,
+ * because the catalog was not followed while the app was uninstalled. The
  * minute-bucketed idempotency key collapses hook runs that pass the check
  * together.
  */
@@ -282,10 +291,9 @@ export async function enqueueAfterAuthCatalogSync(
     where: { id: auth.shopId },
     select: { reinstalledAt: true },
   });
-  const recentSince = Math.max(
-    now - AFTER_AUTH_CATALOG_SYNC_MIN_INTERVAL_MS,
-    shop?.reinstalledAt?.getTime() ?? 0,
-  );
+  const recently = {
+    gte: new Date(now - AFTER_AUTH_CATALOG_SYNC_MIN_INTERVAL_MS),
+  };
   const existing = await prisma.durableJob.findFirst({
     where: {
       shopId: auth.shopId,
@@ -302,7 +310,10 @@ export async function enqueueAfterAuthCatalogSync(
             ],
           },
         },
-        { state: "SUCCEEDED", createdAt: { gte: new Date(recentSince) } },
+        {
+          createdAt: { gte: shop?.reinstalledAt ?? new Date(0) },
+          OR: [{ completedAt: recently }, { deadLetteredAt: recently }],
+        },
       ],
     },
     select: { id: true },
@@ -321,7 +332,7 @@ export async function enqueueAfterAuthCatalogSync(
     idempotencyKey: `after-auth-catalog-sync:${auth.shopId}:${bucket}`,
     correlationId: auth.correlationId,
     causationId: auth.causationId,
-    maxAttempts: 125,
+    maxAttempts: CATALOG_SYNC_MAX_ATTEMPTS,
   });
   await kickDispatcher();
   return { enqueued: true };
@@ -369,7 +380,7 @@ export async function enqueueInventoryStateReconcile(
     idempotencyKey: `inventory-state-reconcile:${auth.shopId}:${bucket}`,
     correlationId: auth.correlationId,
     causationId: auth.causationId,
-    maxAttempts: 125,
+    maxAttempts: CATALOG_SYNC_MAX_ATTEMPTS,
   });
   await kickDispatcher();
   return { enqueued: true };
@@ -482,11 +493,18 @@ export async function enqueueOrderFactsSync(
  * key: the nightly schedule passes one per shop-local day, so a shop gets one
  * nightly reconcile a day however often the schedule looks.
  */
+export type PendingReconcile = { jobId: string; state: string; createdAt: Date };
+
 export async function enqueueOrderFactsReconcile(
   tenant: TenantAuthority,
   payload: Record<string, unknown> = {},
   options: { idempotencyKey?: string; maxAttempts?: number } = {},
-): Promise<{ enqueued: boolean; reason?: string }> {
+): Promise<{
+  enqueued: boolean;
+  reason?: string;
+  /** With `already_pending`: the reconcile in the way. */
+  pending?: PendingReconcile;
+}> {
   const auth = requireAuthority(tenant, "enqueueOrderFactsReconcile");
   const prisma = getControlPlanePrisma();
   if (options.idempotencyKey) {
@@ -506,10 +524,14 @@ export async function enqueueOrderFactsReconcile(
         in: ["PENDING", "RETRY_WAIT", "DISPATCH_LEASED", "ENQUEUED", "RUNNING"],
       },
     },
-    select: { id: true },
+    select: { id: true, state: true, createdAt: true },
   });
   if (existing) {
-    return { enqueued: false, reason: "already_pending" };
+    return {
+      enqueued: false,
+      reason: "already_pending",
+      pending: { jobId: existing.id, state: existing.state, createdAt: existing.createdAt },
+    };
   }
   const bucket = Math.floor(
     Date.now() / INVENTORY_RECONCILE_MIN_ENQUEUE_INTERVAL_MS,

@@ -175,6 +175,10 @@ vi.mock("react-router", async () => {
     useLoaderData: () => page.loaderData,
     useActionData: () => page.actionData,
     useNavigation: () => ({ state: "idle" }),
+    useFetcher: () => ({ state: "idle", data: undefined, submit: vi.fn() }),
+    useLocation: () => ({ pathname: "/app/page", search: "" }),
+    useBlocker: () => ({ state: "unblocked", reset: vi.fn(), proceed: vi.fn() }),
+    useNavigate: () => vi.fn(),
     Form,
   };
 });
@@ -765,7 +769,7 @@ describe("Stocktakes list", () => {
 
     expect(open).toContain('href="/app/stocktakes?view=closed"');
     expect(open).toContain('href="/app/stocktakes?page=2"');
-    expect(open).toContain("No count is in progress.");
+    expect(open).toContain("No count in progress");
     expect(closed).toContain('href="/app/stocktakes"');
     expect(closed).toContain('href="/app/stocktakes?view=closed"');
     expect(closed).toContain("Newer counts");
@@ -997,6 +1001,7 @@ describe("Count page action", () => {
         expect(await act({ intent: "scan", code: "1111", quantity })).toEqual({
           error:
             "Enter the scanned quantity as a whole number from 1 to 1,000,000.",
+          scannedAt: expect.any(Number),
         });
         expect(service.recordStocktakeScan).not.toHaveBeenCalled();
       },
@@ -2878,5 +2883,14 @@ describe("Recount history on the count page", () => {
         step({ kind: "COUNTED", countSource: "SCAN", questionedQty: 7 }),
       ),
     ).toBe("Counted again by scanning; first counted as 7");
+  });
+
+  it("shows the list first, with a button that jumps to the create form", () => {
+    const html = renderList({});
+
+    expect(html.indexOf("Open counts")).toBeLessThan(html.indexOf('<div id="start-count">'));
+    expect(html).toContain('slot="primary-action"');
+    expect(html).toContain('href="#start-count"');
+    expect(html).toContain("No count in progress");
   });
 });
