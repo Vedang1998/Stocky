@@ -38,10 +38,8 @@ import {
   loadSetupOptions,
   type SetupOptions,
 } from "../../lib/replenishment/worksheet/options.server";
-import { checkPurchaseOrderAllowance } from "../../lib/replenishment/worksheet/order-limit.server";
 import {
   createDraftOrders,
-  draftOrderCount,
   getOrderGroups,
   loadPendingSelection,
   type OrderSelection,
@@ -238,11 +236,9 @@ export async function worksheetAction({
   tenant,
   db,
   actor,
-  entitlements,
   worksheet,
   form,
 }: PurchasingContext & {
-  entitlements: ShopEntitlements;
   worksheet: WorksheetHeader;
   form: FormData;
 }): Promise<WorksheetActionResult> {
@@ -420,11 +416,6 @@ export async function worksheetAction({
           ok: false,
           message: `${plural(selection.withoutSupplier, "ticked row has", "ticked rows have")} no supplier. If a row's details list several suppliers, choose one there. Otherwise add the variant to a supplier and run the forecast again, or untick ${selection.withoutSupplier === 1 ? "it" : "them"} to order the rest.`,
         };
-      }
-      const requested = draftOrderCount(selection, port.maxLinesPerOrder);
-      if (requested > 0) {
-        const allowance = await checkPurchaseOrderAllowance(db, entitlements, requested, now);
-        if (!allowance.allowed) return { intent, ok: false, message: allowance.message };
       }
       const orders = await createDraftOrders(db, port, {
         worksheet: { id: worksheet.id, scopeKey: worksheet.scopeKey },

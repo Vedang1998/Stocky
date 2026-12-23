@@ -5,6 +5,7 @@ import {
   parsePosLocation,
   posJson,
 } from "../lib/pos/pos-api.server";
+import { requirePosPlanFor } from "../lib/pos/pos-plan.server";
 import { resolveScannedCode } from "../services/barcode-lookup.server";
 import { getVariantStock } from "../services/stock-lookup.server";
 
@@ -16,9 +17,14 @@ const MAX_RAW_CODE_LENGTH = 1024;
  *
  * Resolves a scanned or typed code to a variant and, when it is a single
  * match, returns its stock by location with the POS location first.
+ *
+ * Only the stock lookup asks this, and no document needs it to be finished,
+ * so it needs an active plan (R349-1). A shop over its plan's limits can
+ * still look up stock.
  */
 export const loader = async ({ request }: LoaderFunctionArgs) =>
   handlePosApiRequest(request, async ({ db }) => {
+    await requirePosPlanFor("start", db, undefined, { limits: false });
     const url = new URL(request.url);
     const code = url.searchParams.get("code");
     if (code === null) {

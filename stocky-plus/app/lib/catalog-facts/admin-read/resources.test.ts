@@ -8,6 +8,7 @@ import {
   readInventoryLevelByPair,
   readProduct,
   readProductVariant,
+  readProductVariants,
   readShopCurrencyCode,
   InventoryLevelIdentityMismatchError,
 } from "./resources";
@@ -68,6 +69,50 @@ describe("PR5-F2A direct resource readers", () => {
     expect(variant?.priceAmount).toBe("19.99");
     expect(variant?.compareAtPriceAmount).toBe("0.1");
     expect(typeof variant?.priceAmount).toBe("string");
+  });
+
+  describe("several variants in one request", () => {
+    const gid = (id: number) => `gid://shopify/ProductVariant/${id}`;
+    const node = (id: number) => ({
+      id: gid(id),
+      legacyResourceId: String(id),
+      title: `Variant ${id}`,
+      displayName: `Trail Bottle - ${id}`,
+      sku: null,
+      barcode: null,
+      position: id,
+      price: "19.99",
+      compareAtPrice: null,
+      selectedOptions: [],
+      product: { id: "gid://shopify/Product/1" },
+      inventoryItem: { id: `gid://shopify/InventoryItem/${id}` },
+      createdAt: "2026-01-01T00:00:00Z",
+      updatedAt: "2026-01-02T00:00:00Z",
+    });
+
+    it("gives one entry per variant asked for, null for one that is gone", async () => {
+      const admin = createMockAdmin(() => ({
+        data: { nodes: [node(1), null, node(3)] },
+      }));
+      const variants = await readProductVariants(admin, [1, 2, 3].map(gid));
+      expect(variants.map((variant) => variant?.title ?? null)).toEqual([
+        "Variant 1",
+        null,
+        "Variant 3",
+      ]);
+      expect(admin.calls).toHaveLength(1);
+      expect(admin.calls[0]?.variables).toEqual({ ids: [1, 2, 3].map(gid) });
+    });
+
+    it.each([
+      ["leaves one out", [node(1)]],
+      ["has them in another order", [node(2), node(1)]],
+    ])("refuses an answer that %s", async (_case, nodes) => {
+      const admin = createMockAdmin(() => ({ data: { nodes } }));
+      await expect(
+        readProductVariants(admin, [1, 2].map(gid)),
+      ).rejects.toThrow(/nodes/);
+    });
   });
 
   it("omits unitCost unless explicitly selected", async () => {

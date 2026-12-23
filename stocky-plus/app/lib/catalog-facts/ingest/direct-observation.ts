@@ -27,70 +27,113 @@ function validateLeaseDuration(leaseDurationMs: number): void {
   }
 }
 
+export type DirectObservationRequest = {
+  identity: CanonicalFactIdentity;
+  leaseDurationMs: number;
+  durableJobId?: string | null;
+  jobAttemptId?: string | null;
+  correlationId?: string | null;
+};
+
 export async function beginDirectObservation(
   authority: TenantAuthority,
-  input: {
-    identity: CanonicalFactIdentity;
-    leaseDurationMs: number;
-    durableJobId?: string | null;
-    jobAttemptId?: string | null;
-    correlationId?: string | null;
-  },
+  input: DirectObservationRequest,
 ): Promise<DirectObservationHandle> {
-  if (input.identity.shopId !== authority.shopId) {
-    throw new Error("catalog_observation_shop_mismatch");
+  const [handle] = await beginDirectObservations(authority, [input]);
+  return handle!;
+}
+
+/** Records reads that go out in one request. Handles come in the same order. */
+export async function beginDirectObservations(
+  authority: TenantAuthority,
+  inputs: readonly DirectObservationRequest[],
+): Promise<DirectObservationHandle[]> {
+  for (const input of inputs) {
+    if (input.identity.shopId !== authority.shopId) {
+      throw new Error("catalog_observation_shop_mismatch");
+    }
+    validateLeaseDuration(input.leaseDurationMs);
   }
-  validateLeaseDuration(input.leaseDurationMs);
-  const token = randomUUID();
   const db = createTenantDb(authority);
   return db.$transaction(async (tx) => {
-    const requestGeneration = await allocateCatalogObservationGeneration(
-      tx as unknown as CanonicalApplyDb,
-    );
-    const identity = input.identity;
-    const row = await tx.catalogObservationInFlight.create({
-      data: {
-        id: token,
-        shopId: authority.shopId,
-        resourceKind: identity.resourceKind,
-        shopifyGid:
-          identity.resourceKind === "InventoryLevel"
-            ? null
-            : identity.shopifyGid,
-        inventoryItemGid:
-          identity.resourceKind === "InventoryLevel"
-            ? identity.inventoryItemGid
-            : null,
-        locationGid:
-          identity.resourceKind === "InventoryLevel"
-            ? identity.locationGid
-            : null,
-        observationRequestGen: requestGeneration,
-        leaseDurationMs: input.leaseDurationMs,
-        // The F1 trigger replaces this with DB clock_timestamp() + duration.
-        leaseExpiresAt: new Date(0),
-        lifecycleState: "ACTIVE",
-        durableJobId: input.durableJobId ?? null,
-        jobAttemptId: input.jobAttemptId ?? null,
-        correlationId: input.correlationId ?? null,
-      },
-    });
-    return {
-      token,
-      requestGeneration,
-      identity,
-      leaseExpiresAt: row.leaseExpiresAt as Date,
-    };
+    const handles: DirectObservationHandle[] = [];
+    for (const input of inputs) {
+      handles.push(await beginInTransaction(tx, authority, input));
+    }
+    return handles;
   });
+}
+
+async function beginInTransaction(
+  tx: Parameters<
+    Parameters<ReturnType<typeof createTenantDb>["$transaction"]>[0]
+  >[0],
+  authority: TenantAuthority,
+  input: DirectObservationRequest,
+): Promise<DirectObservationHandle> {
+  const token = randomUUID();
+  const requestGeneration = await allocateCatalogObservationGeneration(
+    tx as unknown as CanonicalApplyDb,
+  );
+  const identity = input.identity;
+  const row = await tx.catalogObservationInFlight.create({
+    data: {
+      id: token,
+      shopId: authority.shopId,
+      resourceKind: identity.resourceKind,
+      shopifyGid:
+        identity.resourceKind === "InventoryLevel"
+          ? null
+          : identity.shopifyGid,
+      inventoryItemGid:
+        identity.resourceKind === "InventoryLevel"
+          ? identity.inventoryItemGid
+          : null,
+      locationGid:
+        identity.resourceKind === "InventoryLevel"
+          ? identity.locationGid
+          : null,
+      observationRequestGen: requestGeneration,
+      leaseDurationMs: input.leaseDurationMs,
+      // The F1 trigger replaces this with DB clock_timestamp() + duration.
+      leaseExpiresAt: new Date(0),
+      lifecycleState: "ACTIVE",
+      durableJobId: input.durableJobId ?? null,
+      jobAttemptId: input.jobAttemptId ?? null,
+      correlationId: input.correlationId ?? null,
+    },
+  });
+  return {
+    token,
+    requestGeneration,
+    identity,
+    leaseExpiresAt: row.leaseExpiresAt as Date,
+  };
 }
 
 export async function allocateDirectResponseGeneration(
   authority: TenantAuthority,
 ): Promise<bigint> {
+  const [generation] = await allocateDirectResponseGenerations(authority, 1);
+  return generation!;
+}
+
+export async function allocateDirectResponseGenerations(
+  authority: TenantAuthority,
+  count: number,
+): Promise<bigint[]> {
   const db = createTenantDb(authority);
-  return db.$transaction((tx) =>
-    allocateCatalogObservationGeneration(tx as unknown as CanonicalApplyDb),
-  );
+  return db.$transaction(async (tx) => {
+    const generations: bigint[] = [];
+    while (generations.length < count) {
+      generations.push(
+        await allocateCatalogObservationGeneration(
+          tx as unknown as CanonicalApplyDb,
+        ),
+      );
+    }
+    return generations;
+  });
 }
 
 export async function abandonDirectObservation(

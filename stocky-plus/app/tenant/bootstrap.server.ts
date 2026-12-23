@@ -8,15 +8,27 @@
 
 import { PrismaSessionStorage } from "@shopify/shopify-app-session-storage-prisma";
 import type { SessionStorage } from "@shopify/shopify-app-session-storage";
-import type { Session } from "@shopify/shopify-api";
+import { Session } from "@shopify/shopify-api";
 import type { ShopProcessingDisabledReason } from "@prisma/client";
 import rawPrisma from "../db.server";
-import { encryptedSessionStorage } from "../lib/session-tokens/encrypted-session-storage.server";
+import {
+  encryptedSessionStorage,
+  openSessionTokens,
+  sealSessionTokens,
+} from "../lib/session-tokens/encrypted-session-storage.server";
 import {
   SessionTokenError,
   createSessionTokenCipher,
   loadSessionTokenCipher,
 } from "../lib/session-tokens/cipher.server";
+import {
+  RENEWAL_LOCK_BUSY,
+  createOfflineTokenKeeper,
+  requestOfflineTokenRenewal,
+  type OfflineSessionSlot,
+  type OfflineTokenKeeper,
+} from "../lib/session-tokens/offline-token-renewal.server";
+import { getRenewalPauseStore } from "../lib/session-tokens/renewal-pause-store.server";
 import {
   assertTenantAuthority,
   issueTenantAuthority,
@@ -66,6 +78,156 @@ export const shopifySessionStorage: SessionStorage = new Proxy(
     },
   },
 );
+
+function offlineSessionId(shopDomain: string): string {
+  return `offline_${shopDomain}`;
+}
+
+type OfflineSessionRow = {
+  id: string;
+  shop: string;
+  state: string;
+  scope: string | null;
+  expires: Date | null;
+  accessToken: string;
+  refreshToken: string | null;
+  refreshTokenExpires: Date | null;
+};
+
+/** As the session storage reads a row; unreadable tokens count as no session. */
+function offlineSessionFromRow(row: OfflineSessionRow): Session | undefined {
+  const stored = new Session({
+    id: row.id,
+    shop: row.shop,
+    state: row.state,
+    isOnline: false,
+    scope: row.scope ?? undefined,
+    expires: row.expires ?? undefined,
+    accessToken: row.accessToken || undefined,
+    refreshToken: row.refreshToken ?? undefined,
+    refreshTokenExpires: row.refreshTokenExpires ?? undefined,
+  });
+  return sessionTokenCipher
+    ? openSessionTokens(stored, sessionTokenCipher)
+    : stored;
+}
+
+const RENEWAL_LOCK_PREFIX = "propo:offline-token-renewal:";
+
+/**
+ * Longest one renewal keeps the store's lock: Shopify's answer, which is
+ * waited for ten seconds at most, and the write. Short enough that a job,
+ * which waits 35 seconds, outlasts a holder that stopped and still renews.
+ */
+const RENEWAL_LOCK_HOLD_MS = 15_000;
+
+/**
+ * A holder that froze, or whose machine dropped off the network, cannot end
+ * its own transaction, so PostgreSQL ends it: this long after `holdMs`, which
+ * leaves a holder that still runs to end it itself first.
+ */
+const RENEWAL_LOCK_SERVER_GRACE_MS = 2_000;
+
+/**
+ * Runs `work` on a store's offline session while holding the store's renewal
+ * lock, or answers RENEWAL_LOCK_BUSY at once when another holder has it.
+ *
+ * The lock is a PostgreSQL advisory lock that lasts as long as this
+ * transaction, so every web and worker process shares it. A holder that dies
+ * or takes longer than `holdMs` lets the next one in, and so does one that
+ * no longer runs at all: the transaction carries its own idle limit, which
+ * the database enforces. The slot's
+ * `replace` writes inside the same transaction and only over the tokens that
+ * were read: a holder that lost the lock stores nothing, a session deleted by
+ * an uninstall is not brought back, and a newer sign-in is not overwritten.
+ */
+export async function withOfflineSessionRenewalLock<T>(
+  shopDomain: string,
+  work: (slot: OfflineSessionSlot) => Promise<T>,
+  holdMs: number = RENEWAL_LOCK_HOLD_MS,
+): Promise<T | typeof RENEWAL_LOCK_BUSY> {
+  const id = offlineSessionId(shopDomain);
+  return rawPrisma.$transaction(
+    async (tx) => {
+      const [lock] = await tx.$queryRaw<Array<{ held: boolean }>>`
+        SELECT pg_try_advisory_xact_lock(
+          hashtextextended(${RENEWAL_LOCK_PREFIX + shopDomain}, 0)
+        ) AS held,
+        set_config(
+          'idle_in_transaction_session_timeout',
+          ${String(holdMs + RENEWAL_LOCK_SERVER_GRACE_MS)},
+          true
+        ) AS idle_limit
+      `;
+      if (!lock?.held) return RENEWAL_LOCK_BUSY;
+
+      const row = await tx.session.findUnique({ where: { id } });
+      const session =
+        row && !row.isOnline ? offlineSessionFromRow(row) : undefined;
+      return work({
+        session,
+        replace: async (next) => {
+          if (!row || !next.accessToken || !next.refreshToken) return false;
+          const sealed = sessionTokenCipher
+            ? sealSessionTokens(next, sessionTokenCipher)
+            : next;
+          const written = await tx.session.updateMany({
+            where: {
+              id,
+              isOnline: false,
+              accessToken: row.accessToken,
+              refreshToken: row.refreshToken,
+            },
+            data: {
+              accessToken: sealed.accessToken,
+              refreshToken: sealed.refreshToken,
+              expires: next.expires ?? null,
+              refreshTokenExpires: next.refreshTokenExpires ?? null,
+              scope: next.scope ?? null,
+            },
+          });
+          return written.count === 1;
+        },
+      });
+    },
+    { maxWait: 5_000, timeout: holdMs },
+  );
+}
+
+let _offlineTokenKeeper: OfflineTokenKeeper | null = null;
+
+function getOfflineTokenKeeper(): OfflineTokenKeeper {
+  if (!_offlineTokenKeeper) {
+    _offlineTokenKeeper = createOfflineTokenKeeper({
+      load: (shopDomain) =>
+        getShopifySessionStorage().loadSession(offlineSessionId(shopDomain)),
+      withLock: withOfflineSessionRenewalLock,
+      renew: (shop, refreshToken) =>
+        requestOfflineTokenRenewal({
+          shop,
+          refreshToken,
+          clientId: process.env.SHOPIFY_API_KEY ?? "",
+          clientSecret: process.env.SHOPIFY_API_SECRET ?? "",
+        }),
+      pauses: getRenewalPauseStore(),
+    });
+  }
+  return _offlineTokenKeeper;
+}
+
+/**
+ * Makes sure a store's offline access token can be used without the Shopify
+ * library renewing it by itself: renews it first when it is about to expire,
+ * and throws an OfflineTokenRenewalError with a readable reason when Shopify
+ * does not renew it within `waitMs` (by default the wait of background work).
+ * Called before every `unauthenticated.admin`.
+ */
+export function requireUsableOfflineToken(
+  shopDomain: string,
+  waitMs?: number,
+): Promise<void> {
+  return getOfflineTokenKeeper().requireUsableToken(shopDomain, waitMs);
+}
 
 export function normalizeVerifiedShopifyDomain(raw: string): string {
   const result = normalizeShopDomain(raw);

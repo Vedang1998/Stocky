@@ -719,3 +719,12 @@ Owner product decision by Vedang, given in the project chat on 2026-12-18 at 19:
 2. **Shopify's cost per item is not changed by default.** Sending the average to Shopify's cost per item is built behind `FEATURE_COST_SYNC`, which stays off by default; a shop turns it on for itself only where the flag is on. Turning the flag on anywhere other than local development is the owner's call.
 
 This decision does not authorize a deploy, a Shopify configuration or scope change, or a live-store mutation.
+
+## Owner plan decisions, 2026-12-23
+
+Given by Vee in the project chat on 2026-12-23 at 03:32 UTC, answering two questions about what each plan includes. Like the decisions above, they are owner product decisions and take no D- number.
+
+1. **No limit on purchase orders.** The Essentials limit of 50 purchase orders per billing month is removed ("Remove jt"): the check when a worksheet creates orders, the Billing line and every mention in the documents.
+2. **ProPo in Shopify POS is for the Growth and Pro plans.** The owner left the choice to what works better and brings upgrades; the coordinator chose what `docs/product/11_PRICING_AND_PACKAGING_STRATEGY.md` already said. The server refuses POS requests on Essentials with a message naming the plans. A shop that moves down to Essentials keeps every record, and ProPo in the Shopify admin, on a computer or a phone, works on every plan. A shop without an active plan can finish documents in progress at the till, but not look up stock there (added by the App Store lane after review finding R349-1, for the owner to change).
+
+These decisions change no price, no plan in the Partner Dashboard and no scope, and authorize no deploy.
