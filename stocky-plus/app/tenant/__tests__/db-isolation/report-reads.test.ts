@@ -405,8 +405,13 @@ describe("whole-shop report reads", () => {
 
     it("finds a unit added in the range to one of this shop's earlier orders only", async () => {
       // Order 4 is from 5 November in both shops; a unit is added on the 9th.
-      const addUnits = async (shopId: string, n: number, quantity: number) => {
-        const agreement = `gid://shopify/OrderEditAgreement/${n}`;
+      const addUnits = async (
+        shopId: string,
+        n: number,
+        quantity: number,
+        day = "2026-11-09",
+      ) => {
+        const agreement = `gid://shopify/OrderEditAgreement/${n}/${day}`;
         const facts = {
           shopId,
           shopifyOrderGid: order(n),
@@ -414,7 +419,7 @@ describe("whole-shop report reads", () => {
           existenceKind: "LIVE_FULL_SYNC_PRESENT",
           existenceObservedAt: NOW,
           sourceKind: "FULL_SYNC",
-          happenedAt: new Date("2026-11-09T15:00:00Z"),
+          happenedAt: new Date(`${day}T15:00:00Z`),
         } as const;
         await migrationPrisma.shopifyOrderAgreementFact.create({
           data: {
@@ -468,6 +473,15 @@ describe("whole-shop report reads", () => {
       expect(both.events.map((e) => [e.orderGid, e.kind, e.units])).toEqual([
         [order(4), "ORDERED", 2],
         [order(4), "ADDED", 1],
+      ]);
+
+      // An order dated a few hours after the range is outside it as well.
+      await addUnits(shopAId, 4, 7, "2026-11-04");
+      const dayBefore = await readBothWays((db) =>
+        loadSalesHistory(db, { ...RANGE, startLocalDate: "2026-11-04", endLocalDate: "2026-11-04" }),
+      );
+      expect(dayBefore.events.map((e) => [e.orderGid, e.kind, e.units])).toEqual([
+        [order(4), "ADDED", 7],
       ]);
     });
 
