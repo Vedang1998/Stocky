@@ -35,7 +35,11 @@ describe("app navigation", () => {
       .filter((file) => /\.tsx?$/.test(file) && !/\.test\.tsx?$/.test(file))
       .filter((file) => readFileSync(join(appDir, file), "utf8").includes('"/app/replenishment"'))
       .map((file) => file.replaceAll("\\", "/"));
-    expect(linking).toEqual(["routes/app.replenishment_.live._index.tsx"]);
+    // A saved worksheet leads back to the page that lists the saved ones.
+    expect(linking.sort()).toEqual([
+      "routes/app.replenishment_.$worksheetId.tsx",
+      "routes/app.replenishment_.live._index.tsx",
+    ]);
   });
 
   it("keeps every destination inside the embedded app", () => {

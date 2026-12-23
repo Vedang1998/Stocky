@@ -71,6 +71,7 @@ describe("StockHealth", () => {
     const html = render({ limits: ["Main street only", "vendor Acme"] });
     expect(html).toContain("covers only part of your catalogue");
     expect(html).toContain("Main street only; vendor Acme");
+    expect(html).toContain('href="/app/replenishment/live?scope=SHOP"');
     expect(render()).not.toContain("covers only part");
   });
 });
