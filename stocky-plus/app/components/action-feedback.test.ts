@@ -110,6 +110,13 @@ describe("revealFeedback", () => {
     expect(box.focus).toHaveBeenCalledWith({ preventScroll: true });
   });
 
+  it("scrolls to a scan's refusal without taking focus from the scan field", () => {
+    const box = element();
+    revealFeedback(box, false, false);
+    expect(box.scrollIntoView).toHaveBeenCalledTimes(1);
+    expect(box.focus).not.toHaveBeenCalled();
+  });
+
   it("jumps instead of gliding for people who ask for less motion", () => {
     const box = element();
     revealFeedback(box, true);

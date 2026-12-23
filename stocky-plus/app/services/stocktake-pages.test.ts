@@ -997,6 +997,7 @@ describe("Count page action", () => {
         expect(await act({ intent: "scan", code: "1111", quantity })).toEqual({
           error:
             "Enter the scanned quantity as a whole number from 1 to 1,000,000.",
+          scannedAt: expect.any(Number),
         });
         expect(service.recordStocktakeScan).not.toHaveBeenCalled();
       },

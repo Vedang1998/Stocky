@@ -40,16 +40,19 @@ interface Revealable {
  * Bring a refusal into view and hand it keyboard focus, so a merchant who
  * pressed a button far down the page, or uses a screen reader, learns that it
  * was refused. Smooth scrolling is skipped for people who ask for less motion.
+ * A scan form keeps focus (`moveFocus` false): the next code from the scanner
+ * must land in its field, not on the message.
  */
 export function revealFeedback(
   element: Revealable,
   reducedMotion: boolean,
+  moveFocus = true,
 ): void {
   element.scrollIntoView({
     block: "start",
     behavior: reducedMotion ? "auto" : "smooth",
   });
-  element.focus({ preventScroll: true });
+  if (moveFocus) element.focus({ preventScroll: true });
 }
 
 /**
@@ -76,10 +79,14 @@ export function ActionFeedback({
   useEffect(() => {
     const box = errorBox.current;
     if (!error || !box) return;
+    // An answer to a scan carries `scannedAt`; its page focuses the scan field.
+    const fromScan =
+      typeof data === "object" && data !== null && "scannedAt" in data;
     return whenSized(box, () =>
       revealFeedback(
         box,
         window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+        !fromScan,
       ),
     );
     // Keyed on the response object, not the message, so a repeat refusal counts.
