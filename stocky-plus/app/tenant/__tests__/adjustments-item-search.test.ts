@@ -68,7 +68,7 @@ describe("adjustments item search", () => {
 
     const { items } = await searchAs(SHOP_A_DOMAIN, "loose tea");
     expect(items).toEqual([
-      { variantGid: a.variantGid, code: a.variantGid, displayName: "Loose Tea", sku: null, barcode: null },
+      { variantGid: a.variantGid, code: a.variantGid, displayName: "Loose Tea", variantTitle: "Default Title", sku: null, barcode: null },
     ]);
 
     // The line the page writes resolves, on the server, to that one variant.
