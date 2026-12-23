@@ -133,3 +133,27 @@ export function groupUnfinished(scans: UnfinishedScan[]): UnfinishedGroup[] {
 export function heldMoveAfterSaving(refusedCount: number): "go" | "stay" {
   return refusedCount === 0 ? "go" : "stay";
 }
+
+interface ScanFormLike {
+  isConnected?: boolean;
+  querySelector: (selector: string) => unknown;
+}
+
+interface FocusableField {
+  focus?: (options?: { preventScroll?: boolean }) => void;
+  scrollIntoView?: (options?: { block?: "center" }) => void;
+}
+
+/**
+ * Puts the cursor back in the code field of the scan form and brings the field
+ * into view, so the next scan lands there after the page was held or reset.
+ * Returns false when the form or its field is not on the page.
+ */
+export function focusScanField(form: ScanFormLike | null): boolean {
+  if (!form || form.isConnected === false) return false;
+  const field = form.querySelector('[name="code"]') as FocusableField | null;
+  if (!field) return false;
+  field.scrollIntoView?.({ block: "center" });
+  field.focus?.({ preventScroll: true });
+  return true;
+}

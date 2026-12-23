@@ -1,6 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   addScanResult,
+  focusScanField,
   groupUnfinished,
   heldMoveAfterSaving,
   leftOverKey,
@@ -171,5 +172,28 @@ describe("heldMoveAfterSaving", () => {
   it("stays on the page when any code was refused, so the refusal is seen", () => {
     expect(heldMoveAfterSaving(1)).toBe("stay");
     expect(heldMoveAfterSaving(7)).toBe("stay");
+  });
+});
+
+describe("focusScanField", () => {
+  it("puts the cursor in the code field and brings it into view", () => {
+    const field = { focus: vi.fn(), scrollIntoView: vi.fn() };
+    const querySelector = vi.fn(() => field);
+
+    expect(focusScanField({ isConnected: true, querySelector })).toBe(true);
+
+    expect(querySelector).toHaveBeenCalledWith('[name="code"]');
+    expect(field.scrollIntoView).toHaveBeenCalledWith({ block: "center" });
+    expect(field.focus).toHaveBeenCalledWith({ preventScroll: true });
+  });
+
+  it("does nothing when the form is gone or has no code field", () => {
+    expect(focusScanField(null)).toBe(false);
+    expect(
+      focusScanField({ isConnected: false, querySelector: () => ({}) }),
+    ).toBe(false);
+    expect(
+      focusScanField({ isConnected: true, querySelector: () => null }),
+    ).toBe(false);
   });
 });
