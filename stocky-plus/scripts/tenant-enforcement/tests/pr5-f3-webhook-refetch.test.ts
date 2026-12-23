@@ -58,6 +58,18 @@ function variantResponse(id: number, updatedAt = "2026-09-05T10:00:00Z") {
   };
 }
 
+/** The answer to a read of several variants, in the order they were asked for. */
+function variantsResponse(variables: Record<string, unknown>) {
+  return {
+    data: {
+      nodes: (variables.ids as string[]).map(
+        (gid) =>
+          variantResponse(Number(gid.split("/").pop())).data.productVariant,
+      ),
+    },
+  };
+}
+
 function defaultCatalogGraphql(query: string): unknown {
   if (query.includes("query CatalogFactProductVariantIds")) {
     return variantIdsResponse([]);
@@ -614,10 +626,8 @@ describe("PR5-F3 authoritative webhook refetch and R-165", () => {
             expect(variables.after).toBe("c100");
             return variantIdsResponse([101], false);
           }
-          if (query.includes("query CatalogFactProductVariant(")) {
-            const id = String(variables.id ?? "");
-            const numeric = Number(id.split("/").pop());
-            return variantResponse(numeric);
+          if (query.includes("query CatalogFactProductVariants(")) {
+            return variantsResponse(variables);
           }
         }),
       ),
@@ -777,5 +787,169 @@ describe("PR5-F3 authoritative webhook refetch and R-165", () => {
       reason: "webhook_backlog_preferred",
     });
     expect(calls).toBe(0);
+  });
+
+  describe("many changes at once (issue 363)", () => {
+    const PRODUCT = {
+      topic: "products/update" as const,
+      payload: { admin_graphql_api_id: "gid://shopify/Product/1" },
+    };
+    const range = (from: number, to: number) =>
+      Array.from({ length: to - from + 1 }, (_, index) => from + index);
+
+    /** A product with these variants, and the requests made for it. */
+    function productAdmin(
+      variantIds: () => number[],
+      onVariants: (gids: string[]) => void = () => {},
+    ) {
+      const requests: string[] = [];
+      const client = admin((query, variables) => {
+        requests.push(/query (\w+)/.exec(query)![1]!);
+        if (query.includes("query CatalogFactProduct(")) return productResponse();
+        if (query.includes("query CatalogFactProductVariantIds")) {
+          const after = Number(String(variables.after ?? "c0").slice(1));
+          const rest = variantIds().filter((id) => id > after);
+          return variantIdsResponse(rest.slice(0, 100), rest.length > 100);
+        }
+        if (query.includes("query CatalogFactProductVariants(")) {
+          onVariants(variables.ids as string[]);
+          return variantsResponse(variables);
+        }
+      });
+      const count = (name: string) =>
+        requests.filter((request) => request === name).length;
+      return { client, requests, count };
+    }
+
+    it("reads the variants of a product 50 at a time, and the currency once", async () => {
+      const { client, count } = productAdmin(() => range(1, 120));
+      await applyCatalogFactWebhookRefetch({
+        ...baseInput(authority, client),
+        ...PRODUCT,
+      });
+      expect(await prisma.shopifyVariantFact.count()).toBe(120);
+      expect(await prisma.shopifyVariantCache.count()).toBe(120);
+      expect(count("CatalogFactProductVariants")).toBe(3);
+      expect(count("CatalogFactProductVariant")).toBe(0);
+      expect(count("CatalogFactShopCurrency")).toBe(1);
+    });
+
+    it("keeps the variants it stored when Shopify fails later, and the retry finishes with what the product has then", async () => {
+      let failing = true;
+      let ids = range(1, 80);
+      const { client } = productAdmin(
+        () => ids,
+        (gids) => {
+          if (failing && gids.includes("gid://shopify/ProductVariant/60")) {
+            throw new Error("shopify_unavailable");
+          }
+        },
+      );
+      const job = {
+        ...baseInput(authority, client),
+        ...PRODUCT,
+        applicationKey: "webhook-delivery:large-product",
+      };
+      await expect(applyCatalogFactWebhookRefetch(job)).rejects.toThrow(
+        "shopify_unavailable",
+      );
+      expect(await prisma.shopifyVariantFact.count()).toBe(50);
+
+      failing = false;
+      ids = range(3, 82);
+      const retry = await applyCatalogFactWebhookRefetch(job);
+      expect(retry.applicationStatus).toBe("applied");
+      expect(await prisma.shopifyVariantFact.count()).toBe(82);
+      expect(
+        await prisma.shopifyVariantFact.count({
+          where: { compatibilityProjectionState: "HEALTHY" },
+        }),
+      ).toBeGreaterThanOrEqual(80);
+      expect(
+        await prisma.catalogObservationInFlight.count({
+          where: { lifecycleState: "ACTIVE" },
+        }),
+      ).toBe(0);
+    });
+
+    async function webhookJob(
+      id: string,
+      state: "SUCCEEDED" | "RUNNING",
+      topic: string = PRODUCT.topic,
+    ) {
+      await prisma.durableJob.create({
+        data: {
+          id,
+          shopId: shopAId,
+          jobType: `webhook:${topic}`,
+          source: `webhook:${topic}`,
+          queueName: "stocky-webhooks",
+          payloadSchemaVersion: "v1",
+          sanitizedPayload: {},
+          payloadDigest: "b".repeat(64),
+          idempotencyKey: id,
+          correlationId: id,
+          authorityVersion: "tenant-job-envelope-v3",
+          executionStrategy: "ATOMIC_APPLICATION_RECEIPT",
+          state,
+        },
+      });
+      return id;
+    }
+
+    /** The product as one job read and stored it just now. */
+    async function productReadBy(durableJobId: string) {
+      await applyCatalogFactWebhookRefetch({
+        ...baseInput(authority, productAdmin(() => [2]).client),
+        ...PRODUCT,
+        durableJobId,
+      });
+    }
+
+    const minutesAgo = (minutes: number) =>
+      new Date(Date.now() - minutes * 60_000);
+
+    it("does not read a product again for a change that a later read already brought in", async () => {
+      await productReadBy(await webhookJob("first", "SUCCEEDED"));
+      const { client, requests } = productAdmin(() => [2]);
+      const result = await applyCatalogFactWebhookRefetch({
+        ...baseInput(authority, client),
+        ...PRODUCT,
+        signalReceivedAt: minutesAgo(1),
+      });
+      expect(result.applicationStatus).toBe("covered_by_later_read");
+      expect(requests).toEqual([]);
+    });
+
+    it.each([
+      ["the change came after that read", "SUCCEEDED", PRODUCT.topic, 0],
+      ["the job of that read has not succeeded", "RUNNING", PRODUCT.topic, 1],
+      ["that read was for another kind of change", "SUCCEEDED", "inventory_items/update", 1],
+    ] as const)(
+      "reads the product again when %s",
+      async (_case, state, topic, minutes) => {
+        await productReadBy(await webhookJob("first", state, topic));
+        const { client, count } = productAdmin(() => [2]);
+        const result = await applyCatalogFactWebhookRefetch({
+          ...baseInput(authority, client),
+          ...PRODUCT,
+          signalReceivedAt: minutesAgo(minutes),
+        });
+        expect(result.applicationStatus).toBe("applied");
+        expect(count("CatalogFactProduct")).toBe(1);
+      },
+    );
+
+    it("always reads again for a delete", async () => {
+      await productReadBy(await webhookJob("first", "SUCCEEDED"));
+      const { client, count } = productAdmin(() => [2]);
+      await applyCatalogFactWebhookRefetch({
+        ...baseInput(authority, client),
+        ...PRODUCT,
+        topic: "products/delete",
+        signalReceivedAt: minutesAgo(1),
+      });
+      expect(count("CatalogFactProduct")).toBe(1);
+    });
   });
 });

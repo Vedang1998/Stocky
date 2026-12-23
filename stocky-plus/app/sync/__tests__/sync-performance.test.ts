@@ -20,7 +20,7 @@ import { resetControlPlanePrismaForTests } from "../control-plane-db.server";
 import { resetTenantJobEnvelopeSecretCache } from "../../tenant/job-envelope.server";
 import { Queue } from "bullmq";
 import IORedis from "ioredis";
-import { WEBHOOK_QUEUE } from "../../jobs/queue.server";
+import { WEBHOOK_QUEUE, getWebhookQueue } from "../../jobs/queue.server";
 import {
   assertEligibleClaimPlanShape,
   parseSharedHitBuffers,
@@ -633,6 +633,8 @@ describe("test:sync-performance", () => {
           await prisma.jobDispatch.groupBy({ by: ["shopId"], _count: true })
         ).map((r) => [r.shopId, r._count]),
       );
+      // No worker runs here, so empty the queue as one would.
+      await getWebhookQueue().drain();
       const result = await dispatchPendingJobs({
         batchSize,
         maxPerShop: 1,
@@ -716,6 +718,8 @@ describe("test:sync-performance", () => {
           })
         ).map((r) => [r.shopId, r._count]),
       );
+      // No worker runs here, so empty the queue as one would.
+      await getWebhookQueue().drain();
       const result = await dispatchPendingJobs({
         batchSize,
         maxPerShop,

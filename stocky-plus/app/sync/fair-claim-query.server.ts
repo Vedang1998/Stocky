@@ -189,16 +189,29 @@ ORDER BY d."nextDispatchAt" ASC, d."shopId" ASC
 }
 
 /**
+ * "webhook" is a merchant change Shopify told us about. "other" is all the
+ * rest: syncs, scheduled work, and the bulk_operations/finish signal that a
+ * waiting sync needs.
+ */
+export type FairClaimJobClass = "webhook" | "other";
+
+const IS_WEBHOOK_CLASS = Prisma.sql`("jobType" LIKE 'webhook:%' AND "jobType" <> 'webhook:bulk_operations/finish')`;
+
+/**
  * B. Production job-candidate statement — locks DurableJob for already-locked
  * ordered shops. No shop re-discovery. Parameterized VALUES ordinal relation.
+ *
+ * `jobClass` limits the statement to one class, which gives each class its own
+ * slots per shop. Without it both classes share the slots, webhooks first.
  */
 export function buildFairClaimJobCandidateSql(params: {
   now: Date;
   batchSize: number;
   maxPerShop: number;
   shops: Array<{ shopId: string; ordinal: number }>;
+  jobClass?: FairClaimJobClass;
 }): Prisma.Sql {
-  const { now, batchSize, maxPerShop, shops } = params;
+  const { now, batchSize, maxPerShop, shops, jobClass } = params;
   if (shops.length === 0) {
     // Empty VALUES is invalid SQL — return a no-row sentinel.
     return Prisma.sql`
@@ -223,6 +236,18 @@ WHERE false
   const shopValues = Prisma.join(
     shops.map((s) => Prisma.sql`(${s.shopId}::text, ${s.ordinal}::int)`),
   );
+  // Within one class the priority is a constant, so the claim index already
+  // has the rows in order and the scan stops at the limit.
+  const webhookPriority =
+    jobClass === undefined
+      ? Prisma.sql`CASE WHEN ${IS_WEBHOOK_CLASS} THEN 0 ELSE 1 END`
+      : Prisma.sql`0`;
+  const classFilter =
+    jobClass === undefined
+      ? Prisma.empty
+      : jobClass === "webhook"
+        ? Prisma.sql`AND ${IS_WEBHOOK_CLASS}`
+        : Prisma.sql`AND NOT ${IS_WEBHOOK_CLASS}`;
 
   return Prisma.sql`
 WITH locked_shops(shop_id, shop_ord) AS (
@@ -249,13 +274,10 @@ candidates AS (
     FROM (
       (
         SELECT id, "nextEligibleAt", "createdAt",
-          CASE
-            WHEN "jobType" LIKE 'webhook:%'
-              AND "jobType" <> 'webhook:bulk_operations/finish'
-            THEN 0 ELSE 1
-          END AS webhook_priority
+          ${webhookPriority} AS webhook_priority
         FROM "DurableJob"
         WHERE "shopId" >= ls.shop_id AND "shopId" <= ls.shop_id
+          ${classFilter}
           AND state = 'PENDING'
           AND "nextEligibleAt" <= ${now}
         ORDER BY "shopId" ASC, webhook_priority ASC, "nextEligibleAt" ASC, "createdAt" ASC, id ASC
@@ -264,13 +286,10 @@ candidates AS (
       UNION ALL
       (
         SELECT id, "nextEligibleAt", "createdAt",
-          CASE
-            WHEN "jobType" LIKE 'webhook:%'
-              AND "jobType" <> 'webhook:bulk_operations/finish'
-            THEN 0 ELSE 1
-          END AS webhook_priority
+          ${webhookPriority} AS webhook_priority
         FROM "DurableJob"
         WHERE "shopId" >= ls.shop_id AND "shopId" <= ls.shop_id
+          ${classFilter}
           AND state = 'RETRY_WAIT'
           AND "nextEligibleAt" <= ${now}
         ORDER BY "shopId" ASC, webhook_priority ASC, "nextEligibleAt" ASC, "createdAt" ASC, id ASC
@@ -457,6 +476,7 @@ export function buildFairClaimJobCandidateExplainSql(params: {
   batchSize: number;
   maxPerShop: number;
   shops: Array<{ shopId: string; ordinal: number }>;
+  jobClass?: FairClaimJobClass;
 }): Prisma.Sql {
   return Prisma.sql`
 EXPLAIN (ANALYZE, BUFFERS, FORMAT TEXT)

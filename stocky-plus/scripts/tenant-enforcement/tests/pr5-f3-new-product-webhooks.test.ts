@@ -92,27 +92,27 @@ function newDraftProductAdmin(queries: string[] = []): CatalogAdminReadClient {
               },
             };
           }
+          const variant = {
+            id: VARIANT_GID,
+            legacyResourceId: "9002",
+            title: "Default Title",
+            displayName: "E2E Temp Product - Default Title",
+            sku: null,
+            barcode: null,
+            position: 1,
+            price: "0.00",
+            compareAtPrice: null,
+            selectedOptions: [{ name: "Title", value: "Default Title" }],
+            product: { id: PRODUCT_GID },
+            inventoryItem: { id: ITEM_GID },
+            createdAt: CREATED_AT,
+            updatedAt: CREATED_AT,
+          };
           if (query.includes("query CatalogFactProductVariant(")) {
-            return {
-              data: {
-                productVariant: {
-                  id: VARIANT_GID,
-                  legacyResourceId: "9002",
-                  title: "Default Title",
-                  displayName: "E2E Temp Product - Default Title",
-                  sku: null,
-                  barcode: null,
-                  position: 1,
-                  price: "0.00",
-                  compareAtPrice: null,
-                  selectedOptions: [{ name: "Title", value: "Default Title" }],
-                  product: { id: PRODUCT_GID },
-                  inventoryItem: { id: ITEM_GID },
-                  createdAt: CREATED_AT,
-                  updatedAt: CREATED_AT,
-                },
-              },
-            };
+            return { data: { productVariant: variant } };
+          }
+          if (query.includes("query CatalogFactProductVariants(")) {
+            return { data: { nodes: [variant] } };
           }
           if (query.includes("query CatalogFactProduct(")) {
             return {
@@ -417,7 +417,7 @@ describe("webhooks for a product created after install (#94)", () => {
     await expect(
       applyCatalogFactWebhookRefetch({
         ...job(PRODUCT_CREATE, "variant-read-fails"),
-        reads: { readVariant: failingVariantRead },
+        reads: { readVariants: failingVariantRead },
       }),
     ).rejects.toThrow("shopify_unavailable");
     expect(await openReads()).toBe(0);
