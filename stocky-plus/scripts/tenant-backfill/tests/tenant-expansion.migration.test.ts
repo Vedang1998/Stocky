@@ -74,6 +74,7 @@ const ALL_MIGRATION_NAMES = [
   "20261218220000_supplier_active_name_unique",
   "20261219020000_shop_settings_trial_ends_at",
   "20261222060000_privacy_erasure_restrict_violation",
+  "20261223050000_save_offer",
 ] as const;
 
 const AFTER_INIT_MIGRATION_NAMES = ALL_MIGRATION_NAMES.slice(1);
@@ -82,8 +83,8 @@ const AFTER_INIT_MIGRATION_NAMES = ALL_MIGRATION_NAMES.slice(1);
  * Control-plane tables that receive stocky_control_plane policies when that
  * role already exists (see 20260804210000_sync_control_plane_correction).
  * SyncApplicationReceipt is intentionally omitted — merchant-domain only.
- * DispatchReadyShop is added by D-048 and PrivacyRequest by the privacy
- * migration, both with the same role-conditional pattern.
+ * DispatchReadyShop is added by D-048, PrivacyRequest by the privacy migration
+ * and the SaveOffer tables by theirs, with the same role-conditional pattern.
  */
 const CONTROL_PLANE_POLICY_TABLES = [
   "WebhookDelivery",
@@ -99,6 +100,8 @@ const CONTROL_PLANE_POLICY_TABLES = [
   "JobDispatch",
   "DispatchReadyShop",
   "PrivacyRequest",
+  "SaveOffer",
+  "SaveOfferCredit",
 ] as const;
 
 function listMigrationDirEntries(): string[] {
@@ -737,6 +740,8 @@ describe("Phase 1 PR 1 tenant expansion migrations + backfill", () => {
       "JobReplay",
       "PrivacyRequest",
       "ReconciliationRun",
+      "SaveOffer",
+      "SaveOfferCredit",
       "SyncApplicationReceipt",
       "SyncCursor",
       "SyncHealth",

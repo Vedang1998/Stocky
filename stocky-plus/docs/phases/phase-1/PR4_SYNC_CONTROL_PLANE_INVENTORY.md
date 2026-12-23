@@ -5,8 +5,8 @@
 **Branch:** `phase-1/sync-control-plane`
 **Generator:** `scripts/sync-control-plane/inventory.ts` (deterministic)
 **Inventory version:** `phase1-pr4-sync-inventory-v3-d048-pr6d`
-**Content digest:** `ad2f31db4e0ee8701dc2437e3524b83878c0ea0ef72c10b905cfe858b80f5a01`
-**Surfaces:** 64
+**Content digest:** `f27dcce617220e54ac74848f583ff5c0db219268c323324d7c918a1a58b77911`
+**Surfaces:** 67
 
 > This file is mechanically generated. Do not edit by hand.
 > Regenerate with `npm run sync:inventory`.
@@ -16,7 +16,7 @@
 
 | Kind | Count |
 |---|---|
-| control_plane_table | 13 |
+| control_plane_table | 15 |
 | dispatcher | 2 |
 | merchant_table | 1 |
 | producer | 9 |
@@ -24,7 +24,7 @@
 | replay_path | 1 |
 | sanitizer | 9 |
 | webhook_route | 12 |
-| worker | 15 |
+| worker | 16 |
 
 ## Surface inventory
 
@@ -80,7 +80,10 @@
 | worker | `worker:privacy-maintenance` | `app/privacy/maintenance.server.ts` | `runPrivacyMaintenance` | Worker loop: retention sweep, due shop/redact requests, overdue report |
 | worker | `worker:privacy-erasure` | `app/privacy/erasure.server.ts` | `processShopRedactRequest` | Leases a shop/redact request and erases the shop in bounded batches |
 | worker | `worker:privacy-retention` | `app/privacy/retention.server.ts` | `openRetentionErasureRequests` | Opens erasure requests for shops uninstalled past the retention window |
+| worker | `worker:save-offer-credits` | `app/billing/save-offer-credits.server.ts` | `runSaveOfferPass` | Leases running save offers and sends their app credits (FEATURE_SAVE_OFFER) |
 | control_plane_table | `table:PrivacyRequest` | `prisma/schema.prisma` | `PrivacyRequest` | platform_control_plane |
+| control_plane_table | `table:SaveOffer` | `prisma/schema.prisma` | `SaveOffer` | platform_control_plane |
+| control_plane_table | `table:SaveOfferCredit` | `prisma/schema.prisma` | `SaveOfferCredit` | platform_control_plane |
 | control_plane_table | `table:WebhookDelivery` | `prisma/schema.prisma` | `WebhookDelivery` | platform_control_plane |
 | control_plane_table | `table:DurableJob` | `prisma/schema.prisma` | `DurableJob` | platform_control_plane |
 | control_plane_table | `table:JobAttempt` | `prisma/schema.prisma` | `JobAttempt` | platform_control_plane |

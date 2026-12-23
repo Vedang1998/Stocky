@@ -2830,6 +2830,69 @@ model PrivacyRequest {
   @@index([shopDomain, receivedAt])
 }
 
+// ─── Save offer (owner decision 2026-12-23, docs/SAVE_OFFER.md) ─────────────
+
+/// One accepted offer to a store that was about to cancel. Keyed by domain and
+/// never deleted, so that a reinstall does not start the count again; shopId is
+/// left out of the names on purpose, because the erasure of a shop deletes
+/// every table that has it. The erasure ends the offer, clears shopifyShopId
+/// and deletes the credits: what stays is the domain, which offer, and dates.
+model SaveOffer {
+  id            String            @id @default(cuid())
+  shopDomain    String            @db.VarChar(255)
+  /// 1 for the store's first offer, 2 for its second and last.
+  tier          Int
+  percentOff    Int
+  /// How many monthly bills the offer covers.
+  billCount     Int
+  acceptedAt    DateTime
+  /// Shopify's number for the shop, which the Partner API asks for.
+  shopifyShopId String?           @db.VarChar(32)
+  /// Null while credits may still be sent. The database allows one such offer
+  /// per store (partial unique index in the migration).
+  endedAt       DateTime?
+  nextCheckAt   DateTime
+  credits       SaveOfferCredit[]
+
+  @@unique([shopDomain, tier])
+  @@index([endedAt, nextCheckAt])
+}
+
+enum SaveOfferCreditStatus {
+  /// Written before Shopify is asked. Shopify's answer is not known yet.
+  SENDING
+  /// Shopify created the credit; it has not said that the credit was applied.
+  SENT
+  APPLIED
+  /// Shopify refused the credit. It is asked again a day later.
+  FAILED
+  /// Not asked again: see lastErrorCode.
+  ABANDONED
+}
+
+/// The credit for one monthly bill. Shopify's call has no idempotency key, so
+/// the row is written first and an unclear answer is settled by looking the
+/// credit up, never by asking again at once.
+model SaveOfferCredit {
+  id                String                @id @default(cuid())
+  offerId           String
+  offer             SaveOffer             @relation(fields: [offerId], references: [id], onDelete: Cascade)
+  number            Int
+  /// Start of the billing cycle whose bill this gives part of back.
+  cycleStartsAt     DateTime
+  amount            Decimal               @db.Decimal(12, 2)
+  currencyCode      String                @db.VarChar(8)
+  status            SaveOfferCreditStatus @default(SENDING)
+  attempt           Int                   @default(1)
+  attemptedAt       DateTime
+  /// Attempts whose credit could not be found at Shopify afterwards.
+  unconfirmed       Int                   @default(0)
+  lastErrorCode     String?               @db.VarChar(64)
+
+  @@unique([offerId, number])
+  @@unique([offerId, cycleStartsAt])
+}
+
 // ─── Replenishment planning (Stocky Parity) ─────────────────────────────────
 // Merchant planning inputs only. Forecast results are computed on demand from
 // order and inventory facts and are not stored here.

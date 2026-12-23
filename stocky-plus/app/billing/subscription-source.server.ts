@@ -14,10 +14,8 @@ import {
   type AdminGraphQLClient,
 } from "../services/shopify-gql.server";
 import type { SubscriptionRecord } from "./entitlements";
-import {
-  loadPartnerApiConfig,
-  partnerApiSubscriptionSource,
-} from "./partner-subscription-source.server";
+import { loadPartnerApiConfig } from "./partner-api.server";
+import { partnerApiSubscriptionSource } from "./partner-subscription-source.server";
 import {
   devPlanOverride,
   devPlanOverrideSource,
@@ -163,7 +161,7 @@ const SHOP_ID_QUERY = `#graphql
     }
   }`;
 
-async function fetchShopGid(admin: AdminGraphQLClient): Promise<string> {
+export async function fetchShopGid(admin: AdminGraphQLClient): Promise<string> {
   const result = await shopifyGraphQL<{ shop: { id: string } }>(
     admin,
     SHOP_ID_QUERY,

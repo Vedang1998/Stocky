@@ -27,6 +27,11 @@ import {
   type SelfServePlan,
   type SelfServePlanHandle,
 } from "../billing/plans";
+import { saveOfferProgress } from "../billing/save-offer";
+import {
+  readSaveOfferState,
+  saveOfferConfig,
+} from "../billing/save-offer.server";
 import { getPlanUsage } from "../billing/usage.server";
 
 const PLAN_SELECTION_UNAVAILABLE =
@@ -106,7 +111,19 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     };
   }
 
-  return { current, planSelectionAvailable };
+  // Null when there is no plan to cancel here; Shopify's own page still can.
+  const cancellation =
+    entitlements.state !== "no_subscription" &&
+    !entitlements.subscription.endsAtPeriodEnd &&
+    saveOfferConfig()
+      ? {
+          runningOffer: (
+            await readSaveOfferState(tenant.myshopifyDomain, entitlements)
+          ).running,
+        }
+      : null;
+
+  return { current, planSelectionAvailable, cancellation };
 };
 
 export const action = async ({ request }: ActionFunctionArgs) => {
@@ -216,7 +233,8 @@ function PlanCard({
 }
 
 export default function Billing() {
-  const { current, planSelectionAvailable } = useLoaderData<typeof loader>();
+  const { current, planSelectionAvailable, cancellation } =
+    useLoaderData<typeof loader>();
   const actionData = useActionData<typeof action>();
   const navigation = useNavigation();
 
@@ -260,16 +278,28 @@ export default function Billing() {
               in the last 180 days, Shopify gives only the days that are left.
             </s-paragraph>
           )}
-          <Form method="post">
-            <s-button
-              type="submit"
-              variant="primary"
-              {...(planSelectionAvailable ? {} : { disabled: true })}
-              {...(navigation.state === "submitting" ? { loading: true } : {})}
-            >
-              {current.state === "active" ? "Change plan" : "Choose plan"}
-            </s-button>
-          </Form>
+          {cancellation?.runningOffer && (
+            <s-paragraph>
+              {saveOfferProgress(cancellation.runningOffer)}
+            </s-paragraph>
+          )}
+          <s-stack direction="inline" gap="base" alignItems="center">
+            <Form method="post">
+              <s-button
+                type="submit"
+                variant="primary"
+                {...(planSelectionAvailable ? {} : { disabled: true })}
+                {...(navigation.state === "submitting"
+                  ? { loading: true }
+                  : {})}
+              >
+                {current.state === "active" ? "Change plan" : "Choose plan"}
+              </s-button>
+            </Form>
+            {cancellation && (
+              <s-button href="/app/billing/cancel">Cancel plan</s-button>
+            )}
+          </s-stack>
         </s-stack>
       </s-section>
 
