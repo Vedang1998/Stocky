@@ -73,47 +73,27 @@ export interface PlanTermRow {
   value: string;
   /** Measured usage is above the plan limit. */
   overLimit: boolean;
-  /**
-   * Measured usage is close to an enforced limit. Home warns too for
-   * locations and active variants; the purchase order allowance, which a
-   * worksheet enforces when it creates orders, is counted per Shopify billing
-   * month, so only Billing (which reads the subscription) marks it.
-   */
+  /** Measured usage is close to an enforced limit; Home warns too. */
   nearLimit: boolean;
-  /**
-   * An allowance refused at its limit is used up: at 50 of 50 purchase orders
-   * a worksheet creates none (R294-1). Shown instead of `nearLimit`.
-   */
-  limitReached: boolean;
 }
 
-function capped(limit: number | null, unit = ""): string {
+function capped(limit: number | null): string {
   if (limit === null) return "Unlimited";
   const amount = count.format(limit);
-  return `${limit === 1 ? amount : `Up to ${amount}`}${unit}`;
+  return limit === 1 ? amount : `Up to ${amount}`;
 }
 
 function metered(
   limit: number | null,
   used: number | null | undefined,
-  usedSuffix: string,
-  fallback: string,
-  refusedAtLimit = false,
-): Pick<PlanTermRow, "value" | "overLimit" | "nearLimit" | "limitReached"> {
+): Pick<PlanTermRow, "value" | "overLimit" | "nearLimit"> {
   if (limit === null || used === null || used === undefined) {
-    return {
-      value: fallback,
-      overLimit: false,
-      nearLimit: false,
-      limitReached: false,
-    };
+    return { value: capped(limit), overLimit: false, nearLimit: false };
   }
-  const limitReached = refusedAtLimit && used === limit;
   return {
-    value: `${count.format(used)} of ${count.format(limit)} ${usedSuffix}`,
+    value: `${count.format(used)} of ${count.format(limit)} in use`,
     overLimit: used > limit,
-    nearLimit: !limitReached && isNearingLimit({ used, allowed: limit }),
-    limitReached,
+    nearLimit: isNearingLimit({ used, allowed: limit }),
   };
 }
 
@@ -133,35 +113,21 @@ export function planTermRows(
     {
       key: "locations",
       label: "Locations",
-      ...metered(
-        limits.locations,
-        usage?.locations,
-        "in use",
-        capped(limits.locations),
-      ),
+      ...metered(limits.locations, usage?.locations),
     },
     {
       key: "activeVariants",
       label: "Active variants",
-      ...metered(
-        limits.activeVariants,
-        usage?.activeVariants,
-        "in use",
-        capped(limits.activeVariants),
-      ),
+      ...metered(limits.activeVariants, usage?.activeVariants),
     },
     {
-      key: "monthlyPurchaseOrders",
-      label: "Purchase orders",
-      ...metered(
-        limits.monthlyPurchaseOrders,
-        usage?.monthlyPurchaseOrders,
-        "created this billing month",
-        limits.monthlyPurchaseOrders === null
-          ? "Unlimited, subject to fair use"
-          : capped(limits.monthlyPurchaseOrders, " per billing month"),
-        true,
-      ),
+      key: "pos",
+      label: "ProPo in Shopify POS",
+      value: plan.capabilities.includes("pos.receiving")
+        ? "Included"
+        : "Not included",
+      overLimit: false,
+      nearLimit: false,
     },
     {
       key: "support",
@@ -169,7 +135,6 @@ export function planTermRows(
       value: SUPPORT_LABELS[plan.supportLevel],
       overLimit: false,
       nearLimit: false,
-      limitReached: false,
     },
   ];
 }

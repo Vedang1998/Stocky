@@ -20,7 +20,6 @@ const mocks = vi.hoisted(() => ({
   getOrderGroups: vi.fn(),
   loadPendingSelection: vi.fn(),
   createDraftOrders: vi.fn(),
-  checkPurchaseOrderAllowance: vi.fn(),
   previewLineSuggestion: vi.fn(),
   draftOrderPort: vi.fn(),
   saveWorksheetColumns: vi.fn(),
@@ -88,9 +87,6 @@ vi.mock("./orders.server", async (original) => ({
   getOrderGroups: mocks.getOrderGroups,
   loadPendingSelection: mocks.loadPendingSelection,
   createDraftOrders: mocks.createDraftOrders,
-}));
-vi.mock("./order-limit.server", () => ({
-  checkPurchaseOrderAllowance: mocks.checkPurchaseOrderAllowance,
 }));
 vi.mock("./preview.server", () => ({ previewLineSuggestion: mocks.previewLineSuggestion }));
 vi.mock("../settings.server", async (original) => ({
@@ -180,7 +176,6 @@ beforeEach(() => {
   mocks.entitlements.mockResolvedValue(ACTIVE);
   mocks.getWorksheet.mockResolvedValue(WORKSHEET);
   mocks.draftOrderPort.mockReturnValue({ maxLinesPerOrder: 1000, create: vi.fn() });
-  mocks.checkPurchaseOrderAllowance.mockResolvedValue({ allowed: true });
 });
 
 describe("worksheet page loader", () => {
@@ -548,7 +543,6 @@ describe("worksheet page action", () => {
         kind: "lines",
         lineIds: ["line_a", "line_b"],
       });
-      expect(mocks.checkPurchaseOrderAllowance).toHaveBeenCalledWith(context.db, ACTIVE, 2, expect.any(Date));
     });
 
     it("creates nothing when a ticked row has no supplier", async () => {
@@ -561,39 +555,15 @@ describe("worksheet page action", () => {
         message:
           "2 ticked rows have no supplier. If a row's details list several suppliers, choose one there. Otherwise add the variant to a supplier and run the forecast again, or untick them to order the rest.",
       });
-      expect(mocks.checkPurchaseOrderAllowance).not.toHaveBeenCalled();
       expect(mocks.createDraftOrders).not.toHaveBeenCalled();
     });
 
-    it("counts every order the request would create against the plan allowance", async () => {
-      // 2,500 rows for one supplier need three orders at 1,000 lines each.
-      mocks.loadPendingSelection.mockResolvedValue(selection([2500, 1]));
-      mocks.createDraftOrders.mockResolvedValue([]);
-      await action(post({ intent: "createOrders", supplierId: ["sup_1", "sup_2"], locationGid: "gid://shopify/Location/1" }));
-      expect(mocks.checkPurchaseOrderAllowance).toHaveBeenCalledWith(
-        context.db,
-        ACTIVE,
-        4,
-        expect.any(Date),
-      );
-    });
-
-    it("skips the allowance check when nothing is left to order", async () => {
+    it("creates no order when nothing is left to order", async () => {
       mocks.loadPendingSelection.mockResolvedValue(selection([]));
       mocks.createDraftOrders.mockResolvedValue([]);
       await expect(
         action(post({ intent: "createOrders", orderLineId: "line_on_po" })),
       ).resolves.toEqual({ intent: "createOrders", ok: true, orders: [] });
-      expect(mocks.checkPurchaseOrderAllowance).not.toHaveBeenCalled();
-    });
-
-    it("creates nothing when the allowance would be passed", async () => {
-      mocks.loadPendingSelection.mockResolvedValue(selection([1]));
-      mocks.checkPurchaseOrderAllowance.mockResolvedValue({ allowed: false, message: "None are left." });
-      await expect(
-        action(post({ intent: "createOrders", supplierId: "sup_1" })),
-      ).resolves.toEqual({ intent: "createOrders", ok: false, message: "None are left." });
-      expect(mocks.createDraftOrders).not.toHaveBeenCalled();
     });
 
     it.each([

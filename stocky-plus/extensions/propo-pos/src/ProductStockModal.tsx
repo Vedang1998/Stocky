@@ -1,7 +1,7 @@
 import { render } from "preact";
 import { MESSAGES } from "./lookup";
 import { variantGidFromPosId } from "./stock-summary";
-import { LookupError, StockDetails } from "./stock-views";
+import { LookupError, NotIncluded, StockDetails } from "./stock-views";
 import { useVariantStock } from "./use-variant-stock";
 
 export default async () => {
@@ -44,6 +44,8 @@ function ProductStock({
       );
     case "error":
       return <LookupError message={view.message} onRetry={reload} />;
+    case "not_included":
+      return <NotIncluded message={view.message} />;
     case "stock":
       return (
         <StockDetails

@@ -77,7 +77,6 @@ Merchant-facing plan limits should focus on:
 - active variants;
 - locations;
 - users;
-- monthly POs on the entry plan;
 - included AI actions.
 
 Internal metering can additionally track:
@@ -104,7 +103,7 @@ Limits:
 - 1 location;
 - up to 2,500 active variants;
 - up to 3 users;
-- up to 50 created POs per billing month;
+- unlimited standard POs subject to fair-use and platform protections (owner decision 2026-12-23, replacing 50 per billing month);
 - up to 24 months of available app reporting history;
 - 100 included AI credits per month.
 
@@ -129,7 +128,6 @@ Included:
 Upgrade reasons:
 
 - additional locations;
-- higher PO volume;
 - POS floor workflows;
 - advanced roles and approvals;
 - landed-cost allocation;
@@ -152,7 +150,7 @@ Limits:
 
 Includes everything in Essentials, plus:
 
-- Shopify POS receiving, transfer and stocktake extensions;
+- ProPo in Shopify POS: stock lookup, receiving, transfer and stocktake extensions (enforced on the server since 2026-12-23);
 - advanced barcode and camera-assisted workflows where supported;
 - saved views and advanced table customization;
 - advanced receiving dispositions;

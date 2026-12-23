@@ -4,10 +4,15 @@ import type { CatalogAdminReadClient } from "../../../app/lib/catalog-facts/admi
 import {
   CATALOG_FACT_ATOMIC_WEBHOOK_TOPICS,
   applyCatalogFactWebhookRefetch,
+  type CatalogFactWebhookRefetchResult,
   catalogRefetchApplicationDigest,
   isCatalogFactAtomicWebhookTopic,
   resolveCatalogWebhookIdentity,
 } from "../../../app/jobs/workers/catalog-facts/resource-refetch";
+import {
+  abandonDirectObservation,
+  beginDirectObservation,
+} from "../../../app/lib/catalog-facts/ingest/direct-observation";
 import { runCatalogFactsSyncStep } from "../../../app/jobs/workers/catalog-facts/catalog-sync";
 import { resetF3Rows, setupF3Database } from "./pr5-f3-test-helpers";
 
@@ -58,6 +63,18 @@ function variantResponse(id: number, updatedAt = "2026-09-05T10:00:00Z") {
   };
 }
 
+/** The answer to a read of several variants, in the order they were asked for. */
+function variantsResponse(variables: Record<string, unknown>) {
+  return {
+    data: {
+      nodes: (variables.ids as string[]).map(
+        (gid) =>
+          variantResponse(Number(gid.split("/").pop())).data.productVariant,
+      ),
+    },
+  };
+}
+
 function defaultCatalogGraphql(query: string): unknown {
   if (query.includes("query CatalogFactProductVariantIds")) {
     return variantIdsResponse([]);
@@ -89,7 +106,10 @@ function admin(
   };
 }
 
-function productResponse(title = "Authoritative Product") {
+function productResponse(
+  title = "Authoritative Product",
+  updatedAt = "2026-09-05T10:00:00Z",
+) {
   return {
     data: {
       product: {
@@ -103,7 +123,7 @@ function productResponse(title = "Authoritative Product") {
         status: "ACTIVE",
         featuredMedia: null,
         createdAt: "2026-09-01T00:00:00Z",
-        updatedAt: "2026-09-05T10:00:00Z",
+        updatedAt,
       },
     },
   };
@@ -247,10 +267,11 @@ function baseInput(authority: Authority, mockAdmin: CatalogAdminReadClient) {
 describe("PR5-F3 authoritative webhook refetch and R-165", () => {
   let prisma: PrismaClient;
   let shopAId: string;
+  let shopBId: string;
   let authority: Authority;
 
   beforeAll(async () => {
-    ({ prisma, shopAId, authority } = await setupF3Database());
+    ({ prisma, shopAId, shopBId, authority } = await setupF3Database());
     process.env.STOCKY_DISPATCHER_PROCESS_COUNT = "1";
   }, 120_000);
 
@@ -614,10 +635,8 @@ describe("PR5-F3 authoritative webhook refetch and R-165", () => {
             expect(variables.after).toBe("c100");
             return variantIdsResponse([101], false);
           }
-          if (query.includes("query CatalogFactProductVariant(")) {
-            const id = String(variables.id ?? "");
-            const numeric = Number(id.split("/").pop());
-            return variantResponse(numeric);
+          if (query.includes("query CatalogFactProductVariants(")) {
+            return variantsResponse(variables);
           }
         }),
       ),
@@ -777,5 +796,358 @@ describe("PR5-F3 authoritative webhook refetch and R-165", () => {
       reason: "webhook_backlog_preferred",
     });
     expect(calls).toBe(0);
+  });
+
+  describe("many changes at once (issue 363)", () => {
+    const PRODUCT = {
+      topic: "products/update" as const,
+      payload: { admin_graphql_api_id: "gid://shopify/Product/1" },
+    };
+    const range = (from: number, to: number) =>
+      Array.from({ length: to - from + 1 }, (_, index) => from + index);
+
+    /** A product with these variants, and the requests made for it. */
+    function productAdmin(
+      variantIds: () => number[],
+      {
+        title,
+        updatedAt = title && "2026-09-05T11:00:00Z",
+        onVariants,
+      }: {
+        title?: string;
+        updatedAt?: string;
+        onVariants?: (gids: string[]) => void;
+      } = {},
+    ) {
+      const requests: string[] = [];
+      const client = admin((query, variables) => {
+        requests.push(/query (\w+)/.exec(query)![1]!);
+        if (query.includes("query CatalogFactProduct(")) {
+          return productResponse(title, updatedAt);
+        }
+        if (query.includes("query CatalogFactProductVariantIds")) {
+          const after = Number(String(variables.after ?? "c0").slice(1));
+          const rest = variantIds().filter((id) => id > after);
+          return variantIdsResponse(rest.slice(0, 100), rest.length > 100);
+        }
+        if (query.includes("query CatalogFactProductVariants(")) {
+          onVariants?.(variables.ids as string[]);
+          return variantsResponse(variables);
+        }
+      });
+      const count = (name: string) =>
+        requests.filter((request) => request === name).length;
+      return { client, requests, count };
+    }
+
+    it("reads the variants of a product 50 at a time, and the currency once", async () => {
+      const { client, count } = productAdmin(() => range(1, 120));
+      await applyCatalogFactWebhookRefetch({
+        ...baseInput(authority, client),
+        ...PRODUCT,
+      });
+      expect(await prisma.shopifyVariantFact.count()).toBe(120);
+      expect(await prisma.shopifyVariantCache.count()).toBe(120);
+      expect(count("CatalogFactProductVariants")).toBe(3);
+      expect(count("CatalogFactProductVariant")).toBe(0);
+      expect(count("CatalogFactShopCurrency")).toBe(1);
+    });
+
+    it("keeps the variants it stored when Shopify fails later, and the retry finishes with what the product has then", async () => {
+      let failing = true;
+      let ids = range(1, 80);
+      const { client } = productAdmin(() => ids, {
+        onVariants: (gids) => {
+          if (failing && gids.includes("gid://shopify/ProductVariant/60")) {
+            throw new Error("shopify_unavailable");
+          }
+        },
+      });
+      const job = {
+        ...baseInput(authority, client),
+        ...PRODUCT,
+        applicationKey: "webhook-delivery:large-product",
+      };
+      await expect(applyCatalogFactWebhookRefetch(job)).rejects.toThrow(
+        "shopify_unavailable",
+      );
+      expect(await prisma.shopifyVariantFact.count()).toBe(50);
+
+      failing = false;
+      ids = range(3, 82);
+      const retry = await applyCatalogFactWebhookRefetch(job);
+      expect(retry.applicationStatus).toBe("applied");
+      expect(await prisma.shopifyVariantFact.count()).toBe(82);
+      expect(
+        await prisma.shopifyVariantFact.count({
+          where: { compatibilityProjectionState: "HEALTHY" },
+        }),
+      ).toBeGreaterThanOrEqual(80);
+      expect(
+        await prisma.catalogObservationInFlight.count({
+          where: { lifecycleState: "ACTIVE" },
+        }),
+      ).toBe(0);
+    });
+
+    /** A webhook job that is running its first attempt. */
+    async function webhookJob(
+      id: string,
+      topic: string = PRODUCT.topic,
+      shopId: string = shopAId,
+    ) {
+      await prisma.durableJob.create({
+        data: {
+          id,
+          shopId,
+          jobType: `webhook:${topic}`,
+          source: `webhook:${topic}`,
+          queueName: "stocky-webhooks",
+          payloadSchemaVersion: "v1",
+          sanitizedPayload: {},
+          payloadDigest: "b".repeat(64),
+          idempotencyKey: id,
+          correlationId: id,
+          authorityVersion: "tenant-job-envelope-v3",
+          executionStrategy: "ATOMIC_APPLICATION_RECEIPT",
+          state: "RUNNING",
+          attempts: { create: { shopId, attemptNumber: 1, workerId: "w" } },
+        },
+      });
+      return id;
+    }
+
+    async function endJob(
+      id: string,
+      outcome: "SUCCEEDED" | "RETRYABLE_FAILURE",
+      resultMetadata: CatalogFactWebhookRefetchResult,
+    ) {
+      await prisma.durableJob.update({
+        where: { id },
+        data: {
+          state: outcome === "SUCCEEDED" ? "SUCCEEDED" : "RETRY_WAIT",
+          attempts: {
+            updateMany: { where: {}, data: { outcome, resultMetadata } },
+          },
+        },
+      });
+    }
+
+    /** The product as one job read and stored it just now. */
+    async function productReadBy(
+      durableJobId: string,
+      outcome: "SUCCEEDED" | "RETRYABLE_FAILURE" = "SUCCEEDED",
+    ) {
+      const result = await applyCatalogFactWebhookRefetch({
+        ...baseInput(authority, productAdmin(() => [2]).client),
+        ...PRODUCT,
+        durableJobId,
+      });
+      await endJob(durableJobId, outcome, result);
+    }
+
+    /** Another job's read of the product, which has not ended yet. */
+    const beginProductRead = (job: { durableJobId?: string } = {}) =>
+      beginDirectObservation(authority, {
+        identity: {
+          shopId: shopAId,
+          resourceKind: "Product",
+          shopifyGid: PRODUCT.payload.admin_graphql_api_id,
+        },
+        leaseDurationMs: 60_000,
+        ...job,
+      });
+
+    const minutesAgo = (minutes: number) =>
+      new Date(Date.now() - minutes * 60_000);
+
+    it("does not read a product again for a change that a later read already brought in", async () => {
+      await productReadBy(await webhookJob("first"));
+      const { client, requests } = productAdmin(() => [2]);
+      const result = await applyCatalogFactWebhookRefetch({
+        ...baseInput(authority, client),
+        ...PRODUCT,
+        signalReceivedAt: minutesAgo(1),
+      });
+      expect(result.applicationStatus).toBe("covered_by_later_read");
+      expect(requests).toEqual([]);
+    });
+
+    it.each<[string, number, () => Promise<void>]>([
+      [
+        "the change came after that read",
+        0,
+        async () => productReadBy(await webhookJob("first")),
+      ],
+      [
+        "the job of that read has to run again",
+        1,
+        async () =>
+          productReadBy(await webhookJob("first"), "RETRYABLE_FAILURE"),
+      ],
+      [
+        "that read was for another kind of change",
+        1,
+        async () =>
+          productReadBy(await webhookJob("first", "inventory_items/update")),
+      ],
+      [
+        "that read was given up",
+        1,
+        async () => {
+          const id = await webhookJob("first");
+          await abandonDirectObservation(
+            authority,
+            await beginProductRead({ durableJobId: id }),
+          );
+          await endJob(id, "SUCCEEDED", {
+            applicationStatus: "applied",
+            coversEarlierChanges: true,
+          });
+        },
+      ],
+      [
+        "the job of that read is of another store",
+        1,
+        async () =>
+          productReadBy(await webhookJob("first", PRODUCT.topic, shopBId)),
+      ],
+    ])("reads the product again when %s", async (_case, minutes, prepare) => {
+      await prepare();
+      const { client, count } = productAdmin(() => [2]);
+      const result = await applyCatalogFactWebhookRefetch({
+        ...baseInput(authority, client),
+        ...PRODUCT,
+        signalReceivedAt: minutesAgo(minutes),
+      });
+      expect(result.applicationStatus).toBe("applied");
+      expect(count("CatalogFactProduct")).toBe(1);
+    });
+
+    it("stores a change although the reads for it overlapped", async () => {
+      await productReadBy(await webhookJob("before"), "RETRYABLE_FAILURE");
+      const olderRead = await beginProductRead();
+      const { client } = productAdmin(() => [2], { title: "Changed" });
+      const later = {
+        ...baseInput(authority, client),
+        ...PRODUCT,
+        durableJobId: await webhookJob("later"),
+      };
+      // The older read may still end with what the product was before.
+      await expect(applyCatalogFactWebhookRefetch(later)).rejects.toMatchObject(
+        { code: "catalog_fact_not_stored", outcome: "blocked" },
+      );
+      await abandonDirectObservation(authority, olderRead);
+
+      const own = await applyCatalogFactWebhookRefetch({
+        ...baseInput(authority, client),
+        ...PRODUCT,
+        signalReceivedAt: minutesAgo(1),
+      });
+      expect(own.applicationStatus).toBe("applied");
+      expect(await prisma.shopifyProductFact.findFirst()).toMatchObject({
+        title: "Changed",
+      });
+      expect(
+        (await applyCatalogFactWebhookRefetch(later)).applicationStatus,
+      ).toBe("applied");
+    });
+
+    it("does not let a read that ended in a conflict stand for an earlier change", async () => {
+      await productReadBy(await webhookJob("before"), "RETRYABLE_FAILURE");
+      // Another title at the same time of change: the stored one stays.
+      const conflicting = await webhookJob("conflicting");
+      const { client } = productAdmin(() => [2], {
+        title: "Other",
+        updatedAt: "2026-09-05T10:00:00Z",
+      });
+      const result = await applyCatalogFactWebhookRefetch({
+        ...baseInput(authority, client),
+        ...PRODUCT,
+        durableJobId: conflicting,
+      });
+      expect(result).toMatchObject({
+        canonicalOutcome: "conflict",
+        coversEarlierChanges: false,
+      });
+      await endJob(conflicting, "SUCCEEDED", result);
+
+      const own = await applyCatalogFactWebhookRefetch({
+        ...baseInput(authority, client),
+        ...PRODUCT,
+        signalReceivedAt: minutesAgo(1),
+      });
+      expect(own.applicationStatus).toBe("applied");
+    });
+
+    it("runs a deletion again when an older read of the product was still open", async () => {
+      process.env.FEATURE_PR5_ABSENCE_TOMBSTONE = "true";
+      await productReadBy(await webhookJob("before"), "RETRYABLE_FAILURE");
+      const olderRead = await beginProductRead();
+      const deletion = {
+        ...baseInput(
+          authority,
+          admin((query) =>
+            query.includes("query CatalogFactProduct(")
+              ? { data: { product: null } }
+              : undefined,
+          ),
+        ),
+        ...PRODUCT,
+        topic: "products/delete" as const,
+      };
+      await expect(
+        applyCatalogFactWebhookRefetch(deletion),
+      ).rejects.toMatchObject({ outcome: "blocked" });
+      await abandonDirectObservation(authority, olderRead);
+
+      await applyCatalogFactWebhookRefetch(deletion);
+      expect(await prisma.shopifyProductFact.findFirst()).toMatchObject({
+        existenceState: "ABSENT",
+      });
+    });
+
+    it("always reads again for a disconnect", async () => {
+      await seedProjectionGraph(prisma, shopAId);
+      let reads = 0;
+      const client = admin((query) => {
+        if (query.includes("query CatalogFactInventoryLevelByPair")) {
+          reads += 1;
+          return inventoryResponse(4);
+        }
+      });
+      const level = {
+        payload: { inventory_item_id: 3, location_id: 5 },
+      };
+      const first = await webhookJob("first", "inventory_levels/update");
+      const result = await applyCatalogFactWebhookRefetch({
+        ...baseInput(authority, client),
+        ...level,
+        topic: "inventory_levels/update",
+        durableJobId: first,
+      });
+      expect(result.coversEarlierChanges).toBe(true);
+      await endJob(first, "SUCCEEDED", result);
+
+      await applyCatalogFactWebhookRefetch({
+        ...baseInput(authority, client),
+        ...level,
+        topic: "inventory_levels/disconnect",
+        signalReceivedAt: minutesAgo(1),
+      });
+      expect(reads).toBe(2);
+    });
+
+    it("always reads again for a delete", async () => {
+      await productReadBy(await webhookJob("first"));
+      const { client, count } = productAdmin(() => [2]);
+      await applyCatalogFactWebhookRefetch({
+        ...baseInput(authority, client),
+        ...PRODUCT,
+        topic: "products/delete",
+        signalReceivedAt: minutesAgo(1),
+      });
+      expect(count("CatalogFactProduct")).toBe(1);
+    });
   });
 });

@@ -126,7 +126,8 @@ jobs:
       # services, so a registry that refuses the pull is retried and then
       # replaced by the next one rather than failing the job before its tests.
       # See .github/scripts/start-ci-services.sh. Images are pinned by tag and
-      # digest; a version bump changes both.
+      # digest; stocky-plus/docs/CI_POLICY.md (Database images) says how to
+      # refresh the digests.
       - &start_ci_services
         name: Start PostgreSQL 16 and Redis 7
         working-directory: .

@@ -508,6 +508,8 @@ export async function enqueueOrderFactsReconcile(
         in: ["PENDING", "RETRY_WAIT", "DISPATCH_LEASED", "ENQUEUED", "RUNNING"],
       },
     },
+    // The oldest is the one in the way: a younger one would hide its age.
+    orderBy: { createdAt: "asc" },
     select: { id: true, state: true, createdAt: true },
   });
   if (existing) {
