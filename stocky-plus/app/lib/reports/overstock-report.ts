@@ -26,9 +26,6 @@ import { stockedVariants, unitCostIn } from "./stock-reports";
 import type { ReportData, ReportNotice } from "./types";
 import type { VariantInfo } from "./variant-directory";
 
-export const OVERSTOCK_COVER_DAYS = [60, 90, 120, 180, 365] as const;
-export const DEFAULT_OVERSTOCK_COVER_DAYS = 120;
-
 export type OverstockInput = SalesReportInput & {
   levels: readonly StockLevel[];
   today: LocalDate;
