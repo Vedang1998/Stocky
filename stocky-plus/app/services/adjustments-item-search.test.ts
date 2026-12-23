@@ -7,23 +7,13 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { LoaderFunctionArgs } from "react-router";
 import { parseAdjustmentLines } from "./adjustments/adjustment-input";
 
-const { requireAdminTenant, searchLiveVariants, findVariantsByCode } = vi.hoisted(
-  () => ({
-    requireAdminTenant: vi.fn(),
-    searchLiveVariants: vi.fn(),
-    findVariantsByCode: vi.fn(),
-  }),
-);
+const { requireAdminTenant, searchLiveVariants } = vi.hoisted(() => ({
+  requireAdminTenant: vi.fn(),
+  searchLiveVariants: vi.fn(),
+}));
 
 vi.mock("../tenant/require-admin-tenant.server", () => ({ requireAdminTenant }));
 vi.mock("./barcode-lookup.server", () => ({ searchLiveVariants }));
-vi.mock("./inventory-writes/variant-items.server", async () => {
-  const actual = await vi.importActual<
-    typeof import("./inventory-writes/variant-items.server")
-  >("./inventory-writes/variant-items.server");
-  return { ...actual, findVariantsByCode };
-});
-
 const { loader } = await import("../routes/app.adjustments_.search");
 
 const call = (query: string) =>
@@ -37,8 +27,6 @@ describe("adjustments product search", () => {
   beforeEach(() => {
     requireAdminTenant.mockReset();
     searchLiveVariants.mockReset();
-    findVariantsByCode.mockReset();
-    findVariantsByCode.mockResolvedValue([]);
   });
 
   it("searches the signed-in shop's database client and returns only what the page needs", async () => {
@@ -106,9 +94,12 @@ describe("adjustments product search", () => {
     found: ReturnType<typeof variant>[],
     catalog: ReturnType<typeof cached>[],
   ) => {
-    requireAdminTenant.mockResolvedValue({ db: {} });
+    requireAdminTenant.mockResolvedValue({
+      db: {
+        shopifyVariantCache: { findMany: vi.fn().mockResolvedValue(catalog) },
+      },
+    });
     searchLiveVariants.mockResolvedValue({ variants: found, truncated: false });
-    findVariantsByCode.mockResolvedValue(catalog);
     return (await call("x")).items.map((item) => item.code);
   };
 
@@ -134,6 +125,26 @@ describe("adjustments product search", () => {
     const found = [variant(1, "DUP", null), variant(2, "DUP", null)];
     const catalog = [cached(1, "DUP", null), cached(2, "DUP", null)];
     expect(await codesFor(found, catalog)).toEqual([
+      "gid://shopify/ProductVariant/1",
+      "gid://shopify/ProductVariant/2",
+    ]);
+  });
+
+  it("reads a bounded number of rows, and uses variant IDs when the codes name more than that", async () => {
+    const found = [variant(1, "0", null), variant(2, "TEA-2", null)];
+    const crowd = Array.from({ length: 101 }, (_, n) => cached(n + 1, "0", null));
+    const findMany = vi.fn().mockResolvedValue(crowd);
+    requireAdminTenant.mockResolvedValue({
+      db: { shopifyVariantCache: { findMany } },
+    });
+    searchLiveVariants.mockResolvedValue({ variants: found, truncated: false });
+
+    const codes = (await call("x")).items.map((item) => item.code);
+
+    expect(findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ take: 101 }),
+    );
+    expect(codes).toEqual([
       "gid://shopify/ProductVariant/1",
       "gid://shopify/ProductVariant/2",
     ]);

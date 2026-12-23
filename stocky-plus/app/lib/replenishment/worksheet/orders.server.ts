@@ -35,6 +35,11 @@ export type DraftOrder = {
 /** How the worksheet reaches the purchasing module. */
 export type DraftOrderPort = {
   create(request: DraftOrderRequest): Promise<DraftOrder>;
+  /**
+   * Runs `run` in a transaction during which the order can't be cancelled or
+   * deleted. Null, with nothing run, when it already was.
+   */
+  whileStanding<T>(orderId: string, run: (tx: TenantDb) => Promise<T>): Promise<T | null>;
   /** Most lines purchasing accepts on one order; larger groups are split. */
   maxLinesPerOrder: number;
 };
@@ -222,6 +227,8 @@ export type CreatedOrder = {
   changedLines: number;
   /** False when an earlier attempt had already created this order. */
   created: boolean;
+  /** The order was cancelled or deleted before its rows were linked, so they stay open. */
+  withdrawn: boolean;
 };
 
 async function resolveDestination(
@@ -341,15 +348,18 @@ export async function createDraftOrders(
         source: "replenishment",
       });
 
-      const linked = await linkLines(db, worksheet.id, supplierId, lines, order);
+      const linked = await purchasing.whileStanding(order.id, (tx) =>
+        linkLines(tx, worksheet.id, supplierId, lines, order),
+      );
       created.push({
         supplierId,
         supplierName: lines[0].supplierName ?? "Supplier",
         purchaseOrderId: order.id,
         purchaseOrderNumber: order.poNumber,
-        lines: linked,
-        changedLines: lines.length - linked,
+        lines: linked ?? 0,
+        changedLines: linked === null ? 0 : lines.length - linked,
         created: order.created,
+        withdrawn: linked === null,
       });
     }
   }

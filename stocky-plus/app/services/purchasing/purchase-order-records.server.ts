@@ -94,6 +94,19 @@ export async function lockPurchaseOrder(
   return loadPurchaseOrder(tx, purchaseOrderId);
 }
 
+/**
+ * Take the row lock for the rest of the transaction if the order still
+ * stands. False when it was cancelled or deleted; either takes the same lock
+ * first, so an order held here cannot be withdrawn until the caller is done.
+ */
+export async function holdStandingOrder(tx: TenantDb, purchaseOrderId: string): Promise<boolean> {
+  const held: { count: number } = await tx.purchaseOrder.updateMany({
+    where: { id: purchaseOrderId, status: { not: "CANCELLED" } },
+    data: { updatedAt: new Date() },
+  });
+  return held.count > 0;
+}
+
 export function lifecycleStateOf(
   po: Pick<PurchaseOrderRecord, "status" | "archivedAt" | "lineItems">,
 ): LifecycleState {
