@@ -98,6 +98,13 @@ describe("a backlog of webhooks (issue 363)", () => {
     });
   }
 
+  /** The workers take this many webhooks out of the queue. */
+  async function workOff(count: number) {
+    for (const job of await getWebhookQueue().getWaiting(0, count - 1)) {
+      await job.remove();
+    }
+  }
+
   const enqueued = (shopId: string, jobType: string) =>
     prisma.durableJob.count({ where: { shopId, jobType, state: "ENQUEUED" } });
 
@@ -118,9 +125,7 @@ describe("a backlog of webhooks (issue 363)", () => {
     );
 
     // The workers take 10, and the next pass brings 10 more.
-    for (const job of await getWebhookQueue().getWaiting(0, 9)) {
-      await job.remove();
-    }
+    await workOff(10);
     expect((await dispatchPendingJobs()).enqueued).toBe(10);
   });
 
@@ -131,26 +136,91 @@ describe("a backlog of webhooks (issue 363)", () => {
     await dispatchPendingJobs();
 
     await addJobs(quiet, "webhook:products/update", 3, 1_000);
-    for (const job of await getWebhookQueue().getWaiting(0, 9)) {
-      await job.remove();
-    }
+    await workOff(10);
     await dispatchPendingJobs();
 
     expect(await enqueued(quiet, "webhook:products/update")).toBe(3);
   });
 
-  it("starts a store's product sync while its changes keep arriving", async () => {
+  it.each([1, 2])(
+    "lets busy stores take turns when the queue has %i free places a pass",
+    async (places) => {
+      const shops: string[] = [];
+      for (const name of ["one", "two", "three"]) {
+        const shopId = await createShop(name);
+        await addJobs(shopId, "webhook:products/update", 100);
+        shops.push(shopId);
+      }
+      await dispatchPendingJobs();
+      const counts = () =>
+        Promise.all(
+          shops.map((shopId) => enqueued(shopId, "webhook:products/update")),
+        );
+      const before = await counts();
+      let previous = before;
+
+      const passes = 6;
+      for (let pass = 0; pass < passes; pass++) {
+        await workOff(places);
+        expect((await dispatchPendingJobs()).enqueued).toBe(places);
+        // Every free place goes to another store.
+        const now = await counts();
+        expect(now.filter((count, i) => count > previous[i]!)).toHaveLength(
+          places,
+        );
+        previous = now;
+      }
+
+      const given = (await counts()).map((count, i) => count - before[i]!);
+      expect(given).toEqual(Array(3).fill((passes * places) / 3));
+    },
+  );
+
+  it("keeps the turn of a store while the queue is full, and still sends the sync of the store behind it", async () => {
+    const full = await createShop("full");
+    await addJobs(full, "webhook:products/update", WEBHOOK_QUEUE_WINDOW);
+    await dispatchPendingJobs();
+
+    const waiting = await createShop("waiting");
+    await addJobs(waiting, "webhook:products/update", 1, 2_000);
+    const behind = await createShop("behind");
+    await addJobs(behind, "catalog-sync", 1, 1_000);
+    const turn = () =>
+      prisma.dispatchReadyShop.findUniqueOrThrow({
+        where: { shopId: waiting },
+        select: { nextDispatchAt: true, lastServedAt: true },
+      });
+    const before = await turn();
+
+    // One store a round, so the second round has to pass over the first store.
+    expect((await dispatchPendingJobs({ batchSize: 1 })).enqueued).toBe(1);
+
+    expect(await enqueued(behind, "catalog-sync")).toBe(1);
+    expect(await turn()).toEqual(before);
+  });
+
+  it("starts the syncs of all stores in the first pass, also when webhooks alone would fill it", async () => {
+    const busy = await createShop("busy");
+    await addJobs(busy, "webhook:products/update", 4 * WEBHOOK_QUEUE_WINDOW);
+    await addJobs(busy, "catalog-sync", 1, 1_000);
+    const other = await createShop("other");
+    await addJobs(other, "catalog-sync", 1, 1_000);
+
+    await dispatchPendingJobs();
+
+    expect(await enqueued(busy, "catalog-sync")).toBe(1);
+    expect(await enqueued(other, "catalog-sync")).toBe(1);
+  });
+
+  it("sends the signal a waiting sync needs although the queue is full of changes", async () => {
     const shopId = await createShop("busy");
-    await addJobs(shopId, "webhook:products/update", 4 * WEBHOOK_QUEUE_WINDOW);
-    await addJobs(shopId, "catalog-sync", 1, 1_000);
+    await addJobs(shopId, "webhook:products/update", 2 * WEBHOOK_QUEUE_WINDOW);
+    await dispatchPendingJobs();
+    await addJobs(shopId, "webhook:bulk_operations/finish", 1, 1_000);
 
     await dispatchPendingJobs();
-    await dispatchPendingJobs();
 
-    expect(await enqueued(shopId, "catalog-sync")).toBe(1);
-    expect(await getWebhookQueue().getWaitingCount()).toBe(
-      WEBHOOK_QUEUE_WINDOW,
-    );
+    expect(await enqueued(shopId, "webhook:bulk_operations/finish")).toBe(1);
   });
 
   it("finds the next jobs of a store without reading its whole backlog", async () => {
