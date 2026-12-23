@@ -651,6 +651,17 @@ export default function StocktakeCount() {
         </s-banner>
       )}
       <ActionFeedback data={actionData} errorHeading="Stocktake issue" />
+      {!open && (
+        <ScanResults
+        pending={scan.pending}
+        refused={scan.shown.refused}
+        last={scan.shown.last}
+        onClear={scan.clearRefused}
+        leftOver={scan.leftOver}
+        onClearLeftOver={scan.clearLeftOver}
+        leaving={scan.leaving}
+      />
+      )}
 
       <s-section heading="Count">
         <s-stack direction="block" gap="small">
@@ -777,6 +788,7 @@ export default function StocktakeCount() {
               onClear={scan.clearRefused}
               leftOver={scan.leftOver}
               onClearLeftOver={scan.clearLeftOver}
+              leaving={scan.leaving}
             />
             <s-text color="subdued">
               Each scan adds its units to the item&apos;s count. An item that is

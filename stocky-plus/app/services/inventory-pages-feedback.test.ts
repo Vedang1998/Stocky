@@ -97,6 +97,7 @@ vi.mock("react-router", async () => {
     useNavigation: () => ({ state: "idle" }),
     useFetcher: () => ({ state: "idle", data: undefined, submit: vi.fn() }),
     useLocation: () => ({ pathname: "/app/page", search: "" }),
+    useBlocker: () => ({ state: "unblocked", reset: vi.fn(), proceed: vi.fn() }),
     Form,
   };
 });

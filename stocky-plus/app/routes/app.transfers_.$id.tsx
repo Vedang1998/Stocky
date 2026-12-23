@@ -849,6 +849,17 @@ export default function TransferDetail() {
         </s-banner>
       )}
       <ActionFeedback data={actionData} errorHeading="Transfer issue" />
+      {!draft && !receivable && (
+        <ScanResults
+        pending={scan.pending}
+        refused={scan.shown.refused}
+        last={scan.shown.last}
+        onClear={scan.clearRefused}
+        leftOver={scan.leftOver}
+        onClearLeftOver={scan.clearLeftOver}
+        leaving={scan.leaving}
+      />
+      )}
 
       <s-section heading="Transfer">
         <s-stack direction="block" gap="small">
@@ -965,6 +976,7 @@ export default function TransferDetail() {
               onClear={scan.clearRefused}
               leftOver={scan.leftOver}
               onClearLeftOver={scan.clearLeftOver}
+              leaving={scan.leaving}
             />
             <s-text color="subdued">
               Each scan adds its units to the item&apos;s line on the transfer.
@@ -1037,6 +1049,7 @@ export default function TransferDetail() {
               onClear={scan.clearRefused}
               leftOver={scan.leftOver}
               onClearLeftOver={scan.clearLeftOver}
+              leaving={scan.leaving}
             />
             <s-text color="subdued">
               Scanning counts units in at {destinationName}. Nothing changes in

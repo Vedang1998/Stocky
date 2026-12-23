@@ -47,4 +47,28 @@ describe("ScanResults", () => {
     expect(html).toContain("BBB — not sent");
     expect(html).toContain("not sent again by themselves");
   });
+
+  it("lists every refusal up to a limit and counts the rest", () => {
+    const refused = Array.from({ length: 33 }, (_, i) => ({
+      code: `C${i + 1}`,
+      ok: false,
+      text: "not found",
+    }));
+    const html = render({ refused });
+    expect(html).toContain("C30: not found");
+    expect(html).not.toContain("C31: not found");
+    expect(html).toContain("and 3 more codes");
+  });
+
+  it("asks before a link away drops the scans still waiting", () => {
+    const html = render({
+      pending: 3,
+      leaving: { stay: vi.fn(), leave: vi.fn() },
+    });
+    expect(html).toContain("Scans are still being saved");
+    expect(html).toContain("3 scans");
+    expect(html).toContain("Stay on this page");
+    expect(html).toContain("Leave anyway");
+    expect(render()).not.toContain("Leave anyway");
+  });
 });

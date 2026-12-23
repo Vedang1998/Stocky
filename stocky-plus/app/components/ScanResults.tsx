@@ -1,4 +1,8 @@
-import type { ScanResult, UnfinishedScan } from "../lib/scan-queue";
+import {
+  MAX_LISTED_REFUSALS,
+  type ScanResult,
+  type UnfinishedScan,
+} from "../lib/scan-queue";
 
 /**
  * What the scan field below the page title has done so far: how many codes
@@ -12,6 +16,7 @@ export function ScanResults({
   onClear,
   leftOver,
   onClearLeftOver,
+  leaving = null,
 }: {
   pending: number;
   refused: ScanResult[];
@@ -19,6 +24,8 @@ export function ScanResults({
   onClear: () => void;
   leftOver: UnfinishedScan[];
   onClearLeftOver: () => void;
+  /** A link away from the page is waiting for the merchant's choice. */
+  leaving?: { stay: () => void; leave: () => void } | null;
 }) {
   return (
     <s-stack direction="block" gap="small-200">
@@ -31,6 +38,21 @@ export function ScanResults({
           </s-text>
         </div>
       )}
+      {leaving && (
+        <s-banner tone="warning" heading="Scans are still being saved">
+          <s-paragraph>
+            Leaving now drops the {pending === 1 ? "scan" : `${pending} scans`}{" "}
+            that {pending === 1 ? "has" : "have"} not been sent. Stay until they
+            are saved.
+          </s-paragraph>
+          <s-button slot="primary-action" onClick={leaving.stay}>
+            Stay on this page
+          </s-button>
+          <s-button slot="secondary-actions" onClick={leaving.leave}>
+            Leave anyway
+          </s-button>
+        </s-banner>
+      )}
       {leftOver.length > 0 && (
         <s-banner tone="warning" heading="Some scans were not finished">
           <s-paragraph>
@@ -39,8 +61,8 @@ export function ScanResults({
             themselves.
           </s-paragraph>
           <s-unordered-list>
-            {leftOver.map((entry) => (
-              <s-list-item key={entry.id}>
+            {leftOver.map((entry, index) => (
+              <s-list-item key={`${entry.id}-${index}`}>
                 {entry.code}
                 {entry.quantity !== "" && entry.quantity !== "1"
                   ? ` × ${entry.quantity}`
@@ -59,13 +81,19 @@ export function ScanResults({
       {refused.length > 0 && (
         <s-banner tone="critical" heading="Not counted">
           <s-unordered-list>
-            {refused.map((entry, index) => (
+            {refused.slice(0, MAX_LISTED_REFUSALS).map((entry, index) => (
               <s-list-item key={`${entry.code}-${index}`}>
                 {entry.code === ""
                   ? entry.text
                   : `${entry.code}: ${entry.text}`}
               </s-list-item>
             ))}
+            {refused.length > MAX_LISTED_REFUSALS && (
+              <s-list-item>
+                …and {refused.length - MAX_LISTED_REFUSALS} more codes that were
+                not counted.
+              </s-list-item>
+            )}
           </s-unordered-list>
           <s-button slot="secondary-actions" onClick={onClear}>
             Clear

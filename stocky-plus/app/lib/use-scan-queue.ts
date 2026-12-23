@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { useFetcher, useLocation } from "react-router";
+import { useBlocker, useFetcher, useLocation } from "react-router";
 import { readActionFeedback } from "../components/ActionFeedback";
 import {
   addScanResult,
   createScanQueue,
+  leftOverKey,
   readUnfinished,
   scanStoreKey,
   writeUnfinished,
@@ -27,8 +28,9 @@ type Queued = { scan: UnfinishedScan; data: FormData };
  */
 export function useScanQueue() {
   const fetcher = useFetcher<unknown>();
-  const { pathname, search } = useLocation();
-  const key = scanStoreKey(pathname, new URLSearchParams(search).get("shop"));
+  const { pathname } = useLocation();
+  const key = scanStoreKey(pathname);
+  const leftKey = leftOverKey(pathname);
 
   const queue = useRef(createScanQueue<Queued>());
   const unanswered = useRef<UnfinishedScan[]>([]);
@@ -37,21 +39,29 @@ export function useScanQueue() {
   const started = useRef(false);
   const [waiting, setWaiting] = useState(0);
   const [shown, setShown] = useState<Shown>({ refused: [], last: null });
+  const [sending, setSending] = useState(false);
   const [leftOver, setLeftOver] = useState<UnfinishedScan[]>([]);
 
   const remember = () =>
     writeUnfinished(window.sessionStorage, key, unanswered.current);
 
-  // What an earlier visit to this page left unanswered.
+  // What earlier visits to this page left unanswered. It stays in this tab's
+  // storage, past further reloads, until the merchant dismisses it.
   useEffect(() => {
     const earlier = readUnfinished(window.sessionStorage, key);
-    if (earlier.length === 0) return;
-    writeUnfinished(window.sessionStorage, key, []);
+    const kept = [
+      ...readUnfinished(window.sessionStorage, leftKey),
+      ...earlier,
+    ];
+    if (earlier.length > 0) {
+      writeUnfinished(window.sessionStorage, leftKey, kept);
+      writeUnfinished(window.sessionStorage, key, []);
+    }
     // Browser storage cannot be read while rendering on the server, so it is
     // read once the page is on screen.
     // eslint-disable-next-line react-hooks/set-state-in-effect
-    setLeftOver(earlier);
-  }, [key]);
+    setLeftOver(kept);
+  }, [key, leftKey]);
 
   // One answer per submitted code. This runs before the effect below, which
   // clears the code that was in flight once the fetcher is idle again.
@@ -79,6 +89,7 @@ export function useScanQueue() {
         remember();
       }
       inFlight.current = null;
+      setSending(false);
     }
     if (inFlight.current !== null) return;
     const next = queue.current.take();
@@ -86,13 +97,24 @@ export function useScanQueue() {
     inFlight.current = next.scan;
     next.scan.sent = true;
     remember();
+    setSending(true);
     setWaiting(queue.current.size);
     void fetcher.submit(next.data, { method: "post" });
     // `remember` only reads refs and the key.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fetcher, fetcher.state, waiting, key]);
 
-  const busy = fetcher.state !== "idle" || waiting > 0;
+  const busy = fetcher.state !== "idle" || waiting > 0 || sending;
+  // A link inside the app that changes the page would drop the waiting codes;
+  // filters and tabs on the same page are not stopped.
+  const blocker = useBlocker(
+    ({ currentLocation, nextLocation }) =>
+      busy && currentLocation.pathname !== nextLocation.pathname,
+  );
+  useEffect(() => {
+    if (!busy && blocker.state === "blocked") blocker.reset();
+  }, [busy, blocker]);
+
   useEffect(() => {
     if (!busy) return;
     const warn = (event: BeforeUnloadEvent) => {
@@ -133,11 +155,19 @@ export function useScanQueue() {
     /** A code is being saved or more are waiting. */
     busy,
     /** Codes scanned but not yet saved, the one being saved included. */
-    pending: waiting + (fetcher.state !== "idle" ? 1 : 0),
+    pending: waiting + (fetcher.state !== "idle" || sending ? 1 : 0),
     shown,
     clearRefused: () => setShown((now) => ({ ...now, refused: [] })),
     /** Codes the last visit to this page left unanswered. */
     leftOver,
-    clearLeftOver: () => setLeftOver([]),
+    clearLeftOver: () => {
+      writeUnfinished(window.sessionStorage, leftKey, []);
+      setLeftOver([]);
+    },
+    /** Set while a link away from the page waits for the merchant to choose. */
+    leaving:
+      blocker.state === "blocked"
+        ? { stay: () => blocker.reset(), leave: () => blocker.proceed() }
+        : null,
   };
 }

@@ -26,8 +26,11 @@ export type ScanResult = {
   text: string;
 };
 
-/** Refusals shown at once; older ones are dropped, the count line is kept. */
-export const MAX_SHOWN_REFUSALS = 5;
+/** Refusals listed one by one; any beyond this are counted in a closing line. */
+export const MAX_LISTED_REFUSALS = 30;
+
+/** Refusals kept at all, so a runaway scanner cannot grow the page without end. */
+export const MAX_KEPT_REFUSALS = 500;
 
 /**
  * Fold one scan's answer into what the page shows: refusals stay until the
@@ -40,7 +43,7 @@ export function addScanResult(
 ): { refused: ScanResult[]; last: ScanResult | null } {
   if (result.ok) return { refused: shown.refused, last: result };
   return {
-    refused: [...shown.refused, result].slice(-MAX_SHOWN_REFUSALS),
+    refused: [...shown.refused, result].slice(-MAX_KEPT_REFUSALS),
     last: shown.last,
   };
 }
@@ -56,9 +59,17 @@ export type UnfinishedScan = {
 
 type ScanStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 
-/** One list per shop and per page, so two counts or two shops never mix. */
-export const scanStoreKey = (pathname: string, shop: string | null) =>
-  `propo-scan-queue:${shop ?? ""}:${pathname}`;
+/**
+ * One list per page. The path holds the count or transfer id, which belongs to
+ * one shop, so two counts or two shops never share a list. The address query
+ * is left out: it changes with a filter or an in-app link.
+ */
+export const scanStoreKey = (pathname: string) =>
+  `propo-scan-queue:${pathname}`;
+
+/** What a visit left unanswered, kept until the merchant dismisses it. */
+export const leftOverKey = (pathname: string) =>
+  `${scanStoreKey(pathname)}:left`;
 
 export function readUnfinished(
   storage: ScanStorage,

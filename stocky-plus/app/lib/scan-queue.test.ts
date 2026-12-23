@@ -1,12 +1,13 @@
 import { describe, expect, it } from "vitest";
 import {
   addScanResult,
+  leftOverKey,
   readUnfinished,
   scanStoreKey,
   writeUnfinished,
   type UnfinishedScan,
   createScanQueue,
-  MAX_SHOWN_REFUSALS,
+  MAX_KEPT_REFUSALS,
   type ScanResult,
 } from "./scan-queue";
 
@@ -80,12 +81,12 @@ describe("addScanResult", () => {
     expect(shown.last?.code).toBe("111");
   });
 
-  it("shows the most recent refusals when there are many", () => {
+  it("keeps a very long run of refusals only up to a limit", () => {
     let shown = empty;
-    for (let i = 1; i <= MAX_SHOWN_REFUSALS + 2; i += 1) {
+    for (let i = 1; i <= MAX_KEPT_REFUSALS + 2; i += 1) {
       shown = addScanResult(shown, refused(`C${i}`));
     }
-    expect(shown.refused).toHaveLength(MAX_SHOWN_REFUSALS);
+    expect(shown.refused).toHaveLength(MAX_KEPT_REFUSALS);
     expect(shown.refused[0].code).toBe("C3");
   });
 });
@@ -107,31 +108,22 @@ describe("unfinished scans kept across a reload", () => {
     sent,
   });
 
-  it("gives back what was saved, and nothing for another page or shop", () => {
+  it("gives back what was saved for one page, and nothing for another page", () => {
     const storage = memory();
-    const mine = scanStoreKey("/app/stocktakes/1", "a.myshopify.com");
+    const mine = scanStoreKey("/app/stocktakes/1");
     writeUnfinished(storage, mine, [scan(1, true), scan(2, false)]);
-    expect(readUnfinished(storage, mine)).toEqual([
-      scan(1, true),
-      scan(2, false),
-    ]);
-    expect(
-      readUnfinished(
-        storage,
-        scanStoreKey("/app/stocktakes/2", "a.myshopify.com"),
-      ),
-    ).toEqual([]);
-    expect(
-      readUnfinished(
-        storage,
-        scanStoreKey("/app/stocktakes/1", "b.myshopify.com"),
-      ),
-    ).toEqual([]);
+    expect(readUnfinished(storage, mine)).toEqual([scan(1, true), scan(2, false)]);
+    expect(readUnfinished(storage, scanStoreKey("/app/stocktakes/2"))).toEqual([]);
+  });
+
+  it("files a visit's list under one name whatever the address query is", () => {
+    expect(scanStoreKey("/app/stocktakes/1")).not.toContain("shop");
+    expect(leftOverKey("/app/stocktakes/1")).not.toBe(scanStoreKey("/app/stocktakes/1"));
   });
 
   it("removes the entry once nothing is left", () => {
     const storage = memory();
-    const key = scanStoreKey("/app/transfers/1", null);
+    const key = scanStoreKey("/app/transfers/1");
     writeUnfinished(storage, key, [scan(1, false)]);
     writeUnfinished(storage, key, []);
     expect(storage.has(key)).toBe(false);
