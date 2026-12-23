@@ -37,7 +37,8 @@ export const RENEWAL_WAIT_MS = 35_000;
 /**
  * Longest a caller waits that someone is waiting on: a POS request, or a
  * webhook delivery, which Shopify gives five seconds. Enough for a renewal
- * that is under way to finish; a refusal is not waited out.
+ * that is under way to finish; a refusal is not waited out, and neither is a
+ * renewal that Shopify is slow to answer.
  */
 export const REQUEST_RENEWAL_WAIT_MS = 3_000;
 
@@ -345,7 +346,8 @@ export type OfflineTokenKeeperDeps = {
   renew(shop: string, refreshToken: string): Promise<RenewalAnswer>;
   pauses: RenewalPauseStore;
   now?: () => number;
-  sleep?: (ms: number) => Promise<void>;
+  /** Resolves after `ms`; a sleep whose `signal` aborts may never resolve. */
+  sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
   warn?: (message: string) => void;
 };
 
@@ -375,13 +377,22 @@ export function needsRenewal(session: Session, now: number): boolean {
 /** Under the lock: nothing left to do, or look again (changed, refused). */
 type Step = "done" | "again";
 
+const NOT_IN_TIME = Symbol("the renewal did not finish before the deadline");
+
+function timerSleep(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise<void>((resolve) => {
+    const timer = setTimeout(resolve, ms);
+    signal?.addEventListener("abort", () => clearTimeout(timer), {
+      once: true,
+    });
+  });
+}
+
 export function createOfflineTokenKeeper(
   deps: OfflineTokenKeeperDeps,
 ): OfflineTokenKeeper {
   const now = deps.now ?? Date.now;
-  const sleep =
-    deps.sleep ??
-    ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  const sleep = deps.sleep ?? timerSleep;
   const warn = deps.warn ?? ((message: string) => console.warn(message));
   /** Callers of one process that want the same store share one go at the lock. */
   const attempts = new Map<string, Promise<Step | typeof RENEWAL_LOCK_BUSY>>();
@@ -427,7 +438,11 @@ export function createOfflineTokenKeeper(
     return "again";
   }
 
-  /** One go at the lock, or busy when this process has its fill of them. */
+  /**
+   * One go at the lock, or busy when this process has its fill of them. It
+   * runs to its end whether or not its callers wait for it, so a failure is
+   * reported here as well as to the callers that still wait.
+   */
   function tryLock(shop: string): Promise<Step | typeof RENEWAL_LOCK_BUSY> {
     const underWay = attempts.get(shop);
     if (underWay) return underWay;
@@ -441,7 +456,30 @@ export function createOfflineTokenKeeper(
         attempts.delete(shop);
       });
     attempts.set(shop, attempt);
+    attempt.catch((error: unknown) => {
+      // The name only: a database error can quote the statement it failed on.
+      const name = error instanceof Error ? error.name : "unknown error";
+      warn(`The renewal of the access token for ${shop} failed (${name})`);
+    });
     return attempt;
+  }
+
+  /** The outcome of `work`, or NOT_IN_TIME when the deadline comes first. */
+  async function settledBy<T>(
+    work: Promise<T>,
+    deadline: number,
+  ): Promise<T | typeof NOT_IN_TIME> {
+    const settled = new AbortController();
+    try {
+      return await Promise.race([
+        work,
+        sleep(Math.max(0, deadline - now()), settled.signal).then(
+          (): typeof NOT_IN_TIME => NOT_IN_TIME,
+        ),
+      ]);
+    } finally {
+      settled.abort();
+    }
   }
 
   async function run(shop: string, waitMs: number): Promise<void> {
@@ -464,19 +502,21 @@ export function createOfflineTokenKeeper(
         continue;
       }
 
-      const step = await tryLock(shop);
+      const attempt = tryLock(shop);
+      // The renewal goes on by itself; this caller does not need its result.
+      if (stillGood) return;
+
+      const step = await settledBy(attempt, deadline);
       if (step === "done") return;
-      if (step === RENEWAL_LOCK_BUSY) {
-        if (stillGood) return;
-        if (now() + LOCK_POLL_MS > deadline) {
-          throw new OfflineTokenRenewalError(
-            "offline_token_renewal_busy",
-            `The access token for ${shop} was not renewed within ${seconds(waitMs)}: other renewals are still under way`,
-            LOCK_POLL_MS,
-          );
-        }
-        await sleep(LOCK_POLL_MS);
+      if (step === "again") continue;
+      if (step === NOT_IN_TIME || now() + LOCK_POLL_MS > deadline) {
+        throw new OfflineTokenRenewalError(
+          "offline_token_renewal_busy",
+          `The access token for ${shop} was not renewed within ${seconds(waitMs)}: a renewal is still under way`,
+          LOCK_POLL_MS,
+        );
       }
+      await sleep(LOCK_POLL_MS);
     }
   }
 

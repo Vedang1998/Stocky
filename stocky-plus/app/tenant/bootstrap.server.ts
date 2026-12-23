@@ -114,16 +114,29 @@ function offlineSessionFromRow(row: OfflineSessionRow): Session | undefined {
 
 const RENEWAL_LOCK_PREFIX = "propo:offline-token-renewal:";
 
-/** Longest one renewal keeps the store's lock: Shopify's answer and the write. */
-const RENEWAL_LOCK_HOLD_MS = 30_000;
+/**
+ * Longest one renewal keeps the store's lock: Shopify's answer, which is
+ * waited for ten seconds at most, and the write. Short enough that a job,
+ * which waits 35 seconds, outlasts a holder that stopped and still renews.
+ */
+const RENEWAL_LOCK_HOLD_MS = 15_000;
+
+/**
+ * A holder that froze, or whose machine dropped off the network, cannot end
+ * its own transaction, so PostgreSQL ends it: this long after `holdMs`, which
+ * leaves a holder that still runs to end it itself first.
+ */
+const RENEWAL_LOCK_SERVER_GRACE_MS = 2_000;
 
 /**
  * Runs `work` on a store's offline session while holding the store's renewal
  * lock, or answers RENEWAL_LOCK_BUSY at once when another holder has it.
  *
  * The lock is a PostgreSQL advisory lock that lasts as long as this
- * transaction, so every web and worker process shares it, and a holder that
- * dies or takes longer than `holdMs` lets the next one in. The slot's
+ * transaction, so every web and worker process shares it. A holder that dies
+ * or takes longer than `holdMs` lets the next one in, and so does one that
+ * no longer runs at all: the transaction carries its own idle limit, which
+ * the database enforces. The slot's
  * `replace` writes inside the same transaction and only over the tokens that
  * were read: a holder that lost the lock stores nothing, a session deleted by
  * an uninstall is not brought back, and a newer sign-in is not overwritten.
@@ -139,7 +152,12 @@ export async function withOfflineSessionRenewalLock<T>(
       const [lock] = await tx.$queryRaw<Array<{ held: boolean }>>`
         SELECT pg_try_advisory_xact_lock(
           hashtextextended(${RENEWAL_LOCK_PREFIX + shopDomain}, 0)
-        ) AS held
+        ) AS held,
+        set_config(
+          'idle_in_transaction_session_timeout',
+          ${String(holdMs + RENEWAL_LOCK_SERVER_GRACE_MS)},
+          true
+        ) AS idle_limit
       `;
       if (!lock?.held) return RENEWAL_LOCK_BUSY;
 

@@ -8,6 +8,7 @@ import {
   LEAVE_TO_LIBRARY_MS,
   OfflineTokenRenewalError,
   RENEWAL_LOCK_BUSY,
+  RENEWAL_WAIT_MS,
   REQUEST_RENEWAL_WAIT_MS,
   RENEW_AHEAD_MS,
   createOfflineTokenKeeper,
@@ -76,6 +77,20 @@ function world() {
       if (sleepers.length > 0) passTime();
     });
   }
+  function sleep(ms: number, signal?: AbortSignal): Promise<void> {
+    return new Promise<void>((resolve) => {
+      const sleeper = { at: time + ms, wake: resolve };
+      sleepers.push(sleeper);
+      signal?.addEventListener(
+        "abort",
+        () => {
+          sleepers = sleepers.filter((other) => other !== sleeper);
+        },
+        { once: true },
+      );
+      passTime();
+    });
+  }
   const sessions = new Map<string, Session>();
   const locked = new Set<string>();
   const pauses = new Map<string, RenewalPause>();
@@ -115,11 +130,7 @@ function world() {
       set: async (shop, pause) => void pauses.set(shop, pause),
     },
     now: () => time,
-    sleep: (ms) =>
-      new Promise<void>((resolve) => {
-        sleepers.push({ at: time + ms, wake: resolve });
-        passTime();
-      }),
+    sleep,
     warn: (message) => void warnings.push(message),
   };
 
@@ -128,6 +139,9 @@ function world() {
     renewals,
     warnings,
     process: (): OfflineTokenKeeper => createOfflineTokenKeeper(deps),
+    /** A process that waits on real timers, as the app does. */
+    processOnTimers: (): OfflineTokenKeeper =>
+      createOfflineTokenKeeper({ ...deps, sleep: undefined }),
     answerWith(next: typeof answer) {
       answer = next;
     },
@@ -135,6 +149,8 @@ function world() {
       time += ms;
     },
     now: () => time,
+    /** Time that passes on the shared clock, for an answer that takes a while. */
+    wait: (ms: number) => sleep(ms),
   };
 }
 
@@ -534,11 +550,155 @@ describe("renewing a store's access token (#371)", () => {
     expect(error).toBeInstanceOf(OfflineTokenRenewalError);
     expect(error.code).toBe("offline_token_renewal_busy");
     expect(error.message).toBe(
-      `The access token for ${SHOP} was not renewed within 35 seconds: other renewals are still under way`,
+      `The access token for ${SHOP} was not renewed within 35 seconds: a renewal is still under way`,
     );
     expect(w.renewals).toHaveLength(1);
     never.open();
-    await stuck;
+    await expect(stuck).rejects.toMatchObject({
+      code: "offline_token_renewal_busy",
+    });
+  });
+
+  describe("when Shopify is slow to answer a renewal", () => {
+    const SLOW_MS = 8_000;
+
+    function slowShopify(w: ReturnType<typeof world>) {
+      w.answerWith(async () => {
+        await w.wait(SLOW_MS);
+        return RENEWED;
+      });
+    }
+
+    it("keeps a POS request that started the renewal itself to its three seconds, and the renewal still finishes", async () => {
+      const w = world();
+      w.sessions.set(SHOP, offlineSession(SHOP, -MINUTE));
+      slowShopify(w);
+      const web = w.process();
+
+      const error = await web
+        .requireUsableToken(SHOP, REQUEST_RENEWAL_WAIT_MS)
+        .catch((e) => e);
+
+      expect(error).toBeInstanceOf(OfflineTokenRenewalError);
+      expect(error.code).toBe("offline_token_renewal_busy");
+      expect(error.message).toBe(
+        `The access token for ${SHOP} was not renewed within 3 seconds: a renewal is still under way`,
+      );
+      expect(w.now() - START).toBe(REQUEST_RENEWAL_WAIT_MS);
+
+      // The renewal was not given up: the next caller waits for the same one.
+      await web.requireUsableToken(SHOP);
+      expect(w.now() - START).toBe(SLOW_MS);
+      expect(w.renewals).toHaveLength(1);
+      expect(w.sessions.get(SHOP)?.accessToken).toBe(NEW_ACCESS);
+    });
+
+    it("keeps a POS request that joined a job's renewal to its three seconds, while the job waits it out", async () => {
+      const w = world();
+      w.sessions.set(SHOP, offlineSession(SHOP, -MINUTE));
+      slowShopify(w);
+      const web = w.process();
+      const ended: Array<{ who: string; after: number }> = [];
+
+      const job = web
+        .requireUsableToken(SHOP)
+        .then(() => ended.push({ who: "job went on", after: w.now() - START }));
+      const request = web
+        .requireUsableToken(SHOP, REQUEST_RENEWAL_WAIT_MS)
+        .catch((e: OfflineTokenRenewalError) =>
+          ended.push({ who: e.code, after: w.now() - START }),
+        );
+      await Promise.all([job, request]);
+
+      expect(ended).toEqual([
+        { who: "offline_token_renewal_busy", after: REQUEST_RENEWAL_WAIT_MS },
+        { who: "job went on", after: SLOW_MS },
+      ]);
+      expect(w.renewals).toHaveLength(1);
+    });
+
+    it("does not make anyone wait for the renewal of a token that still has eight minutes", async () => {
+      const w = world();
+      w.sessions.set(SHOP, offlineSession(SHOP, 8 * MINUTE));
+      slowShopify(w);
+      const web = w.process();
+
+      await web.requireUsableToken(SHOP, REQUEST_RENEWAL_WAIT_MS);
+      await web.requireUsableToken(SHOP);
+
+      expect(w.now()).toBe(START);
+      expect(w.renewals).toHaveLength(1);
+      expect(w.sessions.get(SHOP)?.accessToken).toBe(OLD_ACCESS);
+
+      // It went on without them, and the new token is there when it is needed.
+      await w.wait(SLOW_MS + 1);
+      expect(w.sessions.get(SHOP)?.accessToken).toBe(NEW_ACCESS);
+      expect(w.renewals).toHaveLength(1);
+    });
+
+    it("keeps a job that started the renewal itself to its 35 seconds", async () => {
+      const w = world();
+      w.sessions.set(SHOP, offlineSession(SHOP, -MINUTE));
+      const never = gate();
+      w.answerWith(async () => {
+        await never.opened;
+        return RENEWED;
+      });
+
+      const error = await w
+        .process()
+        .requireUsableToken(SHOP)
+        .catch((e) => e);
+
+      expect(error.code).toBe("offline_token_renewal_busy");
+      expect(w.now() - START).toBe(RENEWAL_WAIT_MS);
+      never.open();
+    });
+  });
+
+  it("stops waiting on time with the app's own timers, and leaves no timer behind after a renewal", async () => {
+    vi.useFakeTimers();
+    try {
+      const w = world();
+      w.sessions.set(SHOP, offlineSession(SHOP, -MINUTE));
+      const shopify = gate();
+      w.answerWith(async () => {
+        await shopify.opened;
+        return RENEWED;
+      });
+      const web = w.processOnTimers();
+
+      const request = web
+        .requireUsableToken(SHOP, REQUEST_RENEWAL_WAIT_MS)
+        .catch((e: OfflineTokenRenewalError) => e.code);
+      await vi.advanceTimersByTimeAsync(REQUEST_RENEWAL_WAIT_MS - 1);
+      expect(vi.getTimerCount()).toBe(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(await request).toBe("offline_token_renewal_busy");
+
+      const job = web.requireUsableToken(SHOP);
+      shopify.open();
+      await job;
+      expect(w.sessions.get(SHOP)?.accessToken).toBe(NEW_ACCESS);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("reports a renewal that broke after its caller went on, without the error's own text", async () => {
+    const w = world();
+    w.sessions.set(SHOP, offlineSession(SHOP, 8 * MINUTE));
+    w.answerWith(async () => {
+      throw new TypeError(`statement failed near ${OLD_REFRESH}`);
+    });
+
+    await w.process().requireUsableToken(SHOP);
+    await new Promise((resolve) => setImmediate(resolve));
+
+    expect(w.warnings).toEqual([
+      `The renewal of the access token for ${SHOP} failed (TypeError)`,
+    ]);
   });
 
   it("keeps to two renewals at a time in one process when Shopify does not answer for many stores", async () => {
@@ -573,11 +733,17 @@ describe("renewing a store's access token (#371)", () => {
       "went on",
       "went on",
     ]);
+    // The two that renew wait no longer than the others.
+    expect(await Promise.all(jobs.slice(0, 2))).toEqual([
+      "offline_token_renewal_busy",
+      "offline_token_renewal_busy",
+    ]);
+    expect(w.now() - START).toBe(RENEWAL_WAIT_MS);
     never.open();
-    expect(await Promise.all(jobs.slice(0, 2))).toEqual(["went on", "went on"]);
-    // With Shopify answering again the stores that were turned away renew too.
+    // With Shopify answering again every store renews, the first two without
+    // a second request.
     await Promise.all(
-      shops.slice(2, 4).map((shop) => worker.requireUsableToken(shop)),
+      shops.slice(0, 4).map((shop) => worker.requireUsableToken(shop)),
     );
     expect(w.renewals.map((r) => r.shop)).toEqual(shops.slice(0, 4));
   });

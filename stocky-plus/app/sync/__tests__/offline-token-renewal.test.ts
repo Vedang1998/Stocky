@@ -230,6 +230,40 @@ describe("renewing a store's access token on PostgreSQL (#371)", () => {
     ).toBe(NEW_ACCESS);
   });
 
+  it("takes over when the process that renews freezes and can no longer let go by itself", async () => {
+    const holder = spawn(
+      process.execPath,
+      ["--import", "tsx", HOLDER, SHOP, "1000"],
+      { env: process.env, stdio: ["ignore", "pipe", "inherit"] },
+    );
+    children.push(holder);
+    await new Promise<void>((resolve, reject) => {
+      holder.stdout!.on("data", (chunk: Buffer) => {
+        if (chunk.toString().includes("holding")) resolve();
+      });
+      holder.on("exit", (code) =>
+        reject(new Error(`lock holder exited early with ${code}`)),
+      );
+    });
+    holder.removeAllListeners("exit");
+    // Frozen, with its database connection open: only the database can end
+    // the transaction that holds the lock.
+    holder.kill("SIGSTOP");
+    expect(
+      await bootstrap.withOfflineSessionRenewalLock(SHOP, async () => "in"),
+    ).toBe(RENEWAL_LOCK_BUSY);
+
+    const started = Date.now();
+    await process_().requireUsableToken(SHOP, 10_000);
+
+    expect(Date.now() - started).toBeLessThan(6_000);
+    expect(renewals).toEqual([SHOP]);
+    expect(
+      (await bootstrap.shopifySessionStorage.loadSession(`offline_${SHOP}`))
+        ?.accessToken,
+    ).toBe(NEW_ACCESS);
+  });
+
   it("lets the next one in when a holder overruns its time, and the late holder stores nothing", async () => {
     const late = bootstrap.withOfflineSessionRenewalLock(
       SHOP,
