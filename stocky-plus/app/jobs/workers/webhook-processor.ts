@@ -611,7 +611,7 @@ export async function processWebhookJob(
       idempotencyKey: durable.idempotencyKey,
     });
     let expectedApplicationDigest = durable.payloadDigest;
-    const releaseLease = keepAttemptLease({
+    const lease = keepAttemptLease({
       attemptId: attempt.id,
       shopId: durable.shopId,
       workerId,
@@ -802,7 +802,7 @@ export async function processWebhookJob(
       }
       throw err;
     } finally {
-      releaseLease();
+      lease.release();
     }
     return;
   }
@@ -886,7 +886,7 @@ export async function processWebhookJob(
       webhookDeliveryId: durable.webhookDeliveryId,
       idempotencyKey: durable.idempotencyKey,
     });
-    const releaseLease = keepAttemptLease({
+    const lease = keepAttemptLease({
       attemptId: attempt.id,
       shopId: durable.shopId,
       workerId,
@@ -1002,7 +1002,7 @@ export async function processWebhookJob(
       }
       throw err;
     } finally {
-      releaseLease();
+      lease.release();
     }
     return;
   }
@@ -1114,7 +1114,7 @@ export async function processCronJob(job: Job, token?: string) {
         },
       );
 
-      const releaseLease = keepAttemptLease({
+      const lease = keepAttemptLease({
         attemptId: attempt.id,
         shopId: durable.shopId,
         workerId,
@@ -1180,6 +1180,7 @@ export async function processCronJob(job: Job, token?: string) {
                   writerConfig.effectiveCanonicalIdentitiesPerTransaction,
                 canonicalConcurrency:
                   writerConfig.configuredWorstCaseConcurrentCanonicalTransactions,
+                signal: lease.signal,
               })
             : job.name === "inventory-state-reconcile"
               ? await runInventoryStateReconcileStep({
@@ -1191,6 +1192,7 @@ export async function processCronJob(job: Job, token?: string) {
                     writerConfig.effectiveCanonicalIdentitiesPerTransaction,
                   canonicalConcurrency:
                     writerConfig.configuredWorstCaseConcurrentCanonicalTransactions,
+                  signal: lease.signal,
                 })
               : job.name === "order-facts-sync"
                 ? await runOrderFactsSyncJob({
@@ -1205,6 +1207,7 @@ export async function processCronJob(job: Job, token?: string) {
                     configuredWorstCaseConcurrentCanonicalTransactions:
                       writerConfig.configuredWorstCaseConcurrentCanonicalTransactions,
                     finalAttempt,
+                    signal: lease.signal,
                   })
                 : await runOrderFactsReconcileJob({
                     authority: ctx.tenant,
@@ -1218,6 +1221,7 @@ export async function processCronJob(job: Job, token?: string) {
                     configuredWorstCaseConcurrentCanonicalTransactions:
                       writerConfig.configuredWorstCaseConcurrentCanonicalTransactions,
                     finalAttempt,
+                    signal: lease.signal,
                   });
 
         if (result.status === "SUCCEEDED") {
@@ -1265,7 +1269,7 @@ export async function processCronJob(job: Job, token?: string) {
         });
         throw err;
       } finally {
-        releaseLease();
+        lease.release();
       }
       return;
     }

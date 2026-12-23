@@ -1,9 +1,22 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import type { PrismaClient } from "@prisma/client";
 import {
   projectAppliedCanonicalFacts,
   recoverPendingCompatibilityProjection,
 } from "../../../app/jobs/workers/catalog-facts/projection";
+import type { CanonicalApplyDb } from "../../../app/lib/catalog-facts";
+import {
+  takePendingLevels,
+  takePendingVariants,
+} from "../../../app/lib/catalog-facts/apply/projection-queue";
 import { createTenantDb } from "../../../app/tenant/tenant-db.server";
 import {
   completeInventoryItemData,
@@ -24,10 +37,11 @@ const range = (from: number, count: number) =>
 describe("copying synced facts for a store of any size", () => {
   let prisma: PrismaClient;
   let shopAId: string;
+  let shopBId: string;
   let authority: Authority;
 
   beforeAll(async () => {
-    ({ prisma, shopAId, authority } = await setupF3Database());
+    ({ prisma, shopAId, shopBId, authority } = await setupF3Database());
   }, 120_000);
 
   beforeEach(async () => {
@@ -237,6 +251,136 @@ describe("copying synced facts for a store of any size", () => {
         where: { id: "level-10007-1" },
       }),
     ).toMatchObject({ compatibilityProjectionState: "DEGRADED" });
+  });
+
+  it("sets aside only the row the database refuses, however large its page", async () => {
+    await seedStore({ products: 2, variantsPerProduct: 300, locations: 1 });
+    // Damaged data: the row this variant is copied to belongs to another shop.
+    await prisma.shopifyVariantCache.create({
+      data: {
+        shop: authority.myshopifyDomain,
+        shopId: shopBId,
+        shopifyVariantId: "gid://shopify/ProductVariant/10007",
+        shopifyProductId: "gid://shopify/Product/1",
+        title: "Of the other shop",
+      },
+    });
+
+    const result = await recoverPendingCompatibilityProjection({ authority });
+
+    expect(result).toMatchObject({
+      projected: 599 + 600,
+      failed: 1,
+      finished: true,
+    });
+    expect(
+      await prisma.shopifyVariantFact.findMany({
+        where: { compatibilityProjectionState: { not: "HEALTHY" } },
+        select: { shopifyGid: true, compatibilityProjectionState: true },
+      }),
+    ).toEqual([
+      {
+        shopifyGid: "gid://shopify/ProductVariant/10007",
+        compatibilityProjectionState: "DEGRADED",
+      },
+    ]);
+    expect(
+      await prisma.shopifyVariantCache.count({ where: { shopId: shopAId } }),
+    ).toBe(599);
+    expect(
+      await prisma.shopifyVariantCache.findMany({ where: { shopId: shopBId } }),
+    ).toMatchObject([{ title: "Of the other shop" }]);
+  });
+
+  it("replaces what an earlier copy of the row says", async () => {
+    await seedStore({ products: 1, variantsPerProduct: 1, locations: 1 });
+    await recoverPendingCompatibilityProjection({ authority });
+    const before = await prisma.shopifyVariantCache.findFirstOrThrow();
+    await prisma.shopifyProductFact.updateMany({
+      data: {
+        title: "Renamed",
+        compatibilityProjectionState: "PROJECTION_PENDING",
+      },
+    });
+    await prisma.shopifyVariantFact.updateMany({
+      data: { sku: "NEW-SKU", barcode: "4006381333931" },
+    });
+
+    await recoverPendingCompatibilityProjection({ authority });
+
+    expect(await prisma.shopifyVariantCache.findMany()).toMatchObject([
+      {
+        id: before.id,
+        title: expect.stringMatching(/^Renamed/),
+        sku: "NEW-SKU",
+        barcode: "4006381333931",
+      },
+    ]);
+    expect(before.title).not.toMatch(/^Renamed/);
+  });
+
+  it("lets no changed product be handed over while a page is being copied", async () => {
+    await seedStore({ products: 1, variantsPerProduct: 1, locations: 1 });
+    await recoverPendingCompatibilityProjection({ authority });
+    await prisma.shopifyVariantFact.updateMany({
+      data: { compatibilityProjectionState: "PROJECTION_PENDING" },
+    });
+
+    let copy: ReturnType<typeof recoverPendingCompatibilityProjection>;
+    await prisma.$transaction(async (tx) => {
+      // Holds the page up in the middle, where it writes the copy.
+      await tx.$queryRaw`SELECT id FROM "ShopifyVariantCache" FOR UPDATE`;
+      copy = recoverPendingCompatibilityProjection({ authority });
+      await vi.waitFor(
+        async () => {
+          const [{ waiting }] = await prisma.$queryRaw<[{ waiting: number }]>`
+            SELECT count(*)::int AS waiting FROM pg_stat_activity
+            WHERE datname = current_database() AND wait_event_type = 'Lock'`;
+          expect(waiting).toBe(1);
+        },
+        { timeout: 4_000 },
+      );
+      const [{ free }] = await tx.$queryRaw<[{ free: boolean }]>`
+        SELECT pg_try_advisory_xact_lock(
+          hashtextextended('catalog-projection:' || ${shopAId}, 0)) AS free`;
+      expect(free).toBe(false);
+    });
+
+    expect(await copy!).toMatchObject({ projected: 1, finished: true });
+  });
+
+  it("takes only this shop's rows, also where row security would not stop it", async () => {
+    await seedStore({ products: 1, variantsPerProduct: 1, locations: 1 });
+    const take = { afterGid: "", limit: 10, scope: { by: "shop" } } as const;
+    const after = { inventoryItemGid: "", locationGid: "" };
+    // The owner of the tables reads every shop's rows.
+    const owner = prisma as unknown as CanonicalApplyDb;
+
+    expect(
+      await takePendingVariants(owner, { ...take, shopId: shopAId }),
+    ).toHaveLength(1);
+    expect(
+      await takePendingVariants(owner, { ...take, shopId: shopBId }),
+    ).toEqual([]);
+    expect(
+      await takePendingLevels(owner, { ...take, after, shopId: shopAId }),
+    ).toHaveLength(1);
+    expect(
+      await takePendingLevels(owner, { ...take, after, shopId: shopBId }),
+    ).toEqual([]);
+  });
+
+  it("stops before the next page once another worker has the job", async () => {
+    await seedStore({ products: 1, variantsPerProduct: 1, locations: 1 });
+    const lost = new Error("lost");
+
+    await expect(
+      recoverPendingCompatibilityProjection({
+        authority,
+        signal: AbortSignal.abort(lost),
+      }),
+    ).rejects.toBe(lost);
+    expect(await countState("HEALTHY")).toBe(0);
   });
 
   it("recovers a store left with locations and levels marked pending or failed", async () => {

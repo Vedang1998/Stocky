@@ -254,6 +254,7 @@ describe("catalog sync of a store of any size", () => {
 
   afterEach(() => {
     vi.unstubAllGlobals();
+    vi.restoreAllMocks();
   });
 
   afterAll(async () => {
@@ -271,6 +272,7 @@ describe("catalog sync of a store of any size", () => {
     admin: FakeShopify,
     step: typeof runCatalogFactsSyncStep = runCatalogFactsSyncStep,
     workMs = 0,
+    signal?: AbortSignal,
   ): Promise<CatalogSyncStepResult> {
     return step({
       authority,
@@ -280,6 +282,7 @@ describe("catalog sync of a store of any size", () => {
       canonicalBatchSize: 32,
       canonicalConcurrency: 50,
       workMs,
+      signal,
     });
   }
 
@@ -466,6 +469,51 @@ describe("catalog sync of a store of any size", () => {
       const run = await latestRun("catalog");
       expect(run.appliedCount + run.skippedCount).toBe(LINES);
       expect(await prisma.shopifyProductFact.count()).toBe(LINES);
+    }, 60_000);
+
+    it("has its whole time for new lines after a long way back to them", async () => {
+      const shopify = await startReading();
+      await attempt(shopify);
+      expect((await latestRun("catalog")).jsonlCommittedLineOrdinal).toBe(500);
+      // The host sends the file from its first line, and that takes longer
+      // than an attempt may work.
+      shopify.faults.push({ kind: "ignoreRange" });
+      let later = 0;
+      const host = shopify.fetch;
+      vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+        const file = await host(url, init);
+        later = 60_000;
+        return file;
+      });
+      const now = Date.now;
+      vi.spyOn(Date, "now").mockImplementation(() => now() + later);
+
+      expect(
+        await attempt(shopify, runCatalogFactsSyncStep, 30_000),
+      ).toMatchObject({ reason: "projection_continues" });
+      expect((await latestRun("catalog")).status).toBe("SUCCEEDED");
+    }, 60_000);
+
+    it("is left to the worker that took the job over", async () => {
+      const shopify = await startReading();
+      const lost = new AbortController();
+      const host = shopify.fetch;
+      vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+        const file = await host(url, init);
+        lost.abort(new Error("lost"));
+        return file;
+      });
+
+      await expect(
+        attempt(shopify, runCatalogFactsSyncStep, 30_000, lost.signal),
+      ).rejects.toThrow("lost");
+
+      expect(await prisma.shopifyProductFact.count()).toBe(0);
+      expect(await latestRun("catalog")).toMatchObject({
+        status: "RUNNING",
+        errorCode: null,
+        jsonlCommittedLineOrdinal: null,
+      });
     }, 60_000);
 
     async function attemptsUntilDoneWithCatalog(shopify: FakeShopify) {

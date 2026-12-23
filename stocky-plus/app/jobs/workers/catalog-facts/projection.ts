@@ -21,6 +21,10 @@ import {
   projectVariantPage,
   type ProjectedPage,
 } from "../../../lib/catalog-facts/compatibility-projection";
+import {
+  classifyProjectionFailure,
+  isRowRefusedByDatabase,
+} from "../../../lib/catalog-facts/compatibility-projection/errors";
 import type { CompatibilityProjectionFailure } from "../../../lib/catalog-facts/compatibility-projection/types";
 import { retryOnWriteConflict } from "./write-conflict";
 
@@ -113,13 +117,18 @@ function isPast(deadline: number | undefined): boolean {
  * Copies one kind of row, a page per transaction. Returns false when
  * `deadline` came before the last pending row. It is looked at after a page,
  * so every call gets some way.
+ *
+ * The database refuses a page as a whole, without naming the row. So a refused
+ * page is halved until one row is left: that one becomes DEGRADED, and the
+ * pages grow again behind it.
  */
 async function drain<Key>(input: {
   authority: TenantAuthority;
   tally: ProjectionTally;
   deadline?: number;
+  signal?: AbortSignal;
   first: Key;
-  take: (tx: ProjectionTx, after: Key) => Promise<Key[]>;
+  take: (tx: ProjectionTx, after: Key, limit: number) => Promise<Key[]>;
   project: (tx: ProjectionTx, keys: Key[]) => Promise<ProjectedPage<Key>>;
   settle: (
     tx: ProjectionTx,
@@ -127,13 +136,16 @@ async function drain<Key>(input: {
     state: "HEALTHY" | "DEGRADED",
   ) => Promise<void>;
 }): Promise<boolean> {
-  let after = input.first;
-  for (;;) {
-    const page = await inProjectionTransaction(input.authority, async (tx) => {
+  const copyPage = (
+    after: Key,
+    limit: number,
+    project: (tx: ProjectionTx, keys: Key[]) => Promise<ProjectedPage<Key>>,
+  ) =>
+    inProjectionTransaction(input.authority, async (tx) => {
       await lockProjectionPage(tx, input.authority.shopId);
-      const keys = await input.take(tx, after);
+      const keys = await input.take(tx, after, limit);
       if (keys.length === 0) return null;
-      const outcome = await input.project(tx, keys);
+      const outcome = await project(tx, keys);
       await input.settle(tx, outcome.projected, "HEALTHY");
       await input.settle(
         tx,
@@ -142,6 +154,27 @@ async function drain<Key>(input: {
       );
       return { outcome, last: keys[keys.length - 1]! };
     });
+
+  let after = input.first;
+  let limit = PROJECTION_PAGE_ROWS;
+  for (;;) {
+    input.signal?.throwIfAborted();
+    let page: Awaited<ReturnType<typeof copyPage>>;
+    try {
+      page = await copyPage(after, limit, input.project);
+      limit = Math.min(limit * 2, PROJECTION_PAGE_ROWS);
+    } catch (error) {
+      if (!isRowRefusedByDatabase(error)) throw error;
+      if (limit > 1) {
+        limit = Math.floor(limit / 2);
+        continue;
+      }
+      const failure = classifyProjectionFailure(error);
+      page = await copyPage(after, 1, async (_tx, keys) => ({
+        projected: [],
+        failed: keys.map((key) => ({ key, failure })),
+      }));
+    }
     if (!page) return true;
     count(input.tally, page.outcome);
     after = page.last;
@@ -154,6 +187,7 @@ type DrainInput<Scope> = {
   scope: Scope;
   tally: ProjectionTally;
   deadline?: number;
+  signal?: AbortSignal;
 };
 
 function drainVariants(
@@ -163,12 +197,12 @@ function drainVariants(
   return drain<string>({
     ...input,
     first: "",
-    take: (tx, afterGid) =>
+    take: (tx, afterGid, limit) =>
       takePendingVariants(tx, {
         shopId,
         scope: input.scope,
         afterGid,
-        limit: PROJECTION_PAGE_ROWS,
+        limit,
       }),
     project: projectVariantPage,
     settle: (tx, gids, state) => settleVariants(tx, shopId, gids, state),
@@ -180,12 +214,12 @@ function drainLevels(input: DrainInput<PendingLevelScope>): Promise<boolean> {
   return drain<ProjectionLevelKey>({
     ...input,
     first: { inventoryItemGid: "", locationGid: "" },
-    take: (tx, after) =>
+    take: (tx, after, limit) =>
       takePendingLevels(tx, {
         shopId,
         scope: input.scope,
         after,
-        limit: PROJECTION_PAGE_ROWS,
+        limit,
       }),
     project: projectInventoryLevelPage,
     settle: (tx, levels, state) => settleLevels(tx, shopId, levels, state),
@@ -314,6 +348,7 @@ export async function recoverPendingCompatibilityProjection(input: {
   authority: TenantAuthority;
   through?: "variants" | "levels";
   deadline?: number;
+  signal?: AbortSignal;
 }): Promise<{
   handedOver: number;
   projected: number;
@@ -321,7 +356,7 @@ export async function recoverPendingCompatibilityProjection(input: {
   finished: boolean;
 }> {
   await requireLiveProcessing(input.authority);
-  const { authority, deadline } = input;
+  const { authority, deadline, signal } = input;
   const tally = emptyTally();
   let handedOver = 0;
   const outcome = (finished: boolean) => ({
@@ -333,6 +368,7 @@ export async function recoverPendingCompatibilityProjection(input: {
 
   for (const kind of ["Product", "InventoryItem", "Location"] as const) {
     for (;;) {
+      signal?.throwIfAborted();
       const parents = await inProjectionTransaction(authority, (tx) =>
         handOverParents(tx, {
           shopId: authority.shopId,
@@ -346,7 +382,7 @@ export async function recoverPendingCompatibilityProjection(input: {
     }
   }
 
-  const shared = { authority, tally, deadline };
+  const shared = { authority, tally, deadline, signal };
   if (!(await drainVariants({ ...shared, scope: { by: "shop" } }))) {
     return outcome(false);
   }

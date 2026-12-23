@@ -229,6 +229,8 @@ export async function runOrderFactsImportStep(input: {
   configuredWorstCaseConcurrentCanonicalTransactions?: number;
   /** The job has no attempt after this one, so a wait cannot be continued. */
   finalAttempt?: boolean;
+  /** Aborted once another worker has the job. */
+  signal?: AbortSignal;
 }): Promise<OrderFactsImportStepResult> {
   await assertShopProcessingEnabled(input.shopId);
   const syncRun = await createOrderFactsSyncRun({
@@ -479,6 +481,7 @@ export async function runOrderFactsImportStep(input: {
   };
 
   const applyAssembly = async (assembly: JsonlCompleteAssembly) => {
+    input.signal?.throwIfAborted();
     examined += 1;
     const receipt = nominatedImportReceipt({
       durableJobId: input.durableJobId,
@@ -710,6 +713,7 @@ export async function runOrderFactsImportStep(input: {
       },
     });
   } catch (error) {
+    input.signal?.throwIfAborted();
     return failImport({
       shopId: input.shopId,
       scratchRoot: input.scratchRoot,

@@ -126,6 +126,8 @@ export async function runOrderFactsReconcileStep(input: {
    * Used by the nightly run, so one bad order does not repeat the whole pass.
    */
   endAfterOnePass?: boolean;
+  /** Aborted once another worker has the job. */
+  signal?: AbortSignal;
 }): Promise<OrderFactsReconcileStepResult> {
   await assertShopProcessingEnabled(input.shopId);
   const now = input.now ?? new Date();
@@ -180,6 +182,7 @@ export async function runOrderFactsReconcileStep(input: {
     id: string;
     updatedAt: string;
   }): Promise<"applied" | "incomplete" | "held" | "stale"> => {
+    input.signal?.throwIfAborted();
     const shopifyGid = listed.id;
     const receipt = nominatedReceipt({
       durableJobId: input.durableJobId,
