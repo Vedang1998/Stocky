@@ -19,6 +19,7 @@ import {
   type PurchasingActionResult,
 } from "./action-result.server";
 import type { PurchasingContext } from "./actor.server";
+import { approvePurchaseOrder } from "./approvals.server";
 import { PurchasingError } from "./errors";
 import { readCsvFile } from "./csv-import.server";
 import { importPurchaseOrderLines } from "./line-import.server";
@@ -171,6 +172,12 @@ export async function runPurchaseOrderIntent(
   }
 
   switch (intent) {
+    case "approve":
+      return purchasingAction(intent, async () => {
+        await approvePurchaseOrder(db, actor, purchaseOrderId, version);
+        return "Purchase order approved.";
+      });
+
     case "delete":
       return purchasingAction(intent, async () => {
         await deletePurchaseOrderDraft(db, actor, purchaseOrderId, version);

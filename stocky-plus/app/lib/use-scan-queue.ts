@@ -4,6 +4,7 @@ import { readActionFeedback } from "../components/ActionFeedback";
 import {
   addScanResult,
   createScanQueue,
+  focusScanField,
   heldMoveAfterSaving,
   leftOverKey,
   readUnfinished,
@@ -37,6 +38,8 @@ export function useScanQueue() {
   const queue = useRef(createScanQueue<Queued>());
   const unanswered = useRef<UnfinishedScan[]>([]);
   const nextId = useRef(1);
+  // The form the codes were scanned into, to put the cursor back in its field.
+  const scanForm = useRef<HTMLFormElement | null>(null);
   const inFlight = useRef<UnfinishedScan | null>(null);
   const started = useRef(false);
   const [waiting, setWaiting] = useState(0);
@@ -115,8 +118,12 @@ export function useScanQueue() {
   );
   const stay = () => {
     if (blocker.state === "blocked") blocker.reset();
-    // The admin's address already names the page that was refused.
-    void navigate(`${pathname}${search}${hash}`, { replace: true });
+    // The admin's address already names the page that was refused. The page
+    // is back at the top afterwards, so the cursor goes back to the scan
+    // field, where the next code is scanned.
+    void Promise.resolve(
+      navigate(`${pathname}${search}${hash}`, { replace: true }),
+    ).then(() => requestAnimationFrame(() => focusScanField(scanForm.current)));
   };
   // When the saving ends the merchant's move goes ahead, unless a code was
   // refused: then the page stays so the refusal is seen. The admin's address
@@ -142,6 +149,7 @@ export function useScanQueue() {
   function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = event.currentTarget;
+    scanForm.current = form;
     const data = new FormData(form);
     const scan: UnfinishedScan = {
       id: nextId.current++,

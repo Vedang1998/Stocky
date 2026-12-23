@@ -93,7 +93,7 @@ export async function getReplenishmentDefaults(
  * Writes part of the shop's settings row, creating it with the column
  * defaults for everything else the first time.
  */
-async function writeSettings<Row>(
+export async function writeSettings<Row>(
   db: TenantDb,
   data: Record<string, unknown>,
 ): Promise<Row> {
