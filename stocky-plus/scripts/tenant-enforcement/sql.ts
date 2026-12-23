@@ -7,6 +7,7 @@ import {
   GUC_SHOP_ID,
   IMMUTABILITY_TRIGGER_FN,
   MERCHANT_SQL_TABLES,
+  SHOP_PROCESSING_ENABLED_FN,
   TENANT_CONTEXT_HELPER_FN,
   TENANT_CONTEXT_VERSION_FN,
   immutabilityTriggerName,
@@ -94,10 +95,22 @@ ALTER TABLE ${t} FORCE ROW LEVEL SECURITY;
 `.trim();
 }
 
+/**
+ * The row test of every merchant policy. The tenant, the context version and
+ * the shop's processing stop are read in one sub-select that names no column
+ * of the table, so PostgreSQL runs it once per statement (an InitPlan) and
+ * compares each row's "shopId" with its result. A missing or wrong context,
+ * or a shop whose processing is stopped, gives NULL, which matches no row.
+ */
+export function tenantPredicateSql(): string {
+  const shopId = quoteIdent("shopId");
+  return `${shopId} IS NOT NULL AND ${shopId} = (SELECT CASE WHEN ${TENANT_CONTEXT_VERSION_FN}() = '${ENFORCEMENT_CONTEXT_VERSION}' AND ${SHOP_PROCESSING_ENABLED_FN}(${TENANT_CONTEXT_HELPER_FN}()) THEN ${TENANT_CONTEXT_HELPER_FN}() END)`;
+}
+
 export function rlsPoliciesSql(table: string, runtimeRole: string): string {
   const t = quoteIdent(table);
   const role = quoteIdent(runtimeRole);
-  const pred = `${quoteIdent("shopId")} IS NOT NULL AND ${quoteIdent("shopId")} = ${TENANT_CONTEXT_HELPER_FN}() AND ${TENANT_CONTEXT_VERSION_FN}() = '${ENFORCEMENT_CONTEXT_VERSION}' AND stocky_shop_processing_enabled(${quoteIdent("shopId")})`;
+  const pred = tenantPredicateSql();
 
   const drop = (cmd: string) =>
     `DROP POLICY IF EXISTS ${quoteIdent(rlsPolicyName(table, cmd as "select"))} ON ${t};`;

@@ -4,6 +4,7 @@
  */
 import {
   ENFORCEMENT_CONTEXT_VERSION,
+  SHOP_PROCESSING_ENABLED_FN,
   TENANT_CONTEXT_HELPER_FN,
   TENANT_CONTEXT_VERSION_FN,
 } from "./manifest";
@@ -17,9 +18,20 @@ export {
 
 /** Canonical tenant predicate used by all merchant RLS policies. */
 export function expectedTenantPredicateSql(): string {
-  // Match PostgreSQL's stored policy expression shape after CREATE POLICY:
-  // comparisons are parenthesized; trailing function-call conjunct is not.
-  return `(${quoteBare("shopId")} IS NOT NULL) AND (${quoteBare("shopId")} = ${TENANT_CONTEXT_HELPER_FN}()) AND (${TENANT_CONTEXT_VERSION_FN}() = '${ENFORCEMENT_CONTEXT_VERSION}') AND stocky_shop_processing_enabled(${quoteBare("shopId")})`;
+  // Match PostgreSQL's stored policy expression shape after CREATE POLICY
+  // (pg_get_expr): comparisons are parenthesized, the sub-select's CASE gains
+  // an explicit ELSE NULL and a column alias.
+  return `(${quoteBare("shopId")} IS NOT NULL) AND (${quoteBare("shopId")} = (SELECT CASE WHEN ((${TENANT_CONTEXT_VERSION_FN}() = '${ENFORCEMENT_CONTEXT_VERSION}') AND ${SHOP_PROCESSING_ENABLED_FN}(${TENANT_CONTEXT_HELPER_FN}())) THEN ${TENANT_CONTEXT_HELPER_FN}() ELSE NULL END AS "case"))`;
+}
+
+/**
+ * The predicate every merchant policy carried before the tenant checks moved
+ * into one sub-select. It allows exactly the same rows but calls its functions
+ * once per row. A database still on it is waiting for enforcement apply, which
+ * is not tampering.
+ */
+function supersededTenantPredicateSql(): string {
+  return `(${quoteBare("shopId")} IS NOT NULL) AND (${quoteBare("shopId")} = ${TENANT_CONTEXT_HELPER_FN}()) AND (${TENANT_CONTEXT_VERSION_FN}() = '${ENFORCEMENT_CONTEXT_VERSION}') AND ${SHOP_PROCESSING_ENABLED_FN}(${quoteBare("shopId")})`;
 }
 
 function quoteBare(ident: string): string {
@@ -64,6 +76,10 @@ export function normalizeCatalogExpr(expr: string | null | undefined): string | 
 
 export function expectedNormalizedTenantPredicate(): string {
   return normalizeCatalogExpr(expectedTenantPredicateSql())!;
+}
+
+export function supersededNormalizedTenantPredicate(): string {
+  return normalizeCatalogExpr(supersededTenantPredicateSql())!;
 }
 
 /** PostgreSQL confdeltype / confupdtype letter → action name. */
