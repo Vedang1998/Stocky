@@ -672,6 +672,17 @@ describe("something deleted in Shopify", () => {
         items: 2,
         levels: 2,
       });
+
+      // What is gone is no longer in question, and not asked for again.
+      const { evidence } = await reconcileCatalogDiagnostics(
+        authority,
+        "catalog",
+      );
+      expect(evidence.absenceCandidateCount).toBe(0);
+      const asked = shopify.queries.length;
+      await sync("run-2");
+      await settle("run-2");
+      expect(shopify.queries.length).toBe(asked);
     });
 
     it("is found by the next sync when the webhook came before Shopify was done", async () => {
@@ -692,7 +703,7 @@ describe("something deleted in Shopify", () => {
       shopify.variants.delete(1);
       await webhook("products/update", { id: 1 });
       await settle("run-1");
-      expect(await listed(11, 21)).toEqual([11, 21]);
+      expect((await states("ABSENT")).products).toBe(0);
       await sync("run-2");
       await settle("run-2");
       expect(await listed(11, 21)).toEqual([21]);
@@ -852,6 +863,27 @@ describe("something deleted in Shopify", () => {
         ]);
       });
 
+      it("keeps the product while its variants wait", async () => {
+        await product(1, [11, 12, 13]);
+        // Two of the items were read after the sync began: they stay below
+        // the limit.
+        await prisma.shopifyInventoryItemFact.updateMany({
+          where: { id: { in: ["12", "13"] } },
+          data: {
+            existenceRequestGen: 1_000_000n,
+            existenceResponseGen: 1_000_001n,
+          },
+        });
+        shopify.variants.delete(1);
+        await sync("run-1", LIMIT);
+        await settle("run-1");
+        expect(await states("ABSENT")).toMatchObject({
+          products: 0,
+          variants: 0,
+          items: 0,
+        });
+      });
+
       it.each([
         ["the second sync follows within the hour", { hour: 1 }],
         ["the first sync did not succeed", { firstFailed: true }],
@@ -974,9 +1006,21 @@ describe("something deleted in Shopify", () => {
       expect(await listed(11)).toEqual([]);
 
       shopify.variants.set(1, variants);
+      const before = shopify.queries.length;
       await sync("run-1");
       await settle("run-1");
       expect(await listed(11)).toEqual([11]);
+      // The product first, so that no variant is there without it.
+      expect(
+        shopify.queries
+          .slice(before)
+          .filter((name) => /Product(Variant)?$/.test(name)),
+      ).toEqual([
+        "CatalogFactProduct",
+        "CatalogFactProduct",
+        "CatalogFactProductVariant",
+        "CatalogFactProductVariant",
+      ]);
     });
 
     it("is not read again when it was deleted after the sync had seen it", async () => {
