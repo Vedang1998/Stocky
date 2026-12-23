@@ -825,7 +825,7 @@ describe("purchase-order pages", () => {
         expect(
           failed(await submit(po.id, { intent: "markSent", version: raised.version })).error,
         ).toBe(NEEDS_APPROVAL_MESSAGE);
-        expect(failed(await approve(po.id, shopA())).error).toMatch(/^You raised/);
+        expect(failed(await approve(po.id, shopA())).error).toMatch(/^You created or raised/);
 
         succeeded(await approve(po.id));
         expect(await deliver(po, "raised-2")).toMatchObject({ ok: true });
@@ -978,7 +978,7 @@ describe("purchase-order pages", () => {
       succeeded(await saveLine(await current(po.id), "40"));
       await moveDate(po.id, "2026-12-02", MANAGER);
       expect(await deliver(po, "two-people-1")).toMatchObject({ ok: false });
-      expect(failed(await approve(po.id, shopA())).error).toMatch(/^You raised/);
+      expect(failed(await approve(po.id, shopA())).error).toMatch(/^You created or raised/);
       succeeded(await approve(po.id));
       expect(await deliver(po, "two-people-2")).toMatchObject({ ok: true });
     });
@@ -988,12 +988,29 @@ describe("purchase-order pages", () => {
       const po = await purchaseOrder({ ordered: true });
       succeeded(await saveLine(po, "11"));
       succeeded(await saveLine(await current(po.id), "40", asManager()));
-      expect(failed(await approve(po.id)).error).toMatch(/^You raised/);
+      expect(failed(await approve(po.id)).error).toMatch(/^You created or raised/);
       succeeded(await approve(po.id, shopA()));
       expect(await prisma.purchaseOrder.findUniqueOrThrow({ where: { id: po.id } })).toMatchObject({
         approvedByUserId: "42",
         approvalRequired: false,
       });
+    });
+
+    it("still refuses the creator after a colleague raises an order that was already waiting (R266-14)", async () => {
+      const po = await purchaseOrder();
+      succeeded(await submit(po.id, { intent: "markSent", version: po.version }));
+      await requireApproval();
+      expect(failed(await approve(po.id, shopA())).error).toMatch(/^You created/);
+
+      succeeded(await saveLine(await current(po.id), "40", asManager()));
+      for (const context of [shopA(), asManager()]) {
+        expect(failed(await approve(po.id, context)).error).toMatch(/^You created or raised/);
+      }
+      succeeded(await approve(po.id, shopA({ type: "STAFF", id: "88" })));
+
+      // Approved, so only a later raise is up for approval now.
+      succeeded(await saveLine(await current(po.id), "41", asManager()));
+      succeeded(await approve(po.id, shopA()));
     });
 
     it("does not ask again for a raise under the minimum once the order was approved (R266-11)", async () => {

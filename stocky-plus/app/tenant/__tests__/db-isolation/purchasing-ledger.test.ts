@@ -474,6 +474,32 @@ describe("purchasing ledger", () => {
       expect(await migrationPrisma.purchaseOrder.count()).toBe(2);
     });
 
+    it("makes a new order from the same worksheet rows when the earlier one is cancelled (R388-1)", async () => {
+      const supplierId = await acme();
+      const lines = [{ variantGid: WIDGET, quantity: 3 }];
+      const cancelledWithKey = async (creationKey: string) => {
+        const { id } = await draft(supplierId, lines, { creationKey });
+        // As orders cancelled before cancelling cleared the key.
+        await migrationPrisma.purchaseOrder.update({ where: { id }, data: { status: "CANCELLED" } });
+        return id;
+      };
+
+      const earlier = await cancelledWithKey("replenishment:run-3:acme");
+      const racing = await Promise.all([
+        draft(supplierId, lines, { creationKey: "replenishment:run-3:acme" }),
+        draft(supplierId, lines, { creationKey: "replenishment:run-3:acme" }),
+      ]);
+      expect(racing[0]!.id).toBe(racing[1]!.id);
+      expect(racing[0]!.id).not.toBe(earlier);
+
+      // The same file again still finds the order it made.
+      const fromFile = await cancelledWithKey("file-po:abc");
+      expect(await draft(supplierId, lines, { creationKey: "file-po:abc" })).toMatchObject({
+        id: fromFile,
+        created: false,
+      });
+    });
+
     it("prices lines from the volume tier, then supplier cost, then Shopify cost", async () => {
       const supplierId = await acme();
       await saveSupplierProduct(dbA, STAFF, supplierId, productTerms({ packSize: 6 }));

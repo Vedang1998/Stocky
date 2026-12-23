@@ -169,6 +169,11 @@ export function isApproved(po: Pick<PurchaseOrderRecord, "version" | "approvedVe
   return po.approvedVersion === po.version;
 }
 
+/** Whether the order needs an approval it does not have. */
+export function awaitsApproval(po: PurchaseOrderRecord, policy: ApprovalPolicy): boolean {
+  return needsApproval(po, policy) && !isApproved(po);
+}
+
 /**
  * Whether a change raised what the shop spends: more units still ordered, a
  * new line, a higher cost, a higher total, or a different or dearer currency.
@@ -230,7 +235,8 @@ export async function recheckApproval(
       const policy = await getApprovalPolicy(tx);
       if (policy.required && reachesMinimum(after, policy)) {
         data.approvalRequired = true;
-        effect.approvalAsked = true;
+        // An order that was already waiting has its earlier authors still.
+        if (!awaitsApproval(before, policy)) effect.approvalAsked = true;
       }
     }
   } else if (placed && isApproved(before) && !isApproved(after)) {
@@ -280,7 +286,8 @@ function changesOrder(event: PurchasingEventRecord): boolean {
  * The staff IDs behind what is being approved.
  *
  * - An order raised after it was sent or ordered: whoever raised it, from the
- *   change that asked for the approval on. What was placed before is settled.
+ *   change that asked for the approval on. What was placed before is settled,
+ *   unless the order was already waiting for an approval then.
  * - Any other order: everyone who changed it since it was last approved and,
  *   until a first approval, its creator. What was approved has had its second
  *   person.
@@ -315,7 +322,7 @@ export function approvalDenial(
   }
   if (authors.has(actor.id)) {
     if (po.approvalRequired) {
-      return "You raised this purchase order, so someone who did not raise it has to approve it. If everyone did, approvals can be turned off under Purchase order settings.";
+      return "You created or raised this purchase order, so someone who did neither has to approve it. If everyone did, approvals can be turned off under Purchase order settings.";
     }
     return actor.id === po.createdByUserId
       ? "You created this purchase order, so another staff member has to approve it."
