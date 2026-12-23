@@ -85,7 +85,11 @@ export function ActionFeedback({
   if (error) {
     const hidden = details.length - MAX_DETAILS_SHOWN;
     return (
-      <div ref={errorBox} tabIndex={-1} style={{ outline: "none" }}>
+      <div
+        ref={errorBox}
+        tabIndex={-1}
+        style={{ outline: "none", paddingBlockEnd: "16px" }}
+      >
         <s-banner tone="critical" heading={errorHeading}>
           <s-paragraph>{error}</s-paragraph>
           {(problems.length > 0 || details.length > 0) && (

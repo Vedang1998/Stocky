@@ -120,7 +120,10 @@ describe("revealFeedback", () => {
   });
 
   it("wraps only a refusal in a focus target, not a success or a quiet page", () => {
-    expect(render({ error: "No" })).toContain('tabindex="-1"');
+    const html = render({ error: "No" });
+    expect(html).toContain('tabindex="-1"');
+    // The wrapper keeps the 16 px the page puts under a banner.
+    expect(html).toContain("padding-block-end:16px");
     expect(render({ notice: "Saved" })).not.toContain("tabindex");
     expect(render(undefined)).toBe("");
   });
