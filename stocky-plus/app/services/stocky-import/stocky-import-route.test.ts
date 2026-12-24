@@ -13,6 +13,7 @@ import {
   UPLOAD_DEADLINE_MS,
   WAIT_PER_HELD,
 } from "./import-slot.server";
+import { renderRoute } from "../../test-utils/render-route";
 
 const mocks = vi.hoisted(() => ({
   authenticate: vi.fn(),
@@ -22,7 +23,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock("../../shopify.server", () => ({ authenticate: { admin: mocks.authenticate } }));
 vi.mock("../purchasing/upload-context.server", () => ({ requireUploadContext: mocks.context }));
 
-const { action } = await import("../../routes/app.stocky-import");
+const { action, default: StockyImport } = await import("../../routes/app.stocky-import");
 
 const signedIn = (shop: string) => ({ session: { shop }, admin: {} });
 
@@ -51,6 +52,24 @@ afterEach(() => {
 });
 
 describe("Stocky import page action", () => {
+  it("sends its buttons switched on when the page is opened directly or refreshed", async () => {
+    const buttons = async (planActive: boolean) => {
+      const html = await renderRoute(StockyImport, {
+        planActive,
+        planEnded: !planActive,
+        overLimit: null,
+      });
+      const label = (tag: string) => tag.slice(tag.indexOf(">") + 1);
+      const tags = html.match(/<s-button\b[^>]*>(?:Check file|Import)(?=<)/g) ?? [];
+      return Object.fromEntries(
+        tags.map((tag) => [label(tag), / disabled="([^"]*)"/.exec(tag)?.[1] ?? null]),
+      );
+    };
+    // A Polaris element takes disabled="false" for disabled.
+    expect(await buttons(true)).toEqual({ "Check file": null, Import: null });
+    expect(await buttons(false)).toEqual({ "Check file": null, Import: "true" });
+  });
+
   it("signs in first and refuses a second upload while one is being read", async () => {
     mocks.authenticate.mockResolvedValueOnce(signedIn("a.myshopify.com"));
     mocks.authenticate.mockResolvedValueOnce(signedIn("b.myshopify.com"));

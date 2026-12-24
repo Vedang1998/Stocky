@@ -48,7 +48,7 @@ const shownAfter = async (label) => {
   const before = sent.length;
   press(label);
   press(label);
-  await until(() => sent.length > before && button(label).getAttribute("disabled") === "false");
+  await until(() => sent.length > before && !button(label).hasAttribute("disabled"));
   return banner();
 };
 
@@ -119,7 +119,7 @@ it.each([
   expect(await runInBrowser(script, __dirname)).toEqual({
     atFirst: { off: ["true", "true"], waiting: "You can send a file again in 2 seconds" },
     later: { off: ["true", "true"], waiting: "You can send a file again in 1 second" },
-    after: { off: ["false", "false"], waiting: null },
+    after: { off: [null, null], waiting: null },
     intents: ["check", "import"],
   });
 }, 90_000);

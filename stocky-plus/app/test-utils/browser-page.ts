@@ -49,7 +49,8 @@ const withoutServerModules: Plugin = {
  * Shopify's `s-button` as far as forms go. A press lands on a button in its
  * shadow root, and that one submits the form before the click reaches React's
  * `onClick`. `click()` on the `s-button` itself runs in the other order, so a
- * test must press `shadowRoot.querySelector("button")`. Checked against
+ * test must press `shadowRoot.querySelector("button")`. Any `disabled`
+ * attribute, "false" too, turns it off. Checked against
  * https://cdn.shopify.com/shopifycloud/polaris.js on 2026-12-24.
  */
 const S_BUTTON = `
@@ -59,7 +60,7 @@ customElements.define("s-button", class extends HTMLElement {
     const inner = document.createElement("button");
     inner.append(document.createElement("slot"));
     inner.addEventListener("click", (event) => {
-      if (!["false", null].includes(this.getAttribute("disabled"))) event.stopPropagation();
+      if (this.hasAttribute("disabled")) event.stopPropagation();
       else if (this.getAttribute("type") === "submit") this.closest("form")?.requestSubmit();
     });
     this.attachShadow({ mode: "open" }).append(inner);
