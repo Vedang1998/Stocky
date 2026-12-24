@@ -1820,18 +1820,22 @@ describe("purchase-order receiving", () => {
       type Call = { id: string; cost: string };
       let calls: Call[];
       let refuse: string | null;
+      let failWith: string | null = null;
       const admin = {
         graphql: async (_query: string, options?: { variables?: Record<string, unknown> }) => {
           const variables = options!.variables as { id: string; input: { cost: string } };
           calls.push({ id: variables.id, cost: variables.input.cost });
           return {
-            json: async () => ({
-              data: {
-                inventoryItemUpdate: refuse
-                  ? { inventoryItem: null, userErrors: [{ field: ["cost"], message: refuse }] }
-                  : { inventoryItem: { id: variables.id }, userErrors: [] },
-              },
-            }),
+            json: async () =>
+              failWith
+                ? { errors: [{ message: failWith }] }
+                : {
+                    data: {
+                      inventoryItemUpdate: refuse
+                        ? { inventoryItem: null, userErrors: [{ field: ["cost"], message: refuse }] }
+                        : { inventoryItem: { id: variables.id }, userErrors: [] },
+                    },
+                  },
           };
         },
       };
@@ -1850,6 +1854,7 @@ describe("purchase-order receiving", () => {
       beforeEach(() => {
         calls = [];
         refuse = null;
+        failWith = null;
       });
 
       afterEach(async () => {
@@ -1914,6 +1919,24 @@ describe("purchase-order receiving", () => {
         expect(await pushAverageCosts(dbA, admin)).toEqual({ sent: 1, failed: 0, left: 0 });
         expect(await row()).toMatchObject({ shopifyCostPending: false, shopifyCostError: null });
         expect(await costSyncBacklog(dbA)).toEqual({ pending: 0, failing: 0 });
+      });
+
+      it("keeps Shopify's own reason when the whole request is refused, and does not claim it was not sent", async () => {
+        process.env.FEATURE_COST_SYNC = "true";
+        await saveCostSyncSetting(dbA, true);
+        const po = await orderedAt("8", 5);
+        failWith = "Access denied for inventoryItemUpdate field. Required access: write_inventory";
+
+        const result = await receiveWithAdmin(po.id, po.lineId, 5);
+
+        expect(result.complete).toBe(true);
+        const stored = await row();
+        expect(stored).toMatchObject({ shopifyCostPending: true });
+        expect(stored?.shopifyCostError).toContain("Required access: write_inventory");
+        expect(stored?.shopifyCostError).not.toMatch(/could not be reached|not sent/);
+
+        failWith = null;
+        expect(await pushAverageCosts(dbA, admin)).toEqual({ sent: 1, failed: 0, left: 0 });
       });
 
       it("sends again when a receipt moved the average while an older figure was on its way (R255-5)", async () => {

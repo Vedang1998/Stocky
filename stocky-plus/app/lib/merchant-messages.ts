@@ -19,13 +19,19 @@ export function costRefusedMessage(shopifyMessages: readonly string[]): string {
 export const COST_NOT_CONFIRMED =
   "Shopify did not confirm this cost. Send it again in a moment.";
 
-/** The request to Shopify did not complete. */
-export const COST_UNREACHABLE =
-  "Shopify could not be reached, so this cost was not sent. Send it again in a moment.";
+/**
+ * The send threw: Shopify did not answer, answered with an error of its own
+ * (for example a missing access right), or the answer was lost. The cost may
+ * or may not have arrived, so the text does not claim either.
+ */
+export function costSendFailedMessage(reason: string): string {
+  const detail = reason.trim();
+  return `The cost send did not finish${detail ? ` (${detail})` : ""}. Check the cost in Shopify, then send it again.`;
+}
 
 /** A lookup by link found nothing in the average-cost list. */
 export const AVERAGE_COST_NOT_FOUND =
-  "That product is not in your average costs. Go back to Average costs and search for it again.";
+  "That product is not in your average costs. Go back to Average costs and pick it from the list.";
 
 /** A saved level change from a link is gone or never existed. */
 export const LEVEL_SAVE_NOT_FOUND =
@@ -41,7 +47,7 @@ export function downloadFailureMessage(status: number): string {
     return "This report is not ready yet. Your store's time zone and currency are still being imported. Try again in a few minutes.";
   }
   if (status === 403) {
-    return "You do not have access to this download. Ask the store owner to check your permissions and your plan.";
+    return "Your plan does not include this download. Open Billing to see which plan does.";
   }
   return "The download could not be prepared. Try again in a moment. If it keeps failing, narrow the date range or contact ProPo support.";
 }

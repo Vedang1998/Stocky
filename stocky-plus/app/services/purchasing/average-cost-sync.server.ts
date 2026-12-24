@@ -11,8 +11,8 @@ import type { Prisma } from "@prisma/client";
 import { featureFlags } from "../../lib/feature-flags.server";
 import {
   COST_NOT_CONFIRMED,
-  COST_UNREACHABLE,
   costRefusedMessage,
+  costSendFailedMessage,
 } from "../../lib/merchant-messages";
 import { roundTo } from "../../lib/purchasing/decimal";
 import { getCostSyncSetting } from "../../lib/replenishment/settings.server";
@@ -150,8 +150,10 @@ export async function pushAverageCosts(
         : payload?.inventoryItem
           ? null
           : COST_NOT_CONFIRMED;
-    } catch {
-      error = COST_UNREACHABLE;
+    } catch (thrown) {
+      const reason = thrown instanceof Error ? thrown.message : String(thrown);
+      console.warn("[average-cost] the cost send did not finish", { itemGid, reason });
+      error = costSendFailedMessage(reason);
     }
     if (error) {
       await settle({ shopifyCostError: clip(error) });
