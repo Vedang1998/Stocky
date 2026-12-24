@@ -13,14 +13,15 @@ export function inactiveLocationMessage(subject = "That location"): string {
 }
 
 /**
- * A transfer needs two active locations. A store that really has one location
- * should be told to add a second in Shopify, not to sync, so the text says both
- * and leaves the merchant to know which applies.
+ * A transfer needs two active locations. With none synced, syncing is the first
+ * step for every store. With one, a store that really has one location cannot
+ * fix it by syncing, and a second location counts against the plan's location
+ * limit, so the plan is named before the new location.
  */
 export function needTwoLocationsMessage(activeCount: number, next: string): string {
-  const have =
-    activeCount === 0
-      ? "no active location is synced"
-      : "only one active location is synced";
-  return `A transfer moves stock between two locations, and ${have}. If your store has more locations, ${SYNC_CATALOG_HINT}, then ${next}. If it has only one, add a second location in Shopify first.`;
+  const sync = `choose ${SYNC_CATALOG_LABEL} on the Home page`;
+  if (activeCount === 0) {
+    return `A transfer moves stock between two locations, and no active location is synced yet. First ${sync}, even if your store has only one location, then ${next}.`;
+  }
+  return `A transfer moves stock between two locations, and only one active location is synced. If your store has more locations, ${sync}, then ${next}. If it has only one, check your plan in Billing before adding a second location in Shopify, because your plan limits how many locations you can use.`;
 }

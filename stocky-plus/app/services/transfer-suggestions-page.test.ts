@@ -470,7 +470,7 @@ describe("Suggested transfers: what the page shows", () => {
     const html = render({ locations: [LOCATIONS[0]] });
 
     expect(html).toContain("only one active location is synced");
-    expect(html).toContain("add a second location in Shopify first");
+    expect(html).toContain("check your plan in Billing before adding a second location");
     expect(html).not.toContain('name="to"');
   });
 

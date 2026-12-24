@@ -152,6 +152,19 @@ describe("ReportView empty states", () => {
     expect(out).not.toContain("Show the last 365 days");
   });
 
+  it("says there is nothing yet, not that the dates are wrong, once the widest range is chosen", () => {
+    const base = empty();
+    const out = html({
+      ...base,
+      request: {
+        ...base.request,
+        range: { ...base.request.range, preset: "last_365_days" },
+      },
+    });
+    expect(out).toContain("There is nothing to report yet.");
+    expect(out).not.toContain("match these dates");
+  });
+
   it("uses a report's own empty text", () => {
     const out = html(
       empty({

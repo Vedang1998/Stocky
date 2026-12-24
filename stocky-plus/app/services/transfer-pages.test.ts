@@ -613,7 +613,7 @@ describe("Transfers list", () => {
     const html = renderList({ locations: [LOCATIONS[0], LOCATIONS[2]] });
 
     expect(html).toContain("only one active location is synced");
-    expect(html).toContain("add a second location in Shopify first");
+    expect(html).toContain("check your plan in Billing before adding a second location");
     expect(page.formKeyHandlers.has("create")).toBe(false);
   });
 
