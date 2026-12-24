@@ -4,10 +4,11 @@ import { UNSAFE_ErrorResponseImpl as ErrorResponseImpl } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { describeRouteError } from "../lib/route-error";
 import type { TenantDb } from "../tenant/tenant-db.server";
-import type {
-  EntitlementSnapshot,
-  ShopEntitlements,
-  SubscriptionRecord,
+import {
+  NO_PLAN_SNAPSHOT,
+  type EntitlementSnapshot,
+  type ShopEntitlements,
+  type SubscriptionRecord,
 } from "./entitlements";
 import {
   ENDED_PLAN_READ_PAUSE_MS,
@@ -365,6 +366,7 @@ describe("requireActivePlanSnapshot", () => {
           subscriptionPlan: "growth",
           subscriptionEndsAt: null,
           trialEndsAt: null,
+          hadPlan: true,
         },
       });
     });
@@ -384,6 +386,7 @@ describe("requireActivePlanSnapshot", () => {
           subscriptionPlan: null,
           subscriptionEndsAt: null,
           trialEndsAt: null,
+          hadPlan: true,
         },
       });
     });
@@ -1018,7 +1021,7 @@ describe("persistEntitlementSnapshot", () => {
     await persistEntitlementSnapshot(db, snapshot);
 
     expect(shopSettings.create).toHaveBeenCalledWith({
-      data: { shop: SHOP_DOMAIN, ...snapshot },
+      data: { shop: SHOP_DOMAIN, ...snapshot, hadPlan: true },
     });
     expect(shopSettings.update).not.toHaveBeenCalled();
   });
@@ -1034,9 +1037,31 @@ describe("persistEntitlementSnapshot", () => {
 
     expect(shopSettings.update).toHaveBeenCalledWith({
       where: { shop: SHOP_DOMAIN },
-      data: snapshot,
+      data: { ...snapshot, hadPlan: true },
     });
     expect(shopSettings.create).not.toHaveBeenCalled();
+  });
+
+  it("remembers that a plan which has ended was there (hadPlan)", async () => {
+    // Stored before `hadPlan` existed, so the row itself does not say so.
+    const { db, shopSettings } = fakeDb({
+      findUnique: vi.fn(async () => ({ ...snapshot })),
+    });
+    await persistEntitlementSnapshot(db, NO_PLAN_SNAPSHOT);
+
+    expect(shopSettings.update).toHaveBeenCalledWith({
+      where: { shop: SHOP_DOMAIN },
+      data: { ...NO_PLAN_SNAPSHOT, hadPlan: true },
+    });
+  });
+
+  it("does not claim a plan for a shop that never had one", async () => {
+    const { db, shopSettings } = fakeDb({});
+    await persistEntitlementSnapshot(db, NO_PLAN_SNAPSHOT);
+
+    expect(shopSettings.create).toHaveBeenCalledWith({
+      data: { shop: SHOP_DOMAIN, ...NO_PLAN_SNAPSHOT },
+    });
   });
 
   it("writes nothing when the stored snapshot is already current", async () => {
@@ -1063,7 +1088,7 @@ describe("persistEntitlementSnapshot", () => {
     expect(shopSettings.update).toHaveBeenCalledTimes(1);
     expect(shopSettings.update).toHaveBeenCalledWith({
       where: { shop: SHOP_DOMAIN },
-      data: snapshot,
+      data: { ...snapshot, hadPlan: true },
     });
   });
 
@@ -1182,6 +1207,7 @@ describe("getShopEntitlements", () => {
         subscriptionPlan: "growth",
         subscriptionEndsAt: null,
         trialEndsAt: null,
+        hadPlan: true,
       },
     });
   });
@@ -1205,7 +1231,11 @@ describe("getShopEntitlements", () => {
       // Created 1 Nov with 14 trial days.
       expect(shopSettings.update).toHaveBeenLastCalledWith({
         where: { shop: SHOP_DOMAIN },
-        data: { ...stored, trialEndsAt: new Date("2026-11-15T00:00:00Z") },
+        data: {
+          ...stored,
+          trialEndsAt: new Date("2026-11-15T00:00:00Z"),
+          hadPlan: true,
+        },
       });
 
       stored.trialEndsAt = new Date("2026-11-15T00:00:00Z");
@@ -1213,7 +1243,7 @@ describe("getShopEntitlements", () => {
       await getShopEntitlements({ admin, db });
       expect(shopSettings.update).toHaveBeenLastCalledWith({
         where: { shop: SHOP_DOMAIN },
-        data: { ...stored, trialEndsAt: null },
+        data: { ...stored, trialEndsAt: null, hadPlan: true },
       });
     } finally {
       vi.useRealTimers();
@@ -1260,6 +1290,7 @@ describe("getShopEntitlements", () => {
         subscriptionPlan: null,
         subscriptionEndsAt: null,
         trialEndsAt: null,
+        hadPlan: true,
       },
     });
   });
@@ -1332,6 +1363,9 @@ describe("refreshPlanSnapshotAfterAuth", () => {
     trialEndsAt: null,
   };
 
+  /** As stored once the shop has had a plan. */
+  const HAD_PLAN = { hadPlan: true };
+
   /** A settings row that remembers what was written to it, in order. */
   function storedPlan(initial: typeof GROWTH | typeof NO_PLAN) {
     let row: EntitlementSnapshot = { ...initial };
@@ -1368,7 +1402,10 @@ describe("refreshPlanSnapshotAfterAuth", () => {
 
     // Cleared before the read, so a parallel request cannot pass the gate on
     // the old plan while Shopify is being read; the read then restores it.
-    expect(plan.writes).toEqual([NO_PLAN, GROWTH]);
+    expect(plan.writes).toEqual([
+      { ...NO_PLAN, ...HAD_PLAN },
+      { ...GROWTH, ...HAD_PLAN },
+    ]);
   });
 
   it("leaves a reactivated shop without a plan when Shopify lists none", async () => {
@@ -1379,7 +1416,7 @@ describe("refreshPlanSnapshotAfterAuth", () => {
       reactivated: true,
     });
 
-    expect(plan.current()).toEqual(NO_PLAN);
+    expect(plan.current()).toEqual({ ...NO_PLAN, ...HAD_PLAN });
   });
 
   it("keeps an active plan on an ordinary login without writing", async () => {
@@ -1404,7 +1441,7 @@ describe("refreshPlanSnapshotAfterAuth", () => {
       }),
     ).resolves.toBeUndefined();
 
-    expect(plan.current()).toEqual(NO_PLAN);
+    expect(plan.current()).toEqual({ ...NO_PLAN, ...HAD_PLAN });
     const logged = JSON.stringify(error.mock.calls);
     expect(logged).toContain("Shopify unavailable");
     expect(logged).toContain(SHOP_ID);
@@ -1440,7 +1477,7 @@ describe("refreshPlanSnapshotAfterAuth", () => {
     });
 
     expect(admin.graphql).toHaveBeenCalledTimes(2);
-    expect(plan.current()).toEqual(GROWTH);
+    expect(plan.current()).toEqual({ ...GROWTH, ...HAD_PLAN });
   });
 
   it("gives up on a read that does not answer in time", async () => {
@@ -1459,7 +1496,7 @@ describe("refreshPlanSnapshotAfterAuth", () => {
 
     await expect(done).resolves.toBeUndefined();
     expect(admin.graphql).toHaveBeenCalledTimes(2);
-    expect(plan.current()).toEqual(NO_PLAN);
+    expect(plan.current()).toEqual({ ...NO_PLAN, ...HAD_PLAN });
   });
 
   it("logs the HTTP status the Shopify library throws", async () => {

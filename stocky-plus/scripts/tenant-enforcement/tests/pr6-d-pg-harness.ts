@@ -392,9 +392,16 @@ export function createOrderFactsAdmin(input: {
         let listed = input.listed ?? [];
         if (input.filterListedByQuery) {
           const processed = /processed_at:>='([^']+)'/.exec(rawQuery)?.[1];
+          const processedBefore = /processed_at:<'([^']+)'/.exec(rawQuery)?.[1];
           const updated = /updated_at:>='([^']+)'/.exec(rawQuery)?.[1];
           listed = listed.filter((row) => {
             if (processed && (row.processedAt ?? row.createdAt ?? "") < processed) {
+              return false;
+            }
+            if (
+              processedBefore &&
+              (row.processedAt ?? row.createdAt ?? "") >= processedBefore
+            ) {
               return false;
             }
             if (updated && row.updatedAt < updated) return false;

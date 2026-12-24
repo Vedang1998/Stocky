@@ -45,6 +45,7 @@ describe("Home sync controls without an active plan", () => {
       "Shopify sync card",
       (locked: boolean) =>
         createElement(SyncStatus, {
+          orderHistory: null,
           status,
           now: 0,
           submitting: false,
@@ -63,6 +64,7 @@ describe("Home sync controls without an active plan", () => {
   it("tells the merchant that starting a sync needs a plan", () => {
     const html = render(
       createElement(SyncStatus, {
+          orderHistory: null,
         status,
         now: 0,
         submitting: false,

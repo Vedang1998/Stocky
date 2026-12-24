@@ -11,10 +11,10 @@ import {
 } from "../job-envelope.server";
 import { resolveTenantJobContextV3 } from "../../sync/envelope-v3.server";
 import {
-  enqueueAbcAnalysisForShop,
   enqueueCatalogSync,
   getCronQueue,
   CRON_QUEUE,
+  removeRetiredAbcSchedule,
   requireRedisUrl,
 } from "../../jobs/queue.server";
 import { TenantAuthorityError } from "../errors";
@@ -159,18 +159,18 @@ describe("tenant queue/Redis envelope integration (C-03)", () => {
       source: "verified_job",
     });
     await Promise.all([
-      enqueueAbcAnalysisForShop(authA()),
-      enqueueAbcAnalysisForShop(authB),
+      enqueueCatalogSync(authA()),
+      enqueueCatalogSync(authB),
     ]);
     const queue = getCronQueue();
     const jobs = await queue.getJobs(["waiting", "delayed"]);
-    const shopJobs = jobs.filter((j) => j.name === "abc-analysis-shop");
+    const shopJobs = jobs.filter((j) => j.name === "catalog-sync");
     expect(shopJobs.length).toBeGreaterThanOrEqual(2);
     const contexts = await Promise.all(
       shopJobs.map((j) => {
         const data = j.data as { tenant: unknown; durableJobId?: string };
         return resolveTenantJobContextV3(data.tenant, {
-          expectedJobNameOrTopic: "abc-analysis-shop",
+          expectedJobNameOrTopic: "catalog-sync",
           expectedDurableJobId: data.durableJobId,
         });
       }),
@@ -178,5 +178,25 @@ describe("tenant queue/Redis envelope integration (C-03)", () => {
     const ids = new Set(contexts.map((c) => c.tenant.shopId));
     expect(ids.has(shopAId)).toBe(true);
     expect(ids.has(shopBId)).toBe(true);
+  });
+
+  it("removes the weekly ABC schedule older workers left in Redis", async () => {
+    const queue = getCronQueue();
+    // Exactly what scheduleAbcAnalysisCron did before the job was retired.
+    await queue.add(
+      "abc-analysis",
+      {},
+      { repeat: { pattern: "0 2 * * 0" }, jobId: "weekly-abc-analysis" },
+    );
+    await queue.add("catalog-sync-unrelated", {}, { repeat: { every: 60_000 } });
+    expect(await queue.getRepeatableJobs()).toHaveLength(2);
+
+    await removeRetiredAbcSchedule();
+    await removeRetiredAbcSchedule();
+
+    const left = await queue.getRepeatableJobs();
+    expect(left.map((r) => r.name)).toEqual(["catalog-sync-unrelated"]);
+    const delayed = await queue.getJobs(["delayed", "waiting"]);
+    expect(delayed.filter((j) => j.name === "abc-analysis")).toHaveLength(0);
   });
 });

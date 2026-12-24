@@ -29,6 +29,8 @@ export const featureFlags = {
    * remains DEFAULT OFF through F3.
    */
   pr5AbsenceTombstone: () => envFlag("FEATURE_PR5_ABSENCE_TOMBSTONE"),
+  /** "Cancel plan" in Billing and the save offer, whose credits cost money */
+  saveOffer: () => envFlag("FEATURE_SAVE_OFFER"),
 } as const;
 
 export type InventoryWriteCapability =

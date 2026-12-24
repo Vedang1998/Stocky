@@ -138,6 +138,15 @@ describe("findMissingRuntimeFiles", () => {
     ).toEqual([]);
   });
 
+  it("asks about a module that can load a file without an import (R365-2)", async () => {
+    expect(
+      await problems({
+        "app/worker.ts":
+          'import { createRequire } from "node:module"; console.log(createRequire("/app/")("./types/schema.json"));',
+      }),
+    ).toEqual([expect.stringMatching(/^app\/worker\.ts uses the disk/)]);
+  });
+
   it("names a listed module that does not read the disk any more", async () => {
     expect(
       await problems(

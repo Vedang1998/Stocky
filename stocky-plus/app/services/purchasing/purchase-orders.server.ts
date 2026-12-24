@@ -38,9 +38,8 @@ import {
   PurchasingError,
 } from "./errors";
 import {
+  awaitsApproval,
   getApprovalPolicy,
-  isApproved,
-  needsApproval,
   NEEDS_APPROVAL_MESSAGE,
   recheckApproval,
 } from "./approvals.server";
@@ -438,7 +437,11 @@ async function nextSequence(tx: TenantDb): Promise<number> {
   return Math.max(FIRST_PO_SEQUENCE - 1, result._max.poSequence ?? 0) + 1;
 }
 
-async function findByCreationKey(
+/** Orders made from a worksheet: ordering the same rows again repeats the key. */
+const isWorksheetKey = (creationKey: string) => creationKey.startsWith("replenishment:");
+
+/** The order made earlier under this key. A cancelled worksheet order gives its key up. */
+async function reuseByCreationKey(
   db: TenantDb,
   creationKey: string,
 ): Promise<CreateDraftResult | null> {
@@ -447,6 +450,14 @@ async function findByCreationKey(
     include: { supplier: true, lineItems: true, charges: true },
   });
   if (!po) return null;
+  if (po.status === "CANCELLED" && isWorksheetKey(creationKey)) {
+    // Cancelled before cancelling cleared the key.
+    await db.purchaseOrder.updateMany({
+      where: { id: po.id, status: "CANCELLED" },
+      data: { creationKey: null },
+    });
+    return null;
+  }
   return {
     id: po.id,
     poNumber: po.poNumber ?? po.id,
@@ -544,7 +555,7 @@ export async function createPurchaseOrderDraft(
   }
   const lines = mergeDraftLines(input.lines ?? []);
   if (creationKey !== null) {
-    const existing = await findByCreationKey(db, creationKey);
+    const existing = await reuseByCreationKey(db, creationKey);
     if (existing) return existing;
   }
 
@@ -640,7 +651,7 @@ export async function createPurchaseOrderDraft(
       // purchase order created at the same moment.
       if (!isUniqueViolation(error)) throw error;
       if (creationKey !== null) {
-        const existing = await findByCreationKey(db, creationKey);
+        const existing = await reuseByCreationKey(db, creationKey);
         if (existing) return existing;
       }
     }
@@ -1162,7 +1173,7 @@ export async function transitionPurchaseOrder(
           "Add at least one product before sending or ordering.",
         );
       }
-      if (needsApproval(po, await getApprovalPolicy(tx)) && !isApproved(po)) {
+      if (awaitsApproval(po, await getApprovalPolicy(tx))) {
         throw new PurchasingError("invalid_state", NEEDS_APPROVAL_MESSAGE);
       }
       // A duplicate or an old draft can point at a location closed since.
@@ -1180,7 +1191,7 @@ export async function transitionPurchaseOrder(
       data.cancelledAt = now;
       await releaseForecastRows(tx, po.id);
       // Ordering the same rows again must make a new order, not find this one.
-      if (po.creationKey?.startsWith("replenishment:")) data.creationKey = null;
+      if (po.creationKey && isWorksheetKey(po.creationKey)) data.creationKey = null;
     }
     if (action === "close") data.closedAt = now;
     if (action === "archive") data.archivedAt = now;

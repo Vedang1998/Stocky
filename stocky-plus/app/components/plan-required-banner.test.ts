@@ -23,6 +23,20 @@ describe("PlanRequiredBanner", () => {
     expect(html).not.toContain(PLAN_ENDED_MESSAGE);
   });
 
+  it("tells a shop that had a plan that it has ended, and that its records stay", () => {
+    const html = renderToStaticMarkup(
+      createElement(PlanRequiredBanner, {
+        records: "Stocktakes",
+        lapsed: true,
+      }),
+    );
+    expect(html).toContain("Your ProPo plan has ended");
+    expect(html).toContain("Stocktakes can still be viewed and exported.");
+    expect(html).toContain(
+      '<s-link href="/app/billing">Choose a plan</s-link>',
+    );
+  });
+
   it("tells a shop whose plan ended that it ended and sends it to Billing", () => {
     const html = render(true);
     expect(html).toContain("Your ProPo plan&#x27;s end date has passed");

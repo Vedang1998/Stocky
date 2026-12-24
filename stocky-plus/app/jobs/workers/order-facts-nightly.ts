@@ -1,7 +1,11 @@
 import {
+  enqueueOrderFactsHistory,
   enqueueOrderFactsReconcile,
   orderFactsImportSettled,
 } from "../queue.server";
+import { scheduleOrderHistoryImports } from "../../lib/order-facts/sync/history-schedule.server";
+import { readOrderHistoryState } from "../../lib/order-facts/sync/history-state";
+import { hasSkippedOrders } from "../../lib/order-facts/sync/skipped-orders";
 import {
   runNightlyOrderFactsReconcile,
   type NightlyReconcileSummary,
@@ -26,14 +30,24 @@ export function resolveOrderReconcileCheckIntervalMs(
 }
 
 export const runNightlyOrderReconcilePass =
-  (): Promise<NightlyReconcileSummary> =>
-    runNightlyOrderFactsReconcile({
+  async (): Promise<NightlyReconcileSummary> => {
+    const summary = await runNightlyOrderFactsReconcile({
       planShops: planPerShopSchedulerJobs,
       readTimeZone: async (tenant) =>
         (await readShopReportingProfile(tenant)).ianaTimezone ?? null,
       importSettled: orderFactsImportSettled,
       enqueue: enqueueOrderFactsReconcile,
     });
+    const imports = await scheduleOrderHistoryImports({
+      planShops: planPerShopSchedulerJobs,
+      readState: readOrderHistoryState,
+      hasSkippedOrders,
+      importSettled: orderFactsImportSettled,
+      enqueue: enqueueOrderFactsHistory,
+    });
+    if (imports > 0) console.log(`Order history import: ${imports} shop(s) queued`);
+    return summary;
+  };
 
 /**
  * Looks at every shop on each pass and creates the nightly order-history
@@ -48,7 +62,7 @@ export function startNightlyOrderReconcileLoop(
   const intervalMs = resolveOrderReconcileCheckIntervalMs(env);
   if (intervalMs === 0) {
     console.warn(
-      "Nightly order reconcile is off (STOCKY_ORDER_RECONCILE_CHECK_INTERVAL_MS=0): webhooks Shopify did not deliver are not healed",
+      "Nightly order reconcile is off (STOCKY_ORDER_RECONCILE_CHECK_INTERVAL_MS=0): webhooks Shopify did not deliver are not healed, and orders older than the import at install are not filled in",
     );
     return null;
   }

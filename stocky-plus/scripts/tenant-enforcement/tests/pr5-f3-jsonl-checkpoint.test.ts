@@ -3,20 +3,20 @@ import type { PrismaClient } from "@prisma/client";
 import type { CatalogAdminReadClient } from "../../../app/lib/catalog-facts/admin-read";
 import { CATALOG_BULK_QUERY_NO_UNIT_COST } from "../../../app/lib/catalog-facts/admin-read";
 import {
-  BULK_POLL_MAX_ATTEMPTS,
   BULK_POLL_WALL_CLOCK_MAX_MS,
   runCatalogFactsSyncStep,
 } from "../../../app/jobs/workers/catalog-facts/catalog-sync";
 import {
   acknowledgeJsonlBatch,
+  assertPolledBulkOperationMatches,
   attachBulkOperationGid,
+  BULK_POLL_MAX_ATTEMPTS,
   completeSyncRunAndCursor,
   fullSyncCursorValue,
   JsonlCheckpointError,
   markSyncRunPartialFailure,
   persistBulkCounts,
   persistBulkSubmitIntentAndFence,
-  assertPolledBulkOperationMatches,
 } from "../../../app/lib/catalog-facts/ingest/checkpoint";
 import { fingerprintBulkQuery } from "../../../app/lib/catalog-facts/ingest/bulk-operation-recovery";
 import { deriveIngestBatchId } from "../../../app/lib/catalog-facts/ingest/ingest-batch-id";
