@@ -259,8 +259,8 @@ export function readProductRows<Column extends string, Rest>(
   >;
   if (columns.variant === undefined) {
     // A column named just "Variant" usually holds a size or color. It is read
-    // as an ID when it holds nothing else, or when nothing else says which
-    // product a row is for.
+    // as an ID when most of its cells are IDs, or when nothing else says which
+    // product a row is for; a row with a mistyped one is then refused by name.
     const { bareVariant } = columnIndexes(header, BARE_VARIANT);
     const otherwiseNamed = columns.barcode !== undefined || columns.sku !== undefined;
     if (bareVariant !== undefined && (!otherwiseNamed || holdsVariantIds(body, bareVariant))) {
@@ -295,12 +295,13 @@ export function readProductRows<Column extends string, Rest>(
   return { rows, problems, columns };
 }
 
-/** True for an empty column too, which then names no product. */
+/** Whether most of the column's filled cells are variant IDs. */
 function holdsVariantIds(body: readonly string[][], column: number): boolean {
-  return body.every((record) => {
-    const value = (record[column] ?? "").trim();
-    return value === "" || LONG_ID.test(value) || isVariantGid(value);
-  });
+  const filled = body
+    .map((record) => (record[column] ?? "").trim())
+    .filter((value) => value !== "");
+  const ids = filled.filter((value) => LONG_ID.test(value) || isVariantGid(value));
+  return ids.length * 2 > filled.length;
 }
 
 function variantGidFrom(value: string): string | null {
@@ -403,7 +404,11 @@ export async function matchVariants(
   for (const ref of refs) {
     if (ref.variantGid) {
       if (live.has(ref.variantGid)) matched.set(ref.line, ref.variantGid);
-      else problems.push(`Row ${ref.line}: no product in this store has that variant ID.`);
+      else {
+        // Named, so a column of other numbers read as IDs can be recognized.
+        const id = ref.variantGid.slice(ref.variantGid.lastIndexOf("/") + 1);
+        problems.push(`Row ${ref.line}: no product in this store has variant ID ${id}.`);
+      }
       continue;
     }
     const [kind, code] = ref.barcode
