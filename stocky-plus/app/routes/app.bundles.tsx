@@ -1,63 +1,55 @@
 import type { ActionFunctionArgs, HeadersFunction, LoaderFunctionArgs } from "react-router";
 import { Form, useActionData, useLoaderData } from "react-router";
-import type { Prisma } from "@prisma/client";
 import { boundary } from "@shopify/shopify-app-react-router/server";
 import { requireActivePlanSnapshot } from "../billing/entitlements.server";
+import { listBundles } from "../lib/bundles/bundle-list.server";
 import {
   parseBundleComponentForm,
   type BundleComponentErrors,
 } from "../lib/bundles/component-form";
 import { formatDecimal } from "../lib/decimal-format";
 import { serializeDecimals } from "../lib/decimal-wire.server";
+import { stripControlCharacters } from "../lib/scanning/barcode";
+import { submitOnEnter } from "../lib/submit-on-enter";
 import { requireAdminTenant } from "../tenant/require-admin-tenant.server";
 import { PlanRequiredBanner } from "../components/PlanRequiredBanner";
 import { VariantSearchPicker } from "../components/bundles/VariantSearchPicker";
+import { readFormId } from "../services/inventory-writes/form-values";
 import { readPlanAccess } from "../services/inventory-writes/plan-access.server";
+import { readPageNumber } from "../services/stocktakes/stocktake-read.server";
 
-type Component = {
-  id: string;
-  bundleVariantId: string;
-  componentVariantId: string;
-  quantity: Prisma.Decimal;
-};
-type Variant = { shopifyVariantId: string; title: string };
+const MAX_SEARCH_LENGTH = 100;
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   const { admin, db } = await requireAdminTenant({ request });
-  const [components, { planActive, planEnded, overLimit }] = await Promise.all([
-    db.bomComponent.findMany({
-      where: {},
-      orderBy: { bundleVariantId: "asc" },
-      select: { id: true, bundleVariantId: true, componentVariantId: true, quantity: true },
-    }) as Promise<Component[]>,
+  const query = new URL(request.url).searchParams;
+  const onlyBundle = readFormId(query.get("bundle"));
+  const search = onlyBundle
+    ? ""
+    : stripControlCharacters(query.get("q") ?? "")
+        .trim()
+        .slice(0, MAX_SEARCH_LENGTH);
+  const [list, { planActive, planEnded, overLimit }] = await Promise.all([
+    listBundles(db, {
+      bundleVariantId: onlyBundle,
+      search,
+      page: readPageNumber(query.get("page")),
+    }),
     readPlanAccess(db, admin),
   ]);
-  // Names for the variants the mapped bundles name; the pickers find any
-  // other variant by search.
-  const named = [
-    ...new Set(components.flatMap((c) => [c.bundleVariantId, c.componentVariantId])),
-  ];
-  const [cached, facts] = named.length
-    ? await Promise.all([
-        db.shopifyVariantCache.findMany({
-          where: { shopifyVariantId: { in: named } },
-          select: { shopifyVariantId: true, title: true },
-        }) as Promise<Variant[]>,
-        db.shopifyVariantFact.findMany({
-          where: { shopifyGid: { in: named } },
-          select: { shopifyGid: true, displayName: true },
-        }) as Promise<Array<{ shopifyGid: string; displayName: string | null }>>,
-      ])
-    : [[], []];
-  const fullNames = new Map(facts.map((f) => [f.shopifyGid, f.displayName]));
-  const variants: Variant[] = cached.map((variant) => ({
-    shopifyVariantId: variant.shopifyVariantId,
-    title: fullNames.get(variant.shopifyVariantId) || variant.title,
-  }));
-  return { ...serializeDecimals({ components, variants }), planActive, planEnded, overLimit };
+  return {
+    ...serializeDecimals(list),
+    onlyBundle,
+    search,
+    planActive,
+    planEnded,
+    overLimit,
+  };
 };
 
-type ActionResult = { ok: true } | { ok: false; errors: BundleComponentErrors };
+type ActionResult =
+  | { ok: true; addedTo?: string }
+  | { ok: false; errors: BundleComponentErrors };
 
 export const action = async ({ request }: ActionFunctionArgs): Promise<ActionResult> => {
   const { admin, tenant, db } = await requireAdminTenant({ request });
@@ -92,7 +84,7 @@ export const action = async ({ request }: ActionFunctionArgs): Promise<ActionRes
       create: { shop, bundleVariantId, componentVariantId, quantity },
       update: { quantity },
     });
-    return { ok: true };
+    return { ok: true, addedTo: bundleVariantId };
   }
 
   if (intent === "delete") {
@@ -106,10 +98,33 @@ export const action = async ({ request }: ActionFunctionArgs): Promise<ActionRes
   throw new Response("Unknown form", { status: 400 });
 };
 
+const bundleHref = (bundleVariantId: string) =>
+  `/app/bundles?${new URLSearchParams({ bundle: bundleVariantId })}`;
+
+function pageHref(search: string, page: number): string {
+  const params = new URLSearchParams();
+  if (search) params.set("q", search);
+  if (page > 1) params.set("page", String(page));
+  const query = params.toString();
+  return query ? `/app/bundles?${query}` : "/app/bundles";
+}
+
 export default function Bundles() {
-  const { components, variants, planActive, planEnded, overLimit } = useLoaderData<typeof loader>();
+  const {
+    components,
+    variants,
+    page,
+    hasNextPage,
+    onlyBundle,
+    search,
+    planActive,
+    planEnded,
+    overLimit,
+  } = useLoaderData<typeof loader>();
   const result = useActionData<typeof action>();
   const errors = result && !result.ok ? result.errors : {};
+  const addedTo = result?.ok ? result.addedTo : undefined;
+  const narrowed = search !== "" || onlyBundle !== null;
 
   const titles = new Map(variants.map((variant) => [variant.shopifyVariantId, variant.title]));
   const variantTitle = (id: string) => titles.get(id) ?? id;
@@ -125,6 +140,14 @@ export default function Bundles() {
     <s-page heading="Bundles / Bill of Materials">
       {!planActive && (
         <PlanRequiredBanner records="Bundles" ended={planEnded} overLimit={overLimit} />
+      )}
+      {addedTo && (
+        <s-banner tone="success">
+          Component added.{" "}
+          {addedTo !== onlyBundle && (
+            <s-link href={bundleHref(addedTo)}>Show this bundle</s-link>
+          )}
+        </s-banner>
       )}
       <s-section heading="Map a component">
         <s-paragraph>
@@ -163,6 +186,39 @@ export default function Bundles() {
         </Form>
       </s-section>
 
+      {(bundles.size > 0 || narrowed || page > 1) && (
+        <s-section heading="Mapped bundles">
+          <s-stack direction="block" gap="base">
+            <Form method="get" onKeyDown={submitOnEnter}>
+              <s-stack direction="inline" gap="small-200" alignItems="end">
+                <s-search-field
+                  label="Search bundles"
+                  labelAccessibilityVisibility="exclusive"
+                  name="q"
+                  value={search}
+                  placeholder="Name, SKU or barcode of a bundle or component"
+                />
+                <s-button type="submit">Search</s-button>
+                {narrowed && (
+                  <s-button href={pageHref("", 1)} variant="tertiary">
+                    Show all
+                  </s-button>
+                )}
+              </s-stack>
+            </Form>
+            {bundles.size === 0 && (
+              <s-paragraph>
+                {search
+                  ? `No bundles match “${search}”.`
+                  : onlyBundle
+                    ? "This bundle has no components."
+                    : "No more bundles."}
+              </s-paragraph>
+            )}
+          </s-stack>
+        </s-section>
+      )}
+
       {[...bundles.entries()].map(([bundleId, parts]) => (
         <s-section key={bundleId} heading={variantTitle(bundleId)}>
           <s-table>
@@ -196,6 +252,14 @@ export default function Bundles() {
           </s-table>
         </s-section>
       ))}
+
+      {(page > 1 || hasNextPage) && (
+        <s-stack direction="inline" gap="small-200" alignItems="center">
+          {page > 1 && <s-button href={pageHref(search, page - 1)}>Previous</s-button>}
+          <s-text color="subdued">Page {page}</s-text>
+          {hasNextPage && <s-button href={pageHref(search, page + 1)}>Next</s-button>}
+        </s-stack>
+      )}
     </s-page>
   );
 }
