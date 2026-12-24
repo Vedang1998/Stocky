@@ -31,7 +31,7 @@ You can download these files while ProPo is installed, also without an active pl
 - **Replenishment worksheets:** each worksheet (CSV).
 - **Reports:** every report (CSV).
 
-These have no download: suppliers and the products they sell you, planning levels, average costs, and bundles. The charges and notes of a purchase order are only on its PDF. `Move suppliers and supplier products to the list above once their download is on main.`
+These have no download: suppliers and the products they sell you, planning levels, average costs, and bundles. A purchase order's charges and its notes for the supplier are only on its PDF, and its internal notes are in no download. `Move suppliers and supplier products to the list above once their download is on main.`
 
 ## Over your plan's limits
 
