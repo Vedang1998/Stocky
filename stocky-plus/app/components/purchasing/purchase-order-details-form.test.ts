@@ -15,6 +15,7 @@ import type {
   PurchaseOrderLineView,
   PurchaseOrderView,
 } from "../../services/purchasing/purchase-order-view.server";
+import { ChargesEditor, ChargesPanel } from "./ChargesEditor";
 import {
   PurchaseOrderDetailsForm,
   PurchaseOrderDetailsPanel,
@@ -306,5 +307,115 @@ describe("PurchaseOrderLinePanel", () => {
 
   it("opens on the errors when the page loads with a refused save", () => {
     expect(openLine()(4, "old", refusal(ERRORS)).fieldErrors).toEqual(ERRORS);
+  });
+});
+
+describe("ChargesPanel", () => {
+  type Result = Parameters<typeof ChargesPanel>[0]["result"];
+  type Charge = PurchaseOrderView["charges"][number];
+  const ERRORS = { "charge-amount-0": "Enter an amount." };
+  const OURS: Charge[] = [];
+  const THEIRS: Charge[] = [
+    { kind: "DUTY", description: null, amount: "9.00", allocate: true },
+  ];
+  const refusal = (fieldErrors = {}): Result => ({
+    ok: false,
+    intent: "saveCharges",
+    error: "Changed",
+    fieldErrors,
+  });
+
+  /** The form's props as the page renders the charges again and again. */
+  function openCharges() {
+    hooks.states = [];
+    const orders = new Map<string, PurchaseOrderView>();
+    return (
+      version: number,
+      charges: Charge[],
+      result?: Result,
+      editTerms = true,
+    ) => {
+      // One order object for each load, as the page has.
+      const load = JSON.stringify([version, charges, editTerms]);
+      if (!orders.has(load)) {
+        orders.set(load, {
+          ...order,
+          version,
+          charges,
+          landedCostMethod: "COST",
+          permissions: { ...order.permissions, editTerms },
+        } as PurchaseOrderView);
+      }
+      const render = () =>
+        renderDirectly(() =>
+          ChargesPanel({
+            order: orders.get(load)!,
+            chargeKinds: [],
+            allocationMethods: [],
+            result,
+          }),
+        );
+      render();
+      const [form] = render();
+      return {
+        key: form.key,
+        ...(form.props as Parameters<typeof ChargesEditor>[0]),
+      };
+    };
+  }
+
+  it("keeps a charge being typed when something else on the order changes, and saves it on the new version", () => {
+    const charges = openCharges();
+    const before = charges(4, OURS);
+    // The merchant saved a line.
+    const lineSaved: Result = { ok: true, intent: "saveLine", notice: "Saved." };
+    expect(charges(5, OURS, lineSaved)).toMatchObject({
+      key: before.key,
+      order: { version: 5 },
+    });
+    // Someone else did, and the save of the charges was refused.
+    const refused = refusal();
+    charges(5, OURS, refused);
+    expect(charges(6, OURS, refused)).toMatchObject({
+      key: before.key,
+      order: { version: 6 },
+    });
+  });
+
+  it("keeps what was typed after a refusal over someone else's charges, and stays refused until a reload", () => {
+    const charges = openCharges();
+    const before = charges(4, OURS);
+    const refused = refusal();
+    for (const after of [
+      charges(4, OURS, refused),
+      charges(5, THEIRS, refused),
+      // Any navigation clears the page's action result.
+      charges(5, THEIRS),
+      charges(5, THEIRS, refusal()),
+    ]) {
+      expect(after).toMatchObject({ key: before.key, order: { version: 4 } });
+    }
+  });
+
+  it("shows the errors of the last save, and the saved charges once a save goes through", () => {
+    const charges = openCharges();
+    const before = charges(4, OURS);
+    expect(charges(4, OURS, refusal(ERRORS)).fieldErrors).toEqual(ERRORS);
+    const saved: Result = { ok: true, intent: "saveCharges", notice: "Saved." };
+    expect(charges(4, OURS, saved).fieldErrors).toEqual({});
+    const after = charges(5, THEIRS, saved);
+    expect(after.order).toMatchObject({ version: 5, charges: THEIRS });
+    expect(after.key).not.toBe(before.key);
+  });
+
+  it("shows the current charges once they can no longer be changed", () => {
+    const charges = openCharges();
+    charges(4, OURS);
+    const refused = refusal();
+    charges(4, OURS, refused);
+    expect(charges(5, THEIRS, refused, false).order).toMatchObject({
+      version: 5,
+      charges: THEIRS,
+    });
   });
 });

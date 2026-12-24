@@ -3,7 +3,9 @@ import { Form } from "react-router";
 import { formatMoney } from "../../lib/decimal-format";
 import type { FieldErrors } from "../../lib/purchasing/form-input";
 import { submitOnEnter } from "../../lib/submit-on-enter";
+import type { PurchasingActionResult } from "../../services/purchasing/action-result.server";
 import type { PurchaseOrderView } from "../../services/purchasing/purchase-order-view.server";
+import { useRefusedSave } from "./use-refused-save";
 
 export type Choice = { value: string; label: string };
 
@@ -182,5 +184,48 @@ export function ChargesEditor({
         </s-stack>
       </Form>
     </s-section>
+  );
+}
+
+const savedCharges = (order: PurchaseOrderView) =>
+  JSON.stringify([order.currency, order.landedCostMethod, order.charges]);
+
+/**
+ * The charges of the order. The form starts over only when the saved charges
+ * change, so a charge being typed outlives any other change to the order. When
+ * someone else changed the charges and a save was refused for it, the form
+ * stays on the order that save was made on: what was typed stays, and saving
+ * again is refused until the page is reloaded, so theirs are not overwritten
+ * unseen.
+ */
+export function ChargesPanel({
+  order,
+  result,
+  ...choices
+}: {
+  order: PurchaseOrderView;
+  chargeKinds: Choice[];
+  allocationMethods: Choice[];
+  /** The page's last action result. */
+  result: PurchasingActionResult | undefined;
+}) {
+  const refused = useRefusedSave(
+    { order },
+    result?.intent === "saveCharges" ? result : undefined,
+  );
+  const typedOn = refused?.shown.order;
+  const shown =
+    typedOn &&
+    order.permissions.editTerms &&
+    savedCharges(typedOn) !== savedCharges(order)
+      ? typedOn
+      : order;
+  return (
+    <ChargesEditor
+      key={savedCharges(shown)}
+      order={shown}
+      fieldErrors={refused?.fieldErrors ?? {}}
+      {...choices}
+    />
   );
 }

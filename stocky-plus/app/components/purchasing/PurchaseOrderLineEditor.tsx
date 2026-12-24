@@ -1,4 +1,3 @@
-import { useState } from "react";
 import { Form } from "react-router";
 import type { FieldErrors } from "../../lib/purchasing/form-input";
 import { submitOnEnter } from "../../lib/submit-on-enter";
@@ -7,6 +6,7 @@ import type {
   PurchaseOrderLineView,
   PurchaseOrderView,
 } from "../../services/purchasing/purchase-order-view.server";
+import { useRefusedSave } from "./use-refused-save";
 
 export function PurchaseOrderLineEditor({
   order,
@@ -166,29 +166,14 @@ export function PurchaseOrderLinePanel({
     result?.intent === "saveLine" || result?.intent === "cancelUnits"
       ? result
       : undefined;
-  // What the refused save was made on, and why it was refused.
-  const [refused, setRefused] = useState(
-    answer && !answer.ok ? { order, line, answer } : null,
-  );
-  const [seen, setSeen] = useState({ order, line, answer });
-  if (answer && answer !== seen.answer) {
-    // The answer arrives before the reloaded order does.
-    setRefused(
-      answer.ok
-        ? null
-        : { order: seen.order, line: seen.line, ...refused, answer },
-    );
-    setSeen({ order, line, answer });
-  } else if (order !== seen.order) {
-    setSeen({ ...seen, order, line });
-  }
-  const shown = refused ?? { order, line };
+  const refused = useRefusedSave({ order, line }, answer);
+  const shown = refused?.shown ?? { order, line };
   return (
     <PurchaseOrderLineEditor
       key={shown.order.version}
       order={shown.order}
       line={shown.line}
-      fieldErrors={refused?.answer.fieldErrors ?? {}}
+      fieldErrors={refused?.fieldErrors ?? {}}
     />
   );
 }
