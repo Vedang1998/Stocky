@@ -39,3 +39,20 @@ export function readCount(value: string | undefined): number {
   if (value === undefined || !/^\d{1,7}$/.test(value.trim())) return 0;
   return Number(value.trim());
 }
+
+/**
+ * The counts with everything still expected filled in, by line. A line that
+ * already holds a typed or scanned count keeps it.
+ */
+export function fillExpected(
+  counts: Record<string, string>,
+  lines: readonly ScannableLine[],
+): Record<string, string> {
+  const filled = { ...counts };
+  for (const line of lines) {
+    if (!filled[line.lineItemId] && line.openQty > 0) {
+      filled[line.lineItemId] = String(line.openQty);
+    }
+  }
+  return filled;
+}

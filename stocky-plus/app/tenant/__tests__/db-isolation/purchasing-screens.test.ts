@@ -65,6 +65,7 @@ import {
   updatePurchaseOrderHeader,
   type HeaderInput,
 } from "../../../services/purchasing/purchase-orders.server";
+import { CHANGED_SINCE_SHOWN_MESSAGE } from "../../../lib/shown-values";
 import { saveCostSyncSetting } from "../../../lib/replenishment/settings.server";
 import { readCostSyncState } from "../../../services/purchasing/average-cost-sync.server";
 import { createSupplier } from "../../../services/purchasing/suppliers.server";
@@ -1092,6 +1093,22 @@ describe("purchase-order pages", () => {
         const html = (await renderRoute(route.default, await route.loader(args()))).replaceAll("<!-- -->", "");
         expect(html).toContain("by staff member 77.");
         expect(html).toContain("Changed from on for orders of 500.00 USD or more to off.");
+      });
+
+      it("does not turn approvals off again from a page opened before they were turned on", async () => {
+        onPlan("growth");
+        const route = await settings();
+        const opened = await route.loader(args());
+        await save({ approvalRequired: "on", approvalMinimum: "100", shown: opened.shown });
+
+        const stale = await save({ approvalMinimum: "250", shown: opened.shown });
+
+        expect(stale).toEqual({ ok: false, errors: { form: CHANGED_SINCE_SHOWN_MESSAGE } });
+        expect(await getApprovalPolicy(dbA)).toMatchObject({ required: true });
+        expect(await renderRoute(route.default, opened)).toContain('name="shown"');
+        const { shown } = await route.loader(args());
+        expect(await save({ approvalRequired: "on", approvalMinimum: "250", shown })).toEqual({ ok: true });
+        expect((await getApprovalPolicy(dbA)).minimum?.toFixed(2)).toBe("250.00");
       });
 
       it("needs the plan to turn approvals on, not to change or turn them off (R266-7)", async () => {
@@ -2181,9 +2198,7 @@ describe("purchase-order pages", () => {
         await import("../../../routes/app.purchase-orders_.$id_.receive");
       const path = `/app/purchase-orders/${po.id}/receive`;
 
-      const data = await route.loader(
-        loaderArgs(`${path}?fill=all`, { id: po.id }),
-      );
+      const data = await route.loader(loaderArgs(path, { id: po.id }));
       const html = await renderRoute(route.default, data);
       const result = await route.action(
         actionArgs(
@@ -2201,7 +2216,8 @@ describe("purchase-order pages", () => {
       expect(html).toContain("Receive PO-1001");
       expect(html).toContain("Widget - Blue");
       expect(html).toContain("Barcode 0123456789012");
-      expect(html).toContain(`name="accepted-${po.blueLineId}" value="10"`);
+      expect(html).toContain(`name="accepted-${po.blueLineId}" value=""`);
+      expect(html).toContain("Fill in everything still expected");
       // A paying shop may receive extra units; only a lapsed one loses the
       // choice (R237-5).
       expect(html).toContain('name="allowOverReceipt"');

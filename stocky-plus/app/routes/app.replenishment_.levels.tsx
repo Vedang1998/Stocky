@@ -15,6 +15,7 @@ import {
   ReplenishmentRuleError,
   saveVariantRule,
 } from "../lib/replenishment/rules.server";
+import { CHANGED_SINCE_SHOWN_MESSAGE, changedSinceShown } from "../lib/shown-values";
 import { requireAdminTenant } from "../tenant/require-admin-tenant.server";
 
 export const loader = async ({
@@ -49,9 +50,14 @@ export const action = async ({
     await getShopEntitlements({ admin, db }),
     "core.replenishment",
   );
-  const parsed = parseVariantRuleForm(await request.formData());
+  const formData = await request.formData();
+  const parsed = parseVariantRuleForm(formData);
   if (!parsed.ok) return { ok: false, errors: parsed.errors };
   try {
+    const stored = await getVariantRule(db, parsed.variantGid, parsed.scopeKey);
+    if (changedSinceShown(formData, stored)) {
+      return { ok: false, errors: {}, message: CHANGED_SINCE_SHOWN_MESSAGE };
+    }
     const outcome = await saveVariantRule(db, parsed);
     return { ok: true, outcome };
   } catch (error) {

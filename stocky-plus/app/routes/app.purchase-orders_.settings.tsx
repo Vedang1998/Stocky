@@ -9,14 +9,27 @@ import {
 import { formatMoment } from "../lib/purchasing/display";
 import { FormReader } from "../lib/purchasing/form-input";
 import { describePurchasingEvent } from "../lib/purchasing/history";
+import {
+  CHANGED_SINCE_SHOWN_MESSAGE,
+  changedSinceShown,
+  SHOWN_FIELD,
+  shownValues,
+} from "../lib/shown-values";
 import { requirePurchasingContext } from "../services/purchasing/actor.server";
 import {
   getApprovalPolicy,
   lastApprovalPolicyChange,
   parseApprovalPolicyForm,
   saveApprovalPolicy,
+  type ApprovalPolicy,
 } from "../services/purchasing/approvals.server";
 import { readShopProfile } from "../services/purchasing/shop-profile.server";
+
+/** The settings by the name of their field. */
+const policyFields = (policy: ApprovalPolicy) => ({
+  approvalRequired: policy.required,
+  approvalMinimum: policy.minimum?.toFixed(2) ?? "",
+});
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   const { admin, db, actor } = await requirePurchasingContext({ request });
@@ -30,6 +43,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   return {
     included: hasCapability(entitlements, "workflow.approvals"),
     shopCurrency,
+    shown: shownValues(policyFields(policy)),
     required: policy.required,
     minimum: policy.minimum?.toFixed(2) ?? "",
     // A minimum entered before the store changed currency is shown as such.
@@ -57,9 +71,13 @@ export const action = async ({ request }: ActionFunctionArgs): Promise<ActionRes
   const form = new FormReader(formData);
   const policy = parseApprovalPolicyForm(form, currencyCode ?? "USD");
   if (!policy) return { ok: false, errors: form.errors };
+  const stored = await getApprovalPolicy(db);
+  if (changedSinceShown(formData, policyFields(stored))) {
+    return { ok: false, errors: { form: CHANGED_SINCE_SHOWN_MESSAGE } };
+  }
   // Only turning approvals on needs the plan: a shop that moved to a smaller
   // one can still change the minimum or turn them off.
-  if (policy.required && !(await getApprovalPolicy(db)).required) {
+  if (policy.required && !stored.required) {
     await requireCapabilityToStart(db, await getShopEntitlements({ admin, db }), "workflow.approvals");
   }
   await saveApprovalPolicy(db, actor, policy);
@@ -67,7 +85,7 @@ export const action = async ({ request }: ActionFunctionArgs): Promise<ActionRes
 };
 
 export default function PurchaseOrderSettings() {
-  const { included, shopCurrency, required, minimum, minimumCurrency, timeZone, lastChange } =
+  const { included, shopCurrency, shown, required, minimum, minimumCurrency, timeZone, lastChange } =
     useLoaderData<typeof loader>();
   const result = useActionData<typeof action>();
   const navigation = useNavigation();
@@ -84,7 +102,9 @@ export default function PurchaseOrderSettings() {
       {result?.ok && <s-banner tone="success" heading="Settings saved" />}
       {result && !result.ok && (
         <s-banner tone="critical" heading="Settings were not saved">
-          <s-paragraph>Check the highlighted fields and save again.</s-paragraph>
+          <s-paragraph>
+            {errors.form ?? "Check the highlighted fields and save again."}
+          </s-paragraph>
         </s-banner>
       )}
       {!included && (
@@ -97,6 +117,7 @@ export default function PurchaseOrderSettings() {
       )}
 
       <Form method="post">
+        <input type="hidden" name={SHOWN_FIELD} value={shown} />
         <s-section heading="Approvals">
           <s-stack direction="block" gap="base">
             <s-paragraph>
