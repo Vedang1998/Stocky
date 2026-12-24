@@ -87,8 +87,7 @@ operator to wait. See `app/lib/pos/pos-rate-limit.server.ts`.
 Requires the Point of Sale channel on the test store and the Shopify POS app on
 a phone or tablet signed in as a staff member who can use the ProPo app.
 
-1. `shopify app dev` (the CLI may add a `uid` to `shopify.extension.toml` on
-   first run; commit it).
+1. `shopify app dev`.
 2. In POS: Smart grid → Add tile → App → ProPo inventory.
 3. Open any product from the POS catalog and check the "ProPo stock" block
    and its "View by location" screen, including a product that was added in
