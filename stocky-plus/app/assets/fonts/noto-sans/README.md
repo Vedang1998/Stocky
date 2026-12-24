@@ -6,7 +6,12 @@ License 1.1 (`OFL.txt`, no reserved font name). They cover Latin (with
 Vietnamese), Greek and Cyrillic. The papers read them from disk; nothing is
 fetched when a paper is printed.
 
-One change was made to both files: the vertical metrics (hhea, OS/2 typo and
+The license header names no Reserved Font Name, so a changed file may keep the name.
+
+One change was made to both files (checked against the originals: every
+letter outline, width and the character map are byte-for-byte the same; only the
+vertical metrics, and the `head` modified date and checksum that saving
+rewrites, differ): the vertical metrics (hhea, OS/2 typo and
 win ascent and descent) are set to ascent 840, descent 250, line gap 0, so a
 line is about as tall as the Helvetica the papers used before and ordinary
 papers keep their page breaks. The letters themselves are untouched. To redo
