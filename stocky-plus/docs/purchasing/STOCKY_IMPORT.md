@@ -123,10 +123,24 @@ the file from the start is safe too, except that it sets the levels to Stocky's
 values again. 7,375 orders of eight lines take eight parts of about 25 s locally,
 so about ten minutes with the waits.
 
+An import that is not done 20 seconds after its file arrived is answered
+"running", and its work goes on: a proxy such as Cloudflare gives up on a
+request after about two minutes, and a store with 50,000 variants and levels at
+six locations takes four to seven. The page asks every ten seconds and shows
+the outcome. Which import runs is known only to the server process that runs
+it, so it ends with that process and can never stay "running" after a crash.
+The purchasing history records that an import started, each part that is in
+(with the purchase orders still missing and the number of the first of them)
+and that it finished. A page opened later reads that and says that the import
+runs, finished, or stopped partway, and to import the same file again. A
+restart of the web server, such as a deploy, stops a running import: check
+that none is running before one (the latest `stocky_import.*` event of a shop is
+`stocky_import.started`, minutes old).
+
 The upload route raises the tenant guard's 1 MiB body ceiling to its own limit
 for this multipart form only. Because one export is held in memory several times while its request runs,
 each server reads one export at a time: a second upload meanwhile is refused at
-once with "try again in a minute" and nothing is imported.
+once with "try again in a few minutes" and nothing is imported.
 The page signs the shop in once, before it takes that turn, and hands that
 sign-in to the tenant guard, so a slow upload does not outlive Shopify's
 session token. The file must arrive within 90 seconds of taking the turn.

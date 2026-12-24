@@ -11,6 +11,11 @@ import type { PurchasingActor } from "../../../services/purchasing/actor.server"
 import { setOpeningAverages } from "../../../services/purchasing/average-cost.server";
 import { persistAllocation } from "../../../services/purchasing/purchase-order-records.server";
 import { createSupplier, setSupplierArchived } from "../../../services/purchasing/suppliers.server";
+import {
+  readLastImport,
+  recordImportStarted,
+  recordPartAdded,
+} from "../../../services/stocky-import/import-run.server";
 import { readStockyExport, type StockyExport } from "../../../services/stocky-import/stocky-export.server";
 import {
   applyStockyImport,
@@ -668,6 +673,20 @@ describe("Stocky import", () => {
     expect(await prisma.replenishmentVariantRule.count({ where: { shopId: dbB.authority.shopId } })).toBe(0);
   });
 
+  it("keeps how the last import stands, for its own shop only", async () => {
+    expect(await readLastImport(dbA)).toBeNull();
+    await recordImportStarted(dbA, BUYER);
+    expect(await readLastImport(dbA)).toMatchObject({ finished: false, orders: null });
+    await recordPartAdded(dbA, BUYER, { added: 900, alreadyImported: 100, left: 1, next: "77" });
+    expect(await readLastImport(dbA)).toMatchObject({
+      finished: false,
+      orders: { done: 1_000, left: 1, next: "77" },
+    });
+    await recordPartAdded(dbA, BUYER, { added: 1, alreadyImported: 1_000, left: 0, next: null });
+    expect(await readLastImport(dbA)).toMatchObject({ finished: true, orders: null });
+    expect(await readLastImport(dbB)).toBeNull();
+  });
+
   it("previews purchase orders without adding any", async () => {
     const counts = await previewStockyImport(dbA, stockyExport({ orders: orderRows() }), "CAD");
 
@@ -887,7 +906,12 @@ describe("Stocky import", () => {
     const first = await applyStockyImport(dbA, BUYER, data, "CAD");
     const seconds = (Date.now() - started) / 1000;
     console.info(`1,000 Stocky orders of 8 lines imported in ${seconds.toFixed(1)} s`);
-    expect(first.purchaseOrders).toMatchObject({ added: 1_000, alreadyImported: 0, left: 1 });
+    expect(first.purchaseOrders).toMatchObject({
+      added: 1_000,
+      alreadyImported: 0,
+      left: 1,
+      next: data.purchaseOrders[1_000]!.number,
+    });
 
     // A level changed between two parts stays as the merchant set it.
     await prisma.replenishmentVariantRule.updateMany({
@@ -895,7 +919,12 @@ describe("Stocky import", () => {
       data: { minimumQuantity: 77 },
     });
     const second = await continueStockyImport(dbA, BUYER, data, "CAD");
-    expect(second.purchaseOrders).toMatchObject({ added: 1, alreadyImported: 1_000, left: 0 });
+    expect(second.purchaseOrders).toMatchObject({
+      added: 1,
+      alreadyImported: 1_000,
+      left: 0,
+      next: null,
+    });
     expect(second.suppliers).toMatchObject({ created: 0, fromVendors: 1 });
     expect(await dbA.purchaseOrder.count()).toBe(1_001);
     expect(

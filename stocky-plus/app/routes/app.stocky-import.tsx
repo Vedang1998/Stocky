@@ -2,20 +2,38 @@ import { useEffect, useRef, useState } from "react";
 import type {
   ActionFunctionArgs,
   ClientActionFunctionArgs,
+  ClientLoaderFunctionArgs,
   HeadersFunction,
   LoaderFunctionArgs,
 } from "react-router";
-import { isRouteErrorResponse, useFetcher, useLoaderData, useRouteError } from "react-router";
+import {
+  isRouteErrorResponse,
+  useFetcher,
+  useLoaderData,
+  useRevalidator,
+  useRouteError,
+} from "react-router";
 import { boundary } from "@shopify/shopify-app-react-router/server";
 import { describeFailure, requireActivePlanSnapshot } from "../billing/entitlements.server";
 import { PlanRequiredBanner } from "../components/PlanRequiredBanner";
 import { RouteErrorPage } from "../components/RouteErrorPage";
 import { toCsv } from "../lib/csv.server";
+import { formatMoment } from "../lib/purchasing/display";
 import { describeRouteError, isShopifyAuthFlowResponse } from "../lib/route-error";
 import { saveBlob } from "../lib/save-blob";
 import { readPlanAccess } from "../services/inventory-writes/plan-access.server";
 import { readShopProfile } from "../services/purchasing/shop-profile.server";
 import { requireUploadContext } from "../services/purchasing/upload-context.server";
+import {
+  beginRun,
+  endRun,
+  HOLD_ANSWER_MS,
+  latestRun,
+  readLastImport,
+  recordImportStarted,
+  recordPartAdded,
+  type LastImport,
+} from "../services/stocky-import/import-run.server";
 import {
   readUploadInTime,
   UPLOAD_DEADLINE_MS,
@@ -46,8 +64,15 @@ const SHOP_CURRENCY_UNKNOWN =
   "Your store's currency could not be read from Shopify, so supplier costs can't be matched to it. Try again in a moment.";
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
-  const { admin, db } = await requireAdminTenant({ request });
-  return readPlanAccess(db, admin);
+  const { admin, db, session } = await requireAdminTenant({ request });
+  const run = latestRun<ActionResult>(session.shop);
+  // `stale`: kept from an earlier answer (see clientLoader).
+  const access = { ...(await readPlanAccess(db, admin)), stale: false };
+  // The page asks again and again while an import runs: only what it needs then.
+  if (run && !run.outcome) return { ...access, run, last: null, timeZone: null };
+  const last = await readLastImport(db);
+  const timeZone = last ? (await readShopProfile(admin)).ianaTimezone : null;
+  return { ...access, run, last, timeZone };
 };
 
 /**
@@ -79,8 +104,14 @@ type ImportResult =
 /** `waitMs`: how long before this shop can send a file again. */
 type ActionResult = ImportResult & { waitMs: number };
 
+/** What the page is told: the outcome, or which import is still running. */
+type Answer = ActionResult | { running: string };
+
 const BUSY =
-  "ProPo is reading another Stocky export right now. Try again in a minute; nothing was imported.";
+  "ProPo is reading another Stocky export right now. Try again in a few minutes; nothing was imported.";
+
+const OWN_RUNNING =
+  "ProPo is still working on the last Stocky file this store sent. This one was not read. Try again when that is done.";
 
 const WAITING =
   "Each Stocky upload makes this store wait twice as long as ProPo spent on it, so other stores get a turn. Nothing was imported.";
@@ -90,32 +121,96 @@ const TIMED_OUT = `The upload took longer than ${UPLOAD_DEADLINE_MS / 1000} seco
 const STOPPED =
   "Something went wrong before the import was finished. What was already added stays in ProPo. Go on, or import the same file again later: only what is missing is added, and nothing twice. If it stops again, contact support.";
 
+/** An import that is gone without an outcome, as after a restart of the server. */
+const LOST: ActionResult = { ok: false, message: STOPPED, stopped: true, retry: true, waitMs: 0 };
+
 const CONNECTION_LOST =
   "The connection to ProPo broke before the answer arrived. What was already added stays in ProPo. Check your connection, then go on, or import the same file again later: only what is missing is added, and nothing twice.";
 
-export const action = async ({ request }: ActionFunctionArgs): Promise<ActionResult> => {
+export const action = async ({ request }: ActionFunctionArgs): Promise<Answer> => {
   // Signed in once, first, from the request's headers alone: no body is read
   // before the slot is taken, only a signed-in shop can take it, and the
   // session token is not checked again after a long upload (S251-7).
   const authenticated = await authenticate.admin(request);
-  const result = await withStockyImportSlot(authenticated.session.shop, () =>
-    readAndImport(request, authenticated),
+  const { shop } = authenticated.session;
+  let started!: (run: string) => void;
+  const run = new Promise<string>((resolve) => (started = resolve));
+  const outcome = takeTurn(request, authenticated, () => {
+    const id = beginRun(shop);
+    started(id);
+    return id;
+  });
+  const stillRunning = run.then(
+    (id) =>
+      new Promise<Answer>((resolve) => {
+        const timer = setTimeout(() => resolve({ running: id }), HOLD_ANSWER_MS);
+        const stop = () => clearTimeout(timer);
+        outcome.then(stop, stop);
+      }),
   );
-  if (result.ok) return { ...result.value, waitMs: result.waitMs };
-  return result.reason === "busy"
-    ? { ok: false, message: BUSY, retry: true, waitMs: 0 }
-    : { ok: false, message: WAITING, retry: true, waitMs: result.waitMs };
+  return Promise.race([outcome, stillRunning]);
+};
+
+/** One turn from upload to outcome. `begin` is called once an import starts. */
+async function takeTurn(
+  request: Request,
+  authenticated: AdminAuthentication,
+  begin: () => string,
+): Promise<ActionResult> {
+  const { shop } = authenticated.session;
+  let run: string | null = null;
+  const result = await withStockyImportSlot(shop, () =>
+    readAndImport(request, authenticated, () => (run = begin())),
+  ).catch((error: unknown) => {
+    // Whatever happens, an import that is over is never shown as running.
+    if (run !== null) endRun(shop, run, LOST);
+    throw error;
+  });
+  if (!result.ok) {
+    if (result.reason === "wait") {
+      return { ok: false, message: WAITING, retry: true, waitMs: result.waitMs };
+    }
+    const message = result.reason === "own" ? OWN_RUNNING : BUSY;
+    return { ok: false, message, retry: true, waitMs: 0 };
+  }
+  const outcome = { ...result.value, waitMs: result.waitMs };
+  if (run !== null) endRun(shop, run, outcome);
+  return outcome;
+}
+
+const PROXY_GAVE_UP: ReadonlySet<number> = new Set([502, 504, 520, 521, 522, 523, 524]);
+
+/**
+ * What fetch() throws when no answer arrives, in every browser, or the error
+ * page of a proxy that got none from ProPo.
+ */
+function isUnanswered(error: unknown): boolean {
+  return (
+    error instanceof TypeError || (isRouteErrorResponse(error) && PROXY_GAVE_UP.has(error.status))
+  );
+}
+
+/** What the open page shows; null when it is not open. */
+let shown: Awaited<ReturnType<typeof loader>> | null = null;
+
+/** The open page keeps its file while it cannot reach ProPo, and asks again. */
+export const clientLoader = async ({ serverLoader }: ClientLoaderFunctionArgs) => {
+  try {
+    return await serverLoader<typeof loader>();
+  } catch (error) {
+    if (shown === null || !isUnanswered(error)) throw error;
+    return { ...shown, stale: true };
+  }
 };
 
 /** A connection that drops for a moment does not end an import of many parts. */
 export const clientAction = async ({
   serverAction,
-}: ClientActionFunctionArgs): Promise<ActionResult> => {
+}: ClientActionFunctionArgs): Promise<Answer> => {
   try {
-    return (await serverAction()) as ActionResult;
+    return (await serverAction()) as Answer;
   } catch (error) {
-    // What fetch() throws when no answer arrives, in every browser.
-    if (!(error instanceof TypeError)) throw error;
+    if (!isUnanswered(error)) throw error;
     return { ok: false, message: CONNECTION_LOST, stopped: true, retry: true, waitMs: 0 };
   }
 };
@@ -123,6 +218,7 @@ export const clientAction = async ({
 async function readAndImport(
   request: Request,
   authenticated: AdminAuthentication,
+  begin: () => void,
 ): Promise<ImportResult> {
   // Reading stops at the limit, whatever Content-Length says, and at the
   // deadline, so a stalled upload cannot keep the slot (S251-5).
@@ -164,8 +260,11 @@ async function readAndImport(
       outcome = await previewStockyImport(context.db, data, shopCurrency);
     } else {
       try {
+        begin();
+        if (intent === "import") await recordImportStarted(context.db, context.actor);
         const run = intent === "import" ? applyStockyImport : continueStockyImport;
         outcome = await run(context.db, context.actor, data, shopCurrency);
+        await recordPartAdded(context.db, context.actor, outcome.purchaseOrders);
       } catch (error) {
         console.error("[stocky-import] stopped before it was finished:", describeFailure(error));
         return { ok: false, message: STOPPED, stopped: true };
@@ -205,6 +304,7 @@ function plural(count: number, one: string, many: string): string {
 function Summary({ result }: { result: Success }) {
   const { counts, intent } = result;
   const will = intent === "check";
+  const partial = counts.purchaseOrders.left > 0;
   const items = [
     `${plural(counts.suppliers.created, "supplier", "suppliers")} ${will ? "will be added" : "added"}${
       counts.suppliers.archived > 0
@@ -279,7 +379,10 @@ function Summary({ result }: { result: Success }) {
     counts.levels.notInCatalog +
     counts.averageCosts.notInCatalog;
   return (
-    <s-banner tone={will ? "info" : "success"} heading={will ? "What the import will do" : "Import finished"}>
+    <s-banner
+      tone={will || partial ? "info" : "success"}
+      heading={will ? "What the import will do" : partial ? "What was added" : "Import finished"}
+    >
       <s-stack direction="block" gap="small-200">
         <s-unordered-list>
           {items.map((item) => (
@@ -351,13 +454,21 @@ type Failure = Extract<ActionResult, { ok: false }>;
 
 /** What the merchant started with one press, over all its turns. */
 type Run = {
-  file: File;
+  /** Null when the import was started from another page. */
+  file: File | null;
   /** What the last turn sent, or the next one will. */
   intent: Intent;
-  /** "waiting": the next turn starts by itself after the wait. */
-  phase: "sending" | "waiting" | "ended";
-  /** The answer already taken in. */
-  answered: ActionResult | undefined;
+  /**
+   * "following": the import goes on in ProPo and the page asks for its outcome.
+   * "waiting": the next turn starts by itself after the wait.
+   */
+  phase: "sending" | "following" | "waiting" | "ended";
+  /** The import followed last. */
+  id: string | null;
+  /** The answer to a file already taken in. */
+  answered: Answer | undefined;
+  /** What the last turn came to. */
+  last: ActionResult | undefined;
   /** All turns together. */
   total: Success | null;
   /** Why the last turn did nothing. */
@@ -385,13 +496,26 @@ function withPart(total: Success, part: Success): Success {
         relocated: before.purchaseOrders.relocated + added.purchaseOrders.relocated,
         relocatedTo: before.purchaseOrders.relocatedTo ?? added.purchaseOrders.relocatedTo,
         left: added.purchaseOrders.left,
+        next: added.purchaseOrders.next,
       },
     },
   };
 }
 
+const FROM_ANOTHER_PAGE: Run = {
+  file: null,
+  intent: "import",
+  phase: "following",
+  id: null,
+  answered: undefined,
+  last: undefined,
+  total: null,
+  failure: null,
+  retries: 0,
+};
+
 function afterAnswer(run: Run, answer: ActionResult): Run {
-  const next = { ...run, answered: answer };
+  const next = { ...run, last: answer };
   if (!answer.ok) {
     // Only an import that is under way goes on by itself.
     const again = answer.retry && run.total !== null && run.retries < MAX_RETRIES;
@@ -410,14 +534,17 @@ function afterAnswer(run: Run, answer: ActionResult): Run {
     failure: null,
     retries: 0,
     intent: more ? "continue" : run.intent,
-    phase: more ? "waiting" : "ended",
+    phase: more && run.file ? "waiting" : "ended",
   };
 }
 
 /** "3,000 of 7,375 purchase orders are in ProPo." */
 function ordersSoFar({ counts: { purchaseOrders } }: Success): string {
-  const done = purchaseOrders.alreadyImported + purchaseOrders.added;
-  const all = done + purchaseOrders.left;
+  return ordersIn(purchaseOrders.alreadyImported + purchaseOrders.added, purchaseOrders.left);
+}
+
+function ordersIn(done: number, left: number): string {
+  const all = done + left;
   return `${done.toLocaleString("en-US")} of ${plural(all, "purchase order is", "purchase orders are")} in ProPo.`;
 }
 
@@ -428,28 +555,97 @@ function Progress({ run, waitLeft }: { run: Run; waitLeft: number }) {
         {run.total && (
           <s-text>
             {ordersSoFar(run.total)}{" "}
-            {run.phase === "sending"
-              ? "ProPo is adding the next ones."
-              : `The next ones follow in ${waitInWords(waitLeft)}.`}
+            {run.phase === "waiting"
+              ? `The next ones follow in ${waitInWords(waitLeft)}.`
+              : "ProPo is adding the next ones."}
           </s-text>
+        )}
+        {run.phase === "following" && (
+          <s-text>This is a large file, so it can take several minutes.</s-text>
         )}
         <s-text>
           Keep this page open until the import is finished. If you leave, what was added stays in
-          ProPo, and importing the same file again adds the rest.
+          ProPo, and this page says how far the import came when you open it again.
         </s-text>
       </s-stack>
     </s-banner>
   );
 }
 
-export default function StockyImport() {
-  const { planActive, planEnded, overLimit } = useLoaderData<typeof loader>();
-  const fetcher = useFetcher<typeof action>();
-  const result = fetcher.data;
-  const [run, setRun] = useState<Run | null>(null);
-  if (run?.phase === "sending" && result && run.answered !== result) {
-    setRun(afterAnswer(run, result));
+/** How the store's last import ended, for a page that did not follow it. */
+function LastImportNote({ last, timeZone }: { last: LastImport; timeZone: string | null }) {
+  const at = formatMoment(last.at, timeZone);
+  if (last.finished) {
+    return <s-text color="subdued">The last import from Stocky finished on {at}.</s-text>;
   }
+  const { orders } = last;
+  return (
+    <s-banner tone="warning" heading="The last import did not finish">
+      <s-stack direction="block" gap="small-200">
+        <s-text>
+          {orders
+            ? `On ${at}, ${ordersIn(orders.done, orders.left)} ${missingOrders(orders)}`
+            : `It started on ${at} and stopped partway. What it added is in ProPo.`}
+        </s-text>
+        <s-text>{IMPORT_THE_REST}</s-text>
+      </s-stack>
+    </s-banner>
+  );
+}
+
+const IMPORT_THE_REST =
+  "Choose the same file and press Import. ProPo adds only what is missing, and nothing twice.";
+
+/** "4,375 are missing, from purchase order 3001 in the file on." */
+function missingOrders({ left, next }: { left: number; next: string | null }): string {
+  return `${left.toLocaleString("en-US")} ${left === 1 ? "is" : "are"} missing${
+    next === null ? "" : `, from purchase order ${next} in the file on`
+  }.`;
+}
+
+/** How often the page asks for the outcome of an import it follows. */
+const ASK_EVERY_MS = 10_000;
+
+export default function StockyImport() {
+  const data = useLoaderData<typeof loader>();
+  const { planActive, planEnded, overLimit, run: latest, last, timeZone } = data;
+  useEffect(() => {
+    shown = data;
+    return () => {
+      shown = null;
+    };
+  }, [data]);
+  const fetcher = useFetcher<typeof action>();
+  const answer = fetcher.data;
+  const [run, setRun] = useState<Run | null>(null);
+  // Otherwise what the page knows about the latest import is from before.
+  const settled = fetcher.state === "idle" && !data.stale;
+  if (run?.phase === "sending" && answer && run.answered !== answer) {
+    const answered = { ...run, answered: answer };
+    setRun(
+      "running" in answer
+        ? { ...answered, phase: "following", id: answer.running }
+        : afterAnswer(answered, answer),
+    );
+  } else if (run?.phase === "following" && settled) {
+    if (latest?.id === run.id) {
+      if (latest.outcome) setRun(afterAnswer(run, latest.outcome));
+    } else {
+      setRun(last?.finished ? null : afterAnswer(run, { ...LOST }));
+    }
+  } else if (run?.phase !== "sending" && settled && latest && !latest.outcome && latest.id !== run?.id) {
+    // This page's own, whose answer was lost on the way, or one from another page.
+    const own = run && run.intent !== "check" && (run.phase === "waiting" || run.failure?.stopped);
+    setRun({ ...(own ? run : FROM_ANOTHER_PAGE), phase: "following", id: latest.id });
+  }
+  const following = run?.phase === "following";
+  const { revalidate } = useRevalidator();
+  useEffect(() => {
+    if (!following) return;
+    const timer = setInterval(() => void revalidate(), ASK_EVERY_MS);
+    return () => clearInterval(timer);
+  }, [following, revalidate]);
+  const result = run?.last;
   // A running import is not sent again at once after a refusal without a wait.
   const pause = run?.total && result && !result.ok ? RETRY_AFTER_MS : 0;
   const waitLeft = useWaitLeft(result, Math.max(result?.waitMs ?? 0, pause));
@@ -462,12 +658,12 @@ export default function StockyImport() {
     const form = formRef.current;
     if (!form?.reportValidity()) return;
     const file = new FormData(form).get("export") as File;
-    send({ file, intent, phase: "sending", answered: result, total: null, failure: null, retries: 0 });
+    send({ ...FROM_ANOTHER_PAGE, file, intent, id: run?.id ?? null, answered: answer });
   };
   const send = (next: Run, flushSync = true) => {
     const data = new FormData();
     data.set("intent", next.intent);
-    data.set("export", next.file);
+    data.set("export", next.file!);
     setRun({ ...next, phase: "sending" });
     // At once, so the buttons are off before the second half of a double click.
     void fetcher.submit(data, { method: "post", encType: "multipart/form-data", flushSync });
@@ -562,15 +758,30 @@ export default function StockyImport() {
         >
           <s-stack direction="block" gap="small-200" alignItems="start">
             {total && <s-text>{ordersSoFar(total)}</s-text>}
-            <s-text>{failure.message}</s-text>
-            {partway && (
+            {partway && !run.file ? (
+              <s-text>What it added is in ProPo. {IMPORT_THE_REST}</s-text>
+            ) : (
+              <s-text>{failure.message}</s-text>
+            )}
+            {partway && run.file && (
               <s-button
-                onClick={() => send({ ...run, answered: result, retries: 0 })}
+                onClick={() => send({ ...run, retries: 0 })}
                 {...(locked ? { disabled: true } : {})}
               >
                 Go on
               </s-button>
             )}
+          </s-stack>
+        </s-banner>
+      )}
+      {run === null && last && <LastImportNote last={last} timeZone={timeZone} />}
+      {run?.phase === "ended" && !failure && total && total.counts.purchaseOrders.left > 0 && (
+        <s-banner tone="warning" heading="Some purchase orders are not in ProPo yet">
+          <s-stack direction="block" gap="small-200">
+            <s-text>
+              {ordersSoFar(total)} {missingOrders(total.counts.purchaseOrders)}
+            </s-text>
+            <s-text>{IMPORT_THE_REST}</s-text>
           </s-stack>
         </s-banner>
       )}
@@ -608,13 +819,13 @@ export function ErrorBoundary() {
   return (
     <RouteErrorPage
       view={
-        isRouteErrorResponse(error)
+        isRouteErrorResponse(error) && !isUnanswered(error)
           ? describeRouteError(error)
           : {
               status: 500,
               title: "Something went wrong",
               message:
-                "If an import was running, part of it may already be in ProPo. Open this page again and import the same file: it adds what is missing, and nothing twice.",
+                "If an import was running, it may still go on, or part of it may be in ProPo. Open this page again: it says how far the import came. Importing the same file again adds what is missing, and nothing twice.",
             }
       }
     />

@@ -19,13 +19,14 @@ export const AFTER_TIMEOUT_WAIT_MS = 5 * 60_000;
 /** How many times the slot's hold time a shop waits before its next turn. */
 export const WAIT_PER_HELD = 2;
 
-let running = false;
+/** The shop whose upload is being worked on. */
+let running: string | null = null;
 /** Shop domain to the time its wait before the next turn ends. */
 const waitUntil = new Map<string, number>();
 
 export type SlotResult<T> =
   | { ok: true; value: T; waitMs: number }
-  | { ok: false; reason: "busy" }
+  | { ok: false; reason: "busy" | "own" }
   | { ok: false; reason: "wait"; waitMs: number };
 
 /** Keeps `shop` waiting until at least `until`; returns when its wait ends. */
@@ -36,7 +37,8 @@ function holdBack(shop: string, until: number): number {
 }
 
 /**
- * Runs `work` for `shop` unless an import is already running here ("busy")
+ * Runs `work` for `shop` unless another shop's upload is being worked on here
+ * ("busy"), an earlier one of its own is ("own"),
  * or the shop is still waiting after its last turn ("wait"). `waitMs` is how
  * long the shop waits before its next turn.
  */
@@ -50,15 +52,15 @@ export async function withStockyImportSlot<T>(
   }
   const until = waitUntil.get(shop);
   if (until !== undefined) return { ok: false, reason: "wait", waitMs: until - now() };
-  if (running) return { ok: false, reason: "busy" };
-  running = true;
+  if (running !== null) return { ok: false, reason: running === shop ? "own" : "busy" };
+  running = shop;
   const started = now();
   let value: T;
   let waitMs: number;
   try {
     value = await work();
   } finally {
-    running = false;
+    running = null;
     const ended = now();
     waitMs = holdBack(shop, ended + WAIT_PER_HELD * (ended - started)) - ended;
   }
