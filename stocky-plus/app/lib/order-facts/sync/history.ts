@@ -115,13 +115,13 @@ export async function runOrderHistoryStep(input: {
     await saveOrderHistoryState(input.shopId, state);
   };
 
-  if (!scopesGrantReadAllOrders(shopReads.scopes)) {
-    await save({ progress: "limited" });
-    return { status: "SUCCEEDED" };
-  }
-  const progressFrom = (from: OrderHistoryState["from"]) =>
-    from > state.target ? ("filling" as const) : ("complete" as const);
+  const readsOlderOrders = scopesGrantReadAllOrders(shopReads.scopes);
+  const progressFrom = (from: OrderHistoryState["from"]) => {
+    if (from <= state.target) return "complete";
+    return readsOlderOrders ? "filling" : "limited";
+  };
   await save({ progress: progressFrom(state.from) });
+  if (!readsOlderOrders) return { status: "SUCCEEDED" };
 
   let written = 0;
   const apply = async (
@@ -237,10 +237,10 @@ export async function runOrderHistoryStep(input: {
   }
 
   for (const skipped of await readSkippedOrders(input.shopId, input.durableJobId)) {
-    // Between days only, so that a pass always records what it tried.
-    if (timeIsUp()) return nextPass();
     const left: string[] = [];
     for (const id of skipped.orders) {
+      // The next pass skips the orders this one has written by their receipts.
+      if (timeIsUp()) return nextPass();
       if ((await apply({ id }, true)) !== "written") left.push(id);
     }
     await keepSkippedOrders({

@@ -346,8 +346,9 @@ describe("order history import", () => {
       order(name, `2025-11-19T1${hour}:00:00Z`),
     );
     const shop = shopify(orders);
-    for (const { id } of orders) {
-      await recordSkippedOrders({ shopId, durableJobId: "h-earlier", day: "2025-11-19", orders: [id] });
+    const [first, second, third] = orders.map(({ id }) => id);
+    for (const left of [[first, second], [third]]) {
+      await recordSkippedOrders({ shopId, durableJobId: "h-earlier", day: "2025-11-19", orders: left });
     }
     let passes = 1;
     while ((await runPass(shop.admin, "h-many", oneOrderPerPass())).status === "CONTINUE") {
@@ -355,10 +356,11 @@ describe("order history import", () => {
       passes += 1;
       expect(passes).toBeLessThan(12);
     }
-    expect(passes).toBeGreaterThan(1);
-    expect(shop.read).toEqual(orders.map(({ id }) => id));
-    expect(await stored(orders.map(({ id }) => id))).toBe(3);
-    expect(await skippedIssues()).toMatchObject(orders.map(() => ({ status: "RESOLVED" })));
+    // One order each, also when the list of one day holds two (R400-4).
+    expect(passes).toBe(3);
+    expect(shop.read).toEqual([first, second, third]);
+    expect(await stored([first, second, third])).toBe(3);
+    expect(await skippedIssues()).toMatchObject([{ status: "RESOLVED" }, { status: "RESOLVED" }]);
   });
 
   it("does not wait for an order whose answer cannot be stored (R353-6)", async () => {
@@ -393,6 +395,56 @@ describe("order history import", () => {
     shop.malformed.clear();
     expect(await runPass(shop.admin, "h-partial-2")).toEqual({ status: "SUCCEEDED" });
     expect(await hasSkippedOrders(shopId)).toBe(false);
+  });
+
+  it("gives up on an order that still cannot be stored after 30 days (R400-1)", async () => {
+    await saveOrderHistoryState(shopId, { ...NEAR_TARGET, progress: "complete", from: "2025-11-17" });
+    const broken = order("7850", "2025-11-19T10:00:00Z");
+    const shop = shopify([broken]);
+    await recordSkippedOrders({
+      shopId,
+      durableJobId: "h-earlier",
+      day: "2025-11-19",
+      orders: [broken.id],
+    });
+    const foundDaysAgo = (days: number) =>
+      prisma.dataIssue.updateMany({
+        where: { shopId },
+        data: { detectedAt: new Date(Date.now() - days * 24 * 60 * 60_000) },
+      });
+    await foundDaysAgo(29);
+    expect(await hasSkippedOrders(shopId)).toBe(true);
+    await foundDaysAgo(31);
+    expect(await hasSkippedOrders(shopId)).toBe(false);
+    expect(await runPass(shop.admin, "h-given-up")).toEqual({ status: "SUCCEEDED" });
+    expect(shop.read).toEqual([]);
+    expect(await skippedIssues()).toMatchObject([{ status: "OPEN" }]);
+  });
+
+  it("keeps a complete history complete when the store takes the access back (R400-3)", async () => {
+    await saveOrderHistoryState(shopId, { ...NEAR_TARGET, progress: "complete", from: "2025-11-17" });
+    await recordSkippedOrders({
+      shopId,
+      durableJobId: "h-earlier",
+      day: "2025-11-19",
+      orders: ["gid://shopify/Order/7860"],
+    });
+    const shop = shopify([], ["read_orders"]);
+    expect(await runPass(shop.admin, "h-access-lost")).toEqual({ status: "SUCCEEDED" });
+    expect(shop.read).toEqual([]);
+    expect(await state()).toMatchObject({ progress: "complete" });
+  });
+
+  it("goes on as soon as a store gives the access back (S400-3)", async () => {
+    await saveOrderHistoryState(shopId, { ...NEAR_TARGET, progress: "limited" });
+    const shop = shopify(
+      ["7870", "7871"].map((name, hour) => order(name, `2025-11-19T1${hour}:00:00Z`)),
+    );
+    // Stopped inside the first day, before any day is covered.
+    expect(await runPass(shop.admin, "h-access-back", oneOrderPerPass())).toMatchObject({
+      status: "CONTINUE",
+    });
+    expect(await state()).toMatchObject({ progress: "filling", from: "2025-11-20" });
   });
 
   it("leaves another store's left-out orders alone", async () => {

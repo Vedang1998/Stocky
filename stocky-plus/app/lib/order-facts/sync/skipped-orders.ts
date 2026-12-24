@@ -1,13 +1,16 @@
 /**
  * The orders the history import (`history.ts`) left out because they could
  * not be written. Each open data issue names a day and its orders. The next
- * day's job reads them again and closes the issue once all are stored.
+ * day's job reads them again and closes the issue once all are stored. After
+ * `RETRY_DAYS` the issue stays open as a record and is not read again.
  */
 import { getControlPlanePrisma } from "../../../sync/control-plane-db.server";
 import type { LocalDate } from "../../analytics/shop-calendar";
 import { recordOrderFactsDataIssue, resolveOrderFactsDataIssue } from "./control-plane";
 
 const SKIPPED_REASON = "order_facts_history_orders_skipped";
+/** An order that still cannot be stored after this long is given up. */
+const RETRY_DAYS = 30;
 
 type SkippedEvidence = {
   day: LocalDate;
@@ -21,6 +24,11 @@ export type SkippedOrders = Pick<SkippedEvidence, "day" | "orders"> & { issueId:
 
 const openIssues = (shopId: string) =>
   ({ shopId, reasonCode: SKIPPED_REASON, status: "OPEN" }) as const;
+
+const issuesToRetry = (shopId: string) => ({
+  ...openIssues(shopId),
+  detectedAt: { gte: new Date(Date.now() - RETRY_DAYS * 24 * 60 * 60_000) },
+});
 
 export async function recordSkippedOrders(input: {
   shopId: string;
@@ -37,9 +45,10 @@ export async function recordSkippedOrders(input: {
   });
 }
 
+/** Whether orders were left out that are still worth reading again. */
 export async function hasSkippedOrders(shopId: string): Promise<boolean> {
   const issue = await getControlPlanePrisma().dataIssue.findFirst({
-    where: openIssues(shopId),
+    where: issuesToRetry(shopId),
     select: { id: true },
   });
   return issue !== null;
@@ -51,7 +60,7 @@ export async function readSkippedOrders(
   durableJobId: string,
 ): Promise<SkippedOrders[]> {
   const issues = await getControlPlanePrisma().dataIssue.findMany({
-    where: openIssues(shopId),
+    where: issuesToRetry(shopId),
     orderBy: { detectedAt: "asc" },
     select: { id: true, redactedEvidence: true },
   });
