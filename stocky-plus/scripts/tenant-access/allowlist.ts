@@ -113,7 +113,6 @@ const TEST_FILES = [
   "app/tenant/__tests__/legacy-normalization-candidate-superset.test.ts",
   "app/tenant/__tests__/legacy-overflow-operation-matrix.test.ts",
   "app/tenant/__tests__/db-isolation/helpers.ts",
-  "app/tenant/__tests__/db-isolation/update-together.test.ts",
   "app/tenant/__tests__/db-isolation/isolation.test.ts",
   "app/tenant/__tests__/db-isolation/worker-surfaces.test.ts",
   "scripts/tenant-access/__tests__/authority-issuer-scanner.test.ts",

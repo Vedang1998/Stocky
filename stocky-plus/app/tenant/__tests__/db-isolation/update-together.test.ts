@@ -2,8 +2,7 @@
  * Rows of one document updated with one statement for every set of values,
  * against PostgreSQL through the tenant database wrapper.
  */
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import type { PrismaClient } from "@prisma/client";
+import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { issueTenantAuthority } from "../../authority.server";
 import { TenantAccessError } from "../../errors";
 import { createTenantDb, type TenantDb } from "../../tenant-db.server";
@@ -16,46 +15,48 @@ import {
 } from "./helpers";
 
 describe("updateTogether", () => {
-  let prisma: PrismaClient;
   let dbA: TenantDb;
-  let shopAId: string;
-  let shopBId: string;
+  let dbB: TenantDb;
 
-  const names = async () =>
-    (await prisma.supplier.findMany({ orderBy: { id: "asc" } })).map((s) => [
-      s.id,
-      s.contactName,
-      s.defaultLeadTimeDays,
-    ]);
+  const suppliersOf = async (db: TenantDb) => {
+    const rows: Array<{
+      id: string;
+      contactName: string | null;
+      defaultLeadTimeDays: number | null;
+    }> = await db.supplier.findMany({ orderBy: { id: "asc" } });
+    return rows.map((s) => [s.id, s.contactName, s.defaultLeadTimeDays]);
+  };
+  const untouched = (ids: string[]) => ids.map((id) => [id, null, null]);
 
   beforeAll(async () => {
-    const ctx = await resetAndEnforce();
-    prisma = ctx.migrationPrisma;
-    await ctx.runtimePrisma.$disconnect();
-    const { shopA, shopB } = await seedTwoShops(prisma);
-    shopAId = shopA.id;
-    shopBId = shopB.id;
-    dbA = createTenantDb(
-      issueTenantAuthority({
-        source: "verified_admin_request",
-        shopId: shopAId,
-        myshopifyDomain: SHOP_A_DOMAIN,
-      }),
-    );
+    const { migrationPrisma, runtimePrisma } = await resetAndEnforce();
+    const { shopA, shopB } = await seedTwoShops(migrationPrisma);
+    await Promise.all([
+      migrationPrisma.$disconnect(),
+      runtimePrisma.$disconnect(),
+    ]);
+    const connect = (shopId: string, myshopifyDomain: string) =>
+      createTenantDb(
+        issueTenantAuthority({
+          shopId,
+          myshopifyDomain,
+          source: "verified_admin_request",
+        }),
+      );
+    dbA = connect(shopA.id, SHOP_A_DOMAIN);
+    dbB = connect(shopB.id, SHOP_B_DOMAIN);
   }, 180_000);
 
   beforeEach(async () => {
-    await prisma.supplier.deleteMany();
-    await prisma.supplier.createMany({
-      data: [
-        ...["a1", "a2", "a3"].map((id) => ({ id, shop: SHOP_A_DOMAIN, shopId: shopAId, name: id })),
-        { id: "b1", shop: SHOP_B_DOMAIN, shopId: shopBId, name: "b1" },
-      ],
-    });
-  });
-
-  afterAll(async () => {
-    await prisma?.$disconnect();
+    for (const [db, ids] of [
+      [dbA, ["a1", "a2", "a3"]],
+      [dbB, ["b1"]],
+    ] as const) {
+      await db.supplier.deleteMany({});
+      await db.supplier.createMany({
+        data: ids.map((id) => ({ id, name: id })),
+      });
+    }
   });
 
   it("gives each row its own values", async () => {
@@ -65,17 +66,16 @@ describe("updateTogether", () => {
       { id: "a3", data: { contactName: "Kim", defaultLeadTimeDays: 3 } },
     ]);
 
-    expect(await names()).toEqual([
+    expect(await suppliersOf(dbA)).toEqual([
       ["a1", "Kim", 3],
       ["a2", "Lee", 3],
       ["a3", "Kim", 3],
-      ["b1", null, null],
     ]);
   });
 
   it("sends nothing for no rows", async () => {
     await updateTogether(dbA, "supplier", []);
-    expect((await names()).every(([, contact]) => contact === null)).toBe(true);
+    expect(await suppliersOf(dbA)).toEqual(untouched(["a1", "a2", "a3"]));
   });
 
   it.each([
@@ -90,6 +90,7 @@ describe("updateTogether", () => {
     );
 
     await expect(update).rejects.toBeInstanceOf(TenantAccessError);
-    expect((await names()).every(([, contact]) => contact === null)).toBe(true);
+    expect(await suppliersOf(dbA)).toEqual(untouched(["a1", "a2", "a3"]));
+    expect(await suppliersOf(dbB)).toEqual(untouched(["b1"]));
   });
 });
