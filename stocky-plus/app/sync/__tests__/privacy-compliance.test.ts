@@ -216,7 +216,7 @@ describe("privacy compliance", () => {
         "DataIssue", "ReconciliationRun", "SyncHealth", "SyncCursor", "SyncRun",
         "JobReplay", "DeadLetter", "JobAttempt", "JobDispatch", "WebhookDelivery",
         "DurableJob", "DispatchReadyShop", "SyncApplicationReceipt", "Session",
-        "PrivacyRequest", "InventoryOperationLine", "InventoryOperation",
+        "PrivacyRequest", "SaveOffer", "InventoryOperationLine", "InventoryOperation",
         "DailyStockLevel", "DailyStockSnapshot"
       CASCADE
     `);
@@ -359,6 +359,55 @@ describe("privacy compliance", () => {
     expect(request.resolvedAt).not.toBeNull();
     expect(request.shopRecordId).toBe(shopA);
     expect(Number(request.erasedRows)).toBeGreaterThan(5);
+  });
+
+  it("keeps only which save offers an erased shop took, and another shop's untouched", async () => {
+    await seedShop(SHOP_A);
+    await seedShop(SHOP_B);
+    const at = new Date("2026-11-01T00:00:00Z");
+    for (const shopDomain of SHOPS) {
+      await prisma.saveOffer.create({
+        data: {
+          shopDomain,
+          tier: 1,
+          percentOff: 50,
+          billCount: 3,
+          acceptedAt: at,
+          nextCheckAt: at,
+          shopifyShopId: "954889",
+          credits: {
+            create: {
+              number: 1,
+              cycleStartsAt: at,
+              attemptedAt: at,
+              amount: "39.50",
+              currencyCode: "USD",
+            },
+          },
+        },
+      });
+    }
+    await uninstall(SHOP_A);
+    await shopRedact(SHOP_A, "shop-redact-offer");
+    await runPrivacyMaintenance({ retentionDays: 28, deps: realDeps });
+
+    const [erased, other] = await prisma.saveOffer.findMany({
+      orderBy: { shopDomain: "asc" },
+      include: { credits: true },
+    });
+    expect(erased).toMatchObject({
+      shopDomain: SHOP_A,
+      tier: 1,
+      shopifyShopId: null,
+      credits: [],
+    });
+    expect(erased.endedAt).not.toBeNull();
+    expect(other).toMatchObject({
+      shopDomain: SHOP_B,
+      shopifyShopId: "954889",
+      endedAt: null,
+      credits: [{ number: 1 }],
+    });
   });
 
   it("holds a later request for a shop that has installed again and leaves the new install alone", async () => {

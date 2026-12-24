@@ -737,3 +737,13 @@ Given by Vee in the project chat on 2026-12-23 at 03:32 UTC, answering two quest
 2. **ProPo in Shopify POS is for the Growth and Pro plans.** The owner left the choice to what works better and brings upgrades; the coordinator chose what `docs/product/11_PRICING_AND_PACKAGING_STRATEGY.md` already said. The server refuses POS requests on Essentials with a message naming the plans. A shop that moves down to Essentials keeps every record, and ProPo in the Shopify admin, on a computer or a phone, works on every plan. A shop without an active plan can finish documents in progress at the till, but not look up stock there (added by the App Store lane after review finding R349-1, for the owner to change).
 
 These decisions change no price, no plan in the Partner Dashboard and no scope, and authorize no deploy.
+
+## Owner save offer decision, 2026-12-23
+
+Owner product decision by the owner (Vee), given in the project chat on 2026-12-18 at 21:49 UTC (amounts) and on 2026-12-23 at 03:54 UTC ("I would say a credit? … I don’t want any manual reviews at all"). Like the 2026-12-11 decisions, it is an owner product decision and not an item under D-054.
+
+1. A store that starts to cancel is offered 50% for 3 months the first time and 25% the second time. There is no third offer. The count is per store and survives a reinstall.
+2. It is paid as an automatic Shopify app credit, with nobody checking it first.
+3. The 25% offer also covers 3 monthly bills (owner, 2026-12-23).
+
+Rules, abuse cases and the steps to turn it on: `SAVE_OFFER.md`. It is off until the owner grants the Partner API permission it needs.

@@ -383,10 +383,38 @@ export const SYNC_SURFACES: readonly SyncSurface[] = [
     notes: "Opens erasure requests for shops uninstalled past the retention window",
   },
   {
+    kind: "producer",
+    id: "producer:save-offer",
+    path: "app/billing/save-offer.server.ts",
+    symbol: "acceptSaveOffer",
+    notes: "Billing page: reads and records the authenticated shop's save offer (control plane only)",
+  },
+  {
+    kind: "worker",
+    id: "worker:save-offer-credits",
+    path: "app/billing/save-offer-credits.server.ts",
+    symbol: "runSaveOfferPass",
+    notes: "Leases running save offers and sends their app credits (FEATURE_SAVE_OFFER)",
+  },
+  {
     kind: "control_plane_table",
     id: "table:PrivacyRequest",
     path: "prisma/schema.prisma",
     symbol: "PrivacyRequest",
+    notes: "platform_control_plane",
+  },
+  {
+    kind: "control_plane_table",
+    id: "table:SaveOffer",
+    path: "prisma/schema.prisma",
+    symbol: "SaveOffer",
+    notes: "platform_control_plane",
+  },
+  {
+    kind: "control_plane_table",
+    id: "table:SaveOfferCredit",
+    path: "prisma/schema.prisma",
+    symbol: "SaveOfferCredit",
     notes: "platform_control_plane",
   },
   {
