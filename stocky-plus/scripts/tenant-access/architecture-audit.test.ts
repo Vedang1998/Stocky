@@ -497,8 +497,20 @@ describe("raw SQL in the tenant access audit", () => {
     ["kept in a variable", "const run = db.$queryRaw;"],
     ["handed on in an object", "const view = { $queryRaw: db.$queryRaw };"],
     ["read through a string key", 'const run = db["$queryRawUnsafe"];'],
+    ["read through a key marked as const", 'const run = db["$queryRaw" as const];'],
+    ["read through a key in brackets", 'const run = db[("$queryRaw")];'],
+    ["read through a key held in a constant", 'const key = "$queryRaw";\n  const run = db[key];'],
+    ["read through a key joined from parts", 'const run = db["$query" + "Raw"];'],
+    ["read with Reflect.get", 'const run = Reflect.get(db, "$executeRaw");'],
     ["taken by destructuring", "const { $queryRaw } = db;"],
     ["taken by destructuring under another name", "const { $executeRaw: run } = db;"],
+    ["taken by destructuring through a key", 'const { ["$queryRaw"]: run } = db;'],
+    ["taken apart by an assignment", "let $queryRaw;\n  ({ $queryRaw } = db);"],
+    ["taken apart by an assignment under another name", "let run;\n  ({ $executeRaw: run } = db);"],
+    ["taken apart by a nested assignment", "let run;\n  ({ db: { $queryRaw: run } } = { db });"],
+    ["taken apart by an assignment from a list", "let run;\n  [{ $queryRaw: run }] = [db];"],
+    ["taken apart by a loop", "let run;\n  for ({ $queryRaw: run } of [db]) void run;"],
+    ["the typed form", "const rows = db.$queryRawTyped(statement);"],
   ])("fails on a raw method that is %s", (_how, statement) => {
     const violations = rawSql({
       [LIB]: `${TYPES}export function read(db: any) {\n  ${statement}\n}\n`,
@@ -507,9 +519,19 @@ describe("raw SQL in the tenant access audit", () => {
     expect(violations).toHaveLength(1);
   });
 
-  it("does not report a raw method named only in a type or a string", () => {
+  it("fails on a raw method taken apart by an assignment in a route", () => {
+    const route = "app/routes/app.stock.tsx";
+
+    expect(
+      rawSql({
+        [route]: `export function read(db: any) {\n  let run;\n  ({ $queryRaw: run } = db);\n}\n`,
+      }).map((v) => v.file),
+    ).toEqual([route]);
+  });
+
+  it("does not report a raw method named only in a type, a string or a new object", () => {
     const result = scanSources({
-      [LIB]: `${TYPES}type Run = Db["$queryRaw"];\nexport const names = ["$queryRaw", "$executeRaw"];\nexport type { Run };\n`,
+      [LIB]: `${TYPES}type Run = Db["$queryRaw"];\nexport const names = ["$queryRaw", "$executeRaw"];\nexport const stand = { $queryRaw: async () => [] };\nexport type { Run };\n`,
     });
 
     expect(result.findings.filter((f) => f.kind === "raw_sql")).toEqual([]);
@@ -541,6 +563,10 @@ describe("raw SQL in the tenant access audit", () => {
       ["raw_sql", surface],
       ["raw_sql_gateway_list", surface],
     ]);
+    expect(
+      result.violations.find((v) => v.kind === "raw_sql_gateway_list")
+        ?.newAccessMethod,
+    ).toBe("a route or a service cannot be a raw SQL gateway");
   });
 
   it("needs a listed entry, not a general exception, in privacy code", () => {
@@ -597,12 +623,6 @@ describe("raw SQL in the tenant access audit", () => {
       ]);
     });
 
-    it("fails when shopId is only selected", () => {
-      expect(
-        unfenced('SELECT "shopId", id FROM "Supplier" WHERE id = ${id}'),
-      ).toHaveLength(1);
-    });
-
     it("names every merchant table of the statement", () => {
       expect(
         unfenced(
@@ -612,11 +632,44 @@ describe("raw SQL in the tenant access audit", () => {
     });
 
     it.each([
+      ["shopId is only selected", 'SELECT "shopId", id FROM "Supplier" WHERE id = ${id}'],
+      [
+        "a join compares shopId only between its tables",
+        'SELECT po.id FROM "PurchaseOrder" po JOIN "Supplier" s ON s."shopId" = po."shopId" WHERE true',
+      ],
+      [
+        "an INSERT reads another merchant table without a filter",
+        'INSERT INTO "DailyStockLevel" ("shopId", "variantGid") SELECT "shopId", "shopifyGid" FROM "ShopifyVariantFact"',
+      ],
+      [
+        "an INSERT names shopId only after its column list",
+        'INSERT INTO "Supplier" ("id") VALUES (${id}) ON CONFLICT ("shopId", "id") DO NOTHING',
+      ],
+      ["shopId is compared only after OR", 'SELECT id FROM "Supplier" WHERE id = ${id} OR "shopId" = ${shopId}'],
+      ["shopId is assigned, not compared", 'UPDATE "Supplier" SET "shopId" = ${shopId} WHERE id = ${id}'],
+      ["the comparison is in a comment", 'SELECT id FROM "Supplier" WHERE id = ${id} -- AND "shopId" = ${shopId}'],
+      ["the comparison is in a block comment", 'SELECT id FROM "Supplier" /* WHERE "shopId" = ${shopId} */ WHERE id = ${id}'],
+      ["shopId is compared with a fixed text", `SELECT id FROM "Supplier" WHERE "shopId" = 'a'`],
+      ["it is written in small letters", 'select id from "Supplier" where id = ${id}'],
+      ["it empties the table", 'TRUNCATE "Supplier"'],
+      ["it merges into the table", 'MERGE INTO "Supplier" s USING incoming i ON s.id = i.id WHEN MATCHED THEN DO NOTHING'],
+    ])("fails when %s", (_what, statement) => {
+      expect(unfenced(statement)).toHaveLength(1);
+    });
+
+    it.each([
       ['SELECT id FROM "Supplier" WHERE "shopId" = ${shopId} AND id = ${id}'],
       ['SELECT s.id FROM "Supplier" s WHERE ${shopId} = s."shopId"'],
+      ['SELECT id FROM "Supplier" WHERE id = ${id} AND ("shopId" = ${shopId} OR "archived")'],
       ['SELECT id FROM "Supplier" WHERE "shopId" IN (${shopId})'],
+      ['SELECT id FROM "Supplier" WHERE "shopId" = ANY(${shopId})'],
+      ['select id from "Supplier" where "shopId" = ${shopId}'],
+      ['SELECT po.id FROM "PurchaseOrder" po JOIN "Supplier" s ON s."shopId" = po."shopId" WHERE po."shopId" = ${shopId}'],
       ['DELETE FROM "Supplier" WHERE "shopId" = ${shopId}'],
       ['INSERT INTO "Supplier" (id, "shopId", name) VALUES (${id}, ${shopId}, \'a\')'],
+      [
+        'INSERT INTO "DailyStockLevel" ("shopId", "variantGid") SELECT "shopId", "shopifyGid" FROM "ShopifyVariantFact" WHERE "shopId" = ${shopId}',
+      ],
     ])("passes %s", (statement) => {
       expect(unfenced(statement)).toEqual([]);
     });

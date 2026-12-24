@@ -856,18 +856,11 @@ function assertExactAllowlistShape(): void {
 assertExactAllowlistShape();
 
 /**
- * Resolve an allowlist exception for a repository-root-relative path.
- *
- * Production matching is exact only (F-PR2C-11). Fixture scans must pass
- * paths already normalized relative to their explicit scan root so they
- * compare equal to configured exception paths — never via workspace suffix.
- */
-/**
  * A file that may read a raw SQL method (`$queryRaw`, `$executeRaw` and their
  * Unsafe forms). An entry is added only after every statement the file runs
  * was read. It permits raw SQL and nothing else: unlike an AccessException it
  * does not excuse a raw client import, a construction or a delegate call.
- * Routes, services and exports can never be listed.
+ * A route (an export route too) or a service can never be listed.
  */
 export type RawSqlGateway = {
   /** Exact relative path, never a directory or a pattern. */
@@ -963,6 +956,13 @@ export function rawSqlGatewayForPath(relPath: string): RawSqlGateway | undefined
   return RAW_SQL_GATEWAYS.find((gateway) => normalized === gateway.path);
 }
 
+/**
+ * Resolve an allowlist exception for a repository-root-relative path.
+ *
+ * Production matching is exact only (F-PR2C-11). Fixture scans must pass
+ * paths already normalized relative to their explicit scan root so they
+ * compare equal to configured exception paths — never via workspace suffix.
+ */
 export function exceptionForPath(relPath: string): AccessException | undefined {
   const normalized = relPath.replace(/\\/g, "/").replace(/^\.\//, "");
   return ACCESS_EXCEPTIONS.find((ex) => normalized === ex.path);

@@ -93,6 +93,7 @@ const DELEGATE_TO_MODEL: Record<string, string> = Object.assign(
 const RAW_SQL_METHODS = [
   "$queryRaw",
   "$queryRawUnsafe",
+  "$queryRawTyped",
   "$executeRaw",
   "$executeRawUnsafe",
 ];
@@ -100,35 +101,90 @@ const RAW_SQL_METHODS = [
 /**
  * The raw SQL method a node reaches, however it is used afterwards: called
  * (`db.$queryRaw(sql)`), tagged (`db.$queryRaw`...``), bound or handed on
- * (`const run = db.$queryRaw.bind(db)`), read through a string key
- * (`db["$queryRaw"]`) or taken by destructuring (`const { $queryRaw } = db`).
- * Reading the method is what is reported, so a statement cannot go unseen by
- * being written in another form. Undefined for every other node.
+ * (`const run = db.$queryRaw.bind(db)`), read through a key (`db["$queryRaw"]`,
+ * also `as const`, in brackets, held in a constant or joined from constants),
+ * taken by destructuring (`const { $queryRaw } = db`, `({ $queryRaw } = db)`)
+ * or through `Reflect.get(db, "$queryRaw")`. Undefined for every other node.
+ *
+ * It reads one file's source. A key that is computed at run time or imported
+ * from another file is not seen.
  */
-function rawSqlMethodOf(node: ts.Node): string | undefined {
-  const name = ts.isPropertyAccessExpression(node)
-    ? node.name.text
-    : ts.isElementAccessExpression(node) &&
-        ts.isStringLiteralLike(node.argumentExpression)
-      ? node.argumentExpression.text
-      : ts.isBindingElement(node) && ts.isObjectBindingPattern(node.parent)
-        ? bindingSourceName(node)
-        : undefined;
-  return name !== undefined && RAW_SQL_METHODS.includes(name) ? name : undefined;
+function rawSqlMethodOf(
+  node: ts.Node,
+  consts: Map<string, string>,
+): string | undefined {
+  const name = memberNameRead(node, consts);
+  return name != null && RAW_SQL_METHODS.includes(name) ? name : undefined;
 }
 
-/** The property a destructured name is taken from: `a` in `{ a }` and `{ a: b }`. */
-function bindingSourceName(element: ts.BindingElement): string | undefined {
-  const source = element.propertyName ?? element.name;
-  return ts.isIdentifier(source) || ts.isStringLiteralLike(source)
-    ? source.text
-    : undefined;
+/** The member a node reads from an object, where the source says which. */
+function memberNameRead(
+  node: ts.Node,
+  consts: Map<string, string>,
+): string | null {
+  if (ts.isPropertyAccessExpression(node)) return node.name.text;
+  if (ts.isElementAccessExpression(node)) {
+    return constantFoldString(node.argumentExpression, consts);
+  }
+  if (ts.isBindingElement(node) && ts.isObjectBindingPattern(node.parent)) {
+    return propertyNameText(node.propertyName ?? node.name, consts);
+  }
+  if (
+    (ts.isPropertyAssignment(node) || ts.isShorthandPropertyAssignment(node)) &&
+    isDestructuringTarget(node.parent)
+  ) {
+    return propertyNameText(node.name, consts);
+  }
+  if (
+    ts.isCallExpression(node) &&
+    ts.isPropertyAccessExpression(node.expression) &&
+    ts.isIdentifier(node.expression.expression) &&
+    node.expression.expression.text === "Reflect" &&
+    node.expression.name.text === "get"
+  ) {
+    return constantFoldString(node.arguments[1], consts);
+  }
+  return null;
+}
+
+/** A property's name: `a` in `{ a }`, `{ a: b }`, `{ "a": b }` and `{ ["a"]: b }`. */
+function propertyNameText(
+  name: ts.PropertyName | ts.BindingName,
+  consts: Map<string, string>,
+): string | null {
+  if (ts.isIdentifier(name) || ts.isStringLiteralLike(name)) return name.text;
+  if (ts.isComputedPropertyName(name)) {
+    return constantFoldString(name.expression, consts);
+  }
+  return null;
+}
+
+/**
+ * Whether an object or array literal is what an assignment takes apart:
+ * `({ a } = x)`, also nested (`({ b: { a } } = x)`, `[{ a }] = x`) and as the
+ * variable of a `for (… of …)`.
+ */
+function isDestructuringTarget(literal: ts.Node): boolean {
+  const parent = literal.parent;
+  if (ts.isBinaryExpression(parent)) {
+    return (
+      parent.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+      parent.left === literal
+    );
+  }
+  if (ts.isForOfStatement(parent)) return parent.initializer === literal;
+  if (ts.isPropertyAssignment(parent)) {
+    return (
+      parent.initializer === literal && isDestructuringTarget(parent.parent)
+    );
+  }
+  return ts.isArrayLiteralExpression(parent) && isDestructuringTarget(parent);
 }
 
 /** authoritySource of raw SQL that a RAW_SQL_GATEWAYS entry permits. */
 const RAW_SQL_GATEWAY_AUTHORITY = "raw_sql_gateway";
 
-/** Where a RAW_SQL_GATEWAYS entry can permit raw SQL: never a route, service or export. */
+/** Where a RAW_SQL_GATEWAYS entry can permit raw SQL: never a route or a service. */
 function isRawSqlGatewaySurface(exec: ExecutionCategory): boolean {
   return exec !== "route" && exec !== "service" && exec !== "export";
 }
@@ -143,32 +199,65 @@ function isRuntimeSource(rel: string, exec: ExecutionCategory): boolean {
 }
 
 const MERCHANT_TABLES: ReadonlySet<string> = new Set(MERCHANT_OWNED_MODELS);
-const SQL_STATEMENT = /\b(?:SELECT|INSERT\s+INTO|UPDATE|DELETE\s+FROM)\b/;
+const SQL_STATEMENT =
+  /\b(?:SELECT|INSERT\s+INTO|UPDATE|DELETE\s+FROM|MERGE\s+INTO|TRUNCATE)\b/i;
+const SQL_COMMENT = /--[^\n]*|\/\*[\s\S]*?\*\//g;
 const QUOTED_NAME = /"([A-Z][A-Za-z0-9]*)"/g;
+/** A bound value, as `sqlWithHoles` writes it. */
+const HOLE = String.raw`\$\{\}`;
+const SHOP_COLUMN = String.raw`(?:(?:[A-Za-z_][A-Za-z0-9_]*|"[A-Za-z0-9_]+")\.)?"shopId"`;
 /**
- * shopId compared with something (`"shopId" = x`, `x = t."shopId"`,
- * `"shopId" IN (...)`) or written by an INSERT's column list.
+ * shopId compared with a bound value inside a condition: `"shopId" = ${x}`,
+ * `${x} = t."shopId"`, `"shopId" IN (${x})` or `"shopId" = ANY(${x})`, straight
+ * after WHERE, AND, ON or an opening bracket. Two columns compared with each
+ * other (`a."shopId" = b."shopId"`) join tables without keeping either to one
+ * shop, `SET "shopId" = ${x}` is an assignment, and a comparison that only
+ * follows OR widens the statement; none of these counts.
  */
-const SHOP_COMPARED =
-  /"shopId"\s*(?:=|IN\b)|=\s*(?:[A-Za-z_][A-Za-z0-9_]*\.|"[A-Za-z0-9_]+"\.)?"shopId"|\bINSERT\s+INTO\b[^;]*?\([^)]*"shopId"/s;
+const SHOP_BOUND = new RegExp(
+  String.raw`(?:\b(?:WHERE|AND|ON)|\()\s*(?:${SHOP_COLUMN}\s*(?:=\s*(?:ANY\s*\(\s*)?|IN\s*\(\s*)${HOLE}|${HOLE}\s*=\s*${SHOP_COLUMN})`,
+  "i",
+);
+/** The table an INSERT writes and its column list. */
+const INSERT_TARGET =
+  /\bINSERT\s+INTO\s+"([A-Za-z0-9_]+)"\s*(?:AS\s+[A-Za-z_][A-Za-z0-9_]*\s*)?\(([^)]*)\)/i;
+
+/** A tagged template's text with every `${...}` written as `${}`. */
+function sqlWithHoles(template: ts.TemplateLiteral): string {
+  if (ts.isNoSubstitutionTemplateLiteral(template)) return template.text;
+  return (
+    template.head.text +
+    template.templateSpans.map((span) => "${}" + span.literal.text).join("")
+  );
+}
 
 /**
- * The merchant tables a tagged SQL statement names, when the statement never
- * compares shopId; empty otherwise. It reads the statement's own text, so it
- * finds a statement with no shop comparison at all. It does not prove that
- * every table in a join is compared, and it does not see a table whose name
- * is built at run time.
+ * The merchant tables a tagged SQL statement names, when the statement is not
+ * kept to one shop; empty otherwise. A statement is kept to one shop when it
+ * compares shopId with a bound value, or when it is an INSERT that writes
+ * shopId and names no other merchant table. It reads the statement's own
+ * text and does not parse it: it does not prove that every table of a join is
+ * kept to the shop or that brackets leave the comparison binding, and it does
+ * not see a table whose name is built at run time.
  */
-function merchantTablesWithoutShop(templateText: string): string[] {
-  if (!SQL_STATEMENT.test(templateText)) return [];
+function merchantTablesWithoutShop(template: ts.TemplateLiteral): string[] {
+  const sql = sqlWithHoles(template).replace(SQL_COMMENT, " ");
+  if (!SQL_STATEMENT.test(sql)) return [];
   const tables = [
     ...new Set(
-      [...templateText.matchAll(QUOTED_NAME)]
+      [...sql.matchAll(QUOTED_NAME)]
         .map((match) => match[1])
         .filter((name) => MERCHANT_TABLES.has(name)),
     ),
   ];
-  return tables.length > 0 && !SHOP_COMPARED.test(templateText) ? tables : [];
+  if (tables.length === 0 || SHOP_BOUND.test(sql)) return [];
+  const insert = INSERT_TARGET.exec(sql);
+  const writesOwnShop =
+    insert !== null &&
+    tables.length === 1 &&
+    tables[0] === insert[1] &&
+    insert[2].includes('"shopId"');
+  return writesOwnShop ? [] : tables;
 }
 
 function toPosix(p: string): string {
@@ -773,7 +862,7 @@ function collectFindings(
 
     // A statement on a merchant table that never compares shopId.
     if (isRuntimeSource(rel, exec) && ts.isTaggedTemplateExpression(node)) {
-      const unfenced = merchantTablesWithoutShop(node.template.getText(source));
+      const unfenced = merchantTablesWithoutShop(node.template);
       if (unfenced.length > 0) {
         findings.push({
           file: rel,
@@ -783,7 +872,8 @@ function collectFindings(
           executionCategory: exec,
           modelsTouched: unfenced,
           oldAccessMethod: "raw SQL statement",
-          newAccessMethod: "raw SQL on a merchant table must compare shopId",
+          newAccessMethod:
+            "raw SQL on a merchant table must compare shopId with a bound value",
           authoritySource: "none",
           conversionStatus: "violation",
           testEvidence: "tenant:access:audit",
@@ -793,7 +883,7 @@ function collectFindings(
     }
 
     // Raw SQL: every read of a raw method, whatever is done with it next.
-    const rawSqlMethod = rawSqlMethodOf(node);
+    const rawSqlMethod = rawSqlMethodOf(node, constStrings);
     if (rawSqlMethod) {
       const prop = rawSqlMethod;
       const line =
@@ -810,7 +900,8 @@ function collectFindings(
       // Runtime app code (routes/services/workers/jobs) must never use raw
       // SQL on the strength of a file's general exception. A worker, job,
       // privacy or reconciliation file needs its own reviewed entry in
-      // RAW_SQL_GATEWAYS; a route, service or export can have none.
+      // RAW_SQL_GATEWAYS; a route (an export route too) or a service can have
+      // none.
       const runtimeSurface =
         exec === "route" ||
         exec === "service" ||
@@ -1429,7 +1520,7 @@ function rawSqlGatewayFault(
     return "wildcard/directory raw SQL gateway forbidden";
   }
   if (!isRawSqlGatewaySurface(classifyExecution(gatewayPath))) {
-    return "a route, service or export cannot be a raw SQL gateway";
+    return "a route or a service cannot be a raw SQL gateway";
   }
   if (!checkFiles) return undefined;
   if (!fs.existsSync(path.join(APP_ROOT, gatewayPath))) {
