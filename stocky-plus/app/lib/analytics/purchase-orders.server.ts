@@ -6,18 +6,47 @@
  * not. Amounts stay in the purchase order's currency here; the report converts
  * them with the exchange rate frozen on each order.
  */
+import type { Prisma } from "@prisma/client";
 import type { TenantDb } from "../../tenant/tenant-db.server";
 import {
-  PURCHASE_ORDER_INCLUDE,
+  PRICED_LINE_SELECT,
+  PRICED_ORDER_SELECT,
   remainingQuantity,
   totalsFor,
-  type PurchaseOrderRecord,
 } from "../../services/purchasing/purchase-order-records.server";
 import type { PurchaseOrderStatus } from "../purchasing/status";
 import type { Decimal } from "./money";
 import type { UtcRange } from "./shop-calendar";
 
 const PAGE_SIZE = 200;
+
+const FACT_SELECT = {
+  ...PRICED_ORDER_SELECT,
+  id: true,
+  poNumber: true,
+  status: true,
+  archivedAt: true,
+  supplierId: true,
+  supplier: { select: { name: true } },
+  currency: true,
+  exchangeRate: true,
+  createdAt: true,
+  expectedOn: true,
+  fullyReceivedAt: true,
+  lineItems: {
+    select: {
+      ...PRICED_LINE_SELECT,
+      shopifyVariantId: true,
+      productTitle: true,
+      variantTitle: true,
+      sku: true,
+      receivedQty: true,
+    },
+    orderBy: [{ position: "asc" }, { id: "asc" }],
+  },
+} satisfies Prisma.PurchaseOrderSelect;
+
+type FactRow = Prisma.PurchaseOrderGetPayload<{ select: typeof FACT_SELECT }>;
 
 export type PurchaseOrderLineFact = {
   lineId: string;
@@ -63,9 +92,7 @@ export type PurchaseOrderFact = {
   lines: PurchaseOrderLineFact[];
 };
 
-export function toPurchaseOrderFact(
-  po: PurchaseOrderRecord,
-): PurchaseOrderFact {
+function toPurchaseOrderFact(po: FactRow): PurchaseOrderFact {
   const totals = totalsFor(po);
   const costs = new Map(totals.lines.map((line) => [line.id, line]));
   return {
@@ -122,12 +149,12 @@ export async function loadPurchaseOrders(
   const facts: PurchaseOrderFact[] = [];
   let afterId: string | null = null;
   for (;;) {
-    const page: PurchaseOrderRecord[] = await db.purchaseOrder.findMany({
+    const page: FactRow[] = await db.purchaseOrder.findMany({
       where: {
         createdAt: { gte: range.startUtc, lt: range.endUtcExclusive },
         ...(afterId ? { id: { gt: afterId } } : {}),
       },
-      include: PURCHASE_ORDER_INCLUDE,
+      select: FACT_SELECT,
       orderBy: { id: "asc" },
       take: PAGE_SIZE,
     });

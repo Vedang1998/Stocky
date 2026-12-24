@@ -9,7 +9,12 @@ import {
   isIncoming,
   type PurchaseOrderStatus,
 } from "../../lib/purchasing/status";
-import { remainingQuantity, totalsFor } from "./purchase-order-records.server";
+import {
+  PRICED_LINE_SELECT,
+  PRICED_ORDER_SELECT,
+  remainingQuantity,
+  totalsFor,
+} from "./purchase-order-records.server";
 import { likeLiteral } from "../../lib/like-literal";
 
 export const PURCHASE_ORDER_VIEWS = [
@@ -120,11 +125,9 @@ function searchWhere(search: string): Prisma.PurchaseOrderWhereInput {
   };
 }
 
-/**
- * What a list row shows and its total is worked out from. An export reads
- * thousands of orders with every line, so it leaves the other columns out.
- */
+/** What a list row shows, and its total is worked out from. */
 const LIST_ROW_SELECT = {
+  ...PRICED_ORDER_SELECT,
   id: true,
   poNumber: true,
   status: true,
@@ -134,25 +137,8 @@ const LIST_ROW_SELECT = {
   currency: true,
   expectedOn: true,
   updatedAt: true,
-  freightCost: true,
-  customsCost: true,
-  landedCostMethod: true,
   supplier: { select: { name: true } },
-  lineItems: {
-    select: {
-      id: true,
-      position: true,
-      orderedQty: true,
-      cancelledQty: true,
-      receivedQty: true,
-      unitCost: true,
-      discountPercent: true,
-      taxRatePercent: true,
-      weight: true,
-      volume: true,
-    },
-  },
-  charges: { orderBy: [{ position: "asc" }, { id: "asc" }] },
+  lineItems: { select: { ...PRICED_LINE_SELECT, receivedQty: true } },
 } satisfies Prisma.PurchaseOrderSelect;
 
 type ListRow = Prisma.PurchaseOrderGetPayload<{ select: typeof LIST_ROW_SELECT }>;

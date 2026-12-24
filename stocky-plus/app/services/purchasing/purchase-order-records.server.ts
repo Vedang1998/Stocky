@@ -21,6 +21,32 @@ export const PURCHASE_ORDER_INCLUDE = {
   charges: { orderBy: [{ position: "asc" }, { id: "asc" }] },
 } satisfies Prisma.PurchaseOrderInclude;
 
+/** The columns of an order line its cost is worked out from. */
+export const PRICED_LINE_SELECT = {
+  id: true,
+  position: true,
+  orderedQty: true,
+  cancelledQty: true,
+  unitCost: true,
+  discountPercent: true,
+  taxRatePercent: true,
+  weight: true,
+  volume: true,
+} satisfies Prisma.POLineItemSelect;
+
+/**
+ * The columns `totalsFor` needs. A list, an export or a report reads thousands
+ * of orders with every line, so it asks for these and what it shows, not for
+ * the whole order.
+ */
+export const PRICED_ORDER_SELECT = {
+  freightCost: true,
+  customsCost: true,
+  landedCostMethod: true,
+  charges: { orderBy: [{ position: "asc" }, { id: "asc" }] },
+  lineItems: { select: PRICED_LINE_SELECT },
+} satisfies Prisma.PurchaseOrderSelect;
+
 export type PurchaseOrderRecord = Prisma.PurchaseOrderGetPayload<{
   include: typeof PURCHASE_ORDER_INCLUDE;
 }>;
@@ -178,28 +204,9 @@ export function effectiveCharges(
   return legacy;
 }
 
-/** The columns of an order its totals are worked out from. */
-type PricedOrder = Pick<
-  PurchaseOrderRecord,
-  "charges" | "freightCost" | "customsCost" | "landedCostMethod"
-> & {
-  lineItems: Array<
-    Pick<
-      PurchaseOrderLineRecord,
-      | "id"
-      | "position"
-      | "orderedQty"
-      | "cancelledQty"
-      | "unitCost"
-      | "discountPercent"
-      | "taxRatePercent"
-      | "weight"
-      | "volume"
-    >
-  >;
-};
-
-export function totalsFor(po: PricedOrder): PurchaseOrderTotals {
+export function totalsFor(
+  po: Prisma.PurchaseOrderGetPayload<{ select: typeof PRICED_ORDER_SELECT }>,
+): PurchaseOrderTotals {
   return computePurchaseOrderTotals(
     po.lineItems.map((line) => ({
       id: line.id,
