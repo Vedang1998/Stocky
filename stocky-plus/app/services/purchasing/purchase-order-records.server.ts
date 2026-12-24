@@ -3,6 +3,7 @@
  * helpers every command and view shares: effective charges, totals, lifecycle
  * state and the optimistic-lock claim.
  */
+import { createHash } from "node:crypto";
 import type { Prisma } from "@prisma/client";
 import type { TenantDb } from "../../tenant/tenant-db.server";
 import type { TransactionLimits } from "../inventory-writes/errors";
@@ -14,6 +15,7 @@ import {
   type PurchaseOrderTotals,
 } from "../../lib/purchasing/totals";
 import { notFound, PurchasingError } from "./errors";
+import type { HeaderInput } from "./purchase-orders.server";
 
 export const PURCHASE_ORDER_INCLUDE = {
   supplier: true,
@@ -36,24 +38,57 @@ export type ChargeView = {
   allocate: boolean;
 };
 
-/** Header fields printed on supplier documents; changing one bumps the version. */
-const DOCUMENT_HEADER_FIELDS = new Set<string>([
-  "locationId",
-  "currency",
-  "issuedOn",
-  "expectedOn",
-  "shipOn",
-  "cancelOn",
-  "paymentTerms",
-  "shippingTerms",
-  "shipToAddress",
-  "billToAddress",
-  "buyerName",
-  "supplierNotes",
-]);
+/** Header fields, and whether they are printed on supplier documents: changing one that is bumps the version. */
+const HEADER_FIELD_PRINTED: Record<
+  Exclude<keyof HeaderInput, "locationGid" | "shownInternal"> | "locationId",
+  boolean
+> = {
+  locationId: true,
+  currency: true,
+  exchangeRate: false,
+  supplierOrderNumber: false,
+  invoiceNumber: false,
+  issuedOn: true,
+  expectedOn: true,
+  shipOn: true,
+  cancelOn: true,
+  invoiceOn: false,
+  paymentDueOn: false,
+  paymentTerms: true,
+  shippingTerms: true,
+  shipToAddress: true,
+  billToAddress: true,
+  buyerName: true,
+  notes: false,
+  supplierNotes: true,
+};
+type HeaderField = keyof typeof HEADER_FIELD_PRINTED;
+const HEADER_FIELDS = Object.keys(HEADER_FIELD_PRINTED) as HeaderField[];
+const DOCUMENT_HEADER_FIELDS = new Set<string>(
+  HEADER_FIELDS.filter((field) => HEADER_FIELD_PRINTED[field]),
+);
+const INTERNAL_HEADER_FIELDS = HEADER_FIELDS.filter((field) => !HEADER_FIELD_PRINTED[field]);
 
 export const headerEditBumpsVersion = (fields: readonly string[]): boolean =>
   fields.some((field) => DOCUMENT_HEADER_FIELDS.has(field));
+
+/**
+ * Stands for values an editor shows that no version covers. The editor posts
+ * it back, and its save is refused when they are no longer what it showed
+ * (issue 417). Empty when there is no value to lose.
+ */
+function shownToken(values: readonly unknown[]): string {
+  if (values.every((value) => value === null)) return "";
+  return createHash("sha256").update(JSON.stringify(values)).digest("base64url");
+}
+
+/** The header's internal fields, as the details form shows them. */
+export const internalHeaderToken = (po: Pick<PurchaseOrderRecord, HeaderField>): string =>
+  shownToken(INTERNAL_HEADER_FIELDS.map((field) => po[field]));
+
+/** A line's note, as the line editor shows it. */
+export const lineNoteToken = (line: Pick<PurchaseOrderLineRecord, "note">): string =>
+  shownToken([line.note]);
 
 /** Editing only a line's note leaves the version, and so the approval, as it is. */
 export const lineEditBumpsVersion = (fields: readonly string[]): boolean =>
@@ -61,6 +96,8 @@ export const lineEditBumpsVersion = (fields: readonly string[]): boolean =>
 
 export const STALE_VERSION_MESSAGE =
   "This purchase order was changed by someone else. Reload the page to see the latest version, then try again.";
+
+export const staleOrder = () => new PurchasingError("conflict", STALE_VERSION_MESSAGE);
 
 export async function loadPurchaseOrder(
   db: TenantDb,
@@ -94,7 +131,7 @@ export async function claimPurchaseOrder(
       select: { id: true },
     });
     if (!exists) throw notFound("Purchase order");
-    throw new PurchasingError("conflict", STALE_VERSION_MESSAGE);
+    throw staleOrder();
   }
   return loadPurchaseOrder(tx, purchaseOrderId);
 }

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  leftOutText,
   recentSalesRange,
   salesPace,
   soldText,
@@ -145,17 +146,32 @@ describe("summariseRecentSales", () => {
   });
 });
 
+describe("leftOutText", () => {
+  it("says nothing when every order is counted", () => {
+    expect(leftOutText({ inconsistentOrders: 0, stillSyncing: 0 })).toBeNull();
+  });
+
+  it("names the orders left out and those still syncing", () => {
+    expect(leftOutText({ inconsistentOrders: 2, stillSyncing: 0 })).toBe(
+      "Orders left out because Shopify's records of them contradict each other: 2.",
+    );
+    expect(leftOutText({ inconsistentOrders: 1, stillSyncing: 1200 })).toBe(
+      "Orders left out because Shopify's records of them contradict each other: 1. Orders or sales still syncing, and so not counted yet: 1,200.",
+    );
+  });
+});
+
 describe("salesPace", () => {
   it("divides units by the covered days, then stock by the pace", () => {
     expect(
       salesPace({ asOf: ASOF, unitsSold: 15, coveredDays: 30, available: 20 }),
-    ).toEqual({
+    ).toMatchObject({
       unitsPerDay: "0.50",
       daysOfStock: "40.0",
     });
     expect(
       salesPace({ asOf: ASOF, unitsSold: 10, coveredDays: 30, available: 7 }),
-    ).toEqual({
+    ).toMatchObject({
       unitsPerDay: "0.33",
       daysOfStock: "21.0",
     });
@@ -164,7 +180,7 @@ describe("salesPace", () => {
   it("uses only the days the history covers", () => {
     expect(
       salesPace({ asOf: ASOF, unitsSold: 10, coveredDays: 10, available: 5 }),
-    ).toEqual({
+    ).toMatchObject({
       unitsPerDay: "1.00",
       daysOfStock: "5.0",
     });
@@ -204,7 +220,7 @@ describe("salesPace", () => {
   it("has no days of stock while the product is not selling", () => {
     expect(
       salesPace({ asOf: ASOF, unitsSold: 0, coveredDays: 30, available: 12 }),
-    ).toEqual({
+    ).toMatchObject({
       unitsPerDay: "0.00",
       daysOfStock: null,
     });
@@ -213,13 +229,13 @@ describe("salesPace", () => {
   it("is out of stock now when nothing is available", () => {
     expect(
       salesPace({ asOf: ASOF, unitsSold: 6, coveredDays: 30, available: 0 }),
-    ).toEqual({
+    ).toMatchObject({
       unitsPerDay: "0.20",
       daysOfStock: "0.0",
     });
     expect(
       salesPace({ asOf: ASOF, unitsSold: 6, coveredDays: 30, available: -3 }),
-    ).toEqual({
+    ).toMatchObject({
       unitsPerDay: "0.20",
       daysOfStock: "0.0",
     });
@@ -228,16 +244,37 @@ describe("salesPace", () => {
   it("says nothing it cannot know", () => {
     expect(
       salesPace({ asOf: ASOF, unitsSold: 6, coveredDays: 0, available: 10 }),
-    ).toEqual({
+    ).toMatchObject({
       unitsPerDay: null,
       daysOfStock: null,
     });
     expect(
       salesPace({ asOf: ASOF, unitsSold: 6, coveredDays: 30, available: null }),
-    ).toEqual({
+    ).toMatchObject({
       unitsPerDay: "0.20",
       daysOfStock: null,
     });
+  });
+
+  it("explains the numbers in words", () => {
+    expect(
+      salesPace({ asOf: ASOF, unitsSold: 15, coveredDays: 30, available: 20 })
+        .steps,
+    ).toEqual([
+      "15 sold ÷ 30 days = 0.50 per day.",
+      "20 available ÷ 0.50 per day = 40.0 days of stock (runs out around 2027-01-31).",
+    ]);
+    expect(
+      salesPace({ asOf: ASOF, unitsSold: 0, coveredDays: 1, available: 20 })
+        .steps,
+    ).toEqual([
+      "0 sold ÷ 1 day = 0.00 per day.",
+      "No net sales in the window, so stock isn't depleting.",
+    ]);
+    expect(
+      salesPace({ asOf: ASOF, unitsSold: 0, coveredDays: 0, available: 20 })
+        .steps,
+    ).toEqual(["No order history covers these days yet."]);
   });
 });
 
