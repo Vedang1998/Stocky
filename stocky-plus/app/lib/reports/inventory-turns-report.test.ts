@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import { Decimal } from "../analytics/money";
-import type { HistoricalStockLevel } from "../analytics/stock-history.server";
 import {
   buildInventoryTurnsReport,
   type InventoryTurnsInput,
@@ -39,21 +38,14 @@ const CATALOG = [
   catalogVariant(3, { productTitle: "Dormant" }),
 ];
 
-function level(
-  variant: number,
-  onHand: number | null,
-  location = 1,
-): HistoricalStockLevel {
-  return {
-    variantGid: variantGid(variant),
-    locationGid: `gid://shopify/Location/${location}`,
-    available: onHand,
-    onHand,
-    unitCost: null,
-    unitCostCurrencyCode: null,
-    price: new Decimal("20.00"),
-    priceCurrencyCode: "USD",
-  };
+/** Units on hand by variant number. */
+function units(byVariant: Record<number, number>): Map<string, number> {
+  return new Map(
+    Object.entries(byVariant).map(([n, onHand]) => [
+      variantGid(Number(n)),
+      onHand,
+    ]),
+  );
 }
 
 function build(
@@ -62,10 +54,7 @@ function build(
     unitEvent({ variant: 1, order: 1, localDate: "2026-11-05", units: 6 }),
     unitEvent({ variant: 2, order: 2, localDate: "2026-11-05", units: 3 }),
   ],
-  levels?: {
-    open: HistoricalStockLevel[];
-    close: HistoricalStockLevel[];
-  },
+  stock?: { open: Map<string, number>; close: Map<string, number> },
   capturedAt = new Date("2026-11-12T03:00:00Z"),
 ): ReportData<InventoryTurnsRow> {
   return buildInventoryTurnsReport({
@@ -77,8 +66,8 @@ function build(
       openDate: "2026-11-01",
       closeDate: "2026-11-11",
       closeCapturedAt: capturedAt,
-      openLevels: levels?.open ?? [level(1, 10), level(2, 4), level(3, 0)],
-      closeLevels: levels?.close ?? [level(1, 6), level(2, 2), level(3, 0)],
+      openUnits: stock?.open ?? units({ 1: 10, 2: 4, 3: 0 }),
+      closeUnits: stock?.close ?? units({ 1: 6, 2: 2, 3: 0 }),
       sales: salesInput(
         salesHistory({
           events,
@@ -133,10 +122,7 @@ describe("buildInventoryTurnsReport", () => {
             units: 2,
           }),
         ],
-        {
-          open: [level(3, 0)],
-          close: [level(3, 0)],
-        },
+        { open: units({ 3: 0 }), close: units({ 3: 0 }) },
       ),
     );
     expect(rows.get(variantGid(3))).toMatchObject({ sold: 2, turns: null });
@@ -149,14 +135,15 @@ describe("buildInventoryTurnsReport", () => {
     expect(rows.get(variantGid(1))?.turns).toBe("0.00");
   });
 
-  it("adds stock across locations and counts negative stock as zero", () => {
+  it("counts negative stock as zero, and a variant that was not saved as none", () => {
     const rows = rowsOf(
       build({}, [], {
-        open: [level(1, 7, 1), level(1, 3, 2), level(2, -5, 1)],
-        close: [level(1, 4, 1), level(1, null, 2)],
+        open: units({ 1: 10, 2: -5, 3: -2 }),
+        close: units({ 1: 4, 3: 6 }),
       }),
     );
     expect(rows.get(variantGid(1))).toMatchObject({ opening: 10, closing: 4 });
+    expect(rows.get(variantGid(3))).toMatchObject({ opening: 0, closing: 6 });
     expect(rows.has(variantGid(2))).toBe(false);
   });
 
