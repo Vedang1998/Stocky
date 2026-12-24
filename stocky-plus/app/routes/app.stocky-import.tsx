@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type {
   ActionFunctionArgs,
+  ClientActionFunctionArgs,
   HeadersFunction,
   LoaderFunctionArgs,
 } from "react-router";
@@ -30,6 +31,7 @@ import {
 } from "../services/stocky-import/stocky-export.server";
 import {
   applyStockyImport,
+  continueStockyImport,
   previewStockyImport,
   type StockyImportCounts,
 } from "../services/stocky-import/stocky-import.server";
@@ -48,18 +50,31 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   return readPlanAccess(db, admin);
 };
 
+/**
+ * "import" starts from the top; "continue" adds the next purchase orders of an
+ * import whose first part is done.
+ */
+type Intent = "check" | "import" | "continue";
+
 /** What one turn produced. */
 type ImportResult =
   | {
       ok: true;
-      intent: "check" | "import";
+      intent: Intent;
       counts: Omit<StockyImportCounts, "problems">;
       problems: Array<{ where: string; message: string }>;
       problemCount: number;
       /** Every note as CSV, when the page does not show them all. */
       problemList: string | null;
     }
-  | { ok: false; message: string; stopped?: boolean };
+  | {
+      ok: false;
+      message: string;
+      /** Part of the import may be in ProPo. */
+      stopped?: boolean;
+      /** Sending the same again later can work: a running import does so by itself. */
+      retry?: boolean;
+    };
 
 /** `waitMs`: how long before this shop can send a file again. */
 type ActionResult = ImportResult & { waitMs: number };
@@ -70,10 +85,13 @@ const BUSY =
 const WAITING =
   "Each Stocky upload makes this store wait twice as long as ProPo spent on it, so other stores get a turn. Nothing was imported.";
 
-const TIMED_OUT = `The upload took longer than ${UPLOAD_DEADLINE_MS / 1000} seconds, so nothing was imported. Use a faster connection if you can.`;
+const TIMED_OUT = `The upload took longer than ${UPLOAD_DEADLINE_MS / 1000} seconds, so nothing in it was imported. Use a faster connection if you can.`;
 
 const STOPPED =
-  "Something went wrong before the import was finished. What was already added stays in ProPo. Import the same file again: it adds what is missing, and nothing twice. If it stops again, contact support.";
+  "Something went wrong before the import was finished. What was already added stays in ProPo. Go on, or import the same file again later: only what is missing is added, and nothing twice. If it stops again, contact support.";
+
+const CONNECTION_LOST =
+  "The connection to ProPo broke before the answer arrived. What was already added stays in ProPo. Check your connection, then go on, or import the same file again later: only what is missing is added, and nothing twice.";
 
 export const action = async ({ request }: ActionFunctionArgs): Promise<ActionResult> => {
   // Signed in once, first, from the request's headers alone: no body is read
@@ -85,8 +103,21 @@ export const action = async ({ request }: ActionFunctionArgs): Promise<ActionRes
   );
   if (result.ok) return { ...result.value, waitMs: result.waitMs };
   return result.reason === "busy"
-    ? { ok: false, message: BUSY, waitMs: 0 }
-    : { ok: false, message: WAITING, waitMs: result.waitMs };
+    ? { ok: false, message: BUSY, retry: true, waitMs: 0 }
+    : { ok: false, message: WAITING, retry: true, waitMs: result.waitMs };
+};
+
+/** A connection that drops for a moment does not end an import of many parts. */
+export const clientAction = async ({
+  serverAction,
+}: ClientActionFunctionArgs): Promise<ActionResult> => {
+  try {
+    return (await serverAction()) as ActionResult;
+  } catch (error) {
+    // What fetch() throws when no answer arrives, in every browser.
+    if (!(error instanceof TypeError)) throw error;
+    return { ok: false, message: CONNECTION_LOST, stopped: true, retry: true, waitMs: 0 };
+  }
 };
 
 async function readAndImport(
@@ -98,7 +129,7 @@ async function readAndImport(
   const body = await readUploadInTime(request, MAX_FORM_BYTES);
   if (body === "timed_out") {
     waitAfterTimeout(authenticated.session.shop);
-    return { ok: false, message: TIMED_OUT };
+    return { ok: false, message: TIMED_OUT, retry: true };
   }
   if (!body) return { ok: false, message: TOO_LARGE };
   const received = new Request(request.url, {
@@ -115,8 +146,9 @@ async function readAndImport(
   });
   if (!context) return { ok: false, message: TOO_LARGE };
   const form = await received.formData();
-  const intent = form.get("intent") === "import" ? "import" : "check";
-  if (intent === "import") await requireActivePlanSnapshot(context.db, context.admin);
+  const asked = form.get("intent");
+  const intent: Intent = asked === "import" || asked === "continue" ? asked : "check";
+  if (intent !== "check") await requireActivePlanSnapshot(context.db, context.admin);
   const file = form.get("export");
   if (!(file instanceof Blob) || file.size === 0) {
     return { ok: false, message: "Choose the ZIP file Stocky sent you." };
@@ -126,13 +158,14 @@ async function readAndImport(
     const data = readStockyExport(Buffer.from(await file.arrayBuffer()));
     const { currencyCode: shopCurrency } = await readShopProfile(context.admin);
     // Costs of suppliers in the store's currency need to know which it is.
-    if (!shopCurrency) return { ok: false, message: SHOP_CURRENCY_UNKNOWN };
+    if (!shopCurrency) return { ok: false, message: SHOP_CURRENCY_UNKNOWN, retry: true };
     let outcome: StockyImportCounts;
     if (intent === "check") {
       outcome = await previewStockyImport(context.db, data, shopCurrency);
     } else {
       try {
-        outcome = await applyStockyImport(context.db, context.actor, data, shopCurrency);
+        const run = intent === "import" ? applyStockyImport : continueStockyImport;
+        outcome = await run(context.db, context.actor, data, shopCurrency);
       } catch (error) {
         console.error("[stocky-import] stopped before it was finished:", describeFailure(error));
         return { ok: false, message: STOPPED, stopped: true };
@@ -169,7 +202,7 @@ function plural(count: number, one: string, many: string): string {
   return `${count.toLocaleString("en-US")} ${count === 1 ? one : many}`;
 }
 
-function Summary({ result }: { result: Extract<ActionResult, { ok: true }> }) {
+function Summary({ result }: { result: Success }) {
   const { counts, intent } = result;
   const will = intent === "check";
   const items = [
@@ -231,6 +264,16 @@ function Summary({ result }: { result: Extract<ActionResult, { ok: true }> }) {
       } left out.`,
     );
   }
+  if (counts.purchaseOrders.withoutRate > 0) {
+    items.push(
+      `${plural(counts.purchaseOrders.withoutRate, "open purchase order is", "open purchase orders are")} in another currency and came in without an exchange rate. The notes on each order say what to do.`,
+    );
+  }
+  if (counts.purchaseOrders.relocated > 0) {
+    items.push(
+      `${plural(counts.purchaseOrders.relocated, "purchase order", "purchase orders")} had no receive location in this store and were set to ${counts.purchaseOrders.relocatedTo}.`,
+    );
+  }
   const notInCatalog =
     counts.supplierProducts.notInCatalog +
     counts.levels.notInCatalog +
@@ -255,7 +298,7 @@ function Summary({ result }: { result: Extract<ActionResult, { ok: true }> }) {
 }
 
 /** The notes the page does not show, as a file to go through. */
-function MoreNotes({ result, list }: { result: Extract<ActionResult, { ok: true }>; list: string }) {
+function MoreNotes({ result, list }: { result: Success; list: string }) {
   const more = result.problemCount - result.problems.length;
   return (
     <s-stack direction="block" gap="small-200" alignItems="start">
@@ -281,44 +324,163 @@ function waitInWords(ms: number): string {
   return plural(Math.ceil(ms / 60_000), "minute", "minutes");
 }
 
-/** What is left of the wait an answer gave, counted down from its arrival. */
-function useWaitLeft(result: ActionResult | undefined): number {
-  const [wait, setWait] = useState({ result, left: result?.waitMs ?? 0 });
-  if (wait.result !== result) setWait({ result, left: result?.waitMs ?? 0 });
+/** What is left of `waitMs`, counted down from the arrival of `result`. */
+function useWaitLeft(result: ActionResult | undefined, waitMs: number): number {
+  const [wait, setWait] = useState({ result, left: waitMs });
+  if (wait.result !== result) setWait({ result, left: waitMs });
   useEffect(() => {
-    if (!result || result.waitMs <= 0) return;
-    const ends = Date.now() + result.waitMs;
+    if (!result || waitMs <= 0) return;
+    const ends = Date.now() + waitMs;
     const timer = setInterval(() => {
       const left = Math.max(0, ends - Date.now());
       setWait({ result, left });
       if (left === 0) clearInterval(timer);
     }, 250);
     return () => clearInterval(timer);
-  }, [result]);
+  }, [result, waitMs]);
   return wait.left;
+}
+
+/** The least a running import waits after a refusal. */
+const RETRY_AFTER_MS = 15_000;
+/** Refusals in a row after which it stops and says why. */
+const MAX_RETRIES = 20;
+
+type Success = Extract<ActionResult, { ok: true }>;
+type Failure = Extract<ActionResult, { ok: false }>;
+
+/** What the merchant started with one press, over all its turns. */
+type Run = {
+  file: File;
+  /** What the last turn sent, or the next one will. */
+  intent: Intent;
+  /** "waiting": the next turn starts by itself after the wait. */
+  phase: "sending" | "waiting" | "ended";
+  /** The answer already taken in. */
+  answered: ActionResult | undefined;
+  /** All turns together. */
+  total: Success | null;
+  /** Why the last turn did nothing. */
+  failure: Failure | null;
+  /** Refusals in a row. */
+  retries: number;
+};
+
+/** The first part's answer with what a later part added. */
+function withPart(total: Success, part: Success): Success {
+  const [before, added] = [total.counts, part.counts];
+  return {
+    ...total,
+    counts: {
+      ...before,
+      suppliers: {
+        ...before.suppliers,
+        fromVendors: before.suppliers.fromVendors + added.suppliers.fromVendors,
+      },
+      purchaseOrders: {
+        ...before.purchaseOrders,
+        added: before.purchaseOrders.added + added.purchaseOrders.added,
+        open: before.purchaseOrders.open + added.purchaseOrders.open,
+        withoutRate: before.purchaseOrders.withoutRate + added.purchaseOrders.withoutRate,
+        relocated: before.purchaseOrders.relocated + added.purchaseOrders.relocated,
+        relocatedTo: before.purchaseOrders.relocatedTo ?? added.purchaseOrders.relocatedTo,
+        left: added.purchaseOrders.left,
+      },
+    },
+  };
+}
+
+function afterAnswer(run: Run, answer: ActionResult): Run {
+  const next = { ...run, answered: answer };
+  if (!answer.ok) {
+    // Only an import that is under way goes on by itself.
+    const again = answer.retry && run.total !== null && run.retries < MAX_RETRIES;
+    return {
+      ...next,
+      phase: again ? "waiting" : "ended",
+      failure: answer,
+      retries: run.retries + 1,
+    };
+  }
+  const total = run.total ? withPart(run.total, answer) : answer;
+  const more = total.counts.purchaseOrders.left > 0;
+  return {
+    ...next,
+    total,
+    failure: null,
+    retries: 0,
+    intent: more ? "continue" : run.intent,
+    phase: more ? "waiting" : "ended",
+  };
+}
+
+/** "3,000 of 7,375 purchase orders are in ProPo." */
+function ordersSoFar({ counts: { purchaseOrders } }: Success): string {
+  const done = purchaseOrders.alreadyImported + purchaseOrders.added;
+  const all = done + purchaseOrders.left;
+  return `${done.toLocaleString("en-US")} of ${plural(all, "purchase order is", "purchase orders are")} in ProPo.`;
+}
+
+function Progress({ run, waitLeft }: { run: Run; waitLeft: number }) {
+  return (
+    <s-banner tone="info" heading="The import is running">
+      <s-stack direction="block" gap="small-200">
+        {run.total && (
+          <s-text>
+            {ordersSoFar(run.total)}{" "}
+            {run.phase === "sending"
+              ? "ProPo is adding the next ones."
+              : `The next ones follow in ${waitInWords(waitLeft)}.`}
+          </s-text>
+        )}
+        <s-text>
+          Keep this page open until the import is finished. If you leave, what was added stays in
+          ProPo, and importing the same file again adds the rest.
+        </s-text>
+      </s-stack>
+    </s-banner>
+  );
 }
 
 export default function StockyImport() {
   const { planActive, planEnded, overLimit } = useLoaderData<typeof loader>();
   const fetcher = useFetcher<typeof action>();
   const result = fetcher.data;
-  const waitLeft = useWaitLeft(result);
-  const locked = fetcher.state !== "idle" || waitLeft > 0;
+  const [run, setRun] = useState<Run | null>(null);
+  if (run?.phase === "sending" && result && run.answered !== result) {
+    setRun(afterAnswer(run, result));
+  }
+  // A running import is not sent again at once after a refusal without a wait.
+  const pause = run?.total && result && !result.ok ? RETRY_AFTER_MS : 0;
+  const waitLeft = useWaitLeft(result, Math.max(result?.waitMs ?? 0, pause));
+  const running = run !== null && run.phase !== "ended";
+  const locked = running || fetcher.state !== "idle" || waitLeft > 0;
   const formRef = useRef<HTMLFormElement>(null);
   // An s-button of type "submit" submits the form before its onClick runs, so
   // the pressed button sends the form itself (issue 418).
-  const send = (intent: "check" | "import") => {
+  const start = (intent: "check" | "import") => {
     const form = formRef.current;
     if (!form?.reportValidity()) return;
-    const data = new FormData(form);
-    data.set("intent", intent);
-    // At once, so the buttons are off before the second half of a double click.
-    void fetcher.submit(data, {
-      method: "post",
-      encType: "multipart/form-data",
-      flushSync: true,
-    });
+    const file = new FormData(form).get("export") as File;
+    send({ file, intent, phase: "sending", answered: result, total: null, failure: null, retries: 0 });
   };
+  const send = (next: Run, flushSync = true) => {
+    const data = new FormData();
+    data.set("intent", next.intent);
+    data.set("export", next.file);
+    setRun({ ...next, phase: "sending" });
+    // At once, so the buttons are off before the second half of a double click.
+    void fetcher.submit(data, { method: "post", encType: "multipart/form-data", flushSync });
+  };
+  const due = run?.phase === "waiting" && fetcher.state === "idle" && waitLeft === 0;
+  useEffect(() => {
+    // An effect cannot flush, and nothing can be pressed meanwhile.
+    if (due && run) send(run, false);
+  });
+
+  const total = run?.total ?? null;
+  const failure = run?.phase === "ended" ? run.failure : null;
+  const partway = run !== null && run.intent !== "check" && (failure?.stopped || total !== null);
 
   return (
     <s-page heading="Import from Stocky">
@@ -352,6 +514,11 @@ export default function StockyImport() {
             to Stocky&apos;s values each time, so a level changed in ProPo since then goes back to
             Stocky&apos;s; the level history keeps the earlier value.
           </s-paragraph>
+          <s-paragraph>
+            Press Import once. A long purchase order history is added in parts of up to 1,000
+            orders with a short wait in between; ProPo goes on by itself and shows how far it is, as
+            long as this page stays open.
+          </s-paragraph>
           <form ref={formRef}>
             <s-stack direction="block" gap="base">
               <input
@@ -365,20 +532,20 @@ export default function StockyImport() {
                 {/* React writes disabled={false} into the page as "false", and a
                     Polaris element takes that for disabled. */}
                 <s-button
-                  onClick={() => send("check")}
+                  onClick={() => start("check")}
                   {...(locked ? { disabled: true } : {})}
                 >
                   Check file
                 </s-button>
                 <s-button
-                  onClick={() => send("import")}
+                  onClick={() => start("import")}
                   variant="primary"
                   {...(locked || !planActive ? { disabled: true } : {})}
                 >
                   Import
                 </s-button>
               </s-stack>
-              {waitLeft > 0 && (
+              {waitLeft > 0 && !running && (
                 <s-text color="subdued">
                   You can send a file again in {waitInWords(waitLeft)}.
                 </s-text>
@@ -387,32 +554,44 @@ export default function StockyImport() {
           </form>
         </s-stack>
       </s-section>
-      {result && !result.ok && (
+      {running && run.intent !== "check" && <Progress run={run} waitLeft={waitLeft} />}
+      {failure && (
         <s-banner
           tone="critical"
-          heading={result.stopped ? "The import stopped partway" : "The file was not imported"}
+          heading={partway ? "The import stopped partway" : "The file was not imported"}
         >
-          {result.message}
+          <s-stack direction="block" gap="small-200" alignItems="start">
+            {total && <s-text>{ordersSoFar(total)}</s-text>}
+            <s-text>{failure.message}</s-text>
+            {partway && (
+              <s-button
+                onClick={() => send({ ...run, answered: result, retries: 0 })}
+                {...(locked ? { disabled: true } : {})}
+              >
+                Go on
+              </s-button>
+            )}
+          </s-stack>
         </s-banner>
       )}
-      {result && result.ok && (
+      {run?.phase === "ended" && !failure && total && (
         <s-section>
           <s-stack direction="block" gap="base">
-            <Summary result={result} />
-            {result.problemCount > 0 && (
+            <Summary result={total} />
+            {total.problemCount > 0 && (
               <s-stack direction="block" gap="small-200">
                 <s-heading>
-                  {plural(result.problemCount, "note", "notes")} on what{" "}
-                  {result.intent === "check" ? "will be" : "was"} left out or changed
+                  {plural(total.problemCount, "note", "notes")} on what{" "}
+                  {total.intent === "check" ? "will be" : "was"} left out or changed
                 </s-heading>
                 <s-unordered-list>
-                  {result.problems.map((problem, index) => (
+                  {total.problems.map((problem, index) => (
                     <s-list-item key={index}>
                       {problem.where}: {problem.message}
                     </s-list-item>
                   ))}
                 </s-unordered-list>
-                {result.problemList !== null && <MoreNotes result={result} list={result.problemList} />}
+                {total.problemList !== null && <MoreNotes result={total} list={total.problemList} />}
               </s-stack>
             )}
           </s-stack>

@@ -260,15 +260,13 @@ function supplierProfile(
   return profile;
 }
 
-type Plan = {
-  suppliers: SupplierPlan[];
-  live: Set<string>;
-  locations: Set<string>;
-  problems: StockyProblem[];
-};
-
-async function plan(db: TenantDb, data: StockyExport, shopCurrency: string): Promise<Plan> {
-  const problems = [...data.problems];
+/** What becomes of each Stocky supplier; one ProPo cannot take is reported and left out. */
+async function planSuppliers(
+  db: TenantDb,
+  data: StockyExport,
+  shopCurrency: string,
+  problems: StockyProblem[],
+): Promise<SupplierPlan[]> {
   const existing = await findSuppliersByName(db, data.suppliers.map((s) => s.name));
   const productsOf = new Map<string, StockySupplierProduct[]>();
   for (const product of data.supplierProducts) {
@@ -312,6 +310,19 @@ async function plan(db: TenantDb, data: StockyExport, shopCurrency: string): Pro
     }
     suppliers.push({ source, existing: match, profile, products, dropCosts });
   }
+  return suppliers;
+}
+
+type Plan = {
+  suppliers: SupplierPlan[];
+  live: Set<string>;
+  locations: Set<string>;
+  problems: StockyProblem[];
+};
+
+async function plan(db: TenantDb, data: StockyExport, shopCurrency: string): Promise<Plan> {
+  const problems = [...data.problems];
+  const suppliers = await planSuppliers(db, data, shopCurrency, problems);
   const live = await catalogVariants(db, [
     ...data.supplierProducts.map((product) => product.variantGid),
     ...data.variantLevels.map((level) => level.variantGid),
@@ -509,7 +520,16 @@ function emptyCounts(problems: StockyProblem[]): StockyImportCounts {
       notInLocations: 0,
       alreadySet: false,
     },
-    purchaseOrders: { added: 0, alreadyImported: 0, open: 0, deleted: 0 },
+    purchaseOrders: {
+      added: 0,
+      alreadyImported: 0,
+      open: 0,
+      deleted: 0,
+      left: 0,
+      withoutRate: 0,
+      relocated: 0,
+      relocatedTo: null,
+    },
     averageCosts: { set: 0, alreadySet: 0, notInCatalog: 0 },
     problems,
   };
@@ -598,6 +618,68 @@ export async function applyStockyImport(
     }
   }
 
+  await importOrders(db, actor, data, shopCurrency, suppliers, idByStockyId, counts);
+
+  const averages = liveAverages(data, live, counts);
+  for (let i = 0; i < averages.length; i += AVERAGE_CHUNK) {
+    const outcome = await db.$transaction(
+      (tx) =>
+        setOpeningAverages(tx, {
+          costs: averages.slice(i, i + AVERAGE_CHUNK),
+          currencyCode: shopCurrency,
+          source: "stocky_import",
+          actor,
+        }),
+      AVERAGE_TRANSACTION,
+    );
+    counts.averageCosts.set += outcome.set;
+    counts.averageCosts.alreadySet += outcome.kept;
+  }
+  counts.levels.alreadySet = counts.levels.variants > 0 && !levelsChanged;
+  return counts;
+}
+
+/**
+ * Goes on with an import whose first part is done: adds the next purchase
+ * orders and leaves everything else as it is, so that a level the merchant
+ * changes meanwhile stays. What the file has wrong was reported by the first
+ * part and is not repeated.
+ */
+export async function continueStockyImport(
+  db: TenantDb,
+  actor: PurchasingActor,
+  data: StockyExport,
+  shopCurrency: string,
+): Promise<StockyImportCounts> {
+  const suppliers = await planSuppliers(db, data, shopCurrency, []);
+  const counts = emptyCounts([]);
+  const idByStockyId = new Map<string, string>();
+  for (const { source, existing } of suppliers) {
+    // Deleted since the first part: its orders are left for a new import.
+    if (existing) idByStockyId.set(source.stockyId, existing.id);
+  }
+  await importOrders(
+    db,
+    actor,
+    data,
+    shopCurrency,
+    suppliers.filter((supplier) => supplier.existing),
+    idByStockyId,
+    counts,
+  );
+  return counts;
+}
+
+/** The next purchase orders, and the suppliers of those made out to a vendor. */
+async function importOrders(
+  db: TenantDb,
+  actor: PurchasingActor,
+  data: StockyExport,
+  shopCurrency: string,
+  suppliers: readonly SupplierPlan[],
+  idByStockyId: ReadonlyMap<string, string>,
+  counts: StockyImportCounts,
+): Promise<void> {
   const stockyCurrency = new Map(data.suppliers.map((s) => [s.stockyId, s.currency]));
   const { existing: existingVendors } = await vendorSuppliers(db, data.purchaseOrders, suppliers);
   const idByName = new Map([
@@ -631,26 +713,8 @@ export async function applyStockyImport(
       },
     },
     shopCurrency,
-    problems,
+    counts.problems,
   );
-
-  const averages = liveAverages(data, live, counts);
-  for (let i = 0; i < averages.length; i += AVERAGE_CHUNK) {
-    const outcome = await db.$transaction(
-      (tx) =>
-        setOpeningAverages(tx, {
-          costs: averages.slice(i, i + AVERAGE_CHUNK),
-          currencyCode: shopCurrency,
-          source: "stocky_import",
-          actor,
-        }),
-      AVERAGE_TRANSACTION,
-    );
-    counts.averageCosts.set += outcome.set;
-    counts.averageCosts.alreadySet += outcome.kept;
-  }
-  counts.levels.alreadySet = counts.levels.variants > 0 && !levelsChanged;
-  return counts;
 }
 
 async function createVendorSupplier(

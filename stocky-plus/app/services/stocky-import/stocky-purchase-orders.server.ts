@@ -25,10 +25,10 @@ import {
 const KEY_CHUNK = 500;
 const MAX_NOTES = 4000;
 /**
- * Most orders one import adds, so that it finishes while the merchant waits
- * for the page. Importing the file again adds the next ones.
+ * Most orders added in one go, so that no request runs for many minutes. The
+ * page asks for the next ones by itself until `left` is 0.
  */
-export const MAX_ORDERS_PER_IMPORT = 1_000;
+export const MAX_ORDERS_PER_PART = 1_000;
 
 export type StockyPurchaseOrderCounts = {
   added: number;
@@ -37,6 +37,14 @@ export type StockyPurchaseOrderCounts = {
   open: number;
   /** Deleted in Stocky, left out. */
   deleted: number;
+  /** Not added yet: more than one part of an import takes. */
+  left: number;
+  /** Added orders in another currency with units to come and no exchange rate. */
+  withoutRate: number;
+  /** Added orders whose receive location is not in this store. */
+  relocated: number;
+  /** The location those were set to. */
+  relocatedTo: string | null;
 };
 
 /** Where each order goes, as the supplier part of the import decided it. */
@@ -127,8 +135,7 @@ async function refreshLeadTimes(db: TenantDb, supplierIds: ReadonlySet<string>):
 
 /**
  * Orders not imported yet whose supplier is known. An order to a Stocky
- * supplier that was skipped is reported and left out, and so are orders past
- * what one import adds.
+ * supplier that was skipped is reported and left out.
  */
 async function pending(
   db: TenantDb,
@@ -150,15 +157,7 @@ async function pending(
     }
     result.push(order);
   }
-  const later = result.length - MAX_ORDERS_PER_IMPORT;
-  if (later > 0) {
-    problems.push({
-      file: PURCHASE_ORDERS_FILE,
-      line: 0,
-      message: `One import adds up to ${MAX_ORDERS_PER_IMPORT.toLocaleString("en-US")} purchase orders. Import the file again to add the other ${later.toLocaleString("en-US")}.`,
-    });
-  }
-  return { orders: result.slice(0, MAX_ORDERS_PER_IMPORT), alreadyImported: imported.size, receivedFrom };
+  return { orders: result, alreadyImported: imported.size, receivedFrom };
 }
 
 /** The orders importing would add, with their counts. Changes nothing. */
@@ -176,6 +175,10 @@ export async function previewStockyPurchaseOrders(
       alreadyImported: plan.alreadyImported,
       open: plan.orders.filter((order) => stockyOrderOutcome(order).open).length,
       deleted,
+      left: 0,
+      withoutRate: 0,
+      relocated: 0,
+      relocatedTo: null,
     },
     orders: plan.orders,
   };
@@ -247,7 +250,10 @@ function notesOf(order: StockyPurchaseOrder, status: PurchaseOrderStatus, needsR
   return [reminder, order.notes].filter(Boolean).join("\n\n").slice(0, MAX_NOTES);
 }
 
-/** Adds the orders not imported yet. Each order is its own transaction. */
+/**
+ * Adds the next orders not imported yet, up to MAX_ORDERS_PER_PART. Each order
+ * is its own transaction.
+ */
 export async function applyStockyPurchaseOrders(
   db: TenantDb,
   actor: PurchasingActor,
@@ -263,6 +269,10 @@ export async function applyStockyPurchaseOrders(
     alreadyImported: plan.alreadyImported,
     open: 0,
     deleted,
+    left: Math.max(0, plan.orders.length - MAX_ORDERS_PER_PART),
+    withoutRate: 0,
+    relocated: 0,
+    relocatedTo: null,
   };
   // Suppliers of orders already here are measured again, since an import cut
   // off before its end left them without a lead time.
@@ -280,13 +290,11 @@ export async function applyStockyPurchaseOrders(
       line: 0,
       message: "Purchase orders were left out because the store's locations have not synced yet. Import the file again later.",
     });
-    return counts;
+    return { ...counts, left: 0 };
   }
   const known = new Set(locations.map((location) => location.gid));
-  let relocated = 0;
-  let withoutRate = 0;
 
-  for (const order of plan.orders) {
+  for (const order of plan.orders.slice(0, MAX_ORDERS_PER_PART)) {
     const supplierId =
       order.supplierStockyId !== null
         ? suppliers.forSupplier(order.supplierStockyId)!
@@ -298,7 +306,6 @@ export async function applyStockyPurchaseOrders(
       order.receiveLocationGid && known.has(order.receiveLocationGid)
         ? order.receiveLocationGid
         : fallback.gid;
-    if (locationId !== order.receiveLocationGid) relocated++;
     const outcome = stockyOrderOutcome(order);
     const needsRate = currency !== shopCurrency && (outcome.open || outcome.status === "DRAFT");
     const charges = chargeData(order);
@@ -376,23 +383,13 @@ export async function applyStockyPurchaseOrders(
     }
     counts.added++;
     if (outcome.open) counts.open++;
-    if (needsRate) withoutRate++;
+    if (needsRate) counts.withoutRate++;
+    if (locationId !== order.receiveLocationGid) {
+      counts.relocated++;
+      counts.relocatedTo = fallback.name;
+    }
   }
 
   await refreshLeadTimes(db, measured);
-  if (withoutRate > 0) {
-    problems.push({
-      file: PURCHASE_ORDERS_FILE,
-      line: 0,
-      message: `${withoutRate === 1 ? "1 open purchase order is" : `${withoutRate} open purchase orders are`} in another currency and came in without an exchange rate. The notes on each order say what to do.`,
-    });
-  }
-  if (relocated > 0) {
-    problems.push({
-      file: PURCHASE_ORDERS_FILE,
-      line: 0,
-      message: `${relocated === 1 ? "1 purchase order" : `${relocated} purchase orders`} had no receive location in this store and were set to ${fallback.name}.`,
-    });
-  }
   return counts;
 }
