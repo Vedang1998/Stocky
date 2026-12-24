@@ -97,7 +97,7 @@ Off by default (Q-005). Code: `app/services/purchasing/average-cost-sync.server.
   starting average from the Stocky import does not: Shopify's cost stays as it
   is until a delivery moves the average.
   Right after it settles, its variants are sent with `inventoryItemUpdate`
-  (cost rounded to the cent, `write_inventory` scope), one request each,
+  (cost rounded to the cent, or to a whole amount in a currency without cents, `write_inventory` scope), one request each,
   within ten seconds.
 - A send that works stores the cost sent and when, and clears the mark. One
   that fails keeps the mark and stores Shopify's reason. A failed send never

@@ -599,6 +599,34 @@ describe("purchase-order pages", () => {
       expect(result.error).toBe("That action is not available.");
     });
 
+    it("answers with a message when the order stays locked by a longer change (R301-1)", async () => {
+      const po = await purchaseOrder();
+      let locked!: () => void;
+      const isLocked = new Promise<void>((resolve) => (locked = resolve));
+      let release!: () => void;
+      const released = new Promise<void>((resolve) => (release = resolve));
+      const longChange = prisma.$transaction(
+        async (tx) => {
+          await tx.$queryRaw`SELECT 1 FROM "PurchaseOrder" WHERE "id" = ${po.id} FOR UPDATE`;
+          locked();
+          await released;
+        },
+        { timeout: 20_000 },
+      );
+      await isLocked;
+      setTimeout(release, 6_000);
+
+      const result = failed(
+        await submit(po.id, { intent: "markOrdered", version: po.version }),
+      );
+
+      expect(result.error).toBe(
+        "This took too long, probably because the same record is being changed elsewhere. Reload the page to see whether it was saved, then try again if it was not.",
+      );
+      await longChange;
+      expect((await current(po.id)).status).toBe("DRAFT");
+    }, 30_000);
+
     it("takes an order from draft to received and back through the page's forms", async () => {
       const po = await purchaseOrder();
       const added = succeeded(
