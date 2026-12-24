@@ -85,6 +85,12 @@ function defaultCatalogGraphql(query: string): unknown {
   if (query.includes("query CatalogFactProductVariant(")) {
     return variantResponse(2);
   }
+  if (query.includes("query CatalogFactAccessScopes")) {
+    const accessScopes = ["products", "inventory", "locations"].map(
+      (resource) => ({ handle: `read_${resource}` }),
+    );
+    return { data: { currentAppInstallation: { accessScopes } } };
+  }
   return undefined;
 }
 
@@ -890,6 +896,30 @@ describe("PR5-F3 authoritative webhook refetch and R-165", () => {
       ).toBe(0);
     });
 
+    it("does not speak for earlier changes when part of it was stored by an earlier attempt", async () => {
+      let failing = true;
+      const { client } = productAdmin(() => range(1, 60), {
+        onVariants: (gids) => {
+          if (failing && gids.includes("gid://shopify/ProductVariant/60")) {
+            throw new Error("shopify_unavailable");
+          }
+        },
+      });
+      const job = {
+        ...baseInput(authority, client),
+        ...PRODUCT,
+        applicationKey: "webhook-delivery:large-product",
+      };
+      await expect(applyCatalogFactWebhookRefetch(job)).rejects.toThrow(
+        "shopify_unavailable",
+      );
+      failing = false;
+      expect(await applyCatalogFactWebhookRefetch(job)).toMatchObject({
+        applicationStatus: "applied",
+        coversEarlierChanges: false,
+      });
+    });
+
     /** A webhook job that is running its first attempt. */
     async function webhookJob(
       id: string,
@@ -1087,11 +1117,16 @@ describe("PR5-F3 authoritative webhook refetch and R-165", () => {
       const deletion = {
         ...baseInput(
           authority,
-          admin((query) =>
-            query.includes("query CatalogFactProduct(")
-              ? { data: { product: null } }
-              : undefined,
-          ),
+          admin((query, variables) => {
+            if (query.includes("query CatalogFactProductVariants(")) {
+              return {
+                data: { nodes: (variables.ids as string[]).map(() => null) },
+              };
+            }
+            if (query.includes("query CatalogFactProduct(")) {
+              return { data: { product: null } };
+            }
+          }),
         ),
         ...PRODUCT,
         topic: "products/delete" as const,

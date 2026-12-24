@@ -194,6 +194,14 @@ export const SYNC_SURFACES: readonly SyncSurface[] = [
   },
   {
     kind: "worker",
+    id: "worker:catalog-facts-absence-breaker",
+    path: "app/jobs/workers/catalog-facts/absence-breaker.ts",
+    symbol: "releaseHeldAbsences",
+    notes:
+      "Reads the two SyncRuns that missed a bulk deletion; records its release as a DataIssue",
+  },
+  {
+    kind: "worker",
     id: "worker:catalog-facts-jsonl-checkpoint",
     path: "app/lib/catalog-facts/ingest/checkpoint.ts",
     symbol: "acknowledgeJsonlBatch",

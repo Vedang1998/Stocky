@@ -1,6 +1,8 @@
 /**
  * Clock A / nullable-version fallback (§6.F.5 / §6.F.9).
- * Generations order app request lifecycle only — never last-writer-wins.
+ * Generations order app request lifecycle only — never last-writer-wins. They
+ * decide between two values of the same date only where Shopify changes the
+ * value before, or without, its date.
  */
 
 export type GenerationInterval = {
@@ -58,6 +60,13 @@ export type AttributeClockInput = {
   incomingInterval: GenerationInterval;
   storedInterval: GenerationInterval | null;
   attributesEqual: boolean;
+  /**
+   * The values that differ are ones Shopify changes before, or without, their
+   * date: a variant's text that comes from its product, and stock quantities.
+   */
+  dateMayLag?: boolean;
+  /** A read that ended after this one was asked for has been stored already. */
+  overtaken?: boolean;
 };
 
 export type AttributeClockDecision =
@@ -68,6 +77,20 @@ function timeMs(value: Date | null | undefined): number | null {
   if (value == null) return null;
   const ms = value.getTime();
   return Number.isFinite(ms) ? ms : null;
+}
+
+/**
+ * The read that was asked for last wins, in whatever order the answers are
+ * stored. Should it have missed a change, the webhook of that change asks again.
+ */
+function decideByRead(input: AttributeClockInput): AttributeClockDecision {
+  const later =
+    !input.overtaken &&
+    (input.storedInterval == null ||
+      input.incomingInterval.requestGen > input.storedInterval.requestGen);
+  return later
+    ? { apply: true, freshness: "ORDERED", diagnostic: null, reason: "equal_date_later_read" }
+    : { apply: false, freshness: null, diagnostic: null, reason: "equal_date_earlier_read" };
 }
 
 export function decideAttributeClock(input: AttributeClockInput): AttributeClockDecision {
@@ -84,6 +107,7 @@ export function decideAttributeClock(input: AttributeClockInput): AttributeClock
     if (input.attributesEqual) {
       return { apply: false, freshness: null, diagnostic: null, reason: "equal_match" };
     }
+    if (input.dateMayLag) return decideByRead(input);
     return {
       apply: false,
       freshness: "DEGRADED",
@@ -164,6 +188,7 @@ export type QuantityClockInput = {
   storedInterval: GenerationInterval | null;
   storedValue: number | null;
   incomingValue: number | null;
+  overtaken?: boolean;
 };
 
 export function decideQuantityClock(input: QuantityClockInput): AttributeClockDecision {
@@ -173,6 +198,9 @@ export function decideQuantityClock(input: QuantityClockInput): AttributeClockDe
     incomingInterval: input.incomingInterval,
     storedInterval: input.storedInterval,
     attributesEqual: input.incomingValue === input.storedValue,
+    // For about a minute Shopify gives a new on-hand number its old date.
+    dateMayLag: input.incomingValue != null,
+    overtaken: input.overtaken,
   });
 }
 

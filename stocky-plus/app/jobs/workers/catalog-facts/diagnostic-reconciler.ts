@@ -69,7 +69,9 @@ export async function readCatalogHealthEvidence(
     (group) => group.compatibilityProjectionState === "DEGRADED",
   );
   const absenceCandidateCount = countWhere(
-    (group) => group.absenceNominationState !== "NONE",
+    (group) =>
+      group.existenceState === "LIVE" &&
+      group.absenceNominationState !== "NONE",
   );
   const freshnessDegradedCount = countWhere(
     (group) => group.attributeFreshnessState === "DEGRADED",
@@ -107,6 +109,7 @@ export async function readCatalogHealthEvidence(
     unknownAuthoritativeQuantityCount,
     projectionPendingCount,
     projectionFailedCount,
+    absenceCandidateCount,
     absenceUncertaintyCount: absenceCandidateCount + flagHeld,
     reconcileUncertaintyCount: freshnessDegradedCount + diagnosticCount,
   };

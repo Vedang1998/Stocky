@@ -25,6 +25,7 @@ export async function runOrderFactsSyncJob(input: {
   requestedCanonicalIdentitiesPerTransaction?: number;
   configuredWorstCaseConcurrentCanonicalTransactions?: number;
   finalAttempt?: boolean;
+  signal?: AbortSignal;
 }): Promise<OrderFactsJobStepResult> {
   void ORDER_FACTS_SYNC_JOB_TYPE;
   const result = await runOrderFactsImportStep({
@@ -53,6 +54,7 @@ export async function runOrderFactsSyncJob(input: {
     configuredWorstCaseConcurrentCanonicalTransactions:
       input.configuredWorstCaseConcurrentCanonicalTransactions,
     finalAttempt: input.finalAttempt,
+    signal: input.signal,
   });
   return jobStepResult(result);
 }
@@ -80,6 +82,7 @@ export async function runOrderFactsReconcileJob(input: {
   requestedCanonicalIdentitiesPerTransaction?: number;
   configuredWorstCaseConcurrentCanonicalTransactions?: number;
   finalAttempt?: boolean;
+  signal?: AbortSignal;
 }): Promise<OrderFactsJobStepResult> {
   void ORDER_FACTS_RECONCILE_JOB_TYPE;
   const reason = typeof input.payload?.reason === "string" ? input.payload.reason : null;
@@ -115,6 +118,7 @@ export async function runOrderFactsReconcileJob(input: {
     configuredWorstCaseConcurrentCanonicalTransactions:
       input.configuredWorstCaseConcurrentCanonicalTransactions,
     finalAttempt: input.finalAttempt,
+    signal: input.signal,
   });
   return jobStepResult(result);
 }
@@ -127,6 +131,7 @@ export function runOrderFactsHistoryJob(input: {
   correlationId: string;
   requestedCanonicalIdentitiesPerTransaction?: number;
   configuredWorstCaseConcurrentCanonicalTransactions?: number;
+  signal?: AbortSignal;
 }): Promise<OrderFactsJobStepResult> {
   const { authority, ...job } = input;
   return runOrderHistoryStep({

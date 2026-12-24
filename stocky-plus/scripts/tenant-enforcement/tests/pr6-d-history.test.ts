@@ -154,6 +154,7 @@ function runPass(
   admin: ReturnType<typeof shopify>["admin"],
   job: string,
   clock: () => Date = () => D_NOW,
+  signal?: AbortSignal,
 ) {
   return withTxnHost(shopId, (db) =>
     runOrderHistoryStep({
@@ -172,7 +173,25 @@ function runPass(
       durableJobId: job,
       correlationId: job,
       clock,
+      signal,
     }),
+  );
+}
+
+/** A pass whose job is given to another worker while it reads its first order. */
+function runPassThatLosesTheJob(admin: ReturnType<typeof shopify>["admin"], job: string) {
+  const lost = new AbortController();
+  return runPass(
+    {
+      ...admin,
+      graphql: (query, options) => {
+        if (operationNameOf(query) === "OrderFactById") lost.abort(new Error("lost"));
+        return admin.graphql(query, options);
+      },
+    },
+    job,
+    undefined,
+    lost.signal,
   );
 }
 
@@ -365,6 +384,46 @@ describe("order history import", () => {
     expect(await skippedIssues()).toMatchObject([
       { status: "OPEN", redactedEvidence: { orders: [broken.id] } },
     ]);
+  });
+
+  describe("whose job was given to another worker", () => {
+    it("finishes the order it was reading and leaves the rest to that worker", async () => {
+      await nearTarget();
+      const orders = ["7710", "7711"].map((name, hour) =>
+        order(name, `2025-11-19T1${hour}:00:00Z`),
+      );
+      const shop = shopify(orders);
+      await expect(runPassThatLosesTheJob(shop.admin, "h-lost")).rejects.toThrow("lost");
+      expect(shop.read).toEqual([orders[0].id]);
+      expect(await stored([orders[0].id])).toBe(1);
+      // Neither the position nor a failed try: both are the other worker's now.
+      expect(await state()).toEqual(NEAR_TARGET);
+    });
+
+    it("records no order as left out", async () => {
+      await nearTarget();
+      const broken = order("7720", "2025-11-19T10:00:00Z");
+      const shop = shopify([broken]);
+      shop.malformed.add(broken.id);
+      await expect(runPassThatLosesTheJob(shop.admin, "h-lost-out")).rejects.toThrow("lost");
+      expect(await skippedIssues()).toEqual([]);
+      expect(await state()).toEqual(NEAR_TARGET);
+    });
+
+    it("leaves the record of the left-out orders alone", async () => {
+      await saveOrderHistoryState(shopId, {
+        ...NEAR_TARGET,
+        progress: "complete",
+        from: NEAR_TARGET.target,
+      });
+      const leftOut = order("7730", "2025-11-19T10:00:00Z");
+      const shop = shopify([leftOut]);
+      await recordSkippedOrders({ shopId, durableJobId: "h-earlier", day: "2025-11-19", orders: [leftOut.id] });
+      await expect(runPassThatLosesTheJob(shop.admin, "h-lost-record")).rejects.toThrow("lost");
+      expect(await skippedIssues()).toMatchObject([
+        { status: "OPEN", redactedEvidence: { orders: [leftOut.id], triedBy: "h-earlier" } },
+      ]);
+    });
   });
 
   it("counts back from the start of the first import, not from when it was queued (R353-4)", async () => {

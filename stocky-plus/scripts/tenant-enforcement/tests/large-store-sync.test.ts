@@ -158,6 +158,28 @@ class FakeShopify implements CatalogAdminReadClient {
         },
       };
     }
+    if (
+      query.includes("query CatalogFactExistence") ||
+      query.includes("query CatalogFactStockedItems")
+    ) {
+      const has = (id: unknown) =>
+        `${this.files.catalog.text}${this.files.inventory_levels.text}`.includes(
+          `"id":"${String(id)}"`,
+        );
+      return {
+        witness: has(variables.witnessId) ? { id: variables.witnessId } : null,
+        currentAppInstallation: {
+          accessScopes: [
+            { handle: "read_products" },
+            { handle: "read_inventory" },
+            { handle: "read_locations" },
+          ],
+        },
+        nodes: (variables.ids as string[]).map((id) =>
+          has(id) ? { id, inventoryLevel: null } : null,
+        ),
+      };
+    }
     if (query.includes("query CatalogFactUnitCostProbeIdentity")) {
       return { inventoryItems: { nodes: [] } };
     }
@@ -178,6 +200,9 @@ class FakeShopify implements CatalogAdminReadClient {
           userErrors: [],
         },
       };
+    }
+    if (query.includes("query CatalogFactBulkOperationRecovery(")) {
+      return { bulkOperations: { nodes: [] } };
     }
     if (query.includes("query CatalogFactBulkOperation(")) {
       const id = String(variables.id);
@@ -255,7 +280,9 @@ describe("catalog sync of a store of any size", () => {
   });
 
   afterEach(() => {
+    delete process.env.FEATURE_PR5_ABSENCE_TOMBSTONE;
     vi.unstubAllGlobals();
+    vi.restoreAllMocks();
   });
 
   afterAll(async () => {
@@ -273,6 +300,7 @@ describe("catalog sync of a store of any size", () => {
     admin: FakeShopify,
     step: typeof runCatalogFactsSyncStep = runCatalogFactsSyncStep,
     workMs = 0,
+    signal?: AbortSignal,
   ): Promise<CatalogSyncStepResult> {
     return step({
       authority,
@@ -282,6 +310,7 @@ describe("catalog sync of a store of any size", () => {
       canonicalBatchSize: 32,
       canonicalConcurrency: 50,
       workMs,
+      signal,
     });
   }
 
@@ -362,6 +391,41 @@ describe("catalog sync of a store of any size", () => {
     expect(await prisma.shopifyInventoryLevelFact.count({ where: pending })).toBe(0);
     expect(await prisma.shopifyLocationFact.count({ where: pending })).toBe(0);
   }, 120_000);
+
+  it("removes what Shopify no longer has, in as many attempts as it takes", async () => {
+    process.env.FEATURE_PR5_ABSENCE_TOMBSTONE = "true";
+    await attemptsUntilDone(
+      connect({ products: 5, variantsPerProduct: 30, locations: 2 }),
+    );
+    await prisma.syncRun.updateMany({
+      data: { correlationId: "earlier-sync" },
+    });
+
+    const smaller = connect({
+      products: 1,
+      variantsPerProduct: 30,
+      locations: 2,
+    });
+    const reasons = await attemptsUntilDone(smaller);
+
+    expect(reasons).toContain("CONTINUE:deletions_continue");
+    const live = { where: { existenceState: "LIVE" as const } };
+    expect(await prisma.shopifyProductFact.count(live)).toBe(1);
+    expect(await prisma.shopifyVariantFact.count(live)).toBe(30);
+    expect(await prisma.shopifyInventoryItemFact.count(live)).toBe(30);
+    expect(await prisma.shopifyInventoryLevelFact.count(live)).toBe(60);
+    expect(await prisma.shopifyVariantCache.count()).toBe(30);
+    expect(
+      await prisma.syncHealth.findMany({
+        select: { syncDomain: true, state: true },
+        orderBy: { syncDomain: "asc" },
+      }),
+    ).toEqual([
+      { syncDomain: "catalog", state: "HEALTHY" },
+      { syncDomain: "inventory_levels", state: "HEALTHY" },
+      { syncDomain: "locations", state: "HEALTHY" },
+    ]);
+  });
 
   it("shows the products before the longer stock export is asked for", async () => {
     const shopify = connect({
@@ -470,6 +534,66 @@ describe("catalog sync of a store of any size", () => {
       expect(await prisma.shopifyProductFact.count()).toBe(LINES);
     }, 60_000);
 
+    it("has its whole time for new lines after a long way back to them", async () => {
+      const shopify = await startReading();
+      await attempt(shopify);
+      expect((await latestRun("catalog")).jsonlCommittedLineOrdinal).toBe(500);
+      // The host sends the file from its first line, and that takes longer
+      // than an attempt may work.
+      shopify.faults.push({ kind: "ignoreRange" });
+      let later = 0;
+      const host = shopify.fetch;
+      vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+        const file = await host(url, init);
+        later = 60_000;
+        return file;
+      });
+      const now = Date.now;
+      vi.spyOn(Date, "now").mockImplementation(() => now() + later);
+
+      expect(
+        await attempt(shopify, runCatalogFactsSyncStep, 30_000),
+      ).toMatchObject({ reason: "projection_continues" });
+      expect((await latestRun("catalog")).status).toBe("SUCCEEDED");
+    }, 60_000);
+
+    it.each([
+      ["the file was refused", 404],
+      ["it read the file", 200],
+    ])("is left to the worker that took the job over while %s", async (_when, status) => {
+      const shopify = await startReading();
+      const lost = new AbortController();
+      const host = shopify.fetch;
+      vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+        const file = await host(url, init);
+        if (status !== 200) {
+          lost.abort(new Error("lost"));
+          return new Response("gone", { status });
+        }
+        return new Response(
+          file.body!.pipeThrough(
+            new TransformStream({
+              transform(chunk, body) {
+                lost.abort(new Error("lost"));
+                body.enqueue(chunk);
+              },
+            }),
+          ),
+        );
+      });
+
+      await expect(
+        attempt(shopify, runCatalogFactsSyncStep, 30_000, lost.signal),
+      ).rejects.toThrow("lost");
+
+      expect(await prisma.shopifyProductFact.count()).toBe(0);
+      expect(await latestRun("catalog")).toMatchObject({
+        status: "RUNNING",
+        errorCode: null,
+        jsonlCommittedLineOrdinal: null,
+      });
+    }, 60_000);
+
     async function attemptsUntilDoneWithCatalog(shopify: FakeShopify) {
       while ((await latestRun("catalog")).status !== "SUCCEEDED") {
         expect((await attempt(shopify)).status).toBe("CONTINUE");
@@ -544,6 +668,122 @@ describe("catalog sync of a store of any size", () => {
     }, 60_000);
   });
 
+  it("stores no location once another worker has the job", async () => {
+    const shopify = connect({
+      products: 1,
+      variantsPerProduct: 1,
+      locations: 2,
+    });
+    const lost = new AbortController();
+    const answer = shopify.graphql.bind(shopify);
+    vi.spyOn(shopify, "graphql").mockImplementation(async (query, options) => {
+      if (query.includes("query CatalogFactLocations")) {
+        lost.abort(new Error("lost"));
+      }
+      return answer(query, options);
+    });
+
+    await expect(
+      attempt(shopify, runCatalogFactsSyncStep, 30_000, lost.signal),
+    ).rejects.toThrow("lost");
+
+    expect(await prisma.shopifyLocationFact.count()).toBe(0);
+    expect(await latestRun("locations")).toMatchObject({
+      status: "RUNNING",
+      errorCode: null,
+    });
+  });
+
+  it.each([
+    ["which columns it may read", "CatalogFactUnitCostProbeIdentity", "no export"],
+    ["how far the export is", "CatalogFactBulkOperation(", "an export"],
+    ["for the shop's currency", "CatalogFactShopCurrency", "an export"],
+    [
+      "for an export whose id it never got",
+      "CatalogFactBulkOperationRecovery(",
+      "an export without id",
+    ],
+  ])(
+    "writes nothing to the run once it lost the job while it asked %s",
+    async (_what, operation, runHas) => {
+      const shopify = connect({
+        products: 1,
+        variantsPerProduct: 1,
+        locations: 1,
+      });
+      await finishedRun("locations");
+      if (runHas !== "no export") await attempt(shopify);
+      if (runHas === "an export without id") {
+        await prisma.syncRun.updateMany({
+          where: { syncDomain: "catalog" },
+          data: { bulkOperationGid: null },
+        });
+      }
+      const lost = new AbortController();
+      const answer = shopify.graphql.bind(shopify);
+      let before: unknown;
+      vi.spyOn(shopify, "graphql").mockImplementation(async (query, options) => {
+        if (query.includes(operation)) {
+          before = await latestRun("catalog");
+          lost.abort(new Error("lost"));
+        }
+        // An answer that would be written down as a failure.
+        if (query.includes("CatalogFactShopCurrency")) {
+          return { json: async () => ({ data: { shop: null } }) };
+        }
+        return answer(query, options);
+      });
+
+      await expect(
+        attempt(shopify, runCatalogFactsSyncStep, 30_000, lost.signal),
+      ).rejects.toThrow("lost");
+
+      expect(before).toBeDefined();
+      expect(await latestRun("catalog")).toEqual(before);
+    },
+  );
+
+  it("starts no sync once another worker has the job", async () => {
+    const shopify = connect({
+      products: 1,
+      variantsPerProduct: 1,
+      locations: 1,
+    });
+    await expect(
+      attempt(
+        shopify,
+        runCatalogFactsSyncStep,
+        30_000,
+        AbortSignal.abort(new Error("lost")),
+      ),
+    ).rejects.toThrow("lost");
+    expect(await prisma.syncRun.count()).toBe(0);
+  });
+
+  it("copies nothing between the two exports once another worker has the job", async () => {
+    const shopify = connect({
+      products: 1,
+      variantsPerProduct: 1,
+      locations: 1,
+    });
+    let result: CatalogSyncStepResult;
+    do result = await attempt(shopify);
+    while (!("reason" in result) || result.reason !== "projection_continues");
+
+    // The step looks once for each of its three parts before it copies.
+    const { signal } = new AbortController();
+    let looks = 0;
+    vi.spyOn(signal, "throwIfAborted").mockImplementation(() => {
+      looks += 1;
+      if (looks > 3) throw new Error("lost");
+    });
+    await expect(
+      attempt(shopify, runCatalogFactsSyncStep, 30_000, signal),
+    ).rejects.toThrow("lost");
+
+    expect(await prisma.shopifyVariantCache.count()).toBe(0);
+  });
+
   it("lets webhooks go first, but not for ever", async () => {
     const shopify = connect({
       products: 1,
@@ -578,6 +818,44 @@ describe("catalog sync of a store of any size", () => {
     expect(await attempt(shopify)).toMatchObject({
       reason: "webhook_backlog_preferred",
     });
+  });
+
+  it("brings new names and stock that Shopify gave no newer date", async () => {
+    const shopify = connect({
+      products: 2,
+      variantsPerProduct: 3,
+      locations: 1,
+    });
+    await attemptsUntilDone(shopify);
+    await prisma.syncRun.deleteMany({});
+    shopify.files.catalog.text = shopify.files.catalog.text.replaceAll(
+      '"displayName":"Variant',
+      '"displayName":"Renamed',
+    );
+    shopify.files.inventory_levels.text =
+      shopify.files.inventory_levels.text.replaceAll(
+        '"name":"on_hand","quantity":1',
+        '"name":"on_hand","quantity":42',
+      );
+
+    await attemptsUntilDone(shopify);
+
+    const variants = await prisma.shopifyVariantFact.findMany({
+      orderBy: { shopifyGid: "asc" },
+    });
+    expect(variants.map((variant) => variant.displayName)).toEqual(
+      [1001, 1002, 1003, 1004, 1005, 1006].map((id) => `Renamed ${id}`),
+    );
+    const levels = await prisma.shopifyInventoryLevelFact.findMany();
+    expect(levels.map((level) => level.onHandQuantity)).toEqual(
+      variants.map(() => 42),
+    );
+    for (const fact of [...variants, ...levels]) {
+      expect(fact).toMatchObject({
+        attributeFreshnessState: "ORDERED",
+        existenceDiagnosticState: null,
+      });
+    }
   });
 
   it("finishes the stock a reconcile brought in before it ends", async () => {
