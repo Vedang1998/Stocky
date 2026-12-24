@@ -19,7 +19,10 @@ import {
   PurchaseOrderDetailsForm,
   PurchaseOrderDetailsPanel,
 } from "./PurchaseOrderDetailsForm";
-import { PurchaseOrderLineEditor } from "./PurchaseOrderLineEditor";
+import {
+  PurchaseOrderLineEditor,
+  PurchaseOrderLinePanel,
+} from "./PurchaseOrderLineEditor";
 
 /** Each `useState` of a component called directly, kept between its renders. */
 const hooks = vi.hoisted(() => ({
@@ -218,5 +221,90 @@ describe("PurchaseOrderDetailsPanel", () => {
       refusal: { fieldErrors: ERRORS },
       order: { version: 4 },
     });
+  });
+});
+
+describe("PurchaseOrderLinePanel", () => {
+  type Result = Parameters<typeof PurchaseOrderLinePanel>[0]["result"];
+  const ERRORS = { quantity: "Enter a whole number." };
+  const refusal = (fieldErrors = {}): Result => ({
+    ok: false,
+    intent: "saveLine",
+    error: "Changed",
+    fieldErrors,
+  });
+
+  /** The editor's props as the page renders the line again and again. */
+  function openLine() {
+    hooks.states = [];
+    const orders = new Map<string, PurchaseOrderView>();
+    return (version: number, note: string, result?: Result) => {
+      // One order object for each load, as the page has.
+      const load = `${version} ${note}`;
+      if (!orders.has(load)) orders.set(load, { ...order, version });
+      const props = {
+        order: orders.get(load)!,
+        line: { id: "line-1", note } as PurchaseOrderLineView,
+        result,
+      };
+      renderDirectly(() => PurchaseOrderLinePanel(props));
+      const [editor] = renderDirectly(() => PurchaseOrderLinePanel(props));
+      return {
+        key: editor.key,
+        ...(editor.props as Parameters<typeof PurchaseOrderLineEditor>[0]),
+      };
+    };
+  }
+
+  it.each([
+    ["the same version, because only a note changed", 4],
+    ["a new version", 5],
+  ])("keeps what was typed after a refused save on %s", (_, version) => {
+    const line = openLine();
+    const before = line(4, "old");
+    const refused = refusal();
+    // The answer comes first, then the reloaded order. The same key and values
+    // leave the fields alone, so the typed text stays in them.
+    for (const after of [
+      line(4, "old", refused),
+      line(version, "theirs", refused),
+      // Any navigation clears the page's action result.
+      line(version, "theirs"),
+      // Saving again without a reload is refused again.
+      line(version, "theirs", refusal()),
+    ]) {
+      expect(after).toMatchObject({
+        key: before.key,
+        order: { version: 4 },
+        line: { note: "old" },
+      });
+    }
+  });
+
+  it("shows the errors of the last save, and the saved line once a save goes through", () => {
+    const line = openLine();
+    line(4, "old");
+    expect(line(4, "old", refusal(ERRORS)).fieldErrors).toEqual(ERRORS);
+    const saved: Result = { ok: true, intent: "saveLine", notice: "Saved." };
+    expect(line(4, "old", saved).fieldErrors).toEqual({});
+    expect(line(5, "new", saved)).toMatchObject({
+      order: { version: 5 },
+      line: { note: "new" },
+    });
+  });
+
+  it("follows the order when no save was refused", () => {
+    const line = openLine();
+    line(4, "old");
+    const other: Result = { ok: false, intent: "addLine", error: "No", fieldErrors: {} };
+    expect(line(5, "theirs", other)).toMatchObject({
+      order: { version: 5 },
+      line: { note: "theirs" },
+      fieldErrors: {},
+    });
+  });
+
+  it("opens on the errors when the page loads with a refused save", () => {
+    expect(openLine()(4, "old", refusal(ERRORS)).fieldErrors).toEqual(ERRORS);
   });
 });
