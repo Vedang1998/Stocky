@@ -7,16 +7,16 @@
  * worksheet that can be opened is always complete. Nothing here writes to
  * Shopify or creates a purchase order.
  */
+import {
+  readOrderHistoryStatus,
+  type OrderHistoryStatus,
+} from "../../../sync/sync-status.server";
 import { loadAbcParityRun } from "../../analytics/abc-parity.server";
 import { loadCatalogVariants, type CatalogVariant } from "../../analytics/catalog.server";
 import { requireShopCurrency } from "../../analytics/errors";
 import { aggregateVariantWindow } from "../../analytics/net-units";
 import { loadSalesHistory } from "../../analytics/sales-history.server";
 import { localDateOf, requireShopTimeZone } from "../../analytics/shop-calendar";
-import {
-  readOrderHistoryStatus,
-  type OrderHistoryStatus,
-} from "../../../sync/sync-status.server";
 import type { TenantDb } from "../../../tenant/tenant-db.server";
 import { addDays, type LocalDate } from "../local-date";
 import { loadEffectiveRules } from "../rules.server";
