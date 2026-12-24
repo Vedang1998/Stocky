@@ -196,6 +196,43 @@ describe("save offer", () => {
       expect(await offers()).toHaveLength(1);
     });
 
+    it("offers and shows a store only its own offers (S354-1)", async () => {
+      await prisma.saveOffer.create({
+        data: {
+          shopDomain: "other-store.myshopify.com",
+          tier: 1,
+          percentOff: 50,
+          billCount: 3,
+          acceptedAt: T0,
+          shopifyShopId: "9999",
+          nextCheckAt: day(1),
+        },
+      });
+      const plan = await getShopEntitlements({ admin, db });
+      expect(await readSaveOfferState(SHOP, plan, T0)).toMatchObject({
+        next: { tier: 1, percentOff: 50 },
+        running: null,
+      });
+      expect(await accept()).toBe("accepted");
+      expect(
+        await prisma.saveOffer.count({ where: { shopDomain: SHOP } }),
+      ).toBe(1);
+    });
+
+    it("does not say accepted when the offer could not be stored (S354-4)", async () => {
+      // The column holds 32 characters, so PostgreSQL refuses the row.
+      const oversized = {
+        graphql: async () =>
+          Response.json({
+            data: { shop: { id: `gid://shopify/Shop/${"9".repeat(40)}` } },
+          }),
+      } as unknown as AdminGraphQLClient;
+      await expect(
+        acceptSaveOffer({ admin: oversized, db, now: T0 }),
+      ).rejects.toMatchObject({ code: "P2000" });
+      expect(await offers()).toEqual([]);
+    });
+
     it("refuses a store whose plan has nothing to offer on", async () => {
       await planIs({ endsAtPeriodEnd: true });
       expect(await accept()).toBe("not_available");

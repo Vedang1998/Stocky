@@ -32,6 +32,7 @@ Last updated: 2026-12-23.
 | `write_products` scope removed from `shopify.app.toml`. Takes effect only when the owner deploys the app configuration (see Steps only the owner can take) | #218 (owner decision 2026-12-11) |
 | A cancelled plan stops allowing changes once its billing period ends: the stored plan keeps the period end, and after it every plan-gated page and change reads the plan from Shopify again. `app_subscriptions/update` refreshes the stored plan once the app configuration is deployed. Only the Partner API source reports the period end; with the Admin API fallback a scheduled cancellation reads as no plan at once (R-195, R-207) | #172, #180, #207, #210 |
 | No browser script of a production build asks for Prisma. Home and the replenishment worksheet had asked the browser for `.prisma/client/index-browser`, which the development server does not show. CI now runs `npm run build:check-browser` after the production build | #344 (on `main` through #377) |
+| A shop that never had a plan is sent to Shopify's plan selection when the app opens (1.2.2); a shop whose plan has ended opens on Home, where a banner says so and its records can still be read and exported | #219 (on `main` through #406; owner decisions 2026-12-11 and 2026-12-22). Not yet seen with a real subscription change on the dev store |
 
 ## In progress
 
@@ -39,7 +40,6 @@ Last updated: 2026-12-23.
 |---|---|
 | Database and Redis connections not required to use TLS (R-191) | On Railway the database URLs end in `?sslmode=require&uselibpqcompat=true` (plain `sslmode=require` fails in the `pg` driver against Railway's self-signed certificate). Redis is reached over Railway's private network without TLS. See `../operations/RAILWAY_DEPLOYMENT.md`. |
 | Subscription status has not been observed against a real subscription, from either source, and no `app_subscriptions/update` delivery has been observed | Needs the plans below, the app configuration deployed, and a dev-store test of choosing one of those plans. |
-| A shop that never had a plan is sent to Shopify's plan selection when the app opens (1.2.2); a shop whose plan has ended opens on Home, where a banner says so and its records can still be read and exported | Built in #219 (owner decisions 2026-12-11 and 2026-12-22), waiting for its second reading. Until it merges nothing sends an unsubscribed merchant to plan selection. |
 | Inventory write release gates for receiving, stocktakes and transfers | Owner decision 2026-12-11 puts all three in the launch, but each switch goes on only once its gate in `docs/product/06_ROADMAP_AND_RELEASE_GATES.md` has passed. The evidence for each gate has not been gathered in one place yet. |
 | In-app links to the privacy policy and terms | Not started; needs the published URLs. |
 | Embedded-app checks on the dev store: load time, navigation, App Bridge behaviour, error pages | Not started. Needs the feature pull requests merged and the dev-store thread's time. |

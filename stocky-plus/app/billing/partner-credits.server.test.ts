@@ -20,6 +20,8 @@ function answering(body: unknown, status = 200) {
     fetchImpl: fetchImpl as unknown as typeof fetch,
     variables: () =>
       JSON.parse(String(fetchImpl.mock.calls[0][1].body)).variables,
+    query: (): string =>
+      JSON.parse(String(fetchImpl.mock.calls[0][1].body)).query,
   };
 }
 
@@ -212,6 +214,24 @@ describe("cancelSubscriptionAtPeriodEnd", () => {
         userErrors: [],
       }),
     ).toEqual({ cancelled: true });
+  });
+
+  it("asks for the end of the paid period, with no refund for the rest (S354-3)", async () => {
+    const { fetchImpl, query } = answering({
+      data: {
+        appSubscriptionCancel: {
+          appSubscription: { cancelAtEndOfCycle: true, cancelledAt: null },
+          userErrors: [],
+        },
+      },
+    });
+    await cancelSubscriptionAtPeriodEnd({
+      config,
+      shopGid: "gid://shopify/Shop/5678",
+      fetchImpl,
+    });
+    expect(query()).toContain("deferCancellation: true");
+    expect(query()).toContain("prorate: false");
   });
 
   it("does not call a plan that still renews cancelled", async () => {
