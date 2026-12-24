@@ -55,6 +55,20 @@ export function revealFeedback(
   if (moveFocus) element.focus({ preventScroll: true });
 }
 
+/** `revealFeedback` as soon as the element is laid out; returns how to call it off. */
+export function revealWhenSized(
+  element: HTMLElement,
+  moveFocus = true,
+): () => void {
+  return whenSized(element, () =>
+    revealFeedback(
+      element,
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+      moveFocus,
+    ),
+  );
+}
+
 /**
  * Banner for the result of the last action on a page: what went wrong, with
  * the lines Shopify refused when there are any, or a short confirmation.
@@ -82,13 +96,7 @@ export function ActionFeedback({
     // An answer to a scan carries `scannedAt`; its page focuses the scan field.
     const fromScan =
       typeof data === "object" && data !== null && "scannedAt" in data;
-    return whenSized(box, () =>
-      revealFeedback(
-        box,
-        window.matchMedia("(prefers-reduced-motion: reduce)").matches,
-        !fromScan,
-      ),
-    );
+    return revealWhenSized(box, !fromScan);
     // Keyed on the response object, not the message, so a repeat refusal counts.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [data]);

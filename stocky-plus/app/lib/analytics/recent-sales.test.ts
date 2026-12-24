@@ -291,8 +291,8 @@ describe("soldText", () => {
   });
 
   it("names the covered days when only part of the window has history", () => {
-    expect(soldText(5, window(12))).toBe("5 in 12 days");
-    expect(soldText(0, window(1))).toBe("0 in 1 day");
+    expect(soldText(5, window(12))).toBe("5 in 12\u00a0days");
+    expect(soldText(0, window(1))).toBe("0 in 1\u00a0day");
   });
 
   it("shows a dash without any history", () => {

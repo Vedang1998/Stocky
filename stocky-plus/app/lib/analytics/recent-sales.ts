@@ -214,7 +214,9 @@ export function salesPace(input: {
 export function soldText(units: number, coverage: WindowCoverage): string {
   if (coverage.coveredDays <= 0) return MISSING_VALUE;
   if (coverage.coveredDays < coverage.days) {
-    return `${units.toLocaleString("en-US")} in ${dayCount(coverage.coveredDays)}`;
+    // Kept together so a narrow column breaks it into two lines, not four.
+    const covered = dayCount(coverage.coveredDays).replace(" ", "\u00a0");
+    return `${units.toLocaleString("en-US")} in ${covered}`;
   }
   return units.toLocaleString("en-US");
 }

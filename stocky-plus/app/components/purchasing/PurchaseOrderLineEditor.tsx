@@ -57,7 +57,7 @@ export function PurchaseOrderLineEditor({
                       ? "Fixed, because stock has been received on this line."
                       : "Leave empty to use the supplier's price for this quantity. Enter 0 for a free item."
                   }
-                  readOnly={priceLocked}
+                  {...(priceLocked ? { readOnly: true } : {})}
                   error={fieldErrors.unitCost}
                 />
                 {priceLocked ? (
@@ -70,7 +70,7 @@ export function PurchaseOrderLineEditor({
                   min={0}
                   max={100}
                   step={0.0001}
-                  readOnly={priceLocked}
+                  {...(priceLocked ? { readOnly: true } : {})}
                   error={fieldErrors.discountPercent}
                 />
                 <s-number-field
@@ -80,7 +80,7 @@ export function PurchaseOrderLineEditor({
                   min={0}
                   max={100}
                   step={0.0001}
-                  readOnly={priceLocked}
+                  {...(priceLocked ? { readOnly: true } : {})}
                   error={fieldErrors.taxRatePercent}
                 />
               </s-grid>
