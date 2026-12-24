@@ -5,8 +5,8 @@
 **Branch:** `phase-1/sync-control-plane`
 **Generator:** `scripts/sync-control-plane/inventory.ts` (deterministic)
 **Inventory version:** `phase1-pr4-sync-inventory-v3-d048-pr6d`
-**Content digest:** `ad2f31db4e0ee8701dc2437e3524b83878c0ea0ef72c10b905cfe858b80f5a01`
-**Surfaces:** 64
+**Content digest:** `524da376fdf611ab7c5f516a4eace76840055c95145bd40e3d77edad9ddab82e`
+**Surfaces:** 62
 
 > This file is mechanically generated. Do not edit by hand.
 > Regenerate with `npm run sync:inventory`.
@@ -19,7 +19,7 @@
 | control_plane_table | 13 |
 | dispatcher | 2 |
 | merchant_table | 1 |
-| producer | 9 |
+| producer | 7 |
 | queue | 2 |
 | replay_path | 1 |
 | sanitizer | 9 |
@@ -38,8 +38,6 @@
 | producer | `producer:inventory-state-reconcile` | `app/jobs/queue.server.ts` | `enqueueInventoryStateReconcile` | Coalesced, webhook-deferred canonical inventory-state reconcile |
 | producer | `producer:order-facts-sync` | `app/jobs/queue.server.ts` | `enqueueOrderFactsSync` | Durable order-facts historical/incremental import producer |
 | producer | `producer:order-facts-reconcile` | `app/jobs/queue.server.ts` | `enqueueOrderFactsReconcile` | Coalesced order-facts window sweep / quarantine recovery producer |
-| producer | `producer:abc-analysis-shop` | `app/jobs/queue.server.ts` | `enqueueAbcAnalysisForShop` | Per-shop ABC durable producer |
-| producer | `producer:weekly-abc-tick` | `app/jobs/queue.server.ts` | `scheduleAbcAnalysisCron` | Control-plane weekly tick (no tenant envelope) |
 | dispatcher | `dispatcher:pending-jobs` | `app/sync/dispatcher.server.ts` | `dispatchPendingJobs` | FOR UPDATE SKIP LOCKED claim + BullMQ enqueue |
 | dispatcher | `dispatcher:fair-claim-query` | `app/sync/fair-claim-query.server.ts` | `buildFairClaimLockedSelectSql` | D-050 split claim: buildFairClaimSchedulerLockSql + buildFairClaimJobCandidateSql + buildFairClaimReadinessReconcileSql (fresh-snapshot reconcile); buildFairClaimLockedSelectSql remains compatibility claim SELECT (no heal) shared with EXPLAIN harness |
 | worker | `worker:webhook` | `app/jobs/workers/webhook-processor.ts` | `processWebhookJob` | Durable lifecycle wrapper + legacy handlers |

@@ -83,20 +83,6 @@ export const SYNC_SURFACES: readonly SyncSurface[] = [
     notes: "Coalesced order-facts window sweep / quarantine recovery producer",
   },
   {
-    kind: "producer",
-    id: "producer:abc-analysis-shop",
-    path: "app/jobs/queue.server.ts",
-    symbol: "enqueueAbcAnalysisForShop",
-    notes: "Per-shop ABC durable producer",
-  },
-  {
-    kind: "producer",
-    id: "producer:weekly-abc-tick",
-    path: "app/jobs/queue.server.ts",
-    symbol: "scheduleAbcAnalysisCron",
-    notes: "Control-plane weekly tick (no tenant envelope)",
-  },
-  {
     kind: "dispatcher",
     id: "dispatcher:pending-jobs",
     path: "app/sync/dispatcher.server.ts",

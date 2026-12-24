@@ -386,22 +386,6 @@ export async function enqueueInventoryStateReconcile(
   return { enqueued: true };
 }
 
-export async function enqueueAbcAnalysisForShop(tenant: TenantAuthority) {
-  const auth = requireAuthority(tenant, "enqueueAbcAnalysisForShop");
-  await createDurableJob({
-    shopId: auth.shopId,
-    jobType: "abc-analysis-shop",
-    source: "abc_analysis",
-    queueName: CRON_QUEUE,
-    payloadSchemaVersion: "abc-analysis-shop-v1",
-    sanitizedPayload: { shopId: auth.shopId },
-    idempotencyKey: `abc-analysis-shop:${auth.shopId}:${auth.correlationId}`,
-    correlationId: auth.correlationId,
-    causationId: auth.causationId,
-  });
-  await kickDispatcher();
-}
-
 /**
  * Why an order-history import is being requested. After an install the import
  * runs once; a merchant can ask for another one later.
@@ -626,16 +610,17 @@ export async function resetQueueClientsForTests(): Promise<void> {
 }
 
 /**
- * Schedule the weekly ABC control-plane tick. The tick enumerates canonical
- * Shops and enqueues per-shop envelope jobs — it must not query ShopSettings.
+ * Removes the weekly ABC tick that workers before the Buying Table's
+ * retirement scheduled in Redis. Nothing reads the classes it stored, so
+ * the schedule would only fire a job no worker handles. `add` with `repeat`
+ * created it as a legacy repeatable job, which only `removeRepeatable`
+ * (with the same name, pattern and job id) removes. Safe to run when the
+ * schedule is already gone.
  */
-export async function scheduleAbcAnalysisCron() {
-  await getCronQueue().add(
+export async function removeRetiredAbcSchedule(): Promise<void> {
+  await getCronQueue().removeRepeatable(
     "abc-analysis",
-    {},
-    {
-      repeat: { pattern: "0 2 * * 0" },
-      jobId: "weekly-abc-analysis",
-    },
+    { pattern: "0 2 * * 0" },
+    "weekly-abc-analysis",
   );
 }
