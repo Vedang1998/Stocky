@@ -20,7 +20,8 @@ export const DISK_USERS: Readonly<Record<string, string>> = {
     "reads the dispatcher's source in a check that only tests call",
 };
 
-const DISK_MODULES = new Set(["fs", "fs/promises"]);
+/** Modules that can read a file the bundle does not show. */
+const DISK_MODULES = new Set(["fs", "fs/promises", "module", "child_process"]);
 const OWN_LOCATION =
   /import\.meta\.(url|dirname|filename)|\b__(dirname|filename)\b|\bprocess\.cwd\(/;
 

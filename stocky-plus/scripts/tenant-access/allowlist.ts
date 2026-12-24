@@ -131,6 +131,7 @@ const TEST_FILES = [
   "app/tenant/__tests__/db-isolation/purchasing-supplier-screens.test.ts",
   "app/tenant/__tests__/db-isolation/replenishment-worksheet.test.ts",
   "app/tenant/__tests__/db-isolation/daily-stock-snapshots.test.ts",
+  "app/tenant/__tests__/db-isolation/daily-stock-history-changes.test.ts",
   "app/tenant/__tests__/db-isolation/first-install-race.test.ts",
   "app/tenant/__tests__/db-isolation/plan-limits.test.ts",
   "app/tenant/__tests__/db-isolation/stocky-import.test.ts",
@@ -432,6 +433,21 @@ export const ACCESS_EXCEPTIONS: AccessException[] = [
     owner: "phase-1-pr4-sync-control-plane",
     expirationPhaseOrRemovalCondition:
       "Retain while PR 4 correction suite requires disposable fixtures",
+  },
+  {
+    id: "EX-SYNC-TEST-RETIRED-ABC-JOBS-001",
+    path: "app/sync/__tests__/retired-abc-jobs.test.ts",
+    category: "migration_tests",
+    reason:
+      "Seeds DurableJob rows of the retired ABC type for two-role assertions on the disposable PostgreSQL harness",
+    permittedModelsOrOperations: [
+      "PrismaClient construction for test DB lifecycle",
+      "TRUNCATE via raw SQL in beforeEach",
+    ],
+    productionRuntime: "no",
+    owner: "phase-1-pr4-sync-control-plane",
+    expirationPhaseOrRemovalCondition:
+      "Remove together with cancelRetiredAbcJobs",
   },
   {
     id: "EX-SYNC-TEST-REINSTALL-FIRST-REQUEST-001",

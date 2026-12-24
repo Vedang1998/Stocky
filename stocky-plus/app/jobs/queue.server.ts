@@ -6,8 +6,14 @@ import { isTenantAuthority } from "../tenant/authority.server";
 import type { TenantJobEnvelopeV1 } from "../tenant/job-envelope.server";
 import type { TenantJobEnvelopeV2 } from "../sync/envelope-v2.server";
 import { TenantAuthorityError } from "../tenant/errors";
+import {
+  ORDER_FACTS_HISTORY_JOB_TYPE,
+  ORDER_FACTS_HISTORY_SCHEMA_VERSION,
+  ORDER_FACTS_HISTORY_SOURCE,
+} from "../lib/order-facts/sync/constants";
 import { createDurableJob } from "../sync/intake.server";
 import { getControlPlanePrisma } from "../sync/control-plane-db.server";
+import { lastInstalledAt } from "../sync/last-installed";
 import {
   CRON_WORKER_CONCURRENCY,
   WEBHOOK_WORKER_CONCURRENCY,
@@ -386,22 +392,6 @@ export async function enqueueInventoryStateReconcile(
   return { enqueued: true };
 }
 
-export async function enqueueAbcAnalysisForShop(tenant: TenantAuthority) {
-  const auth = requireAuthority(tenant, "enqueueAbcAnalysisForShop");
-  await createDurableJob({
-    shopId: auth.shopId,
-    jobType: "abc-analysis-shop",
-    source: "abc_analysis",
-    queueName: CRON_QUEUE,
-    payloadSchemaVersion: "abc-analysis-shop-v1",
-    sanitizedPayload: { shopId: auth.shopId },
-    idempotencyKey: `abc-analysis-shop:${auth.shopId}:${auth.correlationId}`,
-    correlationId: auth.correlationId,
-    causationId: auth.causationId,
-  });
-  await kickDispatcher();
-}
-
 /**
  * Why an order-history import is being requested. After an install the import
  * runs once; a merchant can ask for another one later.
@@ -439,10 +429,7 @@ export async function enqueueOrderFactsSync(
       select: { createdAt: true, reinstalledAt: true },
     });
     if (!shop) return { enqueued: false, reason: "shop_missing" };
-    succeededSince =
-      shop.reinstalledAt && shop.reinstalledAt > shop.createdAt
-        ? shop.reinstalledAt
-        : shop.createdAt;
+    succeededSince = lastInstalledAt(shop);
   } else {
     succeededSince = new Date(now - ORDER_FACTS_SYNC_MIN_ENQUEUE_INTERVAL_MS);
   }
@@ -572,8 +559,7 @@ export async function orderFactsImportSettled(tenant: TenantAuthority): Promise<
     select: { createdAt: true, reinstalledAt: true },
   });
   if (!shop) return false;
-  const installedAt =
-    shop.reinstalledAt && shop.reinstalledAt > shop.createdAt ? shop.reinstalledAt : shop.createdAt;
+  const installedAt = lastInstalledAt(shop);
   const imports: Array<{ state: string }> = await prisma.durableJob.findMany({
     where: {
       shopId: auth.shopId,
@@ -586,6 +572,48 @@ export async function orderFactsImportSettled(tenant: TenantAuthority): Promise<
     select: { state: true },
   });
   return imports.length > 0 && imports.every((job) => job.state === "SUCCEEDED");
+}
+
+/**
+ * Create the job that fills in a shop's older orders, unless one is queued or
+ * running or was already created under this key.
+ */
+export async function enqueueOrderFactsHistory(
+  tenant: TenantAuthority,
+  options: { idempotencyKey: string },
+): Promise<{ enqueued: boolean }> {
+  const auth = requireAuthority(tenant, "enqueueOrderFactsHistory");
+  const existing = await getControlPlanePrisma().durableJob.findFirst({
+    where: {
+      shopId: auth.shopId,
+      jobType: ORDER_FACTS_HISTORY_JOB_TYPE,
+      OR: [
+        { idempotencyKey: options.idempotencyKey },
+        {
+          state: {
+            in: ["PENDING", "RETRY_WAIT", "DISPATCH_LEASED", "ENQUEUED", "RUNNING"],
+          },
+        },
+      ],
+    },
+    select: { id: true },
+  });
+  if (existing) return { enqueued: false };
+  await createDurableJob({
+    shopId: auth.shopId,
+    jobType: ORDER_FACTS_HISTORY_JOB_TYPE,
+    source: ORDER_FACTS_HISTORY_SOURCE,
+    queueName: CRON_QUEUE,
+    payloadSchemaVersion: ORDER_FACTS_HISTORY_SCHEMA_VERSION,
+    sanitizedPayload: { shopId: auth.shopId },
+    idempotencyKey: options.idempotencyKey,
+    correlationId: auth.correlationId,
+    causationId: auth.causationId,
+    // Failed passes only: the passes that read the history through are free.
+    maxAttempts: 25,
+  });
+  await kickDispatcher();
+  return { enqueued: true };
 }
 
 export function createWebhookWorker(
@@ -626,16 +654,17 @@ export async function resetQueueClientsForTests(): Promise<void> {
 }
 
 /**
- * Schedule the weekly ABC control-plane tick. The tick enumerates canonical
- * Shops and enqueues per-shop envelope jobs — it must not query ShopSettings.
+ * Removes the weekly ABC tick that workers before the Buying Table's
+ * retirement scheduled in Redis. Nothing reads the classes it stored, so
+ * the schedule would only fire a job no worker handles. `add` with `repeat`
+ * created it as a legacy repeatable job, which only `removeRepeatable`
+ * (with the same name, pattern and job id) removes. Safe to run when the
+ * schedule is already gone.
  */
-export async function scheduleAbcAnalysisCron() {
-  await getCronQueue().add(
+export async function removeRetiredAbcSchedule(): Promise<void> {
+  await getCronQueue().removeRepeatable(
     "abc-analysis",
-    {},
-    {
-      repeat: { pattern: "0 2 * * 0" },
-      jobId: "weekly-abc-analysis",
-    },
+    { pattern: "0 2 * * 0" },
+    "weekly-abc-analysis",
   );
 }

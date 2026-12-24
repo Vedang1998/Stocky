@@ -173,6 +173,18 @@ async function fetchShopGid(admin: AdminGraphQLClient): Promise<string> {
   return shopGid;
 }
 
+/**
+ * Which source `subscriptionSourceFor` uses with these settings, without
+ * reading anything. Throws, as that function does, on incomplete Partner API
+ * settings.
+ */
+export function subscriptionSourceKind(
+  env: NodeJS.ProcessEnv = process.env,
+): SubscriptionSource["kind"] {
+  if (devPlanOverride(env)) return "dev_override";
+  return loadPartnerApiConfig(env) ? "partner_api" : "admin_api";
+}
+
 let warnedAboutAdminSource = false;
 
 /**

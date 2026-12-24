@@ -1687,7 +1687,10 @@ export const ORDER_OBSERVATION_SET_LEASE_FN =
 /** Inventory operation ledger request/terminal-state immutability guard. */
 export const INVENTORY_OPERATION_GUARD_FN = "stocky_inventory_operation_guard";
 
-/** Daily stock history is written once; this guard refuses every UPDATE. */
+/**
+ * Daily stock history is written once: this guard refuses every UPDATE,
+ * except to the header of a day whose parts are still being written.
+ */
 export const DAILY_STOCK_HISTORY_GUARD_FN = "stocky_daily_stock_history_guard";
 
 /**

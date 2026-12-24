@@ -19,7 +19,7 @@ import {
   planTermRows,
   type BillingTerms,
 } from "../billing/plan-display";
-import { buildPlanSelectionUrl } from "../billing/plan-selection";
+import { planSelectionUrl } from "../billing/plan-selection.server";
 import {
   SELF_SERVE_PLANS,
   TRIAL_DAYS,
@@ -31,28 +31,6 @@ import { getPlanUsage } from "../billing/usage.server";
 
 const PLAN_SELECTION_UNAVAILABLE =
   "Plan selection is temporarily unavailable. Please try again later.";
-
-/**
- * Shopify's hosted plan selection page for this shop. Returns null, after
- * logging the configuration error, when the URL cannot be built.
- */
-function planSelectionUrl(shopDomain: string): string | null {
-  const appHandle = process.env.SHOPIFY_APP_HANDLE;
-  if (!appHandle) {
-    console.error(
-      "[billing] SHOPIFY_APP_HANDLE is not set; merchants cannot reach plan selection",
-    );
-    return null;
-  }
-  const result = buildPlanSelectionUrl(shopDomain, appHandle);
-  if (!result.ok) {
-    console.error(
-      `[billing] Cannot build the plan selection URL: ${result.reason}`,
-    );
-    return null;
-  }
-  return result.url;
-}
 
 async function fetchShopTimeZone(admin: AdminGraphQLClient): Promise<string> {
   const result = await shopifyGraphQL<{ shop: { ianaTimezone: string } }>(
