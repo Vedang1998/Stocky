@@ -123,7 +123,8 @@ function importNotice(result: PurchaseOrderImportResult): string {
     result.missingCostLines > 0
       ? ` ${result.missingCostLines} ${result.missingCostLines === 1 ? "line has" : "lines have"} no cost yet.`
       : "";
-  return `${parts.join("; ")}: ${numbers}.${missing}`;
+  const unread = result.unreadCost ? ` ${result.unreadCost}` : "";
+  return `${parts.join("; ")}: ${numbers}.${missing}${unread}`;
 }
 
 /** The three counts that lead the page; each opens that view. */

@@ -75,17 +75,23 @@ export function readCsvRecords(csv: string): string[][] {
       "Some letters in the file can't be read. Save it as CSV UTF-8 and try again.",
     );
   }
-  return parseCsvRecords(csv, Infinity, separatorOf(csv));
+  return parseCsvRecords(csv, Infinity, separatorOf(csv), true);
 }
 
 /**
  * What separates the file's columns, judged by its header line: a comma, or
  * the semicolon or tab spreadsheets write where the comma is the decimal
- * sign. No header name this app reads contains one of them.
+ * sign. The one that sets a product column apart wins, since another
+ * column's name can hold one of the others, as in "Cost (1,5 kg)".
  */
 function separatorOf(csv: string): string {
-  const header = /^[^\r\n]*/.exec(csv)![0].replace(/"[^"]*"/g, "");
-  return [",", ";", "\t"].find((separator) => header.includes(separator)) ?? ",";
+  const header = /^[^\r\n]*/
+    .exec(csv)![0]
+    .replace(/"([^"]*)"/g, (_quoted, name: string) => name.replace(/[,;\t]/g, " "));
+  const present = [",", ";", "\t"].filter((separator) => header.includes(separator));
+  const namesProduct = (separator: string) =>
+    Object.keys(columnIndexes(header.split(separator), { ...PRODUCT_COLUMN_NAMES, ...BARE_VARIANT })).length > 0;
+  return present.find(namesProduct) ?? present[0] ?? ",";
 }
 
 /**
@@ -95,11 +101,14 @@ function separatorOf(csv: string): string {
  * With `maxRows`, reading stops with an error as soon as there would be more
  * rows than that after the header (the first record), so a file of millions
  * of tiny or empty lines costs no more than the limit allows.
+ * With `refuseRunOn`, a quoted value of several lines that goes on after its
+ * closing quote is refused: a stray quote mark ran rows together.
  */
 export function parseCsvRecords(
   text: string,
   maxRows = Infinity,
   separator = ",",
+  refuseRunOn = false,
 ): string[][] {
   const maxRecords = maxRows + 1;
   const source = text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
@@ -119,6 +128,17 @@ export function parseCsvRecords(
           continue;
         }
         quoted = false;
+        const next = source[index + 1];
+        if (
+          refuseRunOn &&
+          /[\r\n]/.test(field) &&
+          next !== undefined &&
+          ![separator, "\r", "\n"].includes(next)
+        ) {
+          throw invalidInput(
+            `Row ${records.length + 1}: a stray quote mark (") runs this row into the next ones. Remove it and try again.`,
+          );
+        }
       } else {
         field += char;
       }
@@ -157,14 +177,16 @@ function tooManyRows(maxRows: number) {
   return invalidInput(`The file has more than ${maxRows.toLocaleString("en-US")} rows.`);
 }
 
+function plainHeading(cell: string): string {
+  return cell.trim().toLowerCase().replace(/\s+/g, " ");
+}
+
 /** Each column's index, found by any of its accepted header names. */
 export function columnIndexes<Column extends string>(
   header: readonly string[],
   names: Record<Column, readonly string[]>,
 ): Partial<Record<Column, number>> {
-  const cells = header.map((cell) =>
-    cell.trim().toLowerCase().replace(/\s+/g, " "),
-  );
+  const cells = header.map(plainHeading);
   const indexes: Partial<Record<Column, number>> = {};
   for (const column of Object.keys(names) as Column[]) {
     const found = cells.findIndex((cell) => names[column].includes(cell));
@@ -179,6 +201,12 @@ export const PRODUCT_COLUMN_NAMES = {
   barcode: ["barcode", "upc", "ean", "gtin"],
   sku: ["sku"],
 } as const;
+
+/** A column that holds variant IDs in some files and a size or color in others. */
+const BARE_VARIANT = { bareVariant: ["variant"] } as const;
+
+/** Shopify variant IDs are long; sizes such as 10 or 42 are not. */
+const LONG_ID = /^\d{8,20}$/;
 
 export type ProductRef = {
   /** The row's line number in the file, counting the header as 1. */
@@ -195,20 +223,74 @@ export function parseWholeNumber(text: string, min: number, max: number): number
   return value >= min && value <= max ? value : null;
 }
 
-/** A unit cost such as 12.50, with at most 4 decimals and up to `max`, else null. */
-export function parseUnitCost(text: string, max: Prisma.Decimal.Value): Prisma.Decimal | null {
-  if (!/^\d{1,6}(?:\.\d{1,4})?$/.test(text)) return null;
-  const value = new Prisma.Decimal(text);
-  return value.greaterThan(max) ? null : value;
+/** A cost such as 12.50 or 12,50, with at most 4 decimals. */
+const COST = /^\d{1,6}(?:[.,]\d{1,4})?$/;
+/** 1,234 is 1.234 to some and 1234 to others, and so is 1.234. */
+const COST_OR_THOUSANDS = /^[1-9]\d{0,2}[.,]\d{3}$/;
+
+/**
+ * Reads the costs of one file: a cell's cost up to `max`, or the row's
+ * problem. A sign that may separate thousands is refused, unless it is a
+ * point in a file that shows no other use of it: no semicolons between its
+ * columns and no comma in any cost.
+ */
+export function costReader(
+  csv: string,
+  records: string[][],
+  names: readonly string[],
+  max: Prisma.Decimal.Value,
+  rule: string,
+): (line: number, text: string) => Prisma.Decimal | string {
+  const { cost: column } = columnIndexes(records[0] ?? [], { cost: names });
+  const commaDecimals =
+    separatorOf(csv) === ";" ||
+    (column !== undefined && records.slice(1).some((record) => record[column]?.includes(",")));
+  return (line, text) => {
+    if (commaDecimals && COST_OR_THOUSANDS.test(text)) {
+      const [whole, rest] = text.split(/[.,]/);
+      return `Row ${line}: the cost ${text} can be read as ${whole}.${rest} or as ${whole}${rest}. Write ${whole}.${rest}0 or ${whole}${rest}.`;
+    }
+    const cost = COST.test(text) ? new Prisma.Decimal(text.replace(",", ".")) : null;
+    return cost === null || cost.greaterThan(max) ? `Row ${line}: ${rule}` : cost;
+  };
 }
+
+/** The column that says which currency a row's cost is in. */
+export const CURRENCY_COLUMN = { currency: ["currency", "currency code"] } as const;
+
+/** The problem with a cost given in another currency than the one it is kept in. */
+export function currencyProblem(
+  row: { line: number; currency: string | null },
+  expected: string,
+): string | null {
+  if (row.currency === null || row.currency.toUpperCase() === expected) return null;
+  return `Row ${row.line}: the cost is in ${row.currency}, but ${expected} is used here.`;
+}
+
+/**
+ * What to tell the merchant when the file has a price of some kind but no
+ * column read as the cost; null when there is nothing to tell.
+ */
+export function unreadCostNotice(csv: string, names: readonly string[]): string | null {
+  const header = readCsvRecords(csv)[0] ?? [];
+  if (columnIndexes(header, { cost: names }).cost !== undefined) return null;
+  const price = header.find((cell) => /\b(?:cost|price)\b/i.test(cell) && !/retail|landed/i.test(cell));
+  return price === undefined
+    ? null
+    : `No Cost column was found, so "${price.trim()}" was not read. Name it Cost to import it.`;
+}
+
+/** What a spreadsheet leaves of a long number, or of a formula that failed. */
+const SPREADSHEET_DAMAGE = /^(?:\d(?:\.\d+)?E\+\d+|#(?:N\/A|REF!|VALUE!|NAME\?|DIV\/0!|NUM!|NULL!))$/;
 
 type Cell<Column extends string> = (column: Column) => string | null;
 
 /**
  * The file's rows, each with the product it names and whatever `readRest`
  * makes of its other columns. Blank rows are skipped; a row whose product
- * or other columns have a problem goes to `problems` instead. Cells are
- * trimmed, with empty ones as null.
+ * or other columns have a problem goes to `problems` instead, and so does one
+ * whose values do not fit its headings. Cells are trimmed, with empty ones as
+ * null.
  */
 export function readProductRows<Column extends string, Rest>(
   records: string[][],
@@ -220,28 +302,34 @@ export function readProductRows<Column extends string, Rest>(
   const columns = columnIndexes(header, names) as Partial<
     Record<Column | keyof typeof PRODUCT_COLUMN_NAMES, number>
   >;
-  if (
-    columns.variant === undefined &&
-    columns.barcode === undefined &&
-    columns.sku === undefined
-  ) {
-    // A column named just "Variant" usually holds a size or color, so it is
-    // only read as an ID when nothing else says which product a row is for.
-    columns.variant = columnIndexes(header, { variant: ["variant"] }).variant;
-    if (columns.variant === undefined) {
+  if (columns.variant === undefined) {
+    // A column named just "Variant" usually holds a size or color. It is read
+    // as an ID when most of its cells are IDs, or when nothing else says which
+    // product a row is for; a row with a mistyped one is then refused by name.
+    const { bareVariant } = columnIndexes(header, BARE_VARIANT);
+    const otherwiseNamed = columns.barcode !== undefined || columns.sku !== undefined;
+    if (bareVariant !== undefined && (!otherwiseNamed || holdsVariantIds(body, bareVariant))) {
+      columns.variant = bareVariant;
+    } else if (!otherwiseNamed) {
       throw invalidInput("The file needs a SKU, Barcode or Variant ID column.");
     }
   }
 
   const rows: Array<ProductRef & Rest> = [];
   const problems: string[] = [];
+  const columnsOf = indexesByName(header, names);
   body.forEach((record, offset) => {
     const line = offset + 2;
     if (record.every((value) => value.trim() === "")) return;
+    const reason = misfit(header, record, columnsOf);
+    if (reason !== null) {
+      problems.push(`Row ${line}: ${reason}`);
+      return;
+    }
     const cell = (column: Column | keyof typeof PRODUCT_COLUMN_NAMES) => {
-      const index = columns[column];
-      const value = index === undefined ? "" : (record[index] ?? "").trim();
-      return value === "" ? null : value;
+      // An unnamed Variant column read as IDs is only in `columns`.
+      const indexes = columnsOf[column].length > 0 ? columnsOf[column] : [columns[column] ?? -1];
+      return indexes.map((index) => (record[index] ?? "").trim()).find((value) => value !== "") ?? null;
     };
     const ref = readProductRef(line, {
       variant: cell("variant"),
@@ -256,6 +344,54 @@ export function readProductRows<Column extends string, Rest>(
     rows.push({ ...ref, ...rest });
   });
   return { rows, problems, columns };
+}
+
+/** Every column that has one of a name's accepted headings. */
+function indexesByName<Column extends string>(
+  header: readonly string[],
+  names: Record<Column, readonly string[]>,
+): Record<Column, number[]> {
+  const headings = header.map(plainHeading);
+  return Object.fromEntries(
+    Object.entries<readonly string[]>(names).map(([column, accepted]) => [
+      column,
+      headings.flatMap((heading, index) => (accepted.includes(heading) ? [index] : [])),
+    ]),
+  ) as Record<Column, number[]>;
+}
+
+/** Why a row's values can't be trusted to stand under their headings, or null. */
+function misfit(
+  header: readonly string[],
+  record: readonly string[],
+  columnsOf: Record<string, number[]>,
+): string | null {
+  if (record.slice(header.length).some((cell) => cell.trim() !== "")) {
+    return "there are more values than headings. A value with a comma in it, such as 3,50, needs quote marks around it.";
+  }
+  const value = (index: number) => (record[index] ?? "").trim();
+  for (const [column, indexes] of Object.entries(columnsOf)) {
+    const [first, ...rest] = indexes.filter((index) => value(index) !== "");
+    if (first === undefined) continue;
+    const other = rest.find((index) => value(index) !== value(first));
+    if (other !== undefined) {
+      return `"${header[first]!.trim()}" says ${value(first)} and "${header[other]!.trim()}" says ${value(other)}. Keep only the column to import.`;
+    }
+    // A damaged product code finds no product and is refused by that.
+    if (!(column in PRODUCT_COLUMN_NAMES) && SPREADSHEET_DAMAGE.test(value(first))) {
+      return `${value(first)} is a number or formula your spreadsheet could not show in full. Correct the cell and save the file again.`;
+    }
+  }
+  return null;
+}
+
+/** Whether most of the column's filled cells are variant IDs. */
+function holdsVariantIds(body: readonly string[][], column: number): boolean {
+  const filled = body
+    .map((record) => (record[column] ?? "").trim())
+    .filter((value) => value !== "");
+  const ids = filled.filter((value) => LONG_ID.test(value) || isVariantGid(value));
+  return ids.length * 2 > filled.length;
 }
 
 function variantGidFrom(value: string): string | null {
@@ -335,7 +471,9 @@ async function variantsByCode(
 /**
  * Each row's variant, keyed by line number. A variant ID must be a product
  * of this store; a barcode, or failing that a SKU, must match exactly one
- * live variant. Rows that do not resolve are added to `problems`.
+ * live variant. Rows that do not resolve are added to `problems`, and so are
+ * rows whose other codes belong to different products, as after sorting one
+ * column of a sheet on its own.
  */
 export async function matchVariants(
   db: TenantDb,
@@ -345,8 +483,8 @@ export async function matchVariants(
 ): Promise<Map<number, string>> {
   const byCode = await variantsByCode(
     db,
-    [...new Set(refs.filter((r) => !r.variantGid && r.barcode).map((r) => r.barcode!))],
-    [...new Set(refs.filter((r) => !r.variantGid && !r.barcode).map((r) => r.sku!))],
+    [...new Set(refs.flatMap((r) => (r.barcode ? [r.barcode] : [])))],
+    [...new Set(refs.flatMap((r) => (r.sku ? [r.sku] : [])))],
   );
   const named = [...new Set(refs.flatMap((r) => (r.variantGid ? [r.variantGid] : [])))];
   const live =
@@ -355,10 +493,27 @@ export async function matchVariants(
       : new Map();
 
   const matched = new Map<number, string>();
+  const match = (ref: ProductRef, variantGid: string, foundBy: string) => {
+    for (const [kind, code, found] of [
+      ["barcode", ref.barcode, byCode.barcode],
+      ["SKU", ref.sku, byCode.sku],
+    ] as const) {
+      const others = code === null ? undefined : found.get(code);
+      if (others && !others.includes(variantGid)) {
+        problems.push(`Row ${ref.line}: ${foundBy} and ${kind} ${code} are different products.`);
+        return;
+      }
+    }
+    matched.set(ref.line, variantGid);
+  };
   for (const ref of refs) {
     if (ref.variantGid) {
-      if (live.has(ref.variantGid)) matched.set(ref.line, ref.variantGid);
-      else problems.push(`Row ${ref.line}: no product in this store has that variant ID.`);
+      // Named, so a column of other numbers read as IDs can be recognized.
+      const id = ref.variantGid.slice(ref.variantGid.lastIndexOf("/") + 1);
+      if (live.has(ref.variantGid)) match(ref, ref.variantGid, `variant ID ${id}`);
+      else {
+        problems.push(`Row ${ref.line}: no product in this store has variant ID ${id}.`);
+      }
       continue;
     }
     const [kind, code] = ref.barcode
@@ -372,7 +527,7 @@ export async function matchVariants(
         `Row ${ref.line}: ${matches.length} products have ${kind} ${code}; use the variant ID instead.`,
       );
     } else {
-      matched.set(ref.line, matches[0]!);
+      match(ref, matches[0]!, `${kind} ${code}`);
     }
   }
   return matched;
