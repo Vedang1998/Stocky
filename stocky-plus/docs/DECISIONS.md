@@ -705,7 +705,7 @@ Product decisions by the owner (Vedang), made on decision cards in the project's
 3. **Drop the `write_products` scope.** It is removed from `shopify.app.toml` in a reviewed PR and takes effect only when the owner approves the app configuration deploy.
 4. **Plan limits.** Locations and active variants are enforced. The users and reporting-history limits come off the Billing page for now.
 5. **Lapsed plan and documents in progress.** A shop whose plan has lapsed may finish documents already in progress, such as receiving a transfer in transit or returning stock from a cancelled transfer. Nothing new can be started without an active plan.
-6. **No plan on open.** A shop with no plan is sent straight to Shopify's plan selection page when it opens the app (App Store requirement 1.2.2).
+6. **No plan on open.** A shop with no plan is sent straight to Shopify's plan selection page when it opens the app (App Store requirement 1.2.2). Narrowed by the owner on 2026-12-22, on a decision card in the App Store thread: this is for a shop that never had a plan. A shop whose plan has ended opens on Home, where a banner says so, and can still read and export its records.
 7. **Replenishment follow-ups.** The replenishment lane owns two items: keeping a history of levels overwritten by bulk "Set levels", and a nightly order-facts reconcile.
 8. **OPEN-17** (a held uninstall and reinstall keeps the old uninstall time). The security lane picks and builds the fix after the launch-critical work.
 
