@@ -101,7 +101,10 @@ window.onunhandledrejection = (event) => show("failure", String(event.reason));
         "--no-sandbox",
         "--disable-gpu",
         `--user-data-dir=${join(dir, "profile")}`,
-        "--virtual-time-budget=10000",
+        // Chrome skips its timers ahead inside this budget, but reading a chosen
+        // file takes real time. A page that polls every 20 ms used up ten
+        // seconds of it before a busy machine had read the file.
+        "--virtual-time-budget=10000000",
         "--dump-dom",
         pathToFileURL(join(dir, "index.html")).href,
       ],
