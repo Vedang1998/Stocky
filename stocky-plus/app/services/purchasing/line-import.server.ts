@@ -11,12 +11,15 @@ import type { PurchasingActor } from "./actor.server";
 import {
   columnIndexes,
   costReader,
+  CURRENCY_COLUMN,
+  currencyProblem,
   matchVariants,
   parseWholeNumber,
   problemMessage,
   PRODUCT_COLUMN_NAMES,
   readCsvRecords,
   readProductRows,
+  unreadCostNotice,
   type ProductRef,
 } from "./csv-import.server";
 import { invalidInput } from "./errors";
@@ -32,12 +35,15 @@ const COLUMN_NAMES = {
   ...PRODUCT_COLUMN_NAMES,
   quantity: ["quantity", "qty", "ordered", "order quantity"],
   unitCost: ["unit cost", "cost"],
+  ...CURRENCY_COLUMN,
 } as const;
 
 
 type ImportRow = ProductRef & {
   quantity: number;
   unitCost: Prisma.Decimal | null;
+  /** The currency the row gives for its cost. */
+  currency: string | null;
 };
 
 export type LineImportResult = {
@@ -45,6 +51,8 @@ export type LineImportResult = {
   added: number;
   merged: number;
   missingCostVariantGids: string[];
+  /** Says that a price column was not read; null when there is none. */
+  unreadCost: string | null;
 };
 
 function parseRows(csv: string): {
@@ -70,9 +78,9 @@ function parseRows(csv: string): {
       return `Row ${line}: the quantity must be a whole number from 1 to ${MAX_ORDER_QUANTITY.toLocaleString("en-US")}.`;
     }
     const costText = cell("unitCost");
-    if (costText === null) return { quantity, unitCost: null };
+    if (costText === null) return { quantity, unitCost: null, currency: null };
     const unitCost = readCost(line, costText);
-    return typeof unitCost === "string" ? unitCost : { quantity, unitCost };
+    return typeof unitCost === "string" ? unitCost : { quantity, unitCost, currency: cell("currency") };
   });
 }
 
@@ -95,6 +103,12 @@ export async function importPurchaseOrderLines(
     throw invalidInput(`A file can have at most ${MAX_LINES_PER_ORDER} rows.`);
   }
 
+  const order: { currency: string } | null = await db.purchaseOrder.findFirst({
+    where: { id: purchaseOrderId },
+    select: { currency: true },
+  });
+  // An unknown order is reported when its lines are added.
+  if (order) problems.push(...rows.flatMap((row) => currencyProblem(row, order.currency) ?? []));
   const variants = await matchVariants(db, rows, problems, options);
   if (problems.length > 0) throw invalidInput(problemMessage(problems));
   const lines: DraftLineInput[] = rows.map((row) => ({
@@ -111,5 +125,5 @@ export async function importPurchaseOrderLines(
     lines,
     options,
   );
-  return { rows: rows.length, ...result };
+  return { rows: rows.length, ...result, unreadCost: unreadCostNotice(csv, COLUMN_NAMES.unitCost) };
 }

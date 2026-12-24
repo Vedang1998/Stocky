@@ -75,7 +75,7 @@ export function readCsvRecords(csv: string): string[][] {
       "Some letters in the file can't be read. Save it as CSV UTF-8 and try again.",
     );
   }
-  return parseCsvRecords(csv, Infinity, separatorOf(csv));
+  return parseCsvRecords(csv, Infinity, separatorOf(csv), true);
 }
 
 /**
@@ -101,11 +101,14 @@ function separatorOf(csv: string): string {
  * With `maxRows`, reading stops with an error as soon as there would be more
  * rows than that after the header (the first record), so a file of millions
  * of tiny or empty lines costs no more than the limit allows.
+ * With `refuseRunOn`, a quoted value of several lines that goes on after its
+ * closing quote is refused: a stray quote mark ran rows together.
  */
 export function parseCsvRecords(
   text: string,
   maxRows = Infinity,
   separator = ",",
+  refuseRunOn = false,
 ): string[][] {
   const maxRecords = maxRows + 1;
   const source = text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
@@ -125,6 +128,17 @@ export function parseCsvRecords(
           continue;
         }
         quoted = false;
+        const next = source[index + 1];
+        if (
+          refuseRunOn &&
+          /[\r\n]/.test(field) &&
+          next !== undefined &&
+          ![separator, "\r", "\n"].includes(next)
+        ) {
+          throw invalidInput(
+            `Row ${records.length + 1}: a stray quote mark (") runs this row into the next ones. Remove it and try again.`,
+          );
+        }
       } else {
         field += char;
       }
@@ -163,14 +177,16 @@ function tooManyRows(maxRows: number) {
   return invalidInput(`The file has more than ${maxRows.toLocaleString("en-US")} rows.`);
 }
 
+function plainHeading(cell: string): string {
+  return cell.trim().toLowerCase().replace(/\s+/g, " ");
+}
+
 /** Each column's index, found by any of its accepted header names. */
 export function columnIndexes<Column extends string>(
   header: readonly string[],
   names: Record<Column, readonly string[]>,
 ): Partial<Record<Column, number>> {
-  const cells = header.map((cell) =>
-    cell.trim().toLowerCase().replace(/\s+/g, " "),
-  );
+  const cells = header.map(plainHeading);
   const indexes: Partial<Record<Column, number>> = {};
   for (const column of Object.keys(names) as Column[]) {
     const found = cells.findIndex((cell) => names[column].includes(cell));
@@ -239,13 +255,42 @@ export function costReader(
   };
 }
 
+/** The column that says which currency a row's cost is in. */
+export const CURRENCY_COLUMN = { currency: ["currency", "currency code"] } as const;
+
+/** The problem with a cost given in another currency than the one it is kept in. */
+export function currencyProblem(
+  row: { line: number; currency: string | null },
+  expected: string,
+): string | null {
+  if (row.currency === null || row.currency.toUpperCase() === expected) return null;
+  return `Row ${row.line}: the cost is in ${row.currency}, but ${expected} is used here.`;
+}
+
+/**
+ * What to tell the merchant when the file has a price of some kind but no
+ * column read as the cost; null when there is nothing to tell.
+ */
+export function unreadCostNotice(csv: string, names: readonly string[]): string | null {
+  const header = readCsvRecords(csv)[0] ?? [];
+  if (columnIndexes(header, { cost: names }).cost !== undefined) return null;
+  const price = header.find((cell) => /\b(?:cost|price)\b/i.test(cell) && !/retail|landed/i.test(cell));
+  return price === undefined
+    ? null
+    : `No Cost column was found, so "${price.trim()}" was not read. Name it Cost to import it.`;
+}
+
+/** What a spreadsheet leaves of a long number, or of a formula that failed. */
+const SPREADSHEET_DAMAGE = /^(?:\d(?:\.\d+)?E\+\d+|#(?:N\/A|REF!|VALUE!|NAME\?|DIV\/0!|NUM!|NULL!))$/;
+
 type Cell<Column extends string> = (column: Column) => string | null;
 
 /**
  * The file's rows, each with the product it names and whatever `readRest`
  * makes of its other columns. Blank rows are skipped; a row whose product
- * or other columns have a problem goes to `problems` instead. Cells are
- * trimmed, with empty ones as null.
+ * or other columns have a problem goes to `problems` instead, and so does one
+ * whose values do not fit its headings. Cells are trimmed, with empty ones as
+ * null.
  */
 export function readProductRows<Column extends string, Rest>(
   records: string[][],
@@ -272,13 +317,19 @@ export function readProductRows<Column extends string, Rest>(
 
   const rows: Array<ProductRef & Rest> = [];
   const problems: string[] = [];
+  const columnsOf = indexesByName(header, names);
   body.forEach((record, offset) => {
     const line = offset + 2;
     if (record.every((value) => value.trim() === "")) return;
+    const reason = misfit(header, record, columnsOf);
+    if (reason !== null) {
+      problems.push(`Row ${line}: ${reason}`);
+      return;
+    }
     const cell = (column: Column | keyof typeof PRODUCT_COLUMN_NAMES) => {
-      const index = columns[column];
-      const value = index === undefined ? "" : (record[index] ?? "").trim();
-      return value === "" ? null : value;
+      // An unnamed Variant column read as IDs is only in `columns`.
+      const indexes = columnsOf[column].length > 0 ? columnsOf[column] : [columns[column] ?? -1];
+      return indexes.map((index) => (record[index] ?? "").trim()).find((value) => value !== "") ?? null;
     };
     const ref = readProductRef(line, {
       variant: cell("variant"),
@@ -293,6 +344,45 @@ export function readProductRows<Column extends string, Rest>(
     rows.push({ ...ref, ...rest });
   });
   return { rows, problems, columns };
+}
+
+/** Every column that has one of a name's accepted headings. */
+function indexesByName<Column extends string>(
+  header: readonly string[],
+  names: Record<Column, readonly string[]>,
+): Record<Column, number[]> {
+  const headings = header.map(plainHeading);
+  return Object.fromEntries(
+    Object.entries<readonly string[]>(names).map(([column, accepted]) => [
+      column,
+      headings.flatMap((heading, index) => (accepted.includes(heading) ? [index] : [])),
+    ]),
+  ) as Record<Column, number[]>;
+}
+
+/** Why a row's values can't be trusted to stand under their headings, or null. */
+function misfit(
+  header: readonly string[],
+  record: readonly string[],
+  columnsOf: Record<string, number[]>,
+): string | null {
+  if (record.slice(header.length).some((cell) => cell.trim() !== "")) {
+    return "there are more values than headings. A value with a comma in it, such as 3,50, needs quote marks around it.";
+  }
+  const value = (index: number) => (record[index] ?? "").trim();
+  for (const [column, indexes] of Object.entries(columnsOf)) {
+    const [first, ...rest] = indexes.filter((index) => value(index) !== "");
+    if (first === undefined) continue;
+    const other = rest.find((index) => value(index) !== value(first));
+    if (other !== undefined) {
+      return `"${header[first]!.trim()}" says ${value(first)} and "${header[other]!.trim()}" says ${value(other)}. Keep only the column to import.`;
+    }
+    // A damaged product code finds no product and is refused by that.
+    if (!(column in PRODUCT_COLUMN_NAMES) && SPREADSHEET_DAMAGE.test(value(first))) {
+      return `${value(first)} is a number or formula your spreadsheet could not show in full. Correct the cell and save the file again.`;
+    }
+  }
+  return null;
 }
 
 /** Whether most of the column's filled cells are variant IDs. */
@@ -381,7 +471,9 @@ async function variantsByCode(
 /**
  * Each row's variant, keyed by line number. A variant ID must be a product
  * of this store; a barcode, or failing that a SKU, must match exactly one
- * live variant. Rows that do not resolve are added to `problems`.
+ * live variant. Rows that do not resolve are added to `problems`, and so are
+ * rows whose other codes belong to different products, as after sorting one
+ * column of a sheet on its own.
  */
 export async function matchVariants(
   db: TenantDb,
@@ -391,8 +483,8 @@ export async function matchVariants(
 ): Promise<Map<number, string>> {
   const byCode = await variantsByCode(
     db,
-    [...new Set(refs.filter((r) => !r.variantGid && r.barcode).map((r) => r.barcode!))],
-    [...new Set(refs.filter((r) => !r.variantGid && !r.barcode).map((r) => r.sku!))],
+    [...new Set(refs.flatMap((r) => (r.barcode ? [r.barcode] : [])))],
+    [...new Set(refs.flatMap((r) => (r.sku ? [r.sku] : [])))],
   );
   const named = [...new Set(refs.flatMap((r) => (r.variantGid ? [r.variantGid] : [])))];
   const live =
@@ -401,12 +493,25 @@ export async function matchVariants(
       : new Map();
 
   const matched = new Map<number, string>();
+  const match = (ref: ProductRef, variantGid: string, foundBy: string) => {
+    for (const [kind, code, found] of [
+      ["barcode", ref.barcode, byCode.barcode],
+      ["SKU", ref.sku, byCode.sku],
+    ] as const) {
+      const others = code === null ? undefined : found.get(code);
+      if (others && !others.includes(variantGid)) {
+        problems.push(`Row ${ref.line}: ${foundBy} and ${kind} ${code} are different products.`);
+        return;
+      }
+    }
+    matched.set(ref.line, variantGid);
+  };
   for (const ref of refs) {
     if (ref.variantGid) {
-      if (live.has(ref.variantGid)) matched.set(ref.line, ref.variantGid);
+      // Named, so a column of other numbers read as IDs can be recognized.
+      const id = ref.variantGid.slice(ref.variantGid.lastIndexOf("/") + 1);
+      if (live.has(ref.variantGid)) match(ref, ref.variantGid, `variant ID ${id}`);
       else {
-        // Named, so a column of other numbers read as IDs can be recognized.
-        const id = ref.variantGid.slice(ref.variantGid.lastIndexOf("/") + 1);
         problems.push(`Row ${ref.line}: no product in this store has variant ID ${id}.`);
       }
       continue;
@@ -422,7 +527,7 @@ export async function matchVariants(
         `Row ${ref.line}: ${matches.length} products have ${kind} ${code}; use the variant ID instead.`,
       );
     } else {
-      matched.set(ref.line, matches[0]!);
+      match(ref, matches[0]!, `${kind} ${code}`);
     }
   }
   return matched;

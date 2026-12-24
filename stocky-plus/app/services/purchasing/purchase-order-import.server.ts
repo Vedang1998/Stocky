@@ -19,12 +19,15 @@ import type { PurchasingActor } from "./actor.server";
 import {
   columnIndexes,
   costReader,
+  CURRENCY_COLUMN,
+  currencyProblem,
   matchVariants,
   parseWholeNumber,
   problemMessage,
   PRODUCT_COLUMN_NAMES,
   readCsvRecords,
   readProductRows,
+  unreadCostNotice,
   type ProductRef,
 } from "./csv-import.server";
 import { invalidInput, PurchasingError } from "./errors";
@@ -49,6 +52,7 @@ const COLUMN_NAMES = {
   destination: ["destination", "location", "ship to"],
   quantity: ["quantity", "qty", "ordered", "order quantity"],
   unitCost: ["unit cost", "cost"],
+  ...CURRENCY_COLUMN,
   expectedOn: ["expected", "expected date", "expected on"],
   notes: ["notes", "note"],
 } as const;
@@ -59,6 +63,8 @@ type Fields = {
   destination: string | null;
   quantity: number;
   unitCost: Prisma.Decimal | null;
+  /** The currency the row gives for its cost. */
+  currency: string | null;
   expectedOn: Date | null;
   notes: string | null;
 };
@@ -77,6 +83,8 @@ export type PurchaseOrderImportResult = {
   alreadyImported: number;
   /** Lines with no cost in the file or on file, added at zero. */
   missingCostLines: number;
+  /** Says that a price column was not read; null when there is none. */
+  unreadCost: string | null;
 };
 
 function parseRows(csv: string, records: string[][]): { rows: ImportRow[]; problems: string[] } {
@@ -125,6 +133,7 @@ function parseRows(csv: string, records: string[][]): { rows: ImportRow[]; probl
       destination: cell("destination"),
       quantity,
       unitCost,
+      currency: unitCost === null ? null : cell("currency"),
       expectedOn,
       notes,
     };
@@ -187,12 +196,15 @@ function groupOrders(rows: ImportRow[], problems: string[]): OrderGroup[] {
 }
 
 /** Active suppliers by lower-cased name. */
-async function suppliersByName(db: TenantDb, names: string[]): Promise<Map<string, string>> {
-  const rows: Array<{ id: string; name: string }> = await db.supplier.findMany({
+async function suppliersByName(
+  db: TenantDb,
+  names: string[],
+): Promise<Map<string, { id: string; currency: string }>> {
+  const rows: Array<{ id: string; name: string; currency: string }> = await db.supplier.findMany({
     where: { status: "ACTIVE", name: { in: names, mode: "insensitive" } },
-    select: { id: true, name: true },
+    select: { id: true, name: true, currency: true },
   });
-  return new Map(rows.map((row) => [lower(row.name), row.id]));
+  return new Map(rows.map((row) => [lower(row.name), row]));
 }
 
 /** The first non-empty value of a field across an order's rows. */
@@ -238,11 +250,13 @@ export async function importPurchaseOrders(
 
   const plans = groups.map((group) => {
     const first = group.rows[0]!;
-    const supplierId = suppliers.get(lower(first.supplier));
-    if (supplierId === undefined) {
+    const supplier = suppliers.get(lower(first.supplier));
+    if (supplier === undefined) {
       problems.push(
         `Row ${first.line}: no active supplier is named "${first.supplier}". Add it first, or fix the name.`,
       );
+    } else {
+      problems.push(...group.rows.flatMap((row) => currencyProblem(row, supplier.currency) ?? []));
     }
     const destination = firstOf(group, "destination");
     let locationGid: string | undefined;
@@ -271,7 +285,7 @@ export async function importPurchaseOrders(
         seen.set(variantGid, row.line);
       }
     }
-    return { group, supplierId, locationGid };
+    return { group, supplierId: supplier?.id, locationGid };
   });
   if (problems.length > 0) throw invalidInput(problemMessage(problems));
 
@@ -280,6 +294,7 @@ export async function importPurchaseOrders(
     created: 0,
     alreadyImported: 0,
     missingCostLines: 0,
+    unreadCost: unreadCostNotice(csv, COLUMN_NAMES.unitCost),
   };
   for (const { group, supplierId, locationGid } of plans) {
     // One order per supplier and PO number, however the file changes around it.
