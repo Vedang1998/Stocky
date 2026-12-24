@@ -44,6 +44,10 @@ export function SaveBarForm({
   const guard = useRef(createSubmitGuard());
   const navigation = useNavigation();
   const busy = navigation.state !== "idle";
+  const busyRef = useRef(busy);
+  useEffect(() => {
+    busyRef.current = busy;
+  }, [busy]);
 
   useEffect(() => {
     const form = formRef.current;
@@ -56,7 +60,7 @@ export function SaveBarForm({
         event.stopPropagation();
         return;
       }
-      dispatch({ type: "submitted" });
+      dispatch({ type: "submitted", busy: busyRef.current });
     };
     form.addEventListener("input", edited, true);
     form.addEventListener("change", edited, true);

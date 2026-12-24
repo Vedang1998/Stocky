@@ -90,3 +90,35 @@ describe("createSubmitGuard", () => {
     expect(guard.allow()).toBe(true);
   });
 });
+
+describe("a save sent while the router is busy with something else", () => {
+  it("ends when the router is idle again, so the next save is not blocked", () => {
+    const state = run(
+      edited,
+      { type: "submitted", busy: true },
+      { type: "navigation", busy: true, failed: false },
+      { type: "navigation", busy: false, failed: false },
+    );
+    expect(state.saving).toBe(false);
+    expect(state.dirty).toBe(false);
+  });
+
+  it("still ends when the router was busy at the submit and stays busy until the save is done", () => {
+    const state = run(
+      edited,
+      { type: "submitted", busy: true },
+      { type: "navigation", busy: false, failed: false },
+    );
+    expect(state.saving).toBe(false);
+  });
+
+  it("keeps the save bar up when that save is refused", () => {
+    const state = run(
+      edited,
+      { type: "submitted", busy: true },
+      { type: "navigation", busy: false, failed: true },
+    );
+    expect(state.saving).toBe(false);
+    expect(state.dirty).toBe(true);
+  });
+});
