@@ -612,7 +612,8 @@ describe("Transfers list", () => {
   it("explains what to do when fewer than two locations are active", () => {
     const html = renderList({ locations: [LOCATIONS[0], LOCATIONS[2]] });
 
-    expect(html).toContain("fewer than two active locations are synced");
+    expect(html).toContain("only one active location is synced");
+    expect(html).toContain("add a second location in Shopify first");
     expect(page.formKeyHandlers.has("create")).toBe(false);
   });
 
