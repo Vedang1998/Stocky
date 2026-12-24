@@ -580,6 +580,44 @@ describe("catalog sync of a store of any size", () => {
     });
   });
 
+  it("brings new names and stock that Shopify gave no newer date", async () => {
+    const shopify = connect({
+      products: 2,
+      variantsPerProduct: 3,
+      locations: 1,
+    });
+    await attemptsUntilDone(shopify);
+    await prisma.syncRun.deleteMany({});
+    shopify.files.catalog.text = shopify.files.catalog.text.replaceAll(
+      '"displayName":"Variant',
+      '"displayName":"Renamed',
+    );
+    shopify.files.inventory_levels.text =
+      shopify.files.inventory_levels.text.replaceAll(
+        '"name":"on_hand","quantity":1',
+        '"name":"on_hand","quantity":42',
+      );
+
+    await attemptsUntilDone(shopify);
+
+    const variants = await prisma.shopifyVariantFact.findMany({
+      orderBy: { shopifyGid: "asc" },
+    });
+    expect(variants.map((variant) => variant.displayName)).toEqual(
+      [1001, 1002, 1003, 1004, 1005, 1006].map((id) => `Renamed ${id}`),
+    );
+    const levels = await prisma.shopifyInventoryLevelFact.findMany();
+    expect(levels.map((level) => level.onHandQuantity)).toEqual(
+      variants.map(() => 42),
+    );
+    for (const fact of [...variants, ...levels]) {
+      expect(fact).toMatchObject({
+        attributeFreshnessState: "ORDERED",
+        existenceDiagnosticState: null,
+      });
+    }
+  });
+
   it("finishes the stock a reconcile brought in before it ends", async () => {
     const shopify = connect({
       products: 1,
