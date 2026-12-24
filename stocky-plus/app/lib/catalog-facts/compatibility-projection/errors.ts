@@ -54,6 +54,29 @@ function errorCode(error: unknown): string | undefined {
   return undefined;
 }
 
+/** The code PostgreSQL gave a raw statement that failed, if it got that far. */
+export function sqlStateOf(error: unknown): string | undefined {
+  if (!(error instanceof Prisma.PrismaClientKnownRequestError)) return undefined;
+  const code = (error.meta as { code?: unknown } | undefined)?.code;
+  return typeof code === "string" ? code : undefined;
+}
+
+/**
+ * Whether PostgreSQL refused a row for what is in it: a value out of range, a
+ * broken constraint, or a row that is not this shop's. A missing table right
+ * has the same code as the last one, but it is not about a row.
+ */
+export function isRowRefusedByDatabase(error: unknown): boolean {
+  const sqlState = sqlStateOf(error);
+  if (!sqlState) return false;
+  return (
+    sqlState.startsWith("22") ||
+    sqlState.startsWith("23") ||
+    (sqlState === "42501" &&
+      (error as Error).message.includes("row-level security"))
+  );
+}
+
 /**
  * Default unknown / programming / validation errors to non-retryable.
  * Only an explicit reviewed reason may mark a failure retryable.

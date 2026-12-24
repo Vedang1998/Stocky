@@ -4,20 +4,20 @@
  * Receives already-authoritative observations. Performs no Shopify network I/O.
  * Every writer acquires the frozen pg_advisory_xact_lock identity anchor first.
  */
-import { acquireCanonicalIdentityAdvisoryLock } from "../advisory-lock";
+import { acquireCanonicalIdentityAdvisoryLocks } from "../advisory-lock";
 import {
   evaluateCanonicalLockCapacity,
   type LockCapacitySettings,
 } from "../lock-capacity";
 import {
   deriveCanonicalLockKey,
-  orderCanonicalLockKeysForAcquisition,
   type CanonicalLockIdentity,
 } from "../lock-key";
 import {
   decideAttributeClock,
   decideQuantityClock,
   nullableFallbackIntervalFromFullSyncMarker,
+  type AttributeClockDecision,
   type GenerationInterval,
 } from "./clocks";
 import {
@@ -47,17 +47,14 @@ import {
   validateObservationQuantityColumns,
 } from "./first-live";
 import {
-  abandonExpiredResultlessRows,
   abandonOwnExpiredObservation,
   completeObservation,
   fenceDirectObservation,
   loadActiveUnexpiredBlockers,
-  loadActiveUnexpiredBlockersForFullSync,
-  loadCompletedDirectsNotSafelyEarlierThanFence,
   loadCompletedOverlappingIntervals,
-  loadExpiredActiveResultlessBlockers,
-  lockObservationRows,
 } from "./fencing";
+import { createRowFactStore, type FactStore } from "./fact-store";
+import { loadFullSyncBatch } from "./full-sync-batch";
 import type { CanonicalApplyDb } from "./sql";
 import { queryRows } from "./sql";
 import {
@@ -77,24 +74,12 @@ import {
   type VariantAttributes,
 } from "./types";
 import {
-  insertFact,
   inventoryItemAttributesEqual,
   inventoryLevelAttributesEqual,
   locationAttributesEqual,
-  lockAndReadFact,
-  markCompatibilityProjectionPending,
   productAttributesEqual,
-  updateDiagnostic,
-  updateExistence,
-  updateFreshnessAndDiagnostic,
-  updateInventoryItemAttributes,
-  updateInventoryLevelAttributes,
-  updateLocationAttributes,
-  updatePresenceMarker,
-  updateProductAttributes,
-  updateQuantity,
-  updateVariantAttributes,
   variantAttributesEqual,
+  variantOwnAttributesEqual,
   type ExistenceWrite,
   type FactSnapshot,
 } from "./writers";
@@ -237,30 +222,6 @@ async function readCapacitySettings(
   };
 }
 
-async function acquireOrderedLocks(
-  db: CanonicalApplyDb,
-  identities: CanonicalLockIdentity[],
-): Promise<void> {
-  const keys = identities.map((identity) => ({
-    identity,
-    key: deriveCanonicalLockKey(identity),
-  }));
-  const ordered = orderCanonicalLockKeysForAcquisition(
-    keys.map((item) => item.key),
-  );
-  const seen = new Set<string>();
-  for (const key of ordered) {
-    const match = keys.find(
-      (item) => item.key.key1 === key.key1 && item.key.key2 === key.key2,
-    );
-    if (!match) continue;
-    const id = `${key.key1}:${key.key2}`;
-    if (seen.has(id)) continue;
-    seen.add(id);
-    await acquireCanonicalIdentityAdvisoryLock(db, match.identity);
-  }
-}
-
 function storedIntervalFromFact(
   fact: FactSnapshot | null,
 ): GenerationInterval | null {
@@ -275,6 +236,7 @@ function storedIntervalFromFact(
 
 async function rejectUsableObservation(
   db: CanonicalApplyDb,
+  store: FactStore,
   observation: CanonicalObservation,
   abandoned: string[],
   failure: { error: CanonicalApplyError; diagnostic: string },
@@ -291,8 +253,7 @@ async function rejectUsableObservation(
     throw failure.error;
   }
   if (extras?.factId && extras.fact) {
-    await updateFreshnessAndDiagnostic(
-      db,
+    await store.updateFreshnessAndDiagnostic(
       observation.identity,
       extras.factId,
       "DEGRADED",
@@ -301,8 +262,7 @@ async function rejectUsableObservation(
         failure.diagnostic,
       ),
     );
-    await markCompatibilityProjectionPending(
-      db,
+    await store.markCompatibilityProjectionPending(
       observation.identity,
       extras.factId,
     );
@@ -339,7 +299,7 @@ function preserveRevivalDiagnostic(
 }
 
 async function persistClockNoop(
-  db: CanonicalApplyDb,
+  store: FactStore,
   identity: CanonicalFactIdentity,
   fact: FactSnapshot,
   decision: {
@@ -348,8 +308,7 @@ async function persistClockNoop(
   },
 ): Promise<void> {
   if (!decision.freshness && !decision.diagnostic) return;
-  await updateFreshnessAndDiagnostic(
-    db,
+  await store.updateFreshnessAndDiagnostic(
     identity,
     fact.id,
     decision.freshness ?? "DEGRADED",
@@ -360,156 +319,105 @@ async function persistClockNoop(
   );
 }
 
+/** What is stored now is what this observation says. */
+function storedAgrees(decision: AttributeClockDecision): boolean {
+  return decision.apply || decision.reason === "equal_match";
+}
+
+function attributesMatchFact(
+  observation: CanonicalObservation,
+  fact: FactSnapshot,
+): boolean {
+  switch (observation.identity.resourceKind) {
+    case "Product":
+      return productAttributesEqual(
+        fact,
+        observation.attributes as ProductAttributes,
+      );
+    case "ProductVariant":
+      return variantAttributesEqual(
+        fact,
+        observation.attributes as VariantAttributes,
+      );
+    case "InventoryItem":
+      return inventoryItemAttributesEqual(
+        fact,
+        observation.attributes as InventoryItemAttributes,
+      );
+    case "Location":
+      return locationAttributesEqual(
+        fact,
+        observation.attributes as LocationAttributes,
+      );
+    case "InventoryLevel":
+      return inventoryLevelAttributesEqual(
+        fact,
+        observation.attributes as InventoryLevelAttributes,
+      );
+  }
+}
+
 async function applyAttributes(
-  db: CanonicalApplyDb,
+  store: FactStore,
   observation: CanonicalObservation,
   fact: FactSnapshot,
   interval: GenerationInterval,
-): Promise<{ applied: boolean; diagnostic: string | null }> {
-  const identity = observation.identity;
-  if (!observation.attributes) {
-    return { applied: false, diagnostic: null };
-  }
-  if (identity.resourceKind === "Product") {
-    const attrs = observation.attributes as ProductAttributes;
-    const decision = decideAttributeClock({
-      incomingUpdatedAt: observation.shopifyUpdatedAt ?? null,
-      storedUpdatedAt: fact.shopifyUpdatedAt,
-      incomingInterval: interval,
-      storedInterval: storedIntervalFromFact(fact),
-      attributesEqual: productAttributesEqual(fact, attrs),
-    });
-    if (decision.apply) {
-      await updateProductAttributes(
-        db,
-        identity.shopId,
-        fact.id,
-        attrs,
-        observation.shopifyUpdatedAt ?? null,
-        interval,
-        decision.freshness,
-      );
-    } else {
-      await persistClockNoop(db, identity, fact, decision);
-    }
-    return { applied: decision.apply, diagnostic: decision.diagnostic };
-  }
-  if (identity.resourceKind === "ProductVariant") {
-    const attrs = observation.attributes as VariantAttributes;
-    const decision = decideAttributeClock({
-      incomingUpdatedAt: observation.shopifyUpdatedAt ?? null,
-      storedUpdatedAt: fact.shopifyUpdatedAt,
-      incomingInterval: interval,
-      storedInterval: storedIntervalFromFact(fact),
-      attributesEqual: variantAttributesEqual(fact, attrs),
-    });
-    if (decision.apply) {
-      await updateVariantAttributes(
-        db,
-        identity.shopId,
-        fact.id,
-        attrs,
-        observation.shopifyUpdatedAt ?? null,
-        interval,
-        decision.freshness,
-      );
-    } else {
-      await persistClockNoop(db, identity, fact, decision);
-    }
-    return { applied: decision.apply, diagnostic: decision.diagnostic };
-  }
-  if (identity.resourceKind === "InventoryItem") {
-    const attrs = observation.attributes as InventoryItemAttributes;
-    const decision = decideAttributeClock({
-      incomingUpdatedAt: observation.shopifyUpdatedAt ?? null,
-      storedUpdatedAt: fact.shopifyUpdatedAt,
-      incomingInterval: interval,
-      storedInterval: storedIntervalFromFact(fact),
-      attributesEqual: inventoryItemAttributesEqual(fact, attrs),
-    });
-    if (decision.apply) {
-      await updateInventoryItemAttributes(
-        db,
-        identity.shopId,
-        fact.id,
-        attrs,
-        observation.shopifyUpdatedAt ?? null,
-        interval,
-        decision.freshness,
-      );
-    } else {
-      await persistClockNoop(db, identity, fact, decision);
-    }
-    return { applied: decision.apply, diagnostic: decision.diagnostic };
-  }
-  if (identity.resourceKind === "Location") {
-    const attrs = observation.attributes as LocationAttributes;
-    const decision = decideAttributeClock({
-      incomingUpdatedAt: observation.shopifyUpdatedAt ?? null,
-      storedUpdatedAt: fact.shopifyUpdatedAt,
-      incomingInterval: interval,
-      storedInterval: storedIntervalFromFact(fact),
-      attributesEqual: locationAttributesEqual(fact, attrs),
-    });
-    if (decision.apply) {
-      await updateLocationAttributes(
-        db,
-        identity.shopId,
-        fact.id,
-        attrs,
-        observation.shopifyUpdatedAt ?? null,
-        interval,
-        decision.freshness,
-      );
-    } else {
-      await persistClockNoop(db, identity, fact, decision);
-    }
-    return { applied: decision.apply, diagnostic: decision.diagnostic };
-  }
-  if (identity.resourceKind === "InventoryLevel") {
-    const attrs = observation.attributes as InventoryLevelAttributes;
-    if (
+  overtaken: boolean,
+): Promise<{ applied: boolean; agrees: boolean; diagnostic: string | null }> {
+  const { identity, attributes } = observation;
+  if (
+    !attributes ||
+    (identity.resourceKind === "InventoryLevel" &&
       !inventoryLevelHasResourceAttributes(
-        attrs as unknown as Record<string, unknown>,
-      )
-    ) {
-      return { applied: false, diagnostic: null };
-    }
-    const decision = decideAttributeClock({
-      incomingUpdatedAt: observation.shopifyUpdatedAt ?? null,
-      storedUpdatedAt: fact.shopifyUpdatedAt,
-      incomingInterval: interval,
-      storedInterval: storedIntervalFromFact(fact),
-      attributesEqual: inventoryLevelAttributesEqual(fact, attrs),
-    });
-    if (decision.apply) {
-      await updateInventoryLevelAttributes(
-        db,
-        identity.shopId,
-        fact.id,
-        attrs,
-        observation.shopifyUpdatedAt ?? null,
-        interval,
-        decision.freshness,
-      );
-    } else {
-      await persistClockNoop(db, identity, fact, decision);
-    }
-    return { applied: decision.apply, diagnostic: decision.diagnostic };
+        attributes as unknown as Record<string, unknown>,
+      ))
+  ) {
+    return { applied: false, agrees: false, diagnostic: null };
   }
-  return { applied: false, diagnostic: null };
+  const decision = decideAttributeClock({
+    incomingUpdatedAt: observation.shopifyUpdatedAt ?? null,
+    storedUpdatedAt: fact.shopifyUpdatedAt,
+    incomingInterval: interval,
+    storedInterval: storedIntervalFromFact(fact),
+    attributesEqual: attributesMatchFact(observation, fact),
+    dateMayLag:
+      identity.resourceKind === "ProductVariant" &&
+      variantOwnAttributesEqual(fact, attributes as VariantAttributes),
+    overtaken,
+  });
+  if (decision.apply) {
+    await store.updateAttributes(
+      identity,
+      fact.id,
+      attributes,
+      observation.shopifyUpdatedAt ?? null,
+      interval,
+      decision.freshness,
+    );
+  } else {
+    await persistClockNoop(store, identity, fact, decision);
+  }
+  return {
+    applied: decision.apply,
+    agrees: storedAgrees(decision) && decision.freshness !== "DEGRADED",
+    diagnostic: decision.diagnostic,
+  };
 }
 
 async function applyQuantities(
-  db: CanonicalApplyDb,
+  store: FactStore,
   observation: CanonicalObservation,
   fact: FactSnapshot,
   interval: GenerationInterval,
-): Promise<boolean> {
-  if (observation.identity.resourceKind !== "InventoryLevel") return false;
+  overtaken: boolean,
+): Promise<{ applied: boolean; agrees: boolean }> {
+  if (observation.identity.resourceKind !== "InventoryLevel") {
+    return { applied: false, agrees: true };
+  }
   const attrs = (observation.attributes ?? {}) as InventoryLevelAttributes;
   const incoming = attrs.quantities ?? [];
   let applied = false;
+  let agrees = true;
   for (const spec of QUANTITY_COLUMN_SPECS) {
     const qty = incoming.find((item) => item.name === spec.name);
     if (!qty) continue;
@@ -525,11 +433,12 @@ async function applyQuantities(
       storedInterval,
       storedValue: stored?.value ?? null,
       incomingValue: qty.quantity,
+      overtaken,
     });
+    agrees &&= storedAgrees(decision);
     if (decision.apply) {
-      await updateQuantity(
-        db,
-        observation.identity.shopId,
+      await store.updateQuantity(
+        observation.identity,
         fact.id,
         spec,
         qty.quantity,
@@ -538,14 +447,15 @@ async function applyQuantities(
       );
       applied = true;
     } else if (decision.diagnostic || decision.freshness) {
-      await persistClockNoop(db, observation.identity, fact, decision);
+      await persistClockNoop(store, observation.identity, fact, decision);
     }
   }
-  return applied;
+  return { applied, agrees };
 }
 
 async function applyOneObservation(
   db: CanonicalApplyDb,
+  store: FactStore,
   observation: CanonicalObservation,
 ): Promise<{
   result: CanonicalApplyObservationResult;
@@ -575,9 +485,9 @@ async function applyOneObservation(
 
   // Frozen order: tenant/RLS (caller) → advisory (batch) → canonical row →
   // observation rows → blocker/lease/clock decisions → fact writes.
-  let fact = await lockAndReadFact(db, identity);
+  let fact = await store.lockAndReadFact(identity);
 
-  await lockObservationRows(db, identity.shopId, identity);
+  await store.lockObservationRows(identity);
 
   if (observation.observationKind === "direct") {
     try {
@@ -614,7 +524,7 @@ async function applyOneObservation(
     }
   }
 
-  await lockObservationRows(db, identity.shopId, identity);
+  await store.lockObservationRows(identity);
 
   let existenceMutated = false;
   let factId: string | null = null;
@@ -630,21 +540,11 @@ async function applyOneObservation(
 
   const expiredBlockers =
     observation.observationKind === "direct" && directInterval
-      ? await loadExpiredActiveResultlessBlockers(
-          db,
-          identity.shopId,
-          identity,
-          {
-            currentToken: token,
-            maxRequestGen: directInterval.requestGen,
-          },
-        )
-      : await loadExpiredActiveResultlessBlockers(
-          db,
-          identity.shopId,
-          identity,
-          {},
-        );
+      ? await store.loadExpiredActiveResultlessBlockers(identity, {
+          currentToken: token,
+          maxRequestGen: directInterval.requestGen,
+        })
+      : await store.loadExpiredActiveResultlessBlockers(identity, {});
   const blockers =
     observation.observationKind === "direct" && directInterval
       ? await loadActiveUnexpiredBlockers(
@@ -654,11 +554,7 @@ async function applyOneObservation(
           token,
           directInterval,
         )
-      : await loadActiveUnexpiredBlockersForFullSync(
-          db,
-          identity.shopId,
-          identity,
-        );
+      : await store.loadActiveUnexpiredBlockersForFullSync(identity);
   const overlappingCompleted =
     observation.observationKind === "direct" && directInterval
       ? await loadCompletedOverlappingIntervals(
@@ -671,9 +567,7 @@ async function applyOneObservation(
       : [];
   const completedDirectNotSafelyEarlierThanFence =
     observation.observationKind === "full_sync" && fence
-      ? await loadCompletedDirectsNotSafelyEarlierThanFence(
-          db,
-          identity.shopId,
+      ? await store.loadCompletedDirectsNotSafelyEarlierThanFence(
           identity,
           fence.fenceGeneration,
         )
@@ -717,11 +611,7 @@ async function applyOneObservation(
 
   if (reliesOnExpiry) {
     abandoned.push(
-      ...(await abandonExpiredResultlessRows(
-        db,
-        identity.shopId,
-        expiredBlockers,
-      )),
+      ...(await store.abandonExpiredResultlessRows(identity, expiredBlockers)),
     );
     const blockersAfter =
       observation.observationKind === "direct" && directInterval
@@ -732,11 +622,7 @@ async function applyOneObservation(
             token,
             directInterval,
           )
-        : await loadActiveUnexpiredBlockersForFullSync(
-            db,
-            identity.shopId,
-            identity,
-          );
+        : await store.loadActiveUnexpiredBlockersForFullSync(identity);
     existenceBlocked = blockersAfter.length > 0;
     existenceDecision = decideWithBlock(existenceBlocked);
   } else {
@@ -765,12 +651,19 @@ async function applyOneObservation(
       if (existenceDecision.nextState === "LIVE") {
         const firstLive = validateFirstLiveAttributes(observation);
         if (!firstLive.ok) {
-          return rejectUsableObservation(db, observation, abandoned, firstLive);
+          return rejectUsableObservation(
+            db,
+            store,
+            observation,
+            abandoned,
+            firstLive,
+          );
         }
         const firstLiveQty = validateObservationQuantityColumns(observation);
         if (!firstLiveQty.ok) {
           return rejectUsableObservation(
             db,
+            store,
             observation,
             abandoned,
             firstLiveQty,
@@ -784,8 +677,7 @@ async function applyOneObservation(
           ? observation.epochId
           : null;
       try {
-        factId = await insertFact(
-          db,
+        factId = await store.insertFact(
           observation,
           write,
           attributeFallbackInterval,
@@ -794,7 +686,7 @@ async function applyOneObservation(
         );
       } catch (error) {
         if (error instanceof CanonicalApplyIncompleteFirstLiveError) {
-          return rejectUsableObservation(db, observation, abandoned, {
+          return rejectUsableObservation(db, store, observation, abandoned, {
             error,
             diagnostic: DIAGNOSTIC.INCOMPLETE_FIRST_LIVE,
           });
@@ -802,40 +694,40 @@ async function applyOneObservation(
         if (
           error instanceof CanonicalApplyIncompleteAuthoritativeAttributesError
         ) {
-          return rejectUsableObservation(db, observation, abandoned, {
+          return rejectUsableObservation(db, store, observation, abandoned, {
             error,
             diagnostic: DIAGNOSTIC.INCOMPLETE_AUTHORITATIVE,
           });
         }
         if (error instanceof CanonicalApplyNumericScaleError) {
-          return rejectUsableObservation(db, observation, abandoned, {
+          return rejectUsableObservation(db, store, observation, abandoned, {
             error,
             diagnostic: DIAGNOSTIC.NUMERIC_SCALE,
           });
         }
         if (error instanceof CanonicalApplyMoneyError) {
-          return rejectUsableObservation(db, observation, abandoned, {
+          return rejectUsableObservation(db, store, observation, abandoned, {
             error,
             diagnostic: DIAGNOSTIC.NUMERIC_SCALE,
           });
         }
         if (error instanceof CanonicalApplyQuantityDomainError) {
-          return rejectUsableObservation(db, observation, abandoned, {
+          return rejectUsableObservation(db, store, observation, abandoned, {
             error,
             diagnostic: DIAGNOSTIC.QUANTITY_DOMAIN,
           });
         }
         throw error;
       }
-      fact = await lockAndReadFact(db, identity);
+      fact = await store.lockAndReadFact(identity);
       existenceMutated = true;
     } else {
-      await updateExistence(db, identity, fact.id, write);
+      await store.updateExistence(identity, fact.id, write);
       existenceMutated = true;
-      fact = await lockAndReadFact(db, identity);
+      fact = await store.lockAndReadFact(identity);
     }
   } else if (fact && diagnostic) {
-    await updateDiagnostic(db, identity, fact.id, diagnostic);
+    await store.updateDiagnostic(identity, fact.id, diagnostic);
   }
 
   attributesApplied = false;
@@ -852,6 +744,7 @@ async function applyOneObservation(
     if (!existingShape.ok) {
       return rejectUsableObservation(
         db,
+        store,
         observation,
         abandoned,
         existingShape,
@@ -864,16 +757,24 @@ async function applyOneObservation(
     }
     const numericCheck = validateObservationNumericColumns(observation);
     if (!numericCheck.ok) {
-      return rejectUsableObservation(db, observation, abandoned, numericCheck, {
-        factId: fact.id,
-        existenceMutated,
-        fact,
-      });
+      return rejectUsableObservation(
+        db,
+        store,
+        observation,
+        abandoned,
+        numericCheck,
+        {
+          factId: fact.id,
+          existenceMutated,
+          fact,
+        },
+      );
     }
     const quantityCheck = validateObservationQuantityColumns(observation);
     if (!quantityCheck.ok) {
       return rejectUsableObservation(
         db,
+        store,
         observation,
         abandoned,
         quantityCheck,
@@ -888,17 +789,19 @@ async function applyOneObservation(
 
   presenceUpdated = false;
   if (observation.observationKind === "full_sync" && fact) {
-    await updatePresenceMarker(db, identity, fact.id, observation.epochId);
+    await store.updatePresenceMarker(identity, fact.id, observation.epochId);
     presenceUpdated = true;
-    fact = (await lockAndReadFact(db, identity)) ?? fact;
+    fact = (await store.lockAndReadFact(identity)) ?? fact;
   }
 
   if (allowAttributes && fact) {
+    const overtaken = completedDirectNotSafelyEarlierThanFence.length > 0;
     const attrResult = await applyAttributes(
-      db,
+      store,
       observation,
       fact,
       attributeFallbackInterval,
+      overtaken,
     );
     attributesApplied = attrResult.applied;
     if (attrResult.diagnostic) {
@@ -907,14 +810,28 @@ async function applyOneObservation(
         attrResult.diagnostic,
       );
     }
-    fact = (await lockAndReadFact(db, identity)) ?? fact;
-    const qtyApplied = await applyQuantities(
-      db,
+    fact = (await store.lockAndReadFact(identity)) ?? fact;
+    const qtyResult = await applyQuantities(
+      store,
       observation,
       fact,
       attributeFallbackInterval,
+      overtaken,
     );
-    attributesApplied = attributesApplied || qtyApplied;
+    attributesApplied = attributesApplied || qtyResult.applied;
+    if (
+      fact.existenceDiagnosticState === DIAGNOSTIC.EQUAL_VERSION &&
+      attrResult.agrees &&
+      qtyResult.agrees &&
+      !overtaken
+    ) {
+      await store.updateFreshnessAndDiagnostic(
+        identity,
+        fact.id,
+        "ORDERED",
+        null,
+      );
+    }
   }
 
   if (
@@ -924,7 +841,7 @@ async function applyOneObservation(
       presenceUpdated ||
       diagnostic != null)
   ) {
-    await markCompatibilityProjectionPending(db, identity, factId);
+    await store.markCompatibilityProjectionPending(identity, factId);
   }
 
   if (observation.observationKind === "direct") {
@@ -1027,7 +944,7 @@ export async function applyCanonicalFacts(
     );
   }
 
-  await acquireOrderedLocks(db, identities);
+  await acquireCanonicalIdentityAdvisoryLocks(db, identities);
 
   const byIdentity = new Map<string, CanonicalObservation[]>();
   for (const observation of input.observations) {
@@ -1048,6 +965,10 @@ export async function applyCanonicalFacts(
       return 0;
     });
 
+  // A full sync brings in every fact of the store, so its batch is read and
+  // written as a whole. The decisions are the same either way.
+  const batch = await loadFullSyncBatch(db, input.shopId, input.observations);
+  const store = batch?.store ?? createRowFactStore(db);
   const results: CanonicalApplyObservationResult[] = [];
   const abandonedBlockerTokens: string[] = [];
 
@@ -1060,11 +981,13 @@ export async function applyCanonicalFacts(
       .slice()
       .sort(compareObservations);
     for (const observation of observations) {
-      const applied = await applyOneObservation(db, observation);
+      const applied = await applyOneObservation(db, store, observation);
       results.push(applied.result);
       abandonedBlockerTokens.push(...applied.abandoned);
     }
   }
+
+  await batch?.flush();
 
   return {
     results,

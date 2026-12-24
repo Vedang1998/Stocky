@@ -209,6 +209,8 @@ export async function runOrderFactsImportStep(input: {
   configuredWorstCaseConcurrentCanonicalTransactions?: number;
   /** The job has no attempt after this one, so a wait cannot be continued. */
   finalAttempt?: boolean;
+  /** Aborted once another worker has the job. */
+  signal?: AbortSignal;
 }): Promise<OrderFactsImportStepResult> {
   await assertShopProcessingEnabled(input.shopId);
   const syncRun = await createOrderFactsSyncRun({
@@ -265,6 +267,7 @@ export async function runOrderFactsImportStep(input: {
         admin: countRunAdmin,
         shop: input.shop,
       });
+      input.signal?.throwIfAborted();
       await input.db.$transaction((tx) =>
         persistShopTimezoneCurrencyValues(
           asApplyDb(tx),
@@ -287,6 +290,7 @@ export async function runOrderFactsImportStep(input: {
       countRunAdmin as CatalogAdminReadClient,
       bulkOperationGid,
     );
+    input.signal?.throwIfAborted();
     if (!polled) {
       return failImport({
         shopId: input.shopId,
@@ -451,6 +455,7 @@ export async function runOrderFactsImportStep(input: {
   };
 
   const applyAssembly = async (assembly: JsonlCompleteAssembly) => {
+    input.signal?.throwIfAborted();
     examined += 1;
     const receipt = nominatedImportReceipt({
       durableJobId: input.durableJobId,
@@ -682,6 +687,7 @@ export async function runOrderFactsImportStep(input: {
       },
     });
   } catch (error) {
+    input.signal?.throwIfAborted();
     return failImport({
       shopId: input.shopId,
       scratchRoot: input.scratchRoot,
@@ -696,6 +702,7 @@ export async function runOrderFactsImportStep(input: {
     });
   }
 
+  input.signal?.throwIfAborted();
   if (assembled.status !== "COMPLETE") {
     return failImport({
       shopId: input.shopId,

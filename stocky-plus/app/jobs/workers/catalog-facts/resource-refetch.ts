@@ -562,6 +562,16 @@ type AppliedChunk =
   | { status: "applied"; results: CanonicalApplyObservationResult[] }
   | { status: "already_applied"; results: [] };
 
+/** Whether ProPo now has all that Shopify said about the resource. */
+export function isStoredInFull(
+  row: Pick<CanonicalApplyObservationResult, "outcome" | "diagnosticState">,
+): boolean {
+  return (
+    (row.outcome === "applied" || row.outcome === "noop") &&
+    row.diagnosticState == null
+  );
+}
+
 async function applyChunkWithReceipt(
   input: CatalogFactWebhookRefetchInput,
   db: TenantDb,
@@ -886,9 +896,7 @@ async function refetchAndApply(
     } else {
       for (const row of applied.results) {
         if (row.factId != null) stored.push(row.identity);
-        coversEarlierChanges &&=
-          (row.outcome === "applied" || row.outcome === "noop") &&
-          row.diagnosticState == null;
+        coversEarlierChanges &&= isStoredInFull(row);
       }
     }
     return applied;
