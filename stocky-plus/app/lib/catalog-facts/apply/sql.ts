@@ -7,8 +7,11 @@
  * The helper forwards that tagged template onto the frozen
  * `CanonicalLockQueryRaw.$queryRaw` surface (same pattern as advisory-lock.ts).
  * Do not call `$queryRaw` as an ordinary function with a TemplateStringsArray
- * argument list — the tenant-access scanner treats that CallExpression form as
- * unauthorized raw SQL, while the tagged-template form is the PR5-F1 contract.
+ * argument list: the tagged-template form is the PR5-F1 contract.
+ *
+ * The tenant-access audit lists this file as a raw SQL gateway, and checks
+ * each statement written with `queryRows` on a merchant table for a shopId
+ * comparison.
  */
 import type { CanonicalLockQueryRaw } from "../advisory-lock";
 import { CanonicalApplyUniqueConflictError } from "./errors";
