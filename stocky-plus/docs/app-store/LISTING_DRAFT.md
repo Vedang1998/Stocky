@@ -200,6 +200,8 @@ The review team confirms classification [4.3.5]. **Decided 2026-12-18** (Vedang 
 
 **English only.** The UI has no translation layer and every string is English [4.3.2].
 
+Do not promise printed papers in every language. With PR 471 the PDF papers show Latin (Polish, Turkish, Czech and Vietnamese included), Greek and Cyrillic letters. Japanese, Chinese, Korean and Arabic names on papers come after launch (issue 472); the screens show them.
+
 ## 11. Install requirements
 
 - **Sales channel requirements:** none. Do not tick "Merchant must have online store"; ProPo adds nothing to the storefront [4.3.1].

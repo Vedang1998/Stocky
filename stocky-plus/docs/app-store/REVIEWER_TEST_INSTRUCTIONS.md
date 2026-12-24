@@ -113,4 +113,5 @@ GOOD TO KNOW
 - After install, ProPo imports the last 60 days of orders, then older ones up to two years back, in the background. Once the first 60 days are in, Home shows how far back the history goes.
 - The product sync can take a few minutes on a large catalog.
 - Labels download as a ZPL file for Zebra printers.
+- Printed papers (PDF) show Latin, Greek and Cyrillic letters. A name in another script prints as a mark, with a note on the last page; its SKU and barcode still print. The screens show every script.
 ```
