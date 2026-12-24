@@ -23,11 +23,24 @@ export type DecimalFormatOptions = {
 // numeric strings and, unlike a number, formats them without binary rounding.
 type DecimalStringFormatter = { format(value: string): string };
 
+// Building a formatter costs far more than using one, and a long table formats
+// thousands of cells with the same few.
+const formatters = new Map<string, DecimalStringFormatter>();
+
 function decimalFormatter(
   locale: string,
   options: Intl.NumberFormatOptions,
 ): DecimalStringFormatter {
-  return new Intl.NumberFormat(locale, options) as unknown as DecimalStringFormatter;
+  const key = JSON.stringify([locale, options]);
+  let formatter = formatters.get(key);
+  if (!formatter) {
+    formatter = new Intl.NumberFormat(
+      locale,
+      options,
+    ) as unknown as DecimalStringFormatter;
+    formatters.set(key, formatter);
+  }
+  return formatter;
 }
 
 function assertDecimalString(value: string): void {
