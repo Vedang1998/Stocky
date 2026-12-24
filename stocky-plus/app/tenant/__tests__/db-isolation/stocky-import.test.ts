@@ -257,13 +257,15 @@ describe("Stocky import", () => {
     );
   }, 180_000);
 
-  beforeEach(async () => {
+  async function emptyShop() {
     await prisma.$executeRawUnsafe(
       `TRUNCATE TABLE "PurchasingEvent", "SupplierSkuMapping", "Supplier", "PurchaseOrder", "LeadTimeSnapshot",
          "ReplenishmentVariantRule", "ReplenishmentLevelChange",
          "AverageCostEvent", "VariantAverageCost" CASCADE`,
     );
-  });
+  }
+
+  beforeEach(emptyShop);
 
   afterAll(async () => {
     await prisma?.$disconnect();
@@ -445,6 +447,45 @@ describe("Stocky import", () => {
     expect(await prisma.averageCostEvent.findMany({ select: { variantGid: true } })).toEqual([{ variantGid: RED }]);
   });
 
+  it("looks again once it holds the row, for an average a delivery set after the first look (R260-7)", async () => {
+    const shopId = dbA.authority.shopId;
+    await prisma.variantAverageCost.create({ data: { shopId, variantGid: BLUE } });
+    let looks = 0;
+    const outcome = await dbA.$transaction((tx) => {
+      const averages = tx.variantAverageCost;
+      const lookThenDeliver = async (...args: Parameters<typeof averages.findMany>) => {
+        const rows = await averages.findMany(...args);
+        if (++looks === 1) {
+          await prisma.variantAverageCost.updateMany({
+            where: { shopId, variantGid: BLUE },
+            data: { averageCost: "3", currencyCode: "CAD", lastEventId: "delivery" },
+          });
+        }
+        return rows;
+      };
+      const importTx = new Proxy(tx, {
+        get: (target, key) =>
+          key === "variantAverageCost"
+            ? new Proxy(averages, {
+                get: (model, name) => (name === "findMany" ? lookThenDeliver : Reflect.get(model, name)),
+              })
+            : Reflect.get(target, key),
+      });
+      return setOpeningAverages(importTx, {
+        costs: [{ variantGid: BLUE, cost: new Prisma.Decimal("9.5") }],
+        currencyCode: "CAD",
+        source: "stocky_import",
+        actor: BUYER,
+      });
+    });
+
+    expect(looks).toBe(2);
+    expect(outcome).toEqual({ set: 0, kept: 1 });
+    const blue = await prisma.variantAverageCost.findFirstOrThrow({ where: { variantGid: BLUE } });
+    expect([blue.averageCost?.toFixed(), blue.lastEventId]).toEqual(["3", "delivery"]);
+    expect(await prisma.averageCostEvent.count()).toBe(0);
+  });
+
   it("changes nothing when the same export is imported again", async () => {
     await applyStockyImport(dbA, BUYER, stockyExport(), "CAD");
     // The merchant changed a cost in ProPo after the first import.
@@ -465,6 +506,128 @@ describe("Stocky import", () => {
     expect(blue.supplierCost?.toFixed(2)).toBe("5.00");
     expect(await prisma.purchasingEvent.count({ where: { action: "supplier.products_added" } })).toBe(0);
   });
+
+  it("finds a supplier renamed since the first import instead of adding it again", async () => {
+    await applyStockyImport(dbA, BUYER, stockyExport({ orders: orderRows() }), "CAD");
+    const count = await prisma.supplier.count();
+    // One Stocky lists, and one it only names on a purchase order.
+    await prisma.supplier.updateMany({ where: { name: "Acme Wholesale" }, data: { name: "Acme Inc" } });
+    await prisma.supplier.updateMany({ where: { name: "Shoreline Goods" }, data: { name: "Shoreline" } });
+    // As if the first import had left two orders for the next one.
+    await prisma.leadTimeSnapshot.deleteMany();
+    await prisma.purchaseOrder.deleteMany({ where: { poNumber: { in: ["STOCKY-1001", "STOCKY-1002"] } } });
+
+    const data = stockyExport({ orders: orderRows() });
+    const preview = await previewStockyImport(dbA, data, "CAD");
+    const again = await applyStockyImport(dbA, BUYER, data, "CAD");
+
+    for (const counts of [preview, again]) {
+      expect(counts.suppliers).toEqual({ created: 0, reused: 3, archived: 0, fromVendors: 0 });
+      expect(counts.problems.map((p) => p.message)).toContain(
+        "Acme Wholesale is called Acme Inc in ProPo now, so its products and purchase orders go there.",
+      );
+    }
+    expect(await prisma.supplier.count()).toBe(count);
+    const orders = await prisma.purchaseOrder.findMany({
+      where: { poNumber: { in: ["STOCKY-1001", "STOCKY-1002"] } },
+      select: { poNumber: true, supplier: { select: { name: true } } },
+      orderBy: { poNumber: "asc" },
+    });
+    expect(orders.map((order) => [order.poNumber, order.supplier.name])).toEqual([
+      ["STOCKY-1001", "Acme Inc"],
+      ["STOCKY-1002", "Shoreline"],
+    ]);
+  });
+
+  it("adds an imported supplier again once the merchant has deleted it", async () => {
+    await applyStockyImport(dbA, BUYER, stockyExport(), "CAD");
+    await prisma.supplier.deleteMany({ where: { name: "Bad Email Co" } });
+    const again = await applyStockyImport(dbA, BUYER, stockyExport(), "CAD");
+    expect(again.suppliers).toMatchObject({ created: 1, reused: 2 });
+  });
+
+  it("makes one supplier of two with the same name, says so, and counts it the same beforehand", async () => {
+    const data = exportWith({
+      "suppliers.csv": stockyCsv(SUPPLIER_COLUMNS, [
+        { "Supplier ID": "31", Name: "Twin Supply", Hidden: "false", "Contact name": "First" },
+        { "Supplier ID": "32", Name: "TWIN SUPPLY", Hidden: "false", "Contact name": "Second" },
+      ]),
+      "supplier_variant_costs.csv": stockyCsv(SUPPLIER_PRODUCT_COLUMNS, [
+        { "Supplier ID": "31", "Variant Shopify ID": "1001", "Base cost price": "1" },
+        { "Supplier ID": "32", "Variant Shopify ID": "1001", "Base cost price": "2" },
+        { "Supplier ID": "32", "Variant Shopify ID": "1002", "Base cost price": "3" },
+      ]),
+    });
+
+    const preview = await previewStockyImport(dbA, data, "CAD");
+    const counts = await applyStockyImport(dbA, BUYER, data, "CAD");
+
+    expect(counts).toMatchObject({
+      suppliers: { created: 1, reused: 0 },
+      supplierProducts: { added: 2, alreadyLinked: 1 },
+    });
+    expect(preview).toEqual(counts);
+    expect(counts.problems).toEqual([
+      {
+        file: "suppliers.csv",
+        line: 3,
+        message:
+          "TWIN SUPPLY: Stocky has more than one supplier with this name. They become one supplier in ProPo, and the contact details on this line are not used.",
+      },
+    ]);
+    expect(await prisma.supplier.findMany({ select: { name: true, contactName: true } })).toEqual([
+      { name: "Twin Supply", contactName: "First" },
+    ]);
+  });
+
+  it("ends the same when it is stopped at any point and the file is imported again", async () => {
+    const data = stockyExport({ orders: orderRows() });
+    const outcome = async () => ({
+      suppliers: await prisma.supplier.findMany({
+        select: { name: true, status: true, leadTimeDays: true, _count: { select: { skuMappings: true } } },
+        orderBy: { name: "asc" },
+      }),
+      orders: await prisma.purchaseOrder.findMany({
+        select: { poNumber: true, status: true, _count: { select: { lineItems: true, charges: true } } },
+        orderBy: { poNumber: "asc" },
+      }),
+      levels: await prisma.replenishmentVariantRule.findMany({
+        select: { variantGid: true, scopeKey: true, minimumQuantity: true, shelfLimitQuantity: true },
+        orderBy: [{ variantGid: "asc" }, { scopeKey: "asc" }],
+      }),
+      averages: await prisma.variantAverageCost.count(),
+      averageEvents: await prisma.averageCostEvent.count(),
+      leadTimes: await prisma.leadTimeSnapshot.count(),
+    });
+    /** The shop's database, which goes away at its save number `failing`. */
+    const breaking = (failing: number) => {
+      let saves = 0;
+      const db = new Proxy(dbA, {
+        get(target, property) {
+          const value = Reflect.get(target, property, target) as unknown;
+          if (property !== "$transaction") return value;
+          return (...args: unknown[]) => {
+            if (++saves === failing) throw new Error("connection lost");
+            return (value as (...args: unknown[]) => unknown).apply(target, args);
+          };
+        },
+      });
+      return { db, saves: () => saves };
+    };
+
+    const whole = breaking(0);
+    await applyStockyImport(whole.db, BUYER, data, "CAD");
+    const expected = await outcome();
+    expect(expected.suppliers.filter((supplier) => supplier.leadTimeDays !== null)).toHaveLength(1);
+    expect(whole.saves()).toBeGreaterThan(8);
+
+    for (let failing = 1; failing <= whole.saves(); failing++) {
+      await emptyShop();
+      await expect(applyStockyImport(breaking(failing).db, BUYER, data, "CAD")).rejects.toThrow("connection lost");
+      await applyStockyImport(dbA, BUYER, data, "CAD");
+      expect(await outcome(), `stopped at save ${failing}`).toEqual(expected);
+    }
+  }, 60_000);
 
   it("reuses a supplier of the same name in any case, archived or not, and keeps its details", async () => {
     const { id } = await createSupplier(dbA, BUYER, { ...profile("EURO GOODS"), contactName: "Kept" });

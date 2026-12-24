@@ -5,7 +5,8 @@
  *
  * Running it again is safe. A supplier whose name matches one already in
  * ProPo (any case, active or archived) is reused and its details are left as
- * they are; only products it does not sell yet are added, without changing
+ * they are, and so is one an earlier import made that has been renamed since;
+ * only products it does not sell yet are added, without changing
  * the terms of those it already has. Levels are set to Stocky's values and
  * are recorded in the level history like any other bulk save, so a level
  * changed in ProPo since the last import is set back to Stocky's value.
@@ -17,7 +18,7 @@
  * cost is taken only by a variant with no average in ProPo yet. Nothing is
  * written to Shopify.
  */
-import type { Supplier } from "@prisma/client";
+import type { Prisma, Supplier } from "@prisma/client";
 import type { TenantDb } from "../../tenant/tenant-db.server";
 import { likeLiteral } from "../../lib/like-literal";
 import { FormReader } from "../../lib/purchasing/form-input";
@@ -84,6 +85,8 @@ export type StockyImportCounts = {
   problems: StockyProblem[];
 };
 
+const SUPPLIER_IMPORTED = "supplier.imported";
+
 type FoundSupplier = { id: string; name: string; currency: string };
 
 type SupplierPlan = {
@@ -126,7 +129,45 @@ async function findSuppliersByName(
       }
     }
   }
-  return new Map([...found].map(([key, { id, name, currency }]) => [key, { id, name, currency }]));
+  const suppliers = new Map<string, FoundSupplier>(
+    [...found].map(([key, { id, name, currency }]) => [key, { id, name, currency }]),
+  );
+  const missing = new Set(unique.filter((name) => !suppliers.has(name)));
+  for (const [key, supplier] of await renamedSinceImport(db, missing)) suppliers.set(key, supplier);
+  return suppliers;
+}
+
+/**
+ * Suppliers an earlier import created under one of these names and that have
+ * another name in ProPo now, so that importing again does not add them twice.
+ */
+async function renamedSinceImport(
+  db: TenantDb,
+  names: ReadonlySet<string>,
+): Promise<Map<string, FoundSupplier>> {
+  if (names.size === 0) return new Map();
+  const imported: Array<{ subjectId: string; details: Prisma.JsonValue }> =
+    await db.purchasingEvent.findMany({
+      where: { subjectType: "SUPPLIER", action: SUPPLIER_IMPORTED },
+      select: { subjectId: true, details: true },
+      orderBy: { createdAt: "asc" },
+    });
+  const idByName = new Map<string, string>();
+  for (const { subjectId, details } of imported) {
+    const name = (details as { name?: unknown } | null)?.name;
+    if (typeof name === "string" && names.has(lowerName(name))) idByName.set(lowerName(name), subjectId);
+  }
+  const ids = [...idByName.values()];
+  const byId = new Map<string, FoundSupplier>();
+  for (let i = 0; i < ids.length; i += LOOKUP_CHUNK) {
+    const rows: FoundSupplier[] = await db.supplier.findMany({
+      where: { id: { in: ids.slice(i, i + LOOKUP_CHUNK) } },
+      select: { id: true, name: true, currency: true },
+    });
+    for (const row of rows) byId.set(row.id, row);
+  }
+  // A supplier deleted since then is not found, and is added again.
+  return new Map([...idByName].flatMap(([name, id]) => (byId.has(id) ? [[name, byId.get(id)!]] : [])));
 }
 
 async function catalogVariants(db: TenantDb, gids: Iterable<string>): Promise<Set<string>> {
@@ -242,6 +283,19 @@ async function plan(db: TenantDb, data: StockyExport, shopCurrency: string): Pro
   for (const source of data.suppliers) {
     const key = lowerName(source.name);
     const match = existing.get(key) ?? null;
+    if (currencyByName.has(key)) {
+      problems.push({
+        file: SUPPLIERS_FILE,
+        line: source.line,
+        message: `${source.name}: Stocky has more than one supplier with this name. They become one supplier in ProPo, and the contact details on this line are not used.`,
+      });
+    } else if (match && lowerName(match.name) !== key) {
+      problems.push({
+        file: SUPPLIERS_FILE,
+        line: source.line,
+        message: `${source.name} is called ${match.name} in ProPo now, so its products and purchase orders go there.`,
+      });
+    }
     const profile = match || currencyByName.has(key) ? null : supplierProfile(source, shopCurrency, problems);
     const currency = match?.currency ?? currencyByName.get(key) ?? profile?.currency;
     if (currency === undefined) continue;
@@ -353,12 +407,13 @@ export async function previewStockyImport(
   for (const supplier of suppliers) {
     countSupplier(counts, supplier, seen);
     counts.supplierProducts.notInCatalog += supplier.products.filter((p) => !live.has(p.variantGid)).length;
+    // Two Stocky suppliers with one name share their products.
+    const owner = supplier.existing?.id ?? lowerName(supplier.source.name);
     for (const product of uniqueProducts(supplier, live)) {
-      if (supplier.existing && linked.has(`${supplier.existing.id} ${product.variantGid}`)) {
-        counts.supplierProducts.alreadyLinked++;
-      } else {
-        counts.supplierProducts.added++;
-      }
+      const link = `${owner} ${product.variantGid}`;
+      if (linked.has(link)) counts.supplierProducts.alreadyLinked++;
+      else counts.supplierProducts.added++;
+      linked.add(link);
     }
   }
   countLevels(counts, data, live, locations);
@@ -609,7 +664,7 @@ async function createVendorSupplier(
     await recordPurchasingEvent(tx, {
       subjectType: "SUPPLIER",
       subjectId: created.id,
-      action: "supplier.imported",
+      action: SUPPLIER_IMPORTED,
       actor,
       details: { name, source: "stocky", products: 0 },
     });
@@ -657,7 +712,7 @@ function importSupplier(
       await recordPurchasingEvent(tx, {
         subjectType: "SUPPLIER",
         subjectId: supplierId,
-        action: "supplier.imported",
+        action: SUPPLIER_IMPORTED,
         actor,
         details: { name: supplier.source.name, source: "stocky", products: added },
       });

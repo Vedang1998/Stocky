@@ -97,17 +97,32 @@ export function stockyOrderOutcome(order: StockyPurchaseOrder): Outcome {
   return { status: "CANCELLED", open: false, fullyReceivedAt: null };
 }
 
-async function importedKeys(db: TenantDb, orders: readonly StockyPurchaseOrder[]): Promise<Set<string>> {
+/** The creation keys of orders already imported, and the suppliers of those fully received. */
+async function importedOrders(
+  db: TenantDb,
+  orders: readonly StockyPurchaseOrder[],
+): Promise<{ keys: Set<string>; receivedFrom: Set<string> }> {
   const keys = orders.map(creationKeyOf);
   const found = new Set<string>();
+  const receivedFrom = new Set<string>();
   for (let i = 0; i < keys.length; i += KEY_CHUNK) {
-    const rows: Array<{ creationKey: string | null }> = await db.purchaseOrder.findMany({
-      where: { creationKey: { in: keys.slice(i, i + KEY_CHUNK) } },
-      select: { creationKey: true },
-    });
-    for (const row of rows) if (row.creationKey) found.add(row.creationKey);
+    const rows: Array<{ creationKey: string | null; supplierId: string; status: PurchaseOrderStatus }> =
+      await db.purchaseOrder.findMany({
+        where: { creationKey: { in: keys.slice(i, i + KEY_CHUNK) } },
+        select: { creationKey: true, supplierId: true, status: true },
+      });
+    for (const row of rows) {
+      if (row.creationKey) found.add(row.creationKey);
+      if (row.status === "RECEIVED") receivedFrom.add(row.supplierId);
+    }
   }
-  return found;
+  return { keys: found, receivedFrom };
+}
+
+async function refreshLeadTimes(db: TenantDb, supplierIds: ReadonlySet<string>): Promise<void> {
+  for (const supplierId of supplierIds) {
+    await db.$transaction((tx) => refreshSupplierLeadTime(tx, supplierId));
+  }
 }
 
 /**
@@ -120,8 +135,8 @@ async function pending(
   orders: readonly StockyPurchaseOrder[],
   hasSupplier: (stockyId: string) => boolean,
   problems: StockyProblem[],
-): Promise<{ orders: StockyPurchaseOrder[]; alreadyImported: number }> {
-  const imported = await importedKeys(db, orders);
+): Promise<{ orders: StockyPurchaseOrder[]; alreadyImported: number; receivedFrom: Set<string> }> {
+  const { keys: imported, receivedFrom } = await importedOrders(db, orders);
   const result: StockyPurchaseOrder[] = [];
   for (const order of orders) {
     if (imported.has(creationKeyOf(order))) continue;
@@ -143,7 +158,7 @@ async function pending(
       message: `One import adds up to ${MAX_ORDERS_PER_IMPORT.toLocaleString("en-US")} purchase orders. Import the file again to add the other ${later.toLocaleString("en-US")}.`,
     });
   }
-  return { orders: result.slice(0, MAX_ORDERS_PER_IMPORT), alreadyImported: imported.size };
+  return { orders: result.slice(0, MAX_ORDERS_PER_IMPORT), alreadyImported: imported.size, receivedFrom };
 }
 
 /** The orders importing would add, with their counts. Changes nothing. */
@@ -249,7 +264,13 @@ export async function applyStockyPurchaseOrders(
     open: 0,
     deleted,
   };
-  if (plan.orders.length === 0) return counts;
+  // Suppliers of orders already here are measured again, since an import cut
+  // off before its end left them without a lead time.
+  const measured = new Set(plan.receivedFrom);
+  if (plan.orders.length === 0) {
+    await refreshLeadTimes(db, measured);
+    return counts;
+  }
 
   const locations = await listLocations(db);
   const fallback = locations[0];
@@ -264,7 +285,6 @@ export async function applyStockyPurchaseOrders(
   const known = new Set(locations.map((location) => location.gid));
   let relocated = 0;
   let withoutRate = 0;
-  const measured = new Set<string>();
 
   for (const order of plan.orders) {
     const supplierId =
@@ -359,9 +379,7 @@ export async function applyStockyPurchaseOrders(
     if (needsRate) withoutRate++;
   }
 
-  for (const supplierId of measured) {
-    await db.$transaction((tx) => refreshSupplierLeadTime(tx, supplierId));
-  }
+  await refreshLeadTimes(db, measured);
   if (withoutRate > 0) {
     problems.push({
       file: PURCHASE_ORDERS_FILE,

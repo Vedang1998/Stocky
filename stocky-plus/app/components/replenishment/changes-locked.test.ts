@@ -270,6 +270,8 @@ describe("Replenishment forms over the plan's limits (R228-15)", () => {
     for (const label of [
       /Generate worksheet/,
       /Delete the worksheet generated/,
+      // The delete dialog's confirm button (R295 store test).
+      /tone="critical"[^>]*>Delete worksheet/,
     ]) {
       expect(named(open, label).length, String(label)).toBe(1);
       expect(

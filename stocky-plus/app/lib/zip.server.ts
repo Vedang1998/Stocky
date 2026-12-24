@@ -5,6 +5,8 @@
  * writes them even for small files) but not a ZIP64 end record. Sizes are
  * checked against the caller's limits before and while inflating, so a
  * crafted archive cannot make the server hold more than those limits.
+ * An archive that holds its files in a folder, as one a merchant unpacked and
+ * zipped again does, reads the same as one that does not.
  */
 import { inflateRawSync } from "node:zlib";
 
@@ -65,7 +67,9 @@ function zip64Values(
 }
 
 function fail(): never {
-  throw new ZipReadError("The file is not a ZIP archive this app can read.");
+  throw new ZipReadError(
+    "The file is not a ZIP archive this app can read. If its download was cut short, download it again.",
+  );
 }
 
 function findEndRecord(data: Buffer): number {
@@ -76,15 +80,19 @@ function findEndRecord(data: Buffer): number {
   return fail();
 }
 
-/**
- * The unpacked contents of the wanted entries that the archive holds, by
- * name. Entries in folders are matched by their full path.
- */
-export function readZipEntries(
-  data: Buffer,
-  wanted: ReadonlySet<string>,
-  limits: ZipLimits,
-): Map<string, Buffer> {
+type Entry = {
+  /** Path in the archive, up to and with the last slash; empty at the top. */
+  folder: string;
+  name: string;
+  flags: number;
+  method: number;
+  size: number;
+  compressedSize: number;
+  localOffset: number;
+};
+
+/** The archive's directory, before anything is unpacked. */
+function listEntries(data: Buffer, limits: ZipLimits): Entry[] {
   if (data.length < END_RECORD_SIZE) fail();
   const end = findEndRecord(data);
   const entryCount = data.readUInt16LE(end + 10);
@@ -95,7 +103,7 @@ export function readZipEntries(
   }
   if (directoryOffset + directorySize > end) fail();
 
-  const found = new Map<string, Buffer>();
+  const entries: Entry[] = [];
   let offset = directoryOffset;
   for (let index = 0; index < entryCount; index++) {
     if (offset + 46 > end || data.readUInt32LE(offset) !== CENTRAL_DIRECTORY_HEADER) fail();
@@ -104,7 +112,9 @@ export function readZipEntries(
     const nameLength = data.readUInt16LE(offset + 28);
     const extraLength = data.readUInt16LE(offset + 30);
     const commentLength = data.readUInt16LE(offset + 32);
-    const name = data.toString("utf8", offset + 46, offset + 46 + nameLength);
+    // Some Windows tools write folders with backslashes.
+    const path = data.toString("utf8", offset + 46, offset + 46 + nameLength).replace(/\\/g, "/");
+    const nameStart = path.lastIndexOf("/") + 1;
     const extraStart = offset + 46 + nameLength;
     if (extraStart + extraLength > end) fail();
     const [size, compressedSize, localOffset] = zip64Values(data, extraStart, extraStart + extraLength, [
@@ -113,8 +123,42 @@ export function readZipEntries(
       data.readUInt32LE(offset + 42),
     ]) as [number, number, number];
     offset = extraStart + extraLength + commentLength;
+    entries.push({
+      folder: path.slice(0, nameStart),
+      name: path.slice(nameStart),
+      flags,
+      method,
+      size,
+      compressedSize,
+      localOffset,
+    });
+  }
+  return entries;
+}
 
-    if (!wanted.has(name) || found.has(name)) continue;
+/**
+ * The unpacked contents of the wanted files that the archive holds, by name.
+ * They are looked up beside `anchor`, a file every such archive has, in
+ * whichever one folder it is; an archive with several is refused, so that
+ * the files of two exports are never mixed.
+ */
+export function readZipEntries(
+  data: Buffer,
+  wanted: ReadonlySet<string>,
+  limits: ZipLimits,
+  anchor: string,
+): Map<string, Buffer> {
+  const entries = listEntries(data, limits);
+  const folders = new Set(entries.filter((entry) => entry.name === anchor).map((entry) => entry.folder));
+  if (folders.size > 1) {
+    throw new ZipReadError("The archive holds more than one export. Upload one at a time.");
+  }
+  const [folder = ""] = folders;
+
+  const found = new Map<string, Buffer>();
+  for (const entry of entries) {
+    const { name, flags, method, size, compressedSize, localOffset } = entry;
+    if (entry.folder !== folder || !wanted.has(name) || found.has(name)) continue;
     if (flags & ENCRYPTED_FLAG) {
       throw new ZipReadError("The archive is password protected.");
     }
