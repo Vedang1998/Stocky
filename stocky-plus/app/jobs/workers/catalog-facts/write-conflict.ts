@@ -1,4 +1,5 @@
 import { Prisma } from "@prisma/client";
+import { sqlStateOf } from "../../../lib/catalog-facts/compatibility-projection/errors";
 
 const WRITE_CONFLICT_TRIES = 3;
 
@@ -23,6 +24,6 @@ export async function retryOnWriteConflict<T>(
 function isWriteConflict(error: unknown): boolean {
   if (!(error instanceof Prisma.PrismaClientKnownRequestError)) return false;
   if (error.code === "P2034") return true;
-  const databaseCode = (error.meta as { code?: unknown } | undefined)?.code;
-  return databaseCode === "40P01" || databaseCode === "40001";
+  const sqlState = sqlStateOf(error);
+  return sqlState === "40P01" || sqlState === "40001";
 }

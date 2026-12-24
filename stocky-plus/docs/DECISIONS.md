@@ -747,3 +747,11 @@ Owner product decision by the owner (Vee), given in the project chat on 2026-12-
 3. The 25% offer also covers 3 monthly bills (owner, 2026-12-23).
 
 Rules, abuse cases and the steps to turn it on: `SAVE_OFFER.md`. It is off until the owner grants the Partner API permission it needs.
+
+## Engineering decision on equal Shopify dates, 2026-12
+
+An engineering decision made in PR [#373](https://github.com/Vedang1998/Stocky/pull/373) for issues #372 and #374. It is not an owner decision and takes no D- number. It amends §6.F.5 rule 4 of `docs/phases/phase-1/PR5_CATALOG_LOCATION_INVENTORY_FACTS_BRIEF.md`, which has the exact wording.
+
+1. **Old rule.** When Shopify sent other values with the same `updatedAt` as the stored ones, ProPo kept what it had, marked the row `EQUAL_VERSION_CONFLICT` and asked Shopify again.
+2. **New rule.** For a variant's display name and for stock quantities, the read that was asked for last wins and no conflict is recorded. A full sync does not win over a direct read that ended after the sync's fence, unless the sync brings a newer date for one of the level's quantities (added after review finding R373-1). For every other value the old rule stays.
+3. **Reason.** Shopify changes these two without, or before, their date. Renaming a product changes the display name of its variants but not their `updatedAt`, and a new on-hand quantity keeps its old `updatedAt` for about a minute. Under the old rule ProPo refused the right values and asking again brought the same answer.

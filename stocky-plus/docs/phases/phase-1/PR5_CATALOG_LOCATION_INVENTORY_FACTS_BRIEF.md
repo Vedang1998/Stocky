@@ -1988,6 +1988,15 @@ For product, variant, inventory item, location, and inventory-level
    `EQUAL_VERSION_CONFLICT`, schedule authoritative refetch. Do not
    silently pick a side. `DataIssue` is a **derived** control-plane
    projection of that merchant-durable state (§6.F.12).
+   **Amended December 2026 (#372, #374):** Shopify changes two values before,
+   or without, their date. A variant's `displayName` holds the product's title
+   and changes without a new `updatedAt` on the variant. A new on-hand quantity
+   keeps its old `updatedAt` for about a minute. When the display name is the
+   only difference, and for every known quantity, the read with the higher
+   request generation wins and no conflict is recorded. A full sync does not win
+   when a direct read of the same resource completed after its fence, unless it
+   brings a newer date for one of the level's quantities. It was then read after
+   that change, which the direct read did not have yet.
 5. If either side is missing `updatedAt`: **do not** use unrestricted
    last-writer-wins. Use the **nullable-version fallback** in §6.F.9.
 
@@ -3051,7 +3060,7 @@ Full R-034 certification (50k variants / 15 locations / 750k states, p95) remain
 3. Race B: post-fence create with `existenceRequestGen > fenceGeneration` is not nominated and is not tombstoned (existence interval evidence, not Shopify `updatedAt` vs `fenceAt`).
 4. Race C: confirmed absence vs late older bulk (`fenceGeneration` older than absence interval end) — no resurrection.
 5. Per-state inventory: stale `available` (or any named state) cannot overwrite a newer per-name `updatedAt`.
-6. Equal `updatedAt` with differing attributes → no-op + merchant diagnostic + derived `DataIssue` + refetch.
+6. Equal `updatedAt` with differing attributes → no-op + merchant diagnostic + derived `DataIssue` + refetch (exceptions: §6.F.5 rule 4, #372 and #374).
 7. Failed/partial bulk never nominates candidates or performs tombstones (Race O / D).
 8. Delayed delete/disconnect webhook after a current live refetch: signal alone must not tombstone (Race H).
 9. Reconnectable pair: a **non-overlapping** authoritative live check after a prior disconnect tombstone may recover even when Shopify `updatedAt` is not comparable to local tombstone time (Race J). Overlapping LIVE/ABSENT must not recover from end-generation order (Race AJ).
