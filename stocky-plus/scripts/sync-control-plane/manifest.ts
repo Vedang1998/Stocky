@@ -165,6 +165,13 @@ export const SYNC_SURFACES: readonly SyncSurface[] = [
   },
   {
     kind: "worker",
+    id: "worker:order-facts-skipped-orders",
+    path: "app/lib/order-facts/sync/skipped-orders.ts",
+    symbol: "readSkippedOrders",
+    notes: "Reads and updates one shop's open order_facts_history_orders_skipped issues, each by shopId",
+  },
+  {
+    kind: "worker",
     id: "worker:order-facts-control-plane",
     path: "app/lib/order-facts/sync/control-plane.ts",
     symbol: "recordOrderFactsDataIssue",
