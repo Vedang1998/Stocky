@@ -4,6 +4,7 @@
  * throws is a defect and is left to the route error boundary.
  */
 import type { FieldErrors, FormReader } from "../../lib/purchasing/form-input";
+import { readBoundedBytes } from "../../lib/http/bounded-request.server";
 import { PurchasingError } from "./errors";
 
 export type PurchasingActionResult =
@@ -24,12 +25,21 @@ export const STALE_PAGE_MESSAGE =
 
 const MAX_VERSION = 2_147_483_647;
 
+/** The plan rule answers in a sentence or two. */
+const MAX_REFUSAL_BYTES = 4096;
+
 export function actionFailure(
   intent: string,
   error: string,
   fieldErrors: FieldErrors = {},
 ): PurchasingActionResult {
   return { ok: false, intent, error, fieldErrors };
+}
+
+async function refusalMessage(refusal: Response): Promise<string> {
+  const body = await readBoundedBytes(refusal, MAX_REFUSAL_BYTES);
+  if (body === null) throw new Error("The plan refusal is too long to show.");
+  return new TextDecoder().decode(body);
 }
 
 /**
@@ -50,7 +60,7 @@ export async function planRefusal(
       return {
         ok: false,
         intent,
-        error: await error.text(),
+        error: await refusalMessage(error),
         fieldErrors: {},
         needsPlan: true,
       };
