@@ -4,7 +4,7 @@
  * as covered.
  */
 import type { PrismaClient } from "@prisma/client";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   ORDER_HISTORY_PAGE_TRIES,
   ORDER_HISTORY_PASS_MS,
@@ -13,7 +13,16 @@ import {
 import {
   readOrderHistoryState,
   saveOrderHistoryState,
+  type OrderHistoryState,
 } from "../../../app/lib/order-facts/sync/history-state";
+import {
+  ORDER_FACTS_HISTORY_JOB_TYPE,
+  ORDER_FACTS_SYNC_DOMAIN,
+  ORDER_FACTS_SYNC_JOB_TYPE,
+} from "../../../app/lib/order-facts/sync/constants";
+import { enqueueOrderFactsHistory } from "../../../app/jobs/queue.server";
+import type { TenantAuthority } from "../../../app/tenant/authority.server";
+import { recordSkippedOrders } from "../../../app/lib/order-facts/sync/skipped-orders";
 import { operationNameOf } from "../../../app/lib/order-facts/admin-read/__tests__/mock-admin";
 import {
   D_NOW,
@@ -29,6 +38,14 @@ import {
   type ListedOrder,
 } from "./pr6-d-pg-harness";
 
+vi.mock("../../../app/sync/dispatcher.server", () => ({
+  dispatchPendingJobs: async () => undefined,
+}));
+vi.mock("../../../app/tenant/authority.server", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  isTenantAuthority: () => true,
+}));
+
 const INSTALLED = new Date("2026-01-19T10:00:00Z");
 const PAGE_SIZE = 2;
 
@@ -39,13 +56,23 @@ beforeAll(async () => {
   ({ prisma, shopAId: shopId } = await setupPr6DDatabase());
 }, 120_000);
 afterAll(() => prisma?.$disconnect());
+afterEach(() => vi.restoreAllMocks());
 beforeEach(async () => {
+  unstorable.clear();
+  failNextTransaction = false;
   await prisma.syncCursor.deleteMany({ where: { shopId } });
+  await prisma.dataIssue.deleteMany({ where: { shopId } });
   await prisma.shop.update({
     where: { id: shopId },
     data: { createdAt: INSTALLED, reinstalledAt: null },
   });
 });
+
+async function malformedAnswer(response: { json: () => Promise<unknown> }) {
+  const body = (await response.json()) as { data: { order: { processedAt: string } } };
+  body.data.order.processedAt = "not a date";
+  return { json: async () => body };
+}
 
 type Placed = { id: string; processedAt: string };
 
@@ -78,11 +105,18 @@ function shopify(orders: Placed[], scopes = ["read_orders", "read_all_orders"]) 
   });
   const queries: string[] = [];
   const read: string[] = [];
+  /** Orders Shopify answers with a date that is none. */
+  const malformed = new Set<string>();
   const admin: typeof inner = {
     ...inner,
     graphql: async (query, options) => {
       const name = operationNameOf(query);
-      if (name === "OrderFactById") read.push(String(options?.variables?.id));
+      if (name === "OrderFactById") {
+        const id = String(options?.variables?.id);
+        read.push(id);
+        failNextTransaction = unstorable.has(id);
+        if (malformed.has(id)) return malformedAnswer(await inner.graphql(query, options));
+      }
       if (name !== "OrderFactsWindowListing") return inner.graphql(query, options);
       const filter = String(options?.variables?.query);
       queries.push(filter);
@@ -109,8 +143,12 @@ function shopify(orders: Placed[], scopes = ["read_orders", "read_all_orders"]) 
       } as Response;
     },
   };
-  return { admin, queries, read };
+  return { admin, queries, read, malformed };
 }
+
+/** Orders whose first database transaction after the read fails. */
+const unstorable = new Set<string>();
+let failNextTransaction = false;
 
 function runPass(
   admin: ReturnType<typeof shopify>["admin"],
@@ -119,7 +157,15 @@ function runPass(
 ) {
   return withTxnHost(shopId, (db) =>
     runOrderHistoryStep({
-      db,
+      db: {
+        $transaction: async (work) => {
+          if (failNextTransaction) {
+            failNextTransaction = false;
+            throw new Error("order_store_failed");
+          }
+          return db.$transaction(work);
+        },
+      },
       admin,
       shop: { id: shopId, myshopifyDomain: SHOP_A_DOMAIN },
       shopId,
@@ -143,15 +189,19 @@ const stored = (ids: string[]) =>
     [ids],
   );
 const state = async () => (await readOrderHistoryState(shopId)).state;
-const nearTarget = () =>
-  saveOrderHistoryState(shopId, {
-    installedAt: INSTALLED.toISOString(),
-    timeZone: "America/New_York",
-    progress: "filling",
-    from: "2025-11-20",
-    target: "2025-11-17",
-    after: null,
-    tries: 0,
+const NEAR_TARGET: OrderHistoryState = {
+  installedAt: INSTALLED.toISOString(),
+  timeZone: "America/New_York",
+  progress: "filling",
+  from: "2025-11-20",
+  target: "2025-11-17",
+  after: null,
+  tries: 0,
+};
+const nearTarget = () => saveOrderHistoryState(shopId, NEAR_TARGET);
+const skippedIssues = () =>
+  prisma.dataIssue.findMany({
+    where: { shopId, reasonCode: "order_facts_history_orders_skipped" },
   });
 const order = (name: string, processedAt: string): Placed => ({
   id: `gid://shopify/Order/${name}`,
@@ -242,14 +292,123 @@ describe("order history import", () => {
       await endOrderObservation(shopId, reader);
     }
     expect(await stored([free.id])).toBe(1);
-    expect(
-      await prisma.dataIssue.findFirst({
-        where: { shopId, reasonCode: "order_facts_history_orders_skipped" },
-      }),
-    ).toMatchObject({
-      severity: "WARNING",
-      redactedEvidence: { day: "2025-11-19", orders: [busy.id] },
+    expect(await skippedIssues()).toMatchObject([
+      {
+        status: "OPEN",
+        severity: "WARNING",
+        redactedEvidence: { day: "2025-11-19", orders: [busy.id] },
+      },
+    ]);
+
+    // The same job does not try it again; the next day's job stores it (R353-1).
+    expect(await runPass(shop.admin, "h-busy")).toEqual({ status: "SUCCEEDED" });
+    expect(await stored([busy.id])).toBe(0);
+    expect(await runPass(shop.admin, "h-next-day")).toEqual({ status: "SUCCEEDED" });
+    expect(await stored([busy.id])).toBe(1);
+    expect(await skippedIssues()).toMatchObject([{ status: "RESOLVED" }]);
+    expect(await state()).toMatchObject({ progress: "complete" });
+  });
+
+  it("keeps trying an order that cannot be stored, a day at a time, until it is (R353-1, R353-5)", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    await nearTarget();
+    const failing = order("7500", "2025-11-19T10:00:00Z");
+    const fine = order("7501", "2025-11-19T11:00:00Z");
+    const shop = shopify([failing, fine]);
+    unstorable.add(failing.id);
+
+    // Each error ends the pass and costs the job an attempt, but is counted.
+    for (let pass = 1; pass < ORDER_HISTORY_PAGE_TRIES; pass += 1) {
+      await expect(runPass(shop.admin, "h-error")).rejects.toThrow("order_store_failed");
+      expect(await state()).toMatchObject({ from: "2025-11-20", tries: pass });
+    }
+    expect(await runPass(shop.admin, "h-error")).toEqual({ status: "SUCCEEDED" });
+    expect(await stored([fine.id])).toBe(1);
+
+    expect(await runPass(shop.admin, "h-error-2")).toEqual({ status: "SUCCEEDED" });
+    expect(await skippedIssues()).toMatchObject([
+      { status: "OPEN", redactedEvidence: { orders: [failing.id], triedBy: "h-error-2" } },
+    ]);
+    unstorable.clear();
+    expect(await runPass(shop.admin, "h-error-3")).toEqual({ status: "SUCCEEDED" });
+    expect(await stored([failing.id])).toBe(1);
+    expect(await skippedIssues()).toMatchObject([{ status: "RESOLVED" }]);
+  });
+
+  it("reads many left-out orders over several passes, each once", async () => {
+    await saveOrderHistoryState(shopId, { ...NEAR_TARGET, progress: "complete", from: "2025-11-17" });
+    const orders = ["7600", "7601", "7602"].map((name, hour) =>
+      order(name, `2025-11-19T1${hour}:00:00Z`),
+    );
+    const shop = shopify(orders);
+    for (const { id } of orders) {
+      await recordSkippedOrders({ shopId, durableJobId: "h-earlier", day: "2025-11-19", orders: [id] });
+    }
+    let passes = 1;
+    while ((await runPass(shop.admin, "h-many", oneOrderPerPass())).status === "CONTINUE") {
+      expect(await state()).toMatchObject({ progress: "complete" });
+      passes += 1;
+      expect(passes).toBeLessThan(12);
+    }
+    expect(passes).toBeGreaterThan(1);
+    expect(shop.read).toEqual(orders.map(({ id }) => id));
+    expect(await stored(orders.map(({ id }) => id))).toBe(3);
+    expect(await skippedIssues()).toMatchObject(orders.map(() => ({ status: "RESOLVED" })));
+  });
+
+  it("does not wait for an order whose answer cannot be stored (R353-6)", async () => {
+    await nearTarget();
+    const broken = order("7700", "2025-11-19T10:00:00Z");
+    const shop = shopify([broken]);
+    shop.malformed.add(broken.id);
+    expect(await runPass(shop.admin, "h-malformed")).toEqual({ status: "SUCCEEDED" });
+    expect(await skippedIssues()).toMatchObject([
+      { status: "OPEN", redactedEvidence: { orders: [broken.id] } },
+    ]);
+  });
+
+  it("counts back from the start of the first import, not from when it was queued (R353-4)", async () => {
+    const run = await prisma.syncRun.create({
+      data: {
+        shopId,
+        syncDomain: ORDER_FACTS_SYNC_DOMAIN,
+        source: ORDER_FACTS_SYNC_JOB_TYPE,
+        status: "SUCCEEDED",
+        correlationId: "h-late-import",
+        createdAt: new Date("2026-01-24T10:00:00Z"),
+      },
     });
+    try {
+      const shop = shopify([], ["read_orders"]);
+      await runPass(shop.admin, "h-late-import");
+      expect(await state()).toMatchObject({ from: "2025-11-25" });
+    } finally {
+      await prisma.syncRun.delete({ where: { id: run.id } });
+    }
+  });
+
+  it("queues no second job while one is queued or running, on a new day either (R353-7)", async () => {
+    const tenant = {
+      shopId,
+      myshopifyDomain: SHOP_A_DOMAIN,
+      source: "verified_scheduler",
+      correlationId: "h-queue",
+    } as TenantAuthority;
+    const enqueue = (day: string) =>
+      enqueueOrderFactsHistory(tenant, { idempotencyKey: `h-queue:${day}` });
+    const jobs = { shopId, jobType: ORDER_FACTS_HISTORY_JOB_TYPE };
+    try {
+      expect(await enqueue("2026-01-20")).toEqual({ enqueued: true });
+      for (const jobState of ["DISPATCH_LEASED", "ENQUEUED", "RUNNING"] as const) {
+        await prisma.durableJob.updateMany({ where: jobs, data: { state: jobState } });
+        expect(await enqueue("2026-01-21")).toEqual({ enqueued: false });
+      }
+      await prisma.durableJob.updateMany({ where: jobs, data: { state: "SUCCEEDED" } });
+      expect(await enqueue("2026-01-20")).toEqual({ enqueued: false });
+      expect(await enqueue("2026-01-21")).toEqual({ enqueued: true });
+    } finally {
+      await prisma.durableJob.deleteMany({ where: jobs });
+    }
   });
 
   it("starts over after a reinstall", async () => {

@@ -1,6 +1,7 @@
 /**
  * Starts the history import (`history.ts`) for shops whose recent orders are
- * in, and starts it again when its job ended before the history was complete.
+ * in, and starts it again when its job ended before the history was complete
+ * or left orders out.
  */
 import type { TenantAuthority } from "../../../tenant/authority.server";
 import type { StoredOrderHistory } from "./history-state";
@@ -13,6 +14,7 @@ export type HistoryScheduleDeps = {
     Array<{ shopId: string; myshopifyDomain: string; tenant: TenantAuthority }>
   >;
   readState: (shopId: string) => Promise<StoredOrderHistory>;
+  hasSkippedOrders: (shopId: string) => Promise<boolean>;
   importSettled: (tenant: TenantAuthority) => Promise<boolean>;
   enqueue: (
     tenant: TenantAuthority,
@@ -20,12 +22,20 @@ export type HistoryScheduleDeps = {
   ) => Promise<{ enqueued: boolean }>;
 };
 
-function needsImport({ state, savedAt }: StoredOrderHistory, now: Date): boolean {
-  if (!state || state.progress === "filling") return true;
-  return (
-    state.progress === "limited" &&
-    now.getTime() - (savedAt?.getTime() ?? 0) >= LIMITED_RECHECK_MS
-  );
+async function needsJob(
+  deps: HistoryScheduleDeps,
+  shopId: string,
+  { state, savedAt }: StoredOrderHistory,
+  now: Date,
+): Promise<boolean> {
+  switch (state?.progress) {
+    case "complete":
+      return deps.hasSkippedOrders(shopId);
+    case "limited":
+      return now.getTime() - (savedAt?.getTime() ?? 0) >= LIMITED_RECHECK_MS;
+    default:
+      return true;
+  }
 }
 
 /** Returns how many shops had an import queued. */
@@ -37,7 +47,7 @@ export async function scheduleOrderHistoryImports(
   for (const shop of await deps.planShops()) {
     try {
       const stored = await deps.readState(shop.shopId);
-      if (!needsImport(stored, now)) continue;
+      if (!(await needsJob(deps, shop.shopId, stored, now))) continue;
       if (!(await deps.importSettled(shop.tenant))) continue;
       // One job a day per install: a job that gave up is not started over
       // every few minutes.

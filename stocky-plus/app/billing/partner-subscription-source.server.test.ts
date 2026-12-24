@@ -3,6 +3,8 @@ import {
   PartnerApiConfigError,
   PartnerApiError,
   loadPartnerApiConfig,
+} from "./partner-api.server";
+import {
   partnerApiSubscriptionSource,
   partnerSubscriptionRecord,
   type PartnerActiveSubscription,
@@ -35,7 +37,10 @@ function activeSubscription(
     billingPeriod: "EVERY_30_DAYS",
     cancelAtEndOfCycle: false,
     trialEndsAt: null,
-    currentBillingCycle: { endTime: "2026-12-01T00:00:00Z" },
+    currentBillingCycle: {
+      startTime: "2026-11-01T00:00:00Z",
+      endTime: "2026-12-01T00:00:00Z",
+    },
     items: [
       {
         handle: "growth",
@@ -310,7 +315,7 @@ describe("partnerApiSubscriptionSource", () => {
     const answers = [
       activeSubscription({
         cancelAtEndOfCycle: true,
-        currentBillingCycle: { endTime: "soon" },
+        currentBillingCycle: { startTime: null, endTime: "soon" },
       }),
       activeSubscription({
         cancelAtEndOfCycle: true,

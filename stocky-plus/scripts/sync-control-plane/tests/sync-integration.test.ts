@@ -21,6 +21,8 @@ describe("sync inventory manifest", () => {
         "JobReplay",
         "PrivacyRequest",
         "ReconciliationRun",
+        "SaveOffer",
+        "SaveOfferCredit",
         "SyncCursor",
         "SyncHealth",
         "SyncRun",
