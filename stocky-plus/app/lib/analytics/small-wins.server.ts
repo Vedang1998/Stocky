@@ -11,12 +11,10 @@
  */
 import type { TenantDb } from "../../tenant/tenant-db.server";
 import { addLocalDays, type LocalDate } from "./shop-calendar";
+import { loadVariantsByStockOn } from "./stock-history.server";
 
 /** How far back "this week" reaches. */
 export const SMALL_WINS_DAYS = 7;
-
-/** Variant ids per database query; keeps the bind parameter count bounded. */
-const VARIANT_CHUNK = 5000;
 
 type ReceivedOrderRecord = {
   id: string;
@@ -84,52 +82,6 @@ export async function loadReceivedOrders(
 }
 
 /**
- * Variants with no stock at any location on `day`: every location's available
- * quantity is reported and none is above 0 (a negative one does not offset a
- * positive one at another location).
- */
-async function loadOutOfStockVariants(
-  db: TenantDb,
-  day: LocalDate,
-): Promise<string[]> {
-  const groups: Array<{
-    variantGid: string;
-    _count: { _all: number; availableQuantity: number };
-  }> = await db.dailyStockLevel.groupBy({
-    by: ["variantGid"],
-    where: { localDate: day },
-    _count: { _all: true, availableQuantity: true },
-    having: { availableQuantity: { _max: { lte: 0 } } },
-  });
-  // A location Shopify had not reported makes the stock unknown, not 0.
-  return groups
-    .filter((group) => group._count._all === group._count.availableQuantity)
-    .map((group) => group.variantGid);
-}
-
-/** How many of `variants` have stock at some location on `day`. */
-async function countInStock(
-  db: TenantDb,
-  day: LocalDate,
-  variants: string[],
-): Promise<number> {
-  let inStock = 0;
-  for (let i = 0; i < variants.length; i += VARIANT_CHUNK) {
-    const groups: Array<{ variantGid: string }> =
-      await db.dailyStockLevel.groupBy({
-        by: ["variantGid"],
-        where: {
-          localDate: day,
-          variantGid: { in: variants.slice(i, i + VARIANT_CHUNK) },
-        },
-        having: { availableQuantity: { _max: { gt: 0 } } },
-      });
-    inStock += groups.length;
-  }
-  return inStock;
-}
-
-/**
  * A captured day is written once and never changed, so the count for a pair of
  * days is fixed. Home reads it on every load; remembering it keeps the two
  * whole-day scans to one per shop per pair of days (R263-N1). Bounded, oldest
@@ -154,11 +106,11 @@ export async function loadBackInStock(
     { localDate: string } | null,
   ] = await Promise.all([
     db.dailyStockSnapshot.findFirst({
-      where: { localDate: from },
+      where: { localDate: from, partial: false },
       select: { localDate: true },
     }),
     db.dailyStockSnapshot.findFirst({
-      where: { localDate: { gt: from, lte: today } },
+      where: { localDate: { gt: from, lte: today }, partial: false },
       select: { localDate: true },
       orderBy: { localDate: "desc" },
     }),
@@ -168,7 +120,14 @@ export async function loadBackInStock(
   const key = `${db.authority.shopId}|${from}|${to}`;
   let count = backInStockCache.get(key);
   if (count === undefined) {
-    count = await countInStock(db, to, await loadOutOfStockVariants(db, from));
+    const [outOfStockBefore, inStockNow] = await Promise.all([
+      loadVariantsByStockOn(db, from, "out_of_stock"),
+      loadVariantsByStockOn(db, to, "in_stock"),
+    ]);
+    count = 0;
+    for (const variantGid of outOfStockBefore) {
+      if (inStockNow.has(variantGid)) count += 1;
+    }
     if (backInStockCache.size >= BACK_IN_STOCK_CACHE_LIMIT) {
       const oldest = backInStockCache.keys().next().value;
       if (oldest !== undefined) backInStockCache.delete(oldest);

@@ -10,6 +10,7 @@ import { issueTenantAuthority } from "../../authority.server";
 import { readShopReportingProfile } from "../../bootstrap.server";
 import { TENANT_DB_CONTEXT_VERSION } from "../../db-context.server";
 import { createTenantDb, type TenantDb } from "../../tenant-db.server";
+import { loadStockLevelsOn } from "../../../lib/analytics/stock-history.server";
 import { captureStockSnapshot } from "../../../lib/stock-history/capture.server";
 import {
   captureDueStockSnapshot,
@@ -204,17 +205,6 @@ async function seedCatalog(prisma: PrismaClient, shopId: string, scale: number) 
   }
 }
 
-type LevelRow = {
-  variantGid: string;
-  locationGid: string;
-  availableQuantity: number | null;
-  onHandQuantity: number | null;
-  unitCostAmount: { toString(): string } | null;
-  unitCostCurrencyCode: string | null;
-  priceAmount: { toString(): string };
-  priceCurrencyCode: string;
-};
-
 function expectedLevels(scale: number) {
   return [
     [MERLOT, MAIN, 4 * scale, 6 * scale, "9.25", "USD", "20"],
@@ -250,21 +240,22 @@ describe("daily stock snapshots", () => {
   const dbA = (): TenantDb => createTenantDb(tenantA());
   const dbB = (): TenantDb => createTenantDb(tenantB());
 
+  /** The stock on a day, as the reports read it. */
   async function levelsOf(db: TenantDb, localDate: string) {
-    const rows: LevelRow[] = await db.dailyStockLevel.findMany({
-      where: { localDate },
-      orderBy: [{ variantGid: "asc" }, { locationGid: "asc" }],
-    });
-    return rows.map((row) => [
-      row.variantGid,
-      row.locationGid,
-      row.availableQuantity,
-      row.onHandQuantity,
-      row.unitCostAmount?.toString() ?? null,
-      row.unitCostCurrencyCode,
-      row.priceAmount.toString(),
+    const levels = await loadStockLevelsOn(db, localDate);
+    return levels.map((level) => [
+      level.variantGid,
+      level.locationGid,
+      level.available,
+      level.onHand,
+      level.unitCost?.toString() ?? null,
+      level.unitCostCurrencyCode,
+      level.price.toString(),
     ]);
   }
+
+  const rowsStoredFor = (db: TenantDb, localDate: string): Promise<number> =>
+    db.dailyStockLevel.count({ where: { localDate } });
 
   async function setTimeZone(shopId: string, ianaTimezone: string | null) {
     await migrationPrisma.shop.update({
@@ -485,17 +476,15 @@ describe("daily stock snapshots", () => {
     ]);
     expect(results.filter((result) => !result.captured)).toHaveLength(3);
     expect(await dbA().dailyStockSnapshot.count({ where: { localDate: "2026-11-20" } })).toBe(1);
-    expect(await dbA().dailyStockLevel.count({ where: { localDate: "2026-11-20" } })).toBe(5);
     // The second day has the stock, cost and price as they are now.
-    expect((await levelsOf(dbA(), "2026-11-20"))[0]).toEqual([
-      MERLOT,
-      MAIN,
-      400,
-      600,
-      "11",
-      "USD",
-      "25",
+    expect(await levelsOf(dbA(), "2026-11-20")).toEqual([
+      [MERLOT, MAIN, 400, 600, "11", "USD", "25"],
+      [MERLOT, WAREHOUSE, -2, 0, "11", "USD", "25"],
+      ...expectedLevels(1).slice(2),
     ]);
+    // Only the two levels that differ from the day before were stored, once.
+    expect(await rowsStoredFor(dbA(), "2026-11-20")).toBe(2);
+    expect(await levelsOf(dbA(), "2026-11-19")).toEqual(expectedLevels(1));
   });
 
   it("does not capture while the shop's time zone is unknown or not a real zone", async () => {
@@ -528,7 +517,14 @@ describe("daily stock snapshots", () => {
     expect(await captureDueStockSnapshot(tenantA(), tenMinutesLater, deps)).toMatchObject({
       status: "captured",
       localDate: "2026-11-21",
+      levelCount: 5,
     });
+    // Nothing changed since the day before, so the day needed no rows. The
+    // other shop's stock, under the same Shopify ids, plays no part in that.
+    expect(await rowsStoredFor(dbA(), "2026-11-21")).toBe(0);
+    expect(await levelsOf(dbA(), "2026-11-21")).toEqual(
+      await levelsOf(dbA(), "2026-11-20"),
+    );
   });
 
   it("captures a day with no stock as an empty day, not a missing one", async () => {
@@ -551,6 +547,8 @@ describe("daily stock snapshots", () => {
         select: { levelCount: true },
       }),
     ).toMatchObject({ levelCount: 0 });
+    expect(await levelsOf(dbB(), "2026-11-21")).toEqual([]);
+    expect(await levelsOf(dbB(), "2026-11-20")).toEqual(expectedLevels(10));
     await migrationPrisma.shopifyInventoryLevelFact.updateMany({
       where: { shopId: shopBId, locationGid: { in: [MAIN, WAREHOUSE] } },
       data: { isActive: true },

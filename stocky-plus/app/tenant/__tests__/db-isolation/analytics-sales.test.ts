@@ -1681,21 +1681,16 @@ describe("reports analytics over canonical facts (RLS enforced)", () => {
       });
 
       it("scans the stock days once per pair of days, then remembers the count", async () => {
+        // Stock levels are read in pages, each in a transaction of its own.
         let scans = 0;
         const counting = new Proxy(dbA, {
           get(target, property, receiver) {
-            const value = Reflect.get(target, property, receiver);
-            if (property !== "dailyStockLevel") return value;
-            return new Proxy(value as object, {
-              get(model, method) {
-                const member = Reflect.get(model, method) as unknown;
-                if (method !== "groupBy" || typeof member !== "function") return member;
-                return (...args: unknown[]) => {
-                  scans += 1;
-                  return (member as (...a: unknown[]) => unknown).apply(model, args);
-                };
-              },
-            });
+            const value = Reflect.get(target, property, receiver) as unknown;
+            if (property !== "$transaction" || typeof value !== "function") return value;
+            return (...args: unknown[]) => {
+              scans += 1;
+              return (value as (...a: unknown[]) => unknown).apply(target, args);
+            };
           },
         });
         forgetBackInStockForTests();
@@ -2045,6 +2040,10 @@ describe("reports analytics over canonical facts (RLS enforced)", () => {
         levels: Array<{ onHand: number | null; location: string }>,
         variantGid = VARIANT_OLD,
       ) {
+        // A full-copy day as the capture stores it, with the day's totals.
+        const reported = levels.flatMap((level) =>
+          level.onHand === null ? [] : [level.onHand],
+        );
         await migrationPrisma.dailyStockSnapshot.create({
           data: {
             shopId,
@@ -2053,6 +2052,12 @@ describe("reports analytics over canonical facts (RLS enforced)", () => {
             dayEndedAt: new Date(`${localDate}T12:00:00Z`),
             capturedAt: new Date(`${localDate}T14:00:00Z`),
             levelCount: levels.length,
+            rowCount: levels.length,
+            onHandTotal:
+              reported.length === 0
+                ? null
+                : BigInt(reported.reduce((sum, onHand) => sum + onHand, 0)),
+            unreportedLevelCount: levels.length - reported.length,
           },
         });
         for (const level of levels) {

@@ -19,6 +19,13 @@ export const CAPTURE_WINDOW_MS = 6 * 60 * 60_000;
 /** Days of history kept per shop, counted back from the newest captured day. */
 export const RETENTION_DAYS = 400;
 
+/**
+ * A day is stored as the rows that changed since the day before, on top of a
+ * full copy. A new full copy is made at least this often, so that reading a
+ * day never needs more than this many days' changes.
+ */
+export const FULL_COPY_EVERY_DAYS = 90;
+
 export type SnapshotDay = {
   /** The shop-local day that has just ended. */
   localDate: LocalDate;
