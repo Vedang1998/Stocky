@@ -9,6 +9,7 @@
 import { Prisma } from "@prisma/client";
 import type { Supplier, SupplierSkuMapping, VolumePriceTier } from "@prisma/client";
 import type { TenantDb } from "../../tenant/tenant-db.server";
+import { updateTogether } from "../../tenant/update-together.server";
 import { roundTo, UNIT_COST_SCALE, ZERO } from "../../lib/purchasing/decimal";
 import {
   parseCalendarDate,
@@ -792,8 +793,11 @@ export async function addPurchaseOrderLines(
     }
 
     let position = po.lineItems.reduce((max, l) => Math.max(max, l.position), -1) + 1;
-    let added = 0;
-    let merged = 0;
+    const newLines: Array<ReturnType<typeof newLineData> & { purchaseOrderId: string }> = [];
+    const raisedLines: Array<{
+      id: string;
+      data: { orderedQty: number; unitCost: Prisma.Decimal; manualCostOverride: boolean };
+    }> = [];
     const missingCost: string[] = [];
     for (const line of requested) {
       const variant = variants.get(line.variantGid)!;
@@ -804,9 +808,8 @@ export async function addPurchaseOrderLines(
 
       if (!existing) {
         const data = newLineData(line, position++, variant, terms.mappings.get(line.variantGid), resolved, po.supplier);
-        await tx.pOLineItem.create({ data: { purchaseOrderId: po.id, ...data } });
+        newLines.push({ purchaseOrderId: po.id, ...data });
         if (!data.manualCostOverride && data.unitCost.isZero()) missingCost.push(line.variantGid);
-        added++;
         continue;
       }
 
@@ -817,8 +820,8 @@ export async function addPurchaseOrderLines(
       }
       const repriced = !costLocked && (explicit !== null || !existing.manualCostOverride);
       const unitCost = repriced ? (explicit ?? resolved ?? ZERO) : existing.unitCost;
-      await tx.pOLineItem.update({
-        where: { id: existing.id },
+      raisedLines.push({
+        id: existing.id,
         data: {
           orderedQty: quantity,
           unitCost,
@@ -828,8 +831,11 @@ export async function addPurchaseOrderLines(
       if (explicit === null && !existing.manualCostOverride && unitCost.isZero()) {
         missingCost.push(line.variantGid);
       }
-      merged++;
     }
+    if (newLines.length > 0) await tx.pOLineItem.createMany({ data: newLines });
+    await updateTogether(tx, "pOLineItem", raisedLines);
+    const added = newLines.length;
+    const merged = raisedLines.length;
 
     await bumpVersion(tx, po.id);
     const approval = await settleEdit(tx, po);
