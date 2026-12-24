@@ -241,8 +241,12 @@ Every command names the `version` it was looking at. If the order has moved on,
 the command is rejected with a message asking the user to reload, and nothing
 is written. `version` goes up whenever something printed on the supplier
 document changes (lines, charges, dates, terms, addresses, notes to supplier).
-Internal notes, references and receipts do not change it; a receipt takes the
-order's row lock instead of naming a version. `sentVersion` records what the
+Internal notes, references, invoice and payment dates, the exchange rate, a
+line's note and receipts do not change it. The details form and the line
+editor post back a token of the ones they showed (`shownInternal`,
+`shownNote`), and a save from an older copy is
+rejected in the same way. A receipt takes the order's row lock instead of
+naming a version. `sentVersion` records what the
 supplier last received.
 
 Changes to a supplier (profile, archive, restore, delete, its products and
