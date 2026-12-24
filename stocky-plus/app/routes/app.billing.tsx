@@ -10,8 +10,11 @@ import {
   shopifyGraphQL,
   type AdminGraphQLClient,
 } from "../services/shopify-gql.server";
-import type { PlanUsage } from "../billing/entitlements";
-import { getShopEntitlements } from "../billing/entitlements.server";
+import type { PlanUsage, ShopEntitlements } from "../billing/entitlements";
+import {
+  describeFailure,
+  getShopEntitlements,
+} from "../billing/entitlements.server";
 import {
   annualPriceLabel,
   describeBillingTerms,
@@ -19,7 +22,7 @@ import {
   planTermRows,
   type BillingTerms,
 } from "../billing/plan-display";
-import { buildPlanSelectionUrl } from "../billing/plan-selection";
+import { planSelectionUrl } from "../billing/plan-selection.server";
 import {
   SELF_SERVE_PLANS,
   TRIAL_DAYS,
@@ -27,32 +30,16 @@ import {
   type SelfServePlan,
   type SelfServePlanHandle,
 } from "../billing/plans";
+import { saveOfferProgress } from "../billing/save-offer";
+import {
+  readSaveOfferState,
+  saveOfferConfig,
+  type RunningSaveOffer,
+} from "../billing/save-offer.server";
 import { getPlanUsage } from "../billing/usage.server";
 
 const PLAN_SELECTION_UNAVAILABLE =
   "Plan selection is temporarily unavailable. Please try again later.";
-
-/**
- * Shopify's hosted plan selection page for this shop. Returns null, after
- * logging the configuration error, when the URL cannot be built.
- */
-function planSelectionUrl(shopDomain: string): string | null {
-  const appHandle = process.env.SHOPIFY_APP_HANDLE;
-  if (!appHandle) {
-    console.error(
-      "[billing] SHOPIFY_APP_HANDLE is not set; merchants cannot reach plan selection",
-    );
-    return null;
-  }
-  const result = buildPlanSelectionUrl(shopDomain, appHandle);
-  if (!result.ok) {
-    console.error(
-      `[billing] Cannot build the plan selection URL: ${result.reason}`,
-    );
-    return null;
-  }
-  return result.url;
-}
 
 async function fetchShopTimeZone(admin: AdminGraphQLClient): Promise<string> {
   const result = await shopifyGraphQL<{ shop: { ianaTimezone: string } }>(
@@ -106,8 +93,40 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     };
   }
 
-  return { current, planSelectionAvailable };
+  return {
+    current,
+    planSelectionAvailable,
+    cancellation: await readCancellation(tenant.myshopifyDomain, entitlements),
+  };
 };
+
+/**
+ * What the page says about cancelling here, or null when there is no plan to
+ * cancel or it cannot be read: Shopify's own page still can, and the rest of
+ * Billing has to load.
+ */
+async function readCancellation(
+  shopDomain: string,
+  entitlements: ShopEntitlements,
+): Promise<{ runningOffer: RunningSaveOffer | null } | null> {
+  if (
+    entitlements.state === "no_subscription" ||
+    entitlements.subscription.endsAtPeriodEnd
+  ) {
+    return null;
+  }
+  try {
+    if (!saveOfferConfig()) return null;
+    const { running } = await readSaveOfferState(shopDomain, entitlements);
+    return { runningOffer: running };
+  } catch (error) {
+    console.error(
+      "[billing] reading the save offer failed:",
+      describeFailure(error),
+    );
+    return null;
+  }
+}
 
 export const action = async ({ request }: ActionFunctionArgs) => {
   const { tenant, redirect } = await requireAdminTenant({ request });
@@ -213,7 +232,8 @@ function PlanCard({
 }
 
 export default function Billing() {
-  const { current, planSelectionAvailable } = useLoaderData<typeof loader>();
+  const { current, planSelectionAvailable, cancellation } =
+    useLoaderData<typeof loader>();
   const actionData = useActionData<typeof action>();
   const navigation = useNavigation();
 
@@ -257,16 +277,28 @@ export default function Billing() {
               in the last 180 days, Shopify gives only the days that are left.
             </s-paragraph>
           )}
-          <Form method="post">
-            <s-button
-              type="submit"
-              variant="primary"
-              {...(planSelectionAvailable ? {} : { disabled: true })}
-              {...(navigation.state === "submitting" ? { loading: true } : {})}
-            >
-              {current.state === "active" ? "Change plan" : "Choose plan"}
-            </s-button>
-          </Form>
+          {cancellation?.runningOffer && (
+            <s-paragraph>
+              {saveOfferProgress(cancellation.runningOffer)}
+            </s-paragraph>
+          )}
+          <s-stack direction="inline" gap="base" alignItems="center">
+            <Form method="post">
+              <s-button
+                type="submit"
+                variant="primary"
+                {...(planSelectionAvailable ? {} : { disabled: true })}
+                {...(navigation.state === "submitting"
+                  ? { loading: true }
+                  : {})}
+              >
+                {current.state === "active" ? "Change plan" : "Choose plan"}
+              </s-button>
+            </Form>
+            {cancellation && (
+              <s-button href="/app/billing/cancel">Cancel plan</s-button>
+            )}
+          </s-stack>
         </s-stack>
       </s-section>
 

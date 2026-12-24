@@ -6,18 +6,22 @@ import { PLAN_ENDED_MESSAGE } from "../billing/entitlements";
  * end with its billing period and that end has passed (R172-1). The stored
  * copy cannot tell whether the merchant has since renewed, so the banner says
  * what is known, in the Plan card's words, and sends the shop to Billing,
- * which reads the plan again. `finishing`: the sentence that says what can
+ * which reads the plan again. `lapsed`: the shop had a plan and Shopify now
+ * reports none; Home says so because the app opens there (owner decision
+ * 2026-12-22). `finishing`: the sentence that says what can
  * still be done to a record already under way (owner decision 5: a shop
  * without a plan may finish what it started).
  */
 export function PlanRequiredBanner({
   records,
   ended = false,
+  lapsed = false,
   finishing,
   overLimit = null,
 }: {
   records: string;
   ended?: boolean;
+  lapsed?: boolean;
   finishing?: string;
   /** The over-limit reason from `readPlanAccess` (owner decision 4). */
   overLimit?: string | null;
@@ -49,7 +53,11 @@ export function PlanRequiredBanner({
   return (
     <s-banner
       tone="warning"
-      heading="An active ProPo plan is needed to make changes"
+      heading={
+        lapsed
+          ? "Your ProPo plan has ended"
+          : "An active ProPo plan is needed to make changes"
+      }
     >
       <s-paragraph>
         {records} can still be viewed and exported. Creating or changing them is

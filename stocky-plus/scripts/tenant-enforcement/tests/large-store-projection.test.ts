@@ -7,12 +7,13 @@ import {
   it,
   vi,
 } from "vitest";
-import type { PrismaClient } from "@prisma/client";
+import { Prisma, type PrismaClient } from "@prisma/client";
 import {
   projectAppliedCanonicalFacts,
   recoverPendingCompatibilityProjection,
 } from "../../../app/jobs/workers/catalog-facts/projection";
 import type { CanonicalApplyDb } from "../../../app/lib/catalog-facts";
+import { projectVariantPage } from "../../../app/lib/catalog-facts/compatibility-projection";
 import {
   takePendingLevels,
   takePendingVariants,
@@ -27,6 +28,17 @@ import {
   resetF3Rows,
   setupF3Database,
 } from "./pr5-f3-test-helpers";
+
+vi.mock(
+  "../../../app/lib/catalog-facts/compatibility-projection",
+  async (original) => {
+    const actual =
+      await original<
+        typeof import("../../../app/lib/catalog-facts/compatibility-projection")
+      >();
+    return { ...actual, projectVariantPage: vi.fn(actual.projectVariantPage) };
+  },
+);
 
 type State = "PROJECTION_PENDING" | "HEALTHY" | "DEGRADED";
 type Authority = Awaited<ReturnType<typeof setupF3Database>>["authority"];
@@ -292,6 +304,22 @@ describe("copying synced facts for a store of any size", () => {
     ).toMatchObject([{ title: "Of the other shop" }]);
   });
 
+  it("sets no row aside for a failure that is not about a row", async () => {
+    await seedStore({ products: 1, variantsPerProduct: 3, locations: 1 });
+    const closed = new Prisma.PrismaClientKnownRequestError(
+      "Server has closed the connection.",
+      { code: "P1017", clientVersion: "test" },
+    );
+    vi.mocked(projectVariantPage).mockRejectedValueOnce(closed);
+
+    await expect(
+      recoverPendingCompatibilityProjection({ authority }),
+    ).rejects.toBe(closed);
+
+    expect(await countState("DEGRADED")).toBe(0);
+    expect(await prisma.shopifyVariantCache.count()).toBe(0);
+  });
+
   it("replaces what an earlier copy of the row says", async () => {
     await seedStore({ products: 1, variantsPerProduct: 1, locations: 1 });
     await recoverPendingCompatibilityProjection({ authority });
@@ -381,6 +409,23 @@ describe("copying synced facts for a store of any size", () => {
       }),
     ).rejects.toBe(lost);
     expect(await countState("HEALTHY")).toBe(0);
+  });
+
+  it("stops between two pages once another worker has the job", async () => {
+    await seedStore({ products: 1, variantsPerProduct: 600, locations: 1 });
+    const lost = new AbortController();
+    const copyPage = vi.mocked(projectVariantPage).getMockImplementation()!;
+    vi.mocked(projectVariantPage).mockImplementationOnce((tx, keys) => {
+      lost.abort(new Error("lost"));
+      return copyPage(tx, keys);
+    });
+
+    await expect(
+      recoverPendingCompatibilityProjection({ authority, signal: lost.signal }),
+    ).rejects.toThrow("lost");
+
+    // The page it was copying is whole; the next one is left alone.
+    expect(await prisma.shopifyVariantCache.count()).toBe(500);
   });
 
   it("recovers a store left with locations and levels marked pending or failed", async () => {

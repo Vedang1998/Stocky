@@ -197,18 +197,6 @@ export async function createOrderFactsSyncRun(input: {
   });
 }
 
-export async function incrementOrderFactsPollExaminedCount(input: {
-  shopId: string;
-  syncRunId: string;
-  prisma?: PrismaClient;
-}): Promise<void> {
-  const prisma = input.prisma ?? getControlPlanePrisma();
-  await prisma.syncRun.updateMany({
-    where: { id: input.syncRunId, shopId: input.shopId },
-    data: { examinedCount: { increment: 1 } },
-  });
-}
-
 export async function assertShopProcessingEnabled(
   shopId: string,
   prisma: PrismaClient = getControlPlanePrisma(),

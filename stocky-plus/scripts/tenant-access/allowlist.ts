@@ -131,6 +131,7 @@ const TEST_FILES = [
   "app/tenant/__tests__/db-isolation/purchasing-supplier-screens.test.ts",
   "app/tenant/__tests__/db-isolation/replenishment-worksheet.test.ts",
   "app/tenant/__tests__/db-isolation/daily-stock-snapshots.test.ts",
+  "app/tenant/__tests__/db-isolation/daily-stock-history-changes.test.ts",
   "app/tenant/__tests__/db-isolation/first-install-race.test.ts",
   "app/tenant/__tests__/db-isolation/plan-limits.test.ts",
   "app/tenant/__tests__/db-isolation/stocky-import.test.ts",
@@ -433,6 +434,21 @@ export const ACCESS_EXCEPTIONS: AccessException[] = [
     owner: "phase-1-pr4-sync-control-plane",
     expirationPhaseOrRemovalCondition:
       "Retain while PR 4 correction suite requires disposable fixtures",
+  },
+  {
+    id: "EX-SYNC-TEST-RETIRED-ABC-JOBS-001",
+    path: "app/sync/__tests__/retired-abc-jobs.test.ts",
+    category: "migration_tests",
+    reason:
+      "Seeds DurableJob rows of the retired ABC type for two-role assertions on the disposable PostgreSQL harness",
+    permittedModelsOrOperations: [
+      "PrismaClient construction for test DB lifecycle",
+      "TRUNCATE via raw SQL in beforeEach",
+    ],
+    productionRuntime: "no",
+    owner: "phase-1-pr4-sync-control-plane",
+    expirationPhaseOrRemovalCondition:
+      "Remove together with cancelRetiredAbcJobs",
   },
   {
     id: "EX-SYNC-TEST-REINSTALL-FIRST-REQUEST-001",
@@ -785,6 +801,55 @@ export const ACCESS_EXCEPTIONS: AccessException[] = [
     owner: "app-store-readiness",
     expirationPhaseOrRemovalCondition:
       "Retain while erasure is verified against disposable PostgreSQL fixtures",
+  },
+  {
+    id: "EX-SAVE-OFFER-001",
+    path: "app/billing/save-offer-credits.server.ts",
+    category: "pr4_sync_control_plane",
+    reason:
+      "Save offer credits run in the worker on the control-plane client: leases due SaveOffer rows in a transaction and records each credit",
+    permittedModelsOrOperations: [
+      "SaveOffer",
+      "SaveOfferCredit",
+      "SELECT ... FOR UPDATE SKIP LOCKED on SaveOffer via $queryRaw",
+      "PrismaClient via DATABASE_CONTROL_PLANE_URL only",
+    ],
+    productionRuntime: "yes",
+    owner: "app-store-readiness",
+    expirationPhaseOrRemovalCondition:
+      "Retained while the worker sends save offer credits",
+  },
+  {
+    id: "EX-SAVE-OFFER-002",
+    path: "app/billing/save-offer.server.ts",
+    category: "pr4_sync_control_plane",
+    reason:
+      "Reads and records the authenticated shop's save offers on the control-plane client, and reduces them when the shop is erased",
+    permittedModelsOrOperations: [
+      "SaveOffer",
+      "SaveOfferCredit",
+      "PrismaClient via DATABASE_CONTROL_PLANE_URL only",
+    ],
+    productionRuntime: "yes",
+    owner: "app-store-readiness",
+    expirationPhaseOrRemovalCondition:
+      "Retained while a store can accept a save offer",
+  },
+  {
+    id: "EX-SAVE-OFFER-TEST-001",
+    path: "app/sync/__tests__/save-offer.test.ts",
+    category: "migration_tests",
+    reason:
+      "Save offer integration harness: concurrent acceptance, credit retries and what erasure keeps, against PostgreSQL",
+    permittedModelsOrOperations: [
+      "PrismaClient construction for test DB lifecycle",
+      "TRUNCATE via raw SQL in beforeEach",
+      "Raw SQL under SET LOCAL ROLE for privilege assertions",
+    ],
+    productionRuntime: "no",
+    owner: "app-store-readiness",
+    expirationPhaseOrRemovalCondition:
+      "Retain while save offers are verified against disposable PostgreSQL fixtures",
   },
   {
     id: "EX-SYNC-TEST-SESSION-TOKENS-001",

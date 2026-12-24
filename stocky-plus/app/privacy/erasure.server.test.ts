@@ -5,6 +5,9 @@ const controlPlane = vi.hoisted(() => ({ current: null as unknown }));
 vi.mock("../sync/control-plane-db.server", () => ({
   getControlPlanePrisma: () => controlPlane.current,
 }));
+vi.mock("../billing/save-offer.server", () => ({
+  closeSaveOffersForErasure: async () => undefined,
+}));
 
 import {
   erasureErrorCode,

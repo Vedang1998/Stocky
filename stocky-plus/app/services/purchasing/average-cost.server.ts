@@ -1,13 +1,15 @@
 /**
  * Average unit cost, Stocky's way (Q-005). Receiving moves a variant's
- * average and records why; nothing else does. The arithmetic and Stocky's
+ * average and records why; the Stocky import can start one that a variant
+ * does not have yet; nothing else sets it. The arithmetic and Stocky's
  * exceptions are in `lib/purchasing/average-cost.ts`; the rules are in
  * docs/purchasing/AVERAGE_COST.md.
  *
- * Runs inside the transaction that settles a receipt or its reversal, after
- * the receipt was claimed, so each receipt line moves the average once. It
- * must never fail that settlement: a line whose cost cannot be used is left
- * out and counted, and the statements are batched where the order allows.
+ * Receiving runs inside the transaction that settles a receipt or its
+ * reversal, after the receipt was claimed, so each receipt line moves the
+ * average once. It must never fail that settlement: a line whose cost cannot
+ * be used is left out and counted, and the statements are batched where the
+ * order allows.
  */
 import { randomUUID } from "node:crypto";
 import type { Prisma } from "@prisma/client";
@@ -50,6 +52,13 @@ type AverageRow = {
 
 type CostEventKind = "RECEIPT" | "RECEIPT_REVERSAL";
 
+function readAverages(tx: TenantDb, variantGids: string[]): Promise<AverageRow[]> {
+  return tx.variantAverageCost.findMany({
+    where: { variantGid: { in: variantGids } },
+    select: { variantGid: true, averageCost: true, currencyCode: true, lastEventId: true },
+  });
+}
+
 /**
  * Lock every variant's average row, creating the empty ones first, in a fixed
  * order so two receipts that share variants queue instead of deadlocking.
@@ -70,10 +79,7 @@ async function lockAverages(
       data: { updatedAt: now },
     });
   }
-  const rows: AverageRow[] = await tx.variantAverageCost.findMany({
-    where: { variantGid: { in: sorted } },
-    select: { variantGid: true, averageCost: true, currencyCode: true, lastEventId: true },
-  });
+  const rows = await readAverages(tx, sorted);
   return new Map(rows.map((row) => [row.variantGid, row]));
 }
 
@@ -399,6 +405,105 @@ export async function applyAverageCosts(
     });
   }
   return { recorded, skipped: movements.length - recorded };
+}
+
+/**
+ * Start averages from another system's figures, as Stocky starts from the
+ * averages it had. Only a variant with no average yet in the shop's currency
+ * takes one: an average ProPo already moved stays as it is, so importing
+ * again changes nothing. Each one set gets an OPENING event. None is marked
+ * for Shopify's cost per item: only a delivery, which changes what the stock
+ * cost, sends one there.
+ */
+export async function setOpeningAverages(
+  tx: TenantDb,
+  input: {
+    /** One entry per variant. */
+    costs: ReadonlyArray<{ variantGid: string; cost: Prisma.Decimal }>;
+    currencyCode: string;
+    source: string;
+    actor: PurchasingActor;
+  },
+): Promise<{ set: number; kept: number }> {
+  const { costs, currencyCode } = input;
+  if (costs.length === 0) return { set: 0, kept: 0 };
+  // In the order `lockAverages` uses, so a receipt queues instead of deadlocking.
+  const openings = costs
+    .map((entry) => ({ ...entry, eventId: randomUUID() }))
+    .sort((a, b) => (a.variantGid < b.variantGid ? -1 : 1));
+  const opened = (cost: Prisma.Decimal, eventId: string) => ({
+    averageCost: cost,
+    currencyCode,
+    lastEventId: eventId,
+    shopifyCostPending: false,
+  });
+
+  // On a first import nearly every variant has no row yet, so its row is
+  // created with the average in it. A row that exists, or that a receipt
+  // creates meanwhile, is skipped here. Nothing is looked up unless one was:
+  // on a table this import is filling, each lookup can read all of it.
+  const created: { count: number } = await tx.variantAverageCost.createMany({
+    data: openings.map(({ variantGid, cost, eventId }) => ({ variantGid, ...opened(cost, eventId) })),
+    skipDuplicates: true,
+  });
+  let set = new Set(openings.map((entry) => entry.eventId));
+  if (created.count < openings.length) {
+    const hasAverage = (row: AverageRow | undefined) =>
+      row !== undefined && row.averageCost !== null && row.currencyCode === currencyCode;
+    const rows = new Map(
+      (await readAverages(tx, openings.map((entry) => entry.variantGid))).map((row) => [row.variantGid, row]),
+    );
+    set = new Set(
+      openings.flatMap(({ variantGid, eventId }) =>
+        rows.get(variantGid)?.lastEventId === eventId ? [eventId] : [],
+      ),
+    );
+    const open = openings.filter(({ variantGid }) => !hasAverage(rows.get(variantGid)));
+    if (open.length > 0) {
+      // A receipt may have set an average since the read above.
+      const locked = await lockAverages(tx, open.map((entry) => entry.variantGid));
+      for (const { variantGid, cost, eventId } of open) {
+        if (hasAverage(locked.get(variantGid))) continue;
+        await tx.variantAverageCost.updateMany({ where: { variantGid }, data: opened(cost, eventId) });
+        set.add(eventId);
+      }
+    }
+  }
+
+  if (set.size > 0) {
+    await tx.averageCostEvent.createMany({
+      data: openings
+        .filter((entry) => set.has(entry.eventId))
+        .map(({ variantGid, cost, eventId }) => ({
+          id: eventId,
+          variantGid,
+          kind: "OPENING" as const,
+          rule: "OPENING" satisfies AverageCostRule,
+          quantity: 0,
+          unitCost: cost,
+          averageAfter: cost,
+          currencyCode,
+          source: input.source,
+          actorType: input.actor.type,
+          actorId: input.actor.id,
+        })),
+    });
+  }
+  return { set: set.size, kept: costs.length - set.size };
+}
+
+/** Which of these variants already have an average in the shop's currency. */
+export async function variantsWithAverage(
+  db: TenantDb,
+  variantGids: readonly string[],
+  currencyCode: string,
+): Promise<Set<string>> {
+  if (variantGids.length === 0) return new Set();
+  const rows: Array<{ variantGid: string }> = await db.variantAverageCost.findMany({
+    where: { variantGid: { in: [...variantGids] }, currencyCode, averageCost: { not: null } },
+    select: { variantGid: true },
+  });
+  return new Set(rows.map((row) => row.variantGid));
 }
 
 export const AVERAGE_COST_PAGE_SIZE = 50;

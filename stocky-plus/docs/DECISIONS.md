@@ -705,7 +705,7 @@ Product decisions by the owner (Vedang), made on decision cards in the project's
 3. **Drop the `write_products` scope.** It is removed from `shopify.app.toml` in a reviewed PR and takes effect only when the owner approves the app configuration deploy.
 4. **Plan limits.** Locations and active variants are enforced. The users and reporting-history limits come off the Billing page for now.
 5. **Lapsed plan and documents in progress.** A shop whose plan has lapsed may finish documents already in progress, such as receiving a transfer in transit or returning stock from a cancelled transfer. Nothing new can be started without an active plan.
-6. **No plan on open.** A shop with no plan is sent straight to Shopify's plan selection page when it opens the app (App Store requirement 1.2.2).
+6. **No plan on open.** A shop with no plan is sent straight to Shopify's plan selection page when it opens the app (App Store requirement 1.2.2). Narrowed by the owner on 2026-12-22, on a decision card in the App Store thread: this is for a shop that never had a plan. A shop whose plan has ended opens on Home, where a banner says so, and can still read and export its records.
 7. **Replenishment follow-ups.** The replenishment lane owns two items: keeping a history of levels overwritten by bulk "Set levels", and a nightly order-facts reconcile.
 8. **OPEN-17** (a held uninstall and reinstall keeps the old uninstall time). The security lane picks and builds the fix after the launch-critical work.
 
@@ -720,6 +720,15 @@ Owner product decision by Vedang, given in the project chat on 2026-12-18 at 19:
 
 This decision does not authorize a deploy, a Shopify configuration or scope change, or a live-store mutation.
 
+## Owner order-history decision, 2026-12-23
+
+Owner product decision by Vee, given in the project on 2026-12-23 at 03:41 UTC ("If we can go even further then a year then lets go"), answering whether to keep `read_all_orders`, which Shopify had already granted, and import older orders at install. It is an owner product decision and takes no D- number.
+
+1. **The scope stays and the app uses it.** After install ProPo imports the recent orders first, then fills in older ones.
+2. **Two years.** The length was set at 730 days: two of each season, and as long as a worksheet's sales period can be. See `docs/reports/ORDER_HISTORY_IMPORT.md`.
+
+This decision does not authorize a deploy, a Shopify configuration or scope change, or a live-store mutation.
+
 ## Owner plan decisions, 2026-12-23
 
 Given by Vee in the project chat on 2026-12-23 at 03:32 UTC, answering two questions about what each plan includes. Like the decisions above, they are owner product decisions and take no D- number.
@@ -728,3 +737,13 @@ Given by Vee in the project chat on 2026-12-23 at 03:32 UTC, answering two quest
 2. **ProPo in Shopify POS is for the Growth and Pro plans.** The owner left the choice to what works better and brings upgrades; the coordinator chose what `docs/product/11_PRICING_AND_PACKAGING_STRATEGY.md` already said. The server refuses POS requests on Essentials with a message naming the plans. A shop that moves down to Essentials keeps every record, and ProPo in the Shopify admin, on a computer or a phone, works on every plan. A shop without an active plan can finish documents in progress at the till, but not look up stock there (added by the App Store lane after review finding R349-1, for the owner to change).
 
 These decisions change no price, no plan in the Partner Dashboard and no scope, and authorize no deploy.
+
+## Owner save offer decision, 2026-12-23
+
+Owner product decision by the owner (Vee), given in the project chat on 2026-12-18 at 21:49 UTC (amounts) and on 2026-12-23 at 03:54 UTC ("I would say a credit? … I don’t want any manual reviews at all"). Like the 2026-12-11 decisions, it is an owner product decision and not an item under D-054.
+
+1. A store that starts to cancel is offered 50% for 3 months the first time and 25% the second time. There is no third offer. The count is per store and survives a reinstall.
+2. It is paid as an automatic Shopify app credit, with nobody checking it first.
+3. The 25% offer also covers 3 monthly bills (owner, 2026-12-23).
+
+Rules, abuse cases and the steps to turn it on: `SAVE_OFFER.md`. It is off until the owner grants the Partner API permission it needs.

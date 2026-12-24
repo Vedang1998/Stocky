@@ -11,14 +11,16 @@ import {
 import type { PrismaClient } from "@prisma/client";
 import type { CatalogAdminReadClient } from "../../../app/lib/catalog-facts/admin-read";
 import {
-  BULK_POLL_MAX_ATTEMPTS,
-  BULK_POLL_MAX_INTERVAL_MS,
   BULK_POLL_WALL_CLOCK_MAX_MS,
   runCatalogFactsSyncStep,
   runInventoryStateReconcileStep,
   WEBHOOK_PREFERENCE_MS,
   type CatalogSyncStepResult,
 } from "../../../app/jobs/workers/catalog-facts/catalog-sync";
+import {
+  BULK_POLL_MAX_ATTEMPTS,
+  BULK_POLL_MAX_INTERVAL_MS,
+} from "../../../app/lib/catalog-facts/ingest/checkpoint";
 import {
   catalogProductJsonl,
   eightQuantities,
@@ -646,6 +648,32 @@ describe("catalog sync of a store of any size", () => {
       // The products again, then the stock.
       expect(shopify.exports).toBe(3);
     }, 60_000);
+  });
+
+  it("stores no location once another worker has the job", async () => {
+    const shopify = connect({
+      products: 1,
+      variantsPerProduct: 1,
+      locations: 2,
+    });
+    const lost = new AbortController();
+    const answer = shopify.graphql.bind(shopify);
+    vi.spyOn(shopify, "graphql").mockImplementation(async (query, options) => {
+      if (query.includes("query CatalogFactLocations")) {
+        lost.abort(new Error("lost"));
+      }
+      return answer(query, options);
+    });
+
+    await expect(
+      attempt(shopify, runCatalogFactsSyncStep, 30_000, lost.signal),
+    ).rejects.toThrow("lost");
+
+    expect(await prisma.shopifyLocationFact.count()).toBe(0);
+    expect(await latestRun("locations")).toMatchObject({
+      status: "RUNNING",
+      errorCode: null,
+    });
   });
 
   it("lets webhooks go first, but not for ever", async () => {

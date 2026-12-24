@@ -31,15 +31,25 @@ describe("what creating purchase orders says", () => {
     const html = render([order({ lines: 0, withdrawn: true })]);
     expect(html).not.toContain("Draft purchase order");
     expect(html).not.toContain("already on a purchase order");
-    expect(html).toContain("The rows for PO-1001 are still open");
+    expect(html).toContain("The rows for Acme Wines are still open");
   });
 
   it("still lists the drafts that stand beside one that does not", () => {
     const html = render([
       order(),
-      order({ purchaseOrderId: "po_2", purchaseOrderNumber: "PO-1002", withdrawn: true }),
+      order({ purchaseOrderId: "po_2", supplierName: "Shoreline Goods", withdrawn: true }),
     ]);
     expect(html).toContain("Draft purchase order PO-1001 created");
-    expect(html).toContain("The rows for PO-1002 are still open");
+    expect(html).toContain("The rows for Shoreline Goods are still open");
+  });
+
+  it("counts the orders and names each supplier once when several do not stand (R388-2)", () => {
+    const html = render([
+      order({ withdrawn: true }),
+      order({ purchaseOrderId: "po_2", withdrawn: true }),
+      order({ purchaseOrderId: "po_3", supplierName: "Shoreline Goods", withdrawn: true }),
+    ]);
+    expect(html).toContain("3 orders were cancelled or deleted while they were being created");
+    expect(html).toContain("The rows for Acme Wines, Shoreline Goods are still open");
   });
 });
