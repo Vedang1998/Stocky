@@ -16,6 +16,7 @@ import {
   forgetEndedPlanReadsForTests,
   getShopEntitlements,
   persistEntitlementSnapshot,
+  planHasLapsed,
   refreshPlanSnapshotAfterAuth,
   PLAN_REFUSAL_HEADER,
   requireActivePlanSnapshot,
@@ -1008,6 +1009,58 @@ describe("requireCapabilityToStart (R228-1)", () => {
   });
 });
 
+describe("planHasLapsed (R219-6)", () => {
+  const hadPlan = (value: boolean) =>
+    fakeDb({ findUnique: vi.fn(async () => ({ hadPlan: value })) }).db;
+
+  const partnerApi = () => {
+    vi.stubEnv("SHOPIFY_PARTNER_ORG_ID", "1234");
+    vi.stubEnv("SHOPIFY_PARTNER_API_ACCESS_TOKEN", "fixture");
+    vi.stubEnv("SHOPIFY_APP_GID", "gid://shopify/App/1");
+  };
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it("is true once Shopify's record shows no plan for a shop that had one", async () => {
+    partnerApi();
+    expect(await planHasLapsed(hadPlan(true), NO_PLAN_SNAPSHOT)).toBe(true);
+    expect(await planHasLapsed(hadPlan(false), NO_PLAN_SNAPSHOT)).toBe(false);
+  });
+
+  it("is false while a subscription outside the catalog is active", async () => {
+    partnerApi();
+    expect(
+      await planHasLapsed(hadPlan(true), {
+        ...NO_PLAN_SNAPSHOT,
+        subscriptionPlan: "legacy-gold",
+      }),
+    ).toBe(false);
+  });
+
+  it("is false for an active snapshot and for a shop without settings", async () => {
+    partnerApi();
+    expect(
+      await planHasLapsed(hadPlan(true), {
+        ...NO_PLAN_SNAPSHOT,
+        subscriptionActive: true,
+        subscriptionPlan: "growth",
+      }),
+    ).toBe(false);
+    expect(await planHasLapsed(hadPlan(true), null)).toBe(false);
+  });
+
+  it("is false when no plan was read from a source that may not list it (R-195)", async () => {
+    expect(await planHasLapsed(hadPlan(true), NO_PLAN_SNAPSHOT)).toBe(false);
+  });
+
+  it("is false, and does not throw, with incomplete Partner API settings", async () => {
+    vi.stubEnv("SHOPIFY_PARTNER_ORG_ID", "1234");
+    expect(await planHasLapsed(hadPlan(true), NO_PLAN_SNAPSHOT)).toBe(false);
+  });
+});
+
 describe("persistEntitlementSnapshot", () => {
   const snapshot = {
     subscriptionActive: true,
@@ -1325,7 +1378,7 @@ describe("getShopEntitlements", () => {
       data: {
         shop: SHOP_DOMAIN,
         subscriptionActive: false,
-        subscriptionPlan: null,
+        subscriptionPlan: "legacy-gold",
         subscriptionEndsAt: null,
         trialEndsAt: null,
       },
