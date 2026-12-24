@@ -1,5 +1,6 @@
 import { Form } from "react-router";
 import { formatMoment } from "../../lib/purchasing/display";
+import { undeliveredUnits } from "../../lib/purchasing/order-page";
 import {
   canResumeReceipt,
   canReverseReceipt,
@@ -88,7 +89,7 @@ export function ReceiptsSection({
             {quantity(order.totals.receivedUnits)} of{" "}
             {quantity(order.totals.units)} units received
             {order.totals.remainingUnits > 0
-              ? `, ${quantity(order.totals.remainingUnits)} still to come.`
+              ? `, ${quantity(order.totals.remainingUnits)} ${undeliveredUnits(order) > 0 ? "not delivered" : "still to come"}.`
               : "."}
           </s-text>
           {receivable && (

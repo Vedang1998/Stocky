@@ -12,6 +12,7 @@ import {
   awaitsApproval,
   changedSinceSent,
   CONFIRMATIONS,
+  undeliveredUnits,
 } from "../../lib/purchasing/order-page";
 import {
   STATUS_LABELS,
@@ -288,6 +289,7 @@ export function OrderTotals({
   shopCurrency: string | null;
 }) {
   const { totals } = order;
+  const undelivered = undeliveredUnits(order);
   return (
     <s-stack direction="block" gap="small-200">
       <TotalRow
@@ -310,10 +312,16 @@ export function OrderTotals({
       />
       <s-divider />
       <TotalRow
-        label="Total"
+        label={undelivered > 0 ? "Total ordered" : "Total"}
         value={formatMoney(totals.totalAmount, order.currency)}
         strong
       />
+      {undelivered > 0 && (
+        <s-text color="subdued">
+          The value of everything ordered, including{" "}
+          {plural(undelivered, "unit", "units")} not delivered.
+        </s-text>
+      )}
       {totals.totalInShopCurrency !== null && shopCurrency && (
         <s-text color="subdued">
           About {formatMoney(totals.totalInShopCurrency, shopCurrency)} at the

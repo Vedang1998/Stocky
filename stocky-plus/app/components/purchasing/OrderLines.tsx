@@ -21,6 +21,7 @@ import {
   pageCount,
   pageOfLine,
 } from "../../lib/purchasing/line-pages";
+import { undeliveredUnits } from "../../lib/purchasing/order-page";
 import type { clientLoader } from "../../routes/app.purchase-orders_.$id_.sales";
 import type { LineStock } from "../../services/purchasing/line-insights.server";
 import type {
@@ -492,7 +493,10 @@ function LineNumbers({
           Available at all locations: {quantity(stock?.availableTotal ?? null)}
         </s-text>
         <s-text>
-          Still to come on this order: {quantity(line.remainingQty)}
+          {undeliveredUnits(order) > 0
+            ? "Not delivered on this order"
+            : "Still to come on this order"}
+          : {quantity(line.remainingQty)}
         </s-text>
         <s-text>
           Still to come here on other orders:{" "}
