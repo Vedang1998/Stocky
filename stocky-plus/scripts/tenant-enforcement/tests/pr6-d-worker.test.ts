@@ -5,9 +5,13 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PrismaClient } from "@prisma/client";
 import type { Job } from "bullmq";
-import { processWebhookJob } from "../../../app/jobs/workers/webhook-processor";
+import {
+  processCronJob,
+  processWebhookJob,
+} from "../../../app/jobs/workers/webhook-processor";
+import { readOrderHistoryState } from "../../../app/lib/order-facts/sync/history-state";
+import { createDurableJob, ingestAuthenticatedWebhook } from "../../../app/sync/intake.server";
 import { processOrderFactsWebhookJob } from "../../../app/lib/order-facts/sync";
-import { ingestAuthenticatedWebhook } from "../../../app/sync/intake.server";
 import { resetControlPlanePrismaForTests } from "../../../app/sync/control-plane-db.server";
 import {
   claimAttempt,
@@ -52,6 +56,7 @@ import {
   queryForShop,
   setupPr6DDatabase,
   standardStore,
+  type ListedOrder,
 } from "./pr6-d-pg-harness";
 import {
   moneyBag,
@@ -60,6 +65,9 @@ import {
 
 const adminState = vi.hoisted(() => ({
   stores: {} as Record<string, OrderStore>,
+  listed: [] as ListedOrder[],
+  down: false,
+  bulk: undefined as { pollStatus: string; objectCount: string } | undefined,
   nullOrderGids: new Set<string>(),
   blockedOrderReads: new Map<string, Promise<void>>(),
   orderReadWaiting: new Set<string>(),
@@ -93,8 +101,13 @@ vi.mock("../../../app/shopify.server", () => ({
               }),
             };
           }
+          if (adminState.down) throw new Error("Shopify is down");
           return createOrderFactsAdmin({
             stores: adminState.stores,
+            scopes: ["read_orders", "read_all_orders"],
+            listed: adminState.listed,
+            filterListedByQuery: true,
+            bulk: adminState.bulk,
           }).graphql(query, options);
         },
       },
@@ -130,6 +143,9 @@ describe("PR6-D real processWebhookJob frozen topics", () => {
 
   beforeEach(() => {
     adminState.stores = {};
+    adminState.listed = [];
+    adminState.down = false;
+    adminState.bulk = undefined;
     adminState.nullOrderGids.clear();
     adminState.blockedOrderReads.clear();
     adminState.orderReadWaiting.clear();
@@ -1382,5 +1398,213 @@ describe("PR6-D real processWebhookJob frozen topics", () => {
         await countSyncApplicationReceipts(shopAId, job.webhookDeliveryId ?? ""),
       ).toBe(0);
     }
+  });
+
+  describe("the order import jobs", () => {
+    /** Runs the job's next pass, as if it had made this many before. */
+    async function runImportPass(
+      jobId: string,
+      attempts: { attemptCount: number; maxAttempts: number },
+    ) {
+      const { state } = await prisma.durableJob.findUniqueOrThrow({ where: { id: jobId } });
+      await (state === "PENDING"
+        ? transitionToEnqueuedForTests(prisma, jobId)
+        : transitionRetryWaitToEnqueuedForTests(prisma, jobId));
+      const job = await prisma.durableJob.update({ where: { id: jobId }, data: attempts });
+      const sequence = (job.activeDispatchSequence ?? 0) + 1;
+      const dispatch = await prisma.jobDispatch.create({
+        data: {
+          shopId: job.shopId,
+          durableJobId: job.id,
+          dispatchSequence: sequence,
+          queueName: "stocky-cron",
+          queueJobId: formatQueueJobId(job.id, sequence),
+          state: "ENQUEUED",
+          payloadDigest: job.payloadDigest,
+          enqueuedAt: new Date(),
+        },
+      });
+      await prisma.durableJob.update({
+        where: { id: job.id },
+        data: { activeDispatchSequence: sequence },
+      });
+      const ids = {
+        durableJobId: job.id,
+        dispatchId: dispatch.id,
+        dispatchSequence: sequence,
+        queueJobId: dispatch.queueJobId,
+      };
+      const tenant = createTenantJobEnvelopeV3({
+        tenant: issueSyncDispatchAuthority({
+          shopId: job.shopId,
+          myshopifyDomain: SHOP_A_DOMAIN,
+          source: "verified_scheduler",
+          correlationId: job.correlationId,
+        }),
+        source: job.source as "order_facts_history" | "order_facts_sync",
+        payloadDigest: job.payloadDigest,
+        ...ids,
+      });
+      const failure = await processCronJob({
+        id: dispatch.queueJobId,
+        name: job.jobType,
+        data: { tenant, ...ids },
+      } as unknown as Job).then(
+        () => null,
+        (error: Error) => error.message,
+      );
+      return {
+        failure,
+        job: await prisma.durableJob.findUniqueOrThrow({ where: { id: jobId } }),
+        attempt: await prisma.jobAttempt.findFirstOrThrow({
+          where: { durableJobId: jobId },
+          orderBy: { attemptNumber: "desc" },
+        }),
+      };
+    }
+
+    /** Puts an order of this many days ago in Shopify. */
+    function placeOrder(legacyResourceId: string, daysAgo: number): string {
+      const day = new Date(Date.now() - daysAgo * 86_400_000).toISOString();
+      const gid = `gid://shopify/Order/${legacyResourceId}`;
+      const dates = { createdAt: day, updatedAt: day, processedAt: day };
+      adminState.stores[gid] = standardStore(gid, {
+        header: inWindowHeader({ id: gid, legacyResourceId, ...dates }),
+      });
+      adminState.listed.push({ id: gid, ...dates, cancelledAt: null });
+      return gid;
+    }
+
+    function createHistoryJob(key: string) {
+      return createDurableJob({
+        shopId: shopAId,
+        jobType: "order-facts-history",
+        source: "order_facts_history",
+        queueName: "stocky-cron",
+        payloadSchemaVersion: "order-facts-history-v1",
+        sanitizedPayload: { shopId: shopAId },
+        idempotencyKey: key,
+        correlationId: key,
+        maxAttempts: 25,
+      });
+    }
+
+    it("lets the history import outlast its attempts while it moves on, and keeps a steady wait after an error", async () => {
+      const gid = placeOrder("8100", 65);
+      const created = await createHistoryJob("d-w-history");
+
+      // Another job is reading the order: the pass comes back for it, on what
+      // would have been the job's last attempt.
+      const reader = await openOrderObservation(shopAId, gid);
+      const waiting = await runImportPass(created.id, {
+        attemptCount: 24,
+        maxAttempts: 25,
+      });
+      expect(waiting.failure).toBeNull();
+      expect(waiting.job).toMatchObject({
+        state: "RETRY_WAIT",
+        failureSummary: "order_history_orders_held_back",
+      });
+      await endOrderObservation(shopAId, reader);
+
+      adminState.down = true;
+      const later = { attemptCount: 2_000, maxAttempts: 2_010 };
+      const failed = await runImportPass(created.id, later);
+      expect(failed.failure).toBeTruthy();
+      expect(failed.job).toMatchObject({ state: "RETRY_WAIT", maxAttempts: 2_010 });
+      expect(failed.attempt.backoffMs).toBe(5 * 60_000);
+      adminState.down = false;
+
+      const done = await runImportPass(created.id, {
+        ...later,
+        attemptCount: 2_001,
+      });
+      expect(done.failure).toBeNull();
+      expect(done.job.state).toBe("SUCCEEDED");
+      expect(await factCount(gid)).toBe(1);
+      expect((await readOrderHistoryState(shopAId)).state).toMatchObject({
+        progress: "complete",
+      });
+    });
+
+    it("does not use up the first import's attempts while Shopify writes the export", async () => {
+      const created = await createDurableJob({
+        shopId: shopAId,
+        jobType: "order-facts-sync",
+        source: "order_facts_sync",
+        queueName: "stocky-cron",
+        payloadSchemaVersion: "order-facts-sync-v1",
+        sanitizedPayload: { shopId: shopAId },
+        idempotencyKey: "d-w-long-export",
+        correlationId: "d-w-long-export",
+        maxAttempts: 125,
+      });
+      adminState.bulk = { pollStatus: "RUNNING", objectCount: "1000" };
+      const waiting = await runImportPass(created.id, { attemptCount: 124, maxAttempts: 125 });
+      expect(waiting.failure).toBeNull();
+      expect(waiting.job).toMatchObject({
+        state: "RETRY_WAIT",
+        failureSummary: "bulk_status_RUNNING",
+        attemptCount: 125,
+        maxAttempts: 126,
+      });
+    });
+
+    it("finishes the history import after the worker died in the middle of a pass, with each order stored once", async () => {
+      await prisma.syncCursor.deleteMany({ where: { shopId: shopAId } });
+      const newer = placeOrder("8201", 65);
+      const older = placeOrder("8202", 70);
+      const created = await createHistoryJob("d-w-history-restart");
+
+      // The first worker stores the newer order and never comes back from
+      // reading the older one.
+      let answerDeadWorker: () => void = () => undefined;
+      adminState.blockedOrderReads.set(
+        older,
+        new Promise<void>((resolve) => {
+          answerDeadWorker = resolve;
+        }),
+      );
+      const deadPass = runImportPass(created.id, { attemptCount: 0, maxAttempts: 25 });
+      await vi.waitFor(
+        () => expect(adminState.orderReadWaiting.has(older)).toBe(true),
+        { timeout: 20_000 },
+      );
+      expect(await factCount(newer)).toBe(1);
+      expect(await factCount(older)).toBe(0);
+
+      const lapsed = new Date(Date.now() + 10 * 60_000);
+      expect(await recoverExpiredRunningAttempts({ now: lapsed })).toMatchObject({
+        recovered: 1,
+      });
+      adminState.blockedOrderReads.delete(older);
+
+      // The dead worker's hold on the order outlives it by up to a minute, so
+      // the next pass comes back after that.
+      const waiting = await runImportPass(created.id, { attemptCount: 1, maxAttempts: 25 });
+      expect(waiting.job).toMatchObject({
+        state: "RETRY_WAIT",
+        failureSummary: "order_history_orders_held_back",
+      });
+      await queryForShop(
+        shopAId,
+        `UPDATE "OrderFactObservationInFlight" SET "lifecycleState" = 'ABANDONED'
+          WHERE "shopifyGid" = $1 AND "lifecycleState" = 'ACTIVE'`,
+        [older],
+      );
+
+      const done = await runImportPass(created.id, { attemptCount: 2, maxAttempts: 25 });
+      expect(done.failure).toBeNull();
+      expect(done.job.state).toBe("SUCCEEDED");
+
+      // The first worker was only slow: what it reports now changes nothing.
+      answerDeadWorker();
+      expect((await deadPass).job.state).toBe("SUCCEEDED");
+      expect(await factCount(newer)).toBe(1);
+      expect(await factCount(older)).toBe(1);
+      expect((await readOrderHistoryState(shopAId)).state).toMatchObject({
+        progress: "complete",
+      });
+    });
   });
 });

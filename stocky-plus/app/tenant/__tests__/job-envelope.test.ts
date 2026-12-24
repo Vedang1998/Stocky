@@ -112,7 +112,7 @@ describe("tenant job envelope v1 integrity (PR 2 C-03)", () => {
 
   it("changed source is denied", async () => {
     await expect(
-      resolveTenantJobContext(tamper("source", "abc_analysis")),
+      resolveTenantJobContext(tamper("source", "order_facts_sync")),
     ).rejects.toMatchObject({ code: "envelope_signature_invalid" });
   });
 
@@ -247,9 +247,23 @@ describe("tenant job envelope v1 integrity (PR 2 C-03)", () => {
     const env = createTenantJobEnvelope(authA(), "catalog_sync");
     await expect(
       resolveTenantJobContext(env, {
-        expectedJobNameOrTopic: "abc-analysis-shop",
+        expectedJobNameOrTopic: "order-facts-sync",
       }),
     ).rejects.toMatchObject({ code: "envelope_source_job_mismatch" });
+  });
+
+  it("the retired ABC job has no approved source or job mapping", async () => {
+    for (const source of ["abc_analysis", "weekly_abc_analysis"]) {
+      expect(() => createTenantJobEnvelope(authA(), source as never)).toThrow(
+        TenantAuthorityError,
+      );
+    }
+    const env = createTenantJobEnvelope(authA(), "catalog_sync");
+    for (const name of ["abc-analysis-shop", "abc-analysis"]) {
+      await expect(
+        resolveTenantJobContext(env, { expectedJobNameOrTopic: name }),
+      ).rejects.toMatchObject({ code: "envelope_source_job_mismatch" });
+    }
   });
 
   it("webhook-topic/source mismatch is denied", async () => {

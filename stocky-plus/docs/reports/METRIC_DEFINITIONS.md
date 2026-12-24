@@ -97,8 +97,10 @@ price by division (PO-11).
 ## 5. Coverage
 
 `historyStartLocalDate` is the first shop-local day the stored facts can speak
-for: the earlier of the first stored non-test order and the start of the order
-history window at install (60 days before `Shop.createdAt`).
+for: the day the history import has read back to (`ORDER_HISTORY_IMPORT.md`),
+or 60 days before the shop's last install until that import has run. Stored
+orders from before that day do not move it, because their days may be
+incomplete.
 
 `startsBeforeCoverage` is true when a report's range begins before that day.
 The report must then say the early part of the range is incomplete rather than

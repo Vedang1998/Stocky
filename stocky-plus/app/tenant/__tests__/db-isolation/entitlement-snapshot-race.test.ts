@@ -6,7 +6,10 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { PrismaClient } from "@prisma/client";
-import { persistEntitlementSnapshot } from "../../../billing/entitlements.server";
+import {
+  persistEntitlementSnapshot,
+  shopHadPlan,
+} from "../../../billing/entitlements.server";
 import type { EntitlementSnapshot } from "../../../billing/entitlements";
 import { issueTenantAuthority } from "../../authority.server";
 import { createTenantDb } from "../../tenant-db.server";
@@ -108,6 +111,8 @@ describe("stored plan snapshot under concurrent requests", () => {
 
     expect(rejections(results)).toEqual([]);
     expect(await stored(dbA())).toEqual(cancelled);
+    // Home tells an ended plan from a shop that never chose one.
+    expect(await shopHadPlan(dbA())).toBe(true);
   });
 
   it("leaves the other shop's plan as it was", async () => {
@@ -117,5 +122,6 @@ describe("stored plan snapshot under concurrent requests", () => {
       subscriptionEndsAt: null,
       trialEndsAt: null,
     });
+    expect(await shopHadPlan(dbB())).toBe(false);
   });
 });

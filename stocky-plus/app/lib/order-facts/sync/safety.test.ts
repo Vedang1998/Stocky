@@ -87,6 +87,9 @@ describe("PR6-D safety and coherent registration", () => {
     expect(executionStrategyForJobType("order-facts-reconcile")).toBe(
       "REBUILDABLE_IDEMPOTENT",
     );
+    expect(executionStrategyForJobType("order-facts-history")).toBe(
+      "REBUILDABLE_IDEMPOTENT",
+    );
     expect(executionStrategyForJobType("webhook:orders/edited")).toBe(
       "ATOMIC_APPLICATION_RECEIPT",
     );

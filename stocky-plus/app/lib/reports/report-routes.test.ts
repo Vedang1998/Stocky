@@ -21,6 +21,9 @@ vi.mock("./registry.server", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./registry.server")>()),
   loadReportContext,
 }));
+vi.mock("../order-facts/sync/history-state", () => ({
+  readOrderHistoryState: vi.fn(async () => ({ state: null })),
+}));
 
 import { loader as pageLoader } from "../../routes/app.reports.$reportId";
 import { loader as exportLoader } from "../../routes/app.reports.$reportId_.export";

@@ -11,14 +11,16 @@ import {
 import type { PrismaClient } from "@prisma/client";
 import type { CatalogAdminReadClient } from "../../../app/lib/catalog-facts/admin-read";
 import {
-  BULK_POLL_MAX_ATTEMPTS,
-  BULK_POLL_MAX_INTERVAL_MS,
   BULK_POLL_WALL_CLOCK_MAX_MS,
   runCatalogFactsSyncStep,
   runInventoryStateReconcileStep,
   WEBHOOK_PREFERENCE_MS,
   type CatalogSyncStepResult,
 } from "../../../app/jobs/workers/catalog-facts/catalog-sync";
+import {
+  BULK_POLL_MAX_ATTEMPTS,
+  BULK_POLL_MAX_INTERVAL_MS,
+} from "../../../app/lib/catalog-facts/ingest/checkpoint";
 import {
   catalogProductJsonl,
   eightQuantities,

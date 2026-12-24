@@ -2,11 +2,8 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { executionStrategyForJobType } from "../../../sync/execution-strategy.server";
-import {
-  BULK_POLL_INTERVAL_MS,
-  BULK_POLL_MAX_ATTEMPTS,
-  BULK_POLL_WALL_CLOCK_MAX_MS,
-} from "../../../jobs/workers/catalog-facts/catalog-sync";
+import { BULK_POLL_WALL_CLOCK_MAX_MS } from "../../../jobs/workers/catalog-facts/catalog-sync";
+import { BULK_POLL_INTERVAL_MS, BULK_POLL_MAX_ATTEMPTS } from "./checkpoint";
 
 const APP = path.resolve(process.cwd(), "app");
 const source = (relative: string) =>

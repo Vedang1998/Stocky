@@ -10,29 +10,38 @@ import { ORDER_FACTS_BULK_SUBMITTER_MODULE } from "./constants";
 import { fingerprintBulkQuery } from "../../catalog-facts/ingest/bulk-operation-recovery";
 
 describe("PR6-D bulk A/B/C policy", () => {
-  it("sends Shopify the one query that passes the schema and bulk rules", async () => {
+  it("asks for the recent orders only, with a query that passes the schema and bulk rules", async () => {
     const sent: unknown[] = [];
-    const submitted = await submitOrderFactsBulkA({
-      async graphql(_mutation, options) {
-        sent.push(options?.variables?.query);
-        return Response.json({
-          data: {
-            bulkOperationRunQuery: {
-              bulkOperation: {
-                id: "gid://shopify/BulkOperation/1",
-                status: "CREATED",
+    const submitted = await submitOrderFactsBulkA(
+      {
+        async graphql(_mutation, options) {
+          sent.push(options?.variables?.query);
+          return Response.json({
+            data: {
+              bulkOperationRunQuery: {
+                bulkOperation: {
+                  id: "gid://shopify/BulkOperation/1",
+                  status: "CREATED",
+                },
+                userErrors: [],
               },
-              userErrors: [],
             },
-          },
-        });
+          });
+        },
       },
-    });
+      new Date("2026-12-23T10:00:00Z"),
+    );
     expect(submitted).toEqual({
       id: "gid://shopify/BulkOperation/1",
       status: "CREATED",
     });
-    expect(sent).toHaveLength(1);
+    expect(sent).toEqual([
+      ORDER_FACTS_D_BULK_A_ORDERS_LINES.replace(
+        "orders {",
+        `orders(query: "processed_at:>='2026-10-22T10:00:00.000Z'") {`,
+      ),
+    ]);
+    expect(sent[0]).not.toBe(ORDER_FACTS_D_BULK_A_ORDERS_LINES);
     expect(orderFactsBulkProblems(String(sent[0]))).toEqual([]);
   });
 

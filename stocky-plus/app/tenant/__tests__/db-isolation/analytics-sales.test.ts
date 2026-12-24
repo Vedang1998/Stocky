@@ -4,6 +4,7 @@
  */
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { PrismaClient } from "@prisma/client";
+import { saveOrderHistoryState } from "../../../lib/order-facts/sync/history-state";
 import { loadActivitySummary } from "../../../lib/analytics/activity-summary.server";
 import { loadAbcParityRun } from "../../../lib/analytics/abc-parity.server";
 import { loadCatalogVariants } from "../../../lib/analytics/catalog.server";
@@ -572,6 +573,48 @@ describe("reports analytics over canonical facts (RLS enforced)", () => {
     expect(historyB.events.map((e) => [e.orderGid, e.units])).toEqual([
       ["gid://shopify/Order/1", 500],
     ]);
+  });
+
+  it("counts only the days the history import has read through", async () => {
+    const load = async () =>
+      (
+        await loadSalesHistory(dbA, {
+          startLocalDate: "2026-07-01",
+          endLocalDate: "2026-10-19",
+          timeZone: TZ,
+          reportCurrency: "USD",
+          installedAt: new Date("2026-08-01T00:00:00Z"),
+        })
+      ).coverage;
+    const state = {
+      installedAt: "2026-08-01T00:00:00.000Z",
+      timeZone: TZ,
+      progress: "filling" as const,
+      // Orders from 09-01 on are stored, but the days before 09-15 are not
+      // all in yet.
+      from: "2026-09-15",
+      target: "2024-08-01",
+      after: null,
+      tries: 0,
+    };
+    try {
+      await saveOrderHistoryState(shopAId, state);
+      expect(await load()).toMatchObject({
+        earliestOrderLocalDate: "2026-09-01",
+        historyStartLocalDate: "2026-09-15",
+        startsBeforeCoverage: true,
+      });
+      await saveOrderHistoryState(shopAId, { ...state, from: "2024-08-01", progress: "complete" });
+      expect(await load()).toMatchObject({
+        historyStartLocalDate: "2024-08-01",
+        startsBeforeCoverage: false,
+      });
+      // One from before the shop's last install says nothing.
+      await saveOrderHistoryState(shopAId, { ...state, installedAt: "2025-01-01T00:00:00.000Z" });
+      expect((await load()).historyStartLocalDate).toBe("2026-06-01");
+    } finally {
+      await migrationPrisma.syncCursor.deleteMany({ where: { shopId: shopAId } });
+    }
   });
 
   it("counts units sold in the last 30, 60 and 90 days for this shop only", async () => {
@@ -1680,21 +1723,16 @@ describe("reports analytics over canonical facts (RLS enforced)", () => {
       });
 
       it("scans the stock days once per pair of days, then remembers the count", async () => {
+        // Stock levels are read in pages, each in a transaction of its own.
         let scans = 0;
         const counting = new Proxy(dbA, {
           get(target, property, receiver) {
-            const value = Reflect.get(target, property, receiver);
-            if (property !== "dailyStockLevel") return value;
-            return new Proxy(value as object, {
-              get(model, method) {
-                const member = Reflect.get(model, method) as unknown;
-                if (method !== "groupBy" || typeof member !== "function") return member;
-                return (...args: unknown[]) => {
-                  scans += 1;
-                  return (member as (...a: unknown[]) => unknown).apply(model, args);
-                };
-              },
-            });
+            const value = Reflect.get(target, property, receiver) as unknown;
+            if (property !== "$transaction" || typeof value !== "function") return value;
+            return (...args: unknown[]) => {
+              scans += 1;
+              return (value as (...a: unknown[]) => unknown).apply(target, args);
+            };
           },
         });
         forgetBackInStockForTests();
@@ -2044,6 +2082,10 @@ describe("reports analytics over canonical facts (RLS enforced)", () => {
         levels: Array<{ onHand: number | null; location: string }>,
         variantGid = VARIANT_OLD,
       ) {
+        // A full-copy day as the capture stores it, with the day's totals.
+        const reported = levels.flatMap((level) =>
+          level.onHand === null ? [] : [level.onHand],
+        );
         await migrationPrisma.dailyStockSnapshot.create({
           data: {
             shopId,
@@ -2052,6 +2094,12 @@ describe("reports analytics over canonical facts (RLS enforced)", () => {
             dayEndedAt: new Date(`${localDate}T12:00:00Z`),
             capturedAt: new Date(`${localDate}T14:00:00Z`),
             levelCount: levels.length,
+            rowCount: levels.length,
+            onHandTotal:
+              reported.length === 0
+                ? null
+                : BigInt(reported.reduce((sum, onHand) => sum + onHand, 0)),
+            unreportedLevelCount: levels.length - reported.length,
           },
         });
         for (const level of levels) {
