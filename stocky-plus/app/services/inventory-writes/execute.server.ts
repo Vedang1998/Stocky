@@ -4,6 +4,7 @@ import {
   type InventoryWriteCapability,
 } from "../../lib/feature-flags.server";
 import type { TenantDb } from "../../tenant/tenant-db.server";
+import { updateTogether } from "../../tenant/update-together.server";
 import type { AdminGraphQLClient } from "../shopify-gql.server";
 import { InventoryOperationNotFoundError } from "./errors";
 import { getInventoryOperationResult } from "./ledger.server";
@@ -302,9 +303,10 @@ export async function executeInventoryOperation(
             c.quantityAfterChange,
           ]),
         );
-        for (const line of batch.lines) {
-          await tx.inventoryOperationLine.update({
-            where: { id: line.id },
+        await updateTogether(
+          tx.inventoryOperationLine,
+          batch.lines.map((line) => ({
+            id: line.id,
             data: {
               status: "APPLIED",
               appliedAt: now,
@@ -318,8 +320,8 @@ export async function executeInventoryOperation(
               errorCode: null,
               errorMessage: null,
             },
-          });
-        }
+          })),
+        );
         return true;
       }
 

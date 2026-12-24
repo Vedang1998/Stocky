@@ -1,4 +1,5 @@
 import type { TenantDb } from "../../tenant/tenant-db.server";
+import { updateTogether } from "../../tenant/update-together.server";
 import type { AdminGraphQLClient } from "../shopify-gql.server";
 import {
   describeLineProblems,
@@ -394,17 +395,18 @@ async function countInOutstanding(
     select: LINE_QUANTITIES_SELECT,
     orderBy: { id: "asc" },
   })) as LockedLine[];
-  let units = 0;
-  for (const line of lines) {
-    const open = transferOutstandingQuantity(line);
-    if (open <= 0) continue;
-    await tx.transferLineItem.update({
-      where: { id: line.id },
-      data: { pendingReceiveQty: line.pendingReceiveQty + open },
-    });
-    units += open;
-  }
-  return units;
+  const open = lines.flatMap((line) => {
+    const units = transferOutstandingQuantity(line);
+    return units > 0 ? [{ line, units }] : [];
+  });
+  await updateTogether(
+    tx.transferLineItem,
+    open.map(({ line, units }) => ({
+      id: line.id,
+      data: { pendingReceiveQty: line.pendingReceiveQty + units },
+    })),
+  );
+  return open.reduce((sum, { units }) => sum + units, 0);
 }
 
 export type PostReceiptResult =
@@ -522,18 +524,20 @@ export async function postTransferReceipt(
     if (!current || !rebuilt || !rebuilt.ok) return "changed" as const;
     if (!(await isSettled(tx, rebuilt.document))) return "changed" as const;
 
-    let receivedUnits = 0;
-    for (const line of current.lineItems) {
-      if (line.pendingReceiveQty === 0) continue;
-      receivedUnits += line.pendingReceiveQty;
-      await tx.transferLineItem.update({
-        where: { id: line.id },
+    const counted = current.lineItems.filter(
+      (line) => line.pendingReceiveQty !== 0,
+    );
+    await updateTogether(
+      tx.transferLineItem,
+      counted.map((line) => ({
+        id: line.id,
         data: {
           receivedQty: line.receivedQty + line.pendingReceiveQty,
           pendingReceiveQty: 0,
         },
-      });
-    }
+      })),
+    );
+    const receivedUnits = countedIn(counted);
     // Counted-in units are now received, so what is missing is unchanged.
     // Units that have not shipped yet keep the transfer open for them.
     const completed =
@@ -717,19 +721,25 @@ export async function closeTransfer(
     ) {
       return "changed" as const;
     }
-    for (const line of current.lineItems) {
-      const back = returning ? returning(line) : 0;
-      // Nothing more ships once the transfer is closed, so units picked for
-      // a next shipment are no longer picked for anything.
-      const picked = current.shipsInParts
-        ? (line.shippedQty ?? line.pickedQty)
-        : line.pickedQty;
-      if (back === 0 && picked === line.pickedQty) continue;
-      await tx.transferLineItem.update({
-        where: { id: line.id },
-        data: { returnedQty: line.returnedQty + back, pickedQty: picked },
-      });
-    }
+    await updateTogether(
+      tx.transferLineItem,
+      current.lineItems.flatMap((line) => {
+        const back = returning ? returning(line) : 0;
+        // Nothing more ships once the transfer is closed, so units picked for
+        // a next shipment are no longer picked for anything.
+        const pickedQty = current.shipsInParts
+          ? (line.shippedQty ?? line.pickedQty)
+          : line.pickedQty;
+        return back === 0 && pickedQty === line.pickedQty
+          ? []
+          : [
+              {
+                id: line.id,
+                data: { returnedQty: line.returnedQty + back, pickedQty },
+              },
+            ];
+      }),
+    );
     await tx.transferOrder.update({
       where: { id: transfer.id },
       data: {
