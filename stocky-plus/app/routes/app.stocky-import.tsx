@@ -4,10 +4,14 @@ import type {
   HeadersFunction,
   LoaderFunctionArgs,
 } from "react-router";
-import { useFetcher, useLoaderData } from "react-router";
+import { isRouteErrorResponse, useFetcher, useLoaderData, useRouteError } from "react-router";
 import { boundary } from "@shopify/shopify-app-react-router/server";
-import { requireActivePlanSnapshot } from "../billing/entitlements.server";
+import { describeFailure, requireActivePlanSnapshot } from "../billing/entitlements.server";
 import { PlanRequiredBanner } from "../components/PlanRequiredBanner";
+import { RouteErrorPage } from "../components/RouteErrorPage";
+import { toCsv } from "../lib/csv.server";
+import { describeRouteError, isShopifyAuthFlowResponse } from "../lib/route-error";
+import { saveBlob } from "../lib/save-blob";
 import { readPlanAccess } from "../services/inventory-writes/plan-access.server";
 import { readShopProfile } from "../services/purchasing/shop-profile.server";
 import { requireUploadContext } from "../services/purchasing/upload-context.server";
@@ -32,6 +36,8 @@ import {
 import { requireAdminTenant } from "../tenant/require-admin-tenant.server";
 
 const SHOWN_PROBLEMS = 20;
+/** Most notes in the list to download; one line of a file can have several. */
+const MAX_LISTED_PROBLEMS = 10_000;
 const MAX_FORM_BYTES = MAX_STOCKY_EXPORT_BYTES + 100_000;
 const TOO_LARGE = `The file is larger than ${MAX_STOCKY_EXPORT_BYTES / 1_000_000} MB.`;
 const SHOP_CURRENCY_UNKNOWN =
@@ -50,8 +56,10 @@ type ImportResult =
       counts: Omit<StockyImportCounts, "problems">;
       problems: Array<{ where: string; message: string }>;
       problemCount: number;
+      /** Every note as CSV, when the page does not show them all. */
+      problemList: string | null;
     }
-  | { ok: false; message: string };
+  | { ok: false; message: string; stopped?: boolean };
 
 /** `waitMs`: how long before this shop can send a file again. */
 type ActionResult = ImportResult & { waitMs: number };
@@ -63,6 +71,9 @@ const WAITING =
   "Each Stocky upload makes this store wait twice as long as ProPo spent on it, so other stores get a turn. Nothing was imported.";
 
 const TIMED_OUT = `The upload took longer than ${UPLOAD_DEADLINE_MS / 1000} seconds, so nothing was imported. Use a faster connection if you can.`;
+
+const STOPPED =
+  "Something went wrong before the import was finished. What was already added stays in ProPo. Import the same file again: it adds what is missing, and nothing twice. If it stops again, contact support.";
 
 export const action = async ({ request }: ActionFunctionArgs): Promise<ActionResult> => {
   // Signed in once, first, from the request's headers alone: no body is read
@@ -116,10 +127,18 @@ async function readAndImport(
     const { currencyCode: shopCurrency } = await readShopProfile(context.admin);
     // Costs of suppliers in the store's currency need to know which it is.
     if (!shopCurrency) return { ok: false, message: SHOP_CURRENCY_UNKNOWN };
-    const { problems, ...counts } =
-      intent === "import"
-        ? await applyStockyImport(context.db, context.actor, data, shopCurrency)
-        : await previewStockyImport(context.db, data, shopCurrency);
+    let outcome: StockyImportCounts;
+    if (intent === "check") {
+      outcome = await previewStockyImport(context.db, data, shopCurrency);
+    } else {
+      try {
+        outcome = await applyStockyImport(context.db, context.actor, data, shopCurrency);
+      } catch (error) {
+        console.error("[stocky-import] stopped before it was finished:", describeFailure(error));
+        return { ok: false, message: STOPPED, stopped: true };
+      }
+    }
+    const { problems, ...counts } = outcome;
     return {
       ok: true,
       intent,
@@ -129,11 +148,21 @@ async function readAndImport(
         message: problem.message,
       })),
       problemCount: problems.length,
+      problemList: problems.length > SHOWN_PROBLEMS ? problemsCsv(problems) : null,
     };
   } catch (error) {
     if (error instanceof StockyExportError) return { ok: false, message: error.message };
     throw error;
   }
+}
+
+function problemsCsv(problems: StockyImportCounts["problems"]): string {
+  return toCsv(
+    ["File", "Line", "Note"],
+    problems
+      .slice(0, MAX_LISTED_PROBLEMS)
+      .map((problem) => [problem.file, problem.line > 0 ? problem.line : null, problem.message]),
+  );
 }
 
 function plural(count: number, one: string, many: string): string {
@@ -149,7 +178,7 @@ function Summary({ result }: { result: Extract<ActionResult, { ok: true }> }) {
         ? ` (${counts.suppliers.archived.toLocaleString("en-US")} hidden in Stocky, so archived)`
         : ""
     }.`,
-    `${plural(counts.suppliers.reused, "supplier", "suppliers")} already in ProPo by name ${
+    `${plural(counts.suppliers.reused, "supplier", "suppliers")} already in ProPo ${
       will ? "will be kept as they are" : "kept as they are"
     }.`,
     `${plural(counts.supplierProducts.added, "supplier product", "supplier products")} ${
@@ -161,7 +190,7 @@ function Summary({ result }: { result: Extract<ActionResult, { ok: true }> }) {
       counts.purchaseOrders.open > 0
         ? ` (${counts.purchaseOrders.open.toLocaleString("en-US")} still open, counted as incoming stock)`
         : ""
-    }; ${counts.purchaseOrders.alreadyImported.toLocaleString("en-US")} already imported.`,
+    }; ${counts.purchaseOrders.alreadyImported.toLocaleString("en-US")} already imported and kept as they are.`,
     `${plural(counts.averageCosts.set, "variant", "variants")} ${
       will ? "will start" : "started"
     } from Stocky's average cost; ${counts.averageCosts.alreadySet.toLocaleString("en-US")} already had an average in ProPo, kept as it is.`,
@@ -222,6 +251,27 @@ function Summary({ result }: { result: Extract<ActionResult, { ok: true }> }) {
         </s-unordered-list>
       </s-stack>
     </s-banner>
+  );
+}
+
+/** The notes the page does not show, as a file to go through. */
+function MoreNotes({ result, list }: { result: Extract<ActionResult, { ok: true }>; list: string }) {
+  const more = result.problemCount - result.problems.length;
+  return (
+    <s-stack direction="block" gap="small-200" alignItems="start">
+      <s-text color="subdued">
+        And {more.toLocaleString("en-US")} more.
+        {result.problemCount > MAX_LISTED_PROBLEMS &&
+          ` The list holds the first ${MAX_LISTED_PROBLEMS.toLocaleString("en-US")}.`}
+      </s-text>
+      <s-button
+        onClick={() =>
+          saveBlob(new Blob([list], { type: "text/csv;charset=utf-8" }), "stocky-import-notes.csv")
+        }
+      >
+        Download the list
+      </s-button>
+    </s-stack>
   );
 }
 
@@ -338,7 +388,10 @@ export default function StockyImport() {
         </s-stack>
       </s-section>
       {result && !result.ok && (
-        <s-banner tone="critical" heading="The file was not imported">
+        <s-banner
+          tone="critical"
+          heading={result.stopped ? "The import stopped partway" : "The file was not imported"}
+        >
           {result.message}
         </s-banner>
       )}
@@ -350,7 +403,7 @@ export default function StockyImport() {
               <s-stack direction="block" gap="small-200">
                 <s-heading>
                   {plural(result.problemCount, "note", "notes")} on what{" "}
-                  {result.intent === "check" ? "will be" : "was"} left out
+                  {result.intent === "check" ? "will be" : "was"} left out or changed
                 </s-heading>
                 <s-unordered-list>
                   {result.problems.map((problem, index) => (
@@ -359,17 +412,33 @@ export default function StockyImport() {
                     </s-list-item>
                   ))}
                 </s-unordered-list>
-                {result.problemCount > result.problems.length && (
-                  <s-text color="subdued">
-                    And {(result.problemCount - result.problems.length).toLocaleString("en-US")} more.
-                  </s-text>
-                )}
+                {result.problemList !== null && <MoreNotes result={result} list={result.problemList} />}
               </s-stack>
             )}
           </s-stack>
         </s-section>
       )}
     </s-page>
+  );
+}
+
+/** As the app's own, but says what a broken connection means for an import. */
+export function ErrorBoundary() {
+  const error = useRouteError();
+  if (isShopifyAuthFlowResponse(error)) return boundary.error(error);
+  return (
+    <RouteErrorPage
+      view={
+        isRouteErrorResponse(error)
+          ? describeRouteError(error)
+          : {
+              status: 500,
+              title: "Something went wrong",
+              message:
+                "If an import was running, part of it may already be in ProPo. Open this page again and import the same file: it adds what is missing, and nothing twice.",
+            }
+      }
+    />
   );
 }
 
