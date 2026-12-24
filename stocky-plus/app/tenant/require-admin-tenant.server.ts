@@ -50,7 +50,7 @@ export type RequireAdminTenantInput = {
   request: Request;
   params?: Record<string, string | undefined>;
   authenticateAdmin?: AuthenticateAdmin;
-  /** How long to wait for a reinstall's afterAuth hook; tests shorten it. */
+  /** How long to wait for an install's afterAuth hook; tests shorten it. */
   reinstallWait?: { timeoutMs: number; pollMs: number };
   /** A larger multipart body ceiling for a file-upload route (see ClientShopHintLimits). */
   maxMultipartBytes?: number;
@@ -97,6 +97,26 @@ async function waitForReinstall(
 }
 
 /**
+ * On a first install the same loaders race the hook before the shop has a
+ * row at all (#487): the Shopify library runs the hook for one of them and
+ * lets the others go on. They wait here instead of answering an error page.
+ */
+async function waitForFirstInstall(
+  domain: string,
+  wait: { timeoutMs: number; pollMs: number },
+) {
+  const deadline = Date.now() + wait.timeoutMs;
+  while (Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, wait.pollMs));
+    const shop = await resolveCanonicalShopByDomain(domain, {
+      withProcessingState: true,
+    });
+    if (shop) return shop;
+  }
+  return null;
+}
+
+/**
  * A page that went on with the shop still disabled would show an empty store
  * and fail on its first write (TEN-02), so the request stops with a 503 that
  * the error page shows as "reload in a moment".
@@ -131,9 +151,11 @@ export async function requireAdminTenant(
       : undefined;
 
   const normalizedDomain = normalizeVerifiedShopifyDomain(session.shop);
-  const found = await resolveCanonicalShopByDomain(normalizedDomain, {
-    withProcessingState: true,
-  });
+  const wait = input.reinstallWait ?? REINSTALL_WAIT;
+  const found =
+    (await resolveCanonicalShopByDomain(normalizedDomain, {
+      withProcessingState: true,
+    })) ?? (await waitForFirstInstall(normalizedDomain, wait));
   if (!found) {
     throw new TenantAuthorityError(
       "canonical_shop_missing",
@@ -152,10 +174,7 @@ export async function requireAdminTenant(
     found.processingEnabled === false &&
     found.processingDisabledReason === "UNINSTALLED"
   ) {
-    const enabled = await waitForReinstall(
-      shop,
-      input.reinstallWait ?? REINSTALL_WAIT,
-    );
+    const enabled = await waitForReinstall(shop, wait);
     if (!enabled) throw reinstallPending();
   }
 
