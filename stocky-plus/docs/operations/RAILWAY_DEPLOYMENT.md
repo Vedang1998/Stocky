@@ -1,6 +1,6 @@
 # Deploying ProPo on Railway
 
-How the production host is laid out and how a deploy is run. The app has been deployed twice, both on 2026-12-23 (see "Deploy record"); `https://app.propohq.com/` serves it. No store is installed, and merchants cannot reach it until the app configuration is deployed (see "Not done by this page"). The Railway project holds the `web`, `worker` and `release` services with the settings and variables below, beside PostgreSQL and Redis. A deploy needs the owner's approval each time until he says otherwise.
+How the production host is laid out and how a deploy is run. The app has been deployed twice, both on 2026-12-23, and redeployed once since (see "Deploy record"); `https://app.propohq.com/` serves it. No store is installed, and merchants cannot reach it until the app configuration is deployed (see "Not done by this page"). The Railway project holds the `web`, `worker` and `release` services with the settings and variables below, beside PostgreSQL and Redis. A deploy needs the owner's approval each time until he says otherwise.
 
 Railway reads none of this from the repository. Its `railway.json` / `railway.toml` support is deprecated and new services cannot use it, so the settings below are entered on each service (dashboard or the Railway connector) and this page is the record of them. Change the page in the same pull request as any change to how the app is started or released.
 
@@ -10,8 +10,8 @@ All in one project and one environment (`production`), in the region of the data
 
 | Service | Built from | Start command | Settings |
 |---|---|---|---|
-| `web` | `Dockerfile` | `npm run start` (the image default; never anything else, issue #107) | Public domain `app.propohq.com`. Healthcheck path `/` (a static page that needs no database). Restart on failure. Static outbound IPs on (not yet, see "Outbound IPs and the Shopify allowlist"). |
-| `worker` | `Dockerfile` | `npm run worker` | No public domain. One replica only (`STOCKY_DISPATCHER_PROCESS_COUNT=1`, see "One worker"). Restart on failure. Static outbound IPs on (not yet). |
+| `web` | `Dockerfile` | `npm run start` (the image default; never anything else, issue #107) | Public domain `app.propohq.com`. Healthcheck path `/` (a static page that needs no database). Restart on failure. Static outbound IPs on (see "Outbound IPs and the Shopify allowlist"). |
+| `worker` | `Dockerfile` | `npm run worker` | No public domain. One replica only (`STOCKY_DISPATCHER_PROCESS_COUNT=1`, see "One worker"). Restart on failure. Static outbound IPs on. |
 | `release` | `Dockerfile.release` | `npm run release` (the image default) | No public domain. Restart policy Never: it runs once per deploy and exits. |
 | `Postgres` | Railway PostgreSQL 18 template | | Volume with daily backups. No public TCP proxy. |
 | `Redis` | Railway Redis template | | Volume. No public TCP proxy. |
@@ -123,7 +123,7 @@ With the second way the site showed the one-line page for 21 minutes on 2026-12-
 
 ### One worker
 
-`worker` runs as one replica, always. The connection pools are sized for one worker process (see "Connection pools"), and `STOCKY_DISPATCHER_PROCESS_COUNT=1` tells the dispatcher the same. Railway starts a new deployment before it stops the old one, so redeploying `worker` in place runs two workers for a few seconds; the deploy order above does not, because the worker is stopped first. Stop the worker only as part of a deploy. No store is installed yet, so no job can be running when it stops; once stores are installed, a job cut off by a stop is taken back by the next worker when its 60-second lease has run out (the expired-attempt recovery that came with #366).
+`worker` runs as one replica, always. The connection pools are sized for one worker process (see "Connection pools"), and `STOCKY_DISPATCHER_PROCESS_COUNT=1` tells the dispatcher the same. Railway starts a new deployment before it stops the old one, so redeploying `worker` in place runs two workers for a few seconds; the deploy order above does not, because the worker is stopped first. To redeploy the worker alone, with no release (a changed variable or setting), stop it with the stand-in start command first, wait until the old deployment shows as removed, then put `npm run worker` back and deploy; on 2026-12-24 that left the app without a worker for about four minutes. `web` may be redeployed in place: two web processes for a few seconds fit the connection budget. Stop the worker only as part of a deploy. No store is installed yet, so no job can be running when it stops; once stores are installed, a job cut off by a stop is taken back by the next worker when its 60-second lease has run out (the expired-attempt recovery that came with #366).
 
 The first deploy is the same without step 1. Before it: the variables above are set, and `app.propohq.com` is registered on `web` and its DNS record is in place.
 
@@ -150,7 +150,9 @@ Deploy notes that say "run `tenant:enforcement:apply` and `sync:roles:provision`
 | 2026-12-23 | `cfbb375` (#378) | 11:53:50, 13 steps | 12:03:04 | 12:09:46 | `/` 200, `/auth/login` 200, `/app` 410 to `curl`, certificate valid |
 | 2026-12-23 | `3e216f1` (#383, with the catalog sync change #366) | 16:57:17, 13 steps | 17:04:28 | 17:09:35 | the same |
 
-Both ran with one worker replica and every `FEATURE_*` value `false`. The first had nothing to stop. The second stopped `web` and `worker` with the stand-in start commands at 16:48; its commit adds no migration. `/app` answers 410 to a command-line client and 200 to a browser (measured after the second deploy): the app turns away what it takes for a bot. During the first release the PostgreSQL log showed 29 notices about role membership, the same as in the rehearsal, and no password.
+On 2026-12-24 both services were deployed once more at `3e216f1`, without a release because nothing in the database changes, so that they send from their static outbound addresses: `worker` was stopped with its stand-in start command (the app's worker gone at 02:47:13), then started again (`Workers running` at 02:51:27), and `web` was redeployed in place and served throughout. Checked from outside at 02:56: the same three answers.
+
+All of these ran with one worker replica and every `FEATURE_*` value `false`. The first had nothing to stop. The second stopped `web` and `worker` with the stand-in start commands at 16:48; its commit adds no migration. `/app` answers 410 to a command-line client and 200 to a browser (measured after the second deploy): the app turns away what it takes for a bot. During the first release the PostgreSQL log showed 29 notices about role membership, the same as in the rehearsal, and no password.
 
 ### Seen in a deploy and expected
 
@@ -246,7 +248,7 @@ owner_setup_done|f|t|f|f|f|t|t|stocky_migration
 owner_setup_exit=0
 ```
 
-which reads: not a superuser, may create roles, may not create databases, does not bypass row security, does not inherit, may log in, password stored as a SCRAM-SHA-256 verifier, and the database belongs to `stocky_migration`. The PostgreSQL service log holds no line from the run. Afterwards the three variables were overwritten on the temporary service, so no service other than `Postgres` itself holds the superuser's URL. The deployment of 17:24 keeps a snapshot of the job's variables on that service (measured: a redeploy of an old deployment reuses its variables and start command, not the service's current ones); whether it keeps them as references or as values is not measured. Only project members can read it, and they can read the same values on `Postgres` and `release`. A redeploy changes nothing: it stops at `CREATE ROLE`, or at the table refusal after the first release. Deleting the service removes the snapshot; it needs the owner's confirmation in Railway. As of 2026-12-23 the service still exists: Railway asks the owner to confirm a delete on screen and gives up after a minute, and no service, variable, domain or volume depends on it.
+which reads: not a superuser, may create roles, may not create databases, does not bypass row security, does not inherit, may log in, password stored as a SCRAM-SHA-256 verifier, and the database belongs to `stocky_migration`. The PostgreSQL service log holds no line from the run. Afterwards the three variables were overwritten on the temporary service, so no service other than `Postgres` itself holds the superuser's URL. The deployment of 17:24 keeps a snapshot of the job's variables on that service (measured: a redeploy of an old deployment reuses its variables and start command, not the service's current ones); whether it keeps them as references or as values is not measured. Only project members can read it, and they can read the same values on `Postgres` and `release`. A redeploy changes nothing: it stops at `CREATE ROLE`, or at the table refusal after the first release. Deleting the service removes the snapshot; it needs the owner's confirmation in Railway. The owner deleted the service on 2026-12-23, after a check that no service, variable, domain or volume depended on it; the project now holds only the five services in the table above. A delete asked for through the connector needs the owner at the screen: Railway shows a confirmation there and gives up after a minute.
 
 Do not run the job again on this database: it fails at `CREATE ROLE` now that the owner exists, and refuses once tables exist. For a new, empty database (a staging environment, a restore drill), repeat it exactly, and treat any refusal as a reason to stop and read, not to edit the script. This script is not for changing the owner's password later: that is the procedure in "Changing a role password", with `\password stocky_migration` and the new value in `STOCKY_MIGRATION_OWNER_PASSWORD` on `release`.
 
@@ -280,7 +282,17 @@ CI repeats the suites on 18 on every full run, so a deploy needs no repeat by ha
 
 Shopify requires an IP allowlist for the app, and it is enforced. Turn Static Outbound IPs on for `web` and `worker` (service Settings, Networking; Pro plan), redeploy both, and put the addresses shown there on the allowlist in the Dev Dashboard before removing the temporary entries. The addresses belong to the region: moving a service to another region changes them.
 
-As of 2026-12-23 they are not on. The workspace is on the Pro plan, so nothing has to be bought. The Railway connector has no call for the switch: it is the dashboard toggle, or `railway outbound-network static-ip enable --service web` (and `worker`) with the CLI. A service uses its address only from its next deployment, and redeploying `worker` follows "One worker".
+They have been on for both services since 2026-12-24, and both were redeployed that day (see "Deploy record"), which is when a service starts to use them. The workspace was already on the Pro plan and Railway showed no extra charge. The Railway connector has no call for the switch: it is the dashboard toggle, or `railway outbound-network static-ip enable --service web` (and `worker`) with the CLI.
+
+Railway gave each service three IPv4 addresses and spreads its outbound traffic over them; one address is common to both, so there are five in all. They are read in each service's Settings, Networking. They are not written on this page, because the repository is public and the list is part of what protects the app's tokens.
+
+Railway marks all five as Shared, and its documentation says the same: the addresses are permanent for the service but not dedicated, so other Railway customers can send from them. What that means for the allowlist:
+
+- It meets Shopify's requirement. Shopify rejects Admin API calls made with the app's tokens from an address that is not listed, and it accepts lists as wide as a hosting provider's whole range. Five addresses are far narrower than that.
+- It is weaker than a dedicated address. Someone who held a stolen token and could also send from one of these addresses, as another Railway customer in this region, would not be stopped by the allowlist. Expiring offline tokens, which the app uses, are the other layer. Railway documents no dedicated option.
+- All five go on the list, not three: the worker makes Admin API calls too.
+
+The allowlist itself is changed in the Dev Dashboard by the owner. Add the five addresses and keep the temporary entries. After the app's first install from this host, check that neither log shows a `403` from Shopify, and that a call with one of the app's tokens from somewhere else does get `403`; only then remove the temporary entries. That the app's requests really leave from these addresses is not measured until that check.
 
 ## Changing a role password
 
