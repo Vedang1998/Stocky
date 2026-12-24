@@ -38,8 +38,8 @@ TEST CREDENTIALS
 None. ProPo signs in with the store it is installed on.
 
 1. PREPARE TEST DATA (about 5 minutes, if the store is empty)
-- Create three products with a SKU, a barcode, tracked inventory and a quantity of 20 at your default location. Use the same vendor for all three.
-- Add a second location if you will test transfers.
+- To test transfers (step 9), add a second location first, before the products.
+- Create three products with a SKU, a barcode, tracked inventory and a quantity of 20 at your default location. Use the same vendor for all three. With two locations, check that both are ticked under Inventory on each product.
 - Create two or three draft orders for these products and mark them as paid.
 
 2. INSTALL AND CHOOSE A PLAN
@@ -93,6 +93,7 @@ Expected: "Difference" shows the change, and Shopify stock for that item matches
 - Under "Add items", enter a barcode or SKU and the units, and click "Add".
 - Click "Ship transfer". Then, under "Post the receipt", click "Receive all N units".
 Expected: stock leaves the first location when the transfer ships and arrives at the second when it is received.
+- If ProPo says that Shopify does not stock the item at the destination, tick that location under Inventory on the product and ship again.
 
 10. REPORTS
 - Open Reports, then "ABC analysis", "Dead stock", "Low stock" and "Stock on hand". On "Stock on hand", click "Download CSV".
@@ -109,7 +110,7 @@ Uninstalling stops all processing and deletes the store's access token at once. 
 
 GOOD TO KNOW
 - English only.
-- After install, ProPo imports the last 60 days of orders, then older ones up to two years back, in the background. Home shows how far back the history goes.
+- After install, ProPo imports the last 60 days of orders, then older ones up to two years back, in the background. Once the first 60 days are in, Home shows how far back the history goes.
 - The product sync can take a few minutes on a large catalog.
 - Labels download as a ZPL file for Zebra printers.
 ```

@@ -124,6 +124,45 @@ Billing method: Recurring charge. Free trial: 14 days. Shopify gives the trial o
 | Growth (recommended) | $79 | $790 | Everything in Essentials. Up to 5 locations. Up to 15,000 active variants. ProPo in Shopify POS. Purchase order approvals. |
 | Pro | $149 | $1,490 | Everything in Growth. Up to 15 locations. Up to 50,000 active variants. Smart Forecast. |
 
+### Top features, to paste
+
+The plan page that Shopify shows after install lists what each plan includes only when **Top features** is filled in. On 2026-12-24 it showed names and prices alone. Where: Partner Dashboard, App distribution, ProPo, Distribution, **Manage listing**, **Edit** beside English, then **Pricing content** and the plan. Enter the **Display name** and one feature per line. The same text appears on the listing. Shopify's page states no length limit for a line; the longest line here has 33 characters.
+
+Essentials:
+
+```
+1 location
+Up to 2,500 active variants
+Unlimited purchase orders
+Suppliers and reorder suggestions
+Receiving and stock counts
+Landed and average cost
+Reports with CSV export
+Import from Stocky
+```
+
+Growth:
+
+```
+Everything in Essentials
+Up to 5 locations
+Transfers between locations
+Up to 15,000 active variants
+ProPo in Shopify POS
+Purchase order approvals
+```
+
+Pro:
+
+```
+Everything in Growth
+Up to 15 locations
+Up to 50,000 active variants
+Smart Forecast
+```
+
+Transfers stand under Growth because they need two locations and Essentials includes one; no plan switches them off. "Receiving and stock counts" and "Transfers between locations" come out if their switches are off in the reviewed build.
+
 **Description of additional charges:** none. No Enterprise line: the app recognizes only Essentials, Growth and Pro, and any other plan resolves to "Subscription not recognized" (`findSelfServePlan`), so a custom plan needs code before it can be offered (decided 2026-12-21 by the coordinator).
 
 Notes for the owner:
@@ -200,6 +239,8 @@ App URLs and the API contact email must not contain "Shopify" or "Example" (subm
 | 6 | ProPo on Shopify POS, **Look up stock** | Looking up a product's stock in ProPo on Shopify POS |
 
 Shopify asks for a point-of-sale or mobile screenshot from apps that work there, so number 6 replaces the supplier page of the older plan. Screens 4 and 5 come out if their switches are off in the reviewed build. Check every banner in a shot before capturing.
+
+State on 2026-12-24: 1, 2, 4 and 5 are taken on the test store at 1600 × 900 (launch rehearsal, issue 74). Number 3 waits for PR #419 and number 6 for a phone or tablet with Shopify POS.
 
 ## 14. Demo screencast: shot list and subtitles
 
