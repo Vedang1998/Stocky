@@ -44,7 +44,7 @@ import { MAX_TRANSFER_NOTES_LENGTH } from "../services/transfers/transfer-quanti
 import { SUGGESTIONS_PATH } from "../services/transfers/transfer-suggestions";
 import { shopInTransitLine } from "../services/transfers/transfer-value";
 import { getShopInTransitValue } from "../services/transfers/transfer-value.server";
-import { SYNC_CATALOG_HINT } from "../lib/sync-copy";
+import { needTwoLocationsMessage } from "../lib/sync-copy";
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   const { admin, db, tenant } = await requireAdminTenant({ request });
@@ -305,9 +305,10 @@ export default function Transfers() {
         <s-section heading="New transfer">
           {activeLocations.length < 2 ? (
             <s-paragraph>
-              A transfer moves stock between two locations, and fewer than two
-              active locations are synced. {SYNC_CATALOG_HINT}, then create a
-              transfer.
+              {needTwoLocationsMessage(
+                activeLocations.length,
+                "create a transfer",
+              )}
             </s-paragraph>
           ) : (
             <Form method="post">
