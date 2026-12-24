@@ -223,22 +223,25 @@ export async function getStocktake(
   })) as StocktakeHeader | null;
 }
 
-/** How far a count has got, from all of its lines. */
+/**
+ * How far a count has got, from all of its lines. The database groups the
+ * lines that stand at the same quantities, so a count of 50,000 items does
+ * not send every line for a page that shows fifty.
+ */
 export async function getStocktakeProgress(
   db: TenantDb,
   stocktakeId: string,
 ): Promise<StocktakeProgress> {
-  const lines = (await db.stocktakeLineItem.findMany({
+  const groups = (await db.stocktakeLineItem.groupBy({
+    by: [
+      "expectedQty",
+      "countedQty",
+      "countSource",
+      "movementDetectedQty",
+      "movementBaselineQty",
+    ],
     where: { stocktakeId },
-    select: {
-      expectedQty: true,
-      countedQty: true,
-      countSource: true,
-      movementDetectedQty: true,
-      movementBaselineQty: true,
-      movementReviewedAt: true,
-      recountRequestedAt: true,
-    },
+    _count: { _all: true, movementReviewedAt: true, recountRequestedAt: true },
   })) as Array<
     Pick<
       LineRow,
@@ -247,13 +250,18 @@ export async function getStocktakeProgress(
       | "countSource"
       | "movementDetectedQty"
       | "movementBaselineQty"
-      | "movementReviewedAt"
-      | "recountRequestedAt"
-    >
+    > & {
+      /** Lines in the group, and those of them with a time in each column. */
+      _count: {
+        _all: number;
+        movementReviewedAt: number;
+        recountRequestedAt: number;
+      };
+    }
   >;
 
   const progress: StocktakeProgress = {
-    lineCount: lines.length,
+    lineCount: 0,
     countedCount: 0,
     countedAboveZeroCount: 0,
     uncountedCount: 0,
@@ -264,22 +272,24 @@ export async function getStocktakeProgress(
     movementReviewCount: 0,
     recountCount: 0,
   };
-  for (const line of lines) {
+  for (const group of groups) {
+    const lines = group._count._all;
+    progress.lineCount += lines;
     // A line can wait for a recount with or without a count on it.
-    if (line.recountRequestedAt !== null) progress.recountCount += 1;
-    const delta = stocktakeLineDelta(line);
+    progress.recountCount += group._count.recountRequestedAt;
+    const delta = stocktakeLineDelta(group);
     if (delta === null) {
-      progress.uncountedCount += 1;
+      progress.uncountedCount += lines;
       continue;
     }
-    progress.countedCount += 1;
-    if ((line.countedQty ?? 0) > 0) progress.countedAboveZeroCount += 1;
-    if (line.countSource === "ZERO_FILL") progress.zeroFilledCount += 1;
-    if (delta > 0) progress.unitsOver += delta;
-    if (delta < 0) progress.unitsShort -= delta;
-    if (delta !== 0) progress.differenceCount += 1;
-    if (line.movementDetectedQty !== null && line.movementReviewedAt === null) {
-      progress.movementReviewCount += 1;
+    progress.countedCount += lines;
+    if ((group.countedQty ?? 0) > 0) progress.countedAboveZeroCount += lines;
+    if (group.countSource === "ZERO_FILL") progress.zeroFilledCount += lines;
+    if (delta > 0) progress.unitsOver += delta * lines;
+    if (delta < 0) progress.unitsShort -= delta * lines;
+    if (delta !== 0) progress.differenceCount += lines;
+    if (group.movementDetectedQty !== null) {
+      progress.movementReviewCount += lines - group._count.movementReviewedAt;
     }
   }
   return progress;
