@@ -2,7 +2,7 @@
  * The form intents of the supplier pages. Each intent parses its fields
  * strictly and runs one command; supplier rules live in the commands.
  */
-import type { SupplierSkuMapping } from "@prisma/client";
+import type { Supplier, SupplierSkuMapping } from "@prisma/client";
 import { redirect } from "react-router";
 import { serializeDecimals } from "../../lib/decimal-wire.server";
 import { FormReader } from "../../lib/purchasing/form-input";
@@ -20,7 +20,7 @@ import {
 import type { PurchasingContext } from "./actor.server";
 import { readCsvFile } from "./csv-import.server";
 import { importSupplierCatalog } from "./supplier-catalog-import.server";
-import { getSupplierView } from "./supplier-view.server";
+import { supplierProfileValues } from "./supplier-view.server";
 import {
   addPriceTier,
   addSupplierProducts,
@@ -103,8 +103,17 @@ export async function runSupplierIntent(
       const input = parseSupplierProfileForm(form);
       if (!input) return invalidForm(intent, form);
       return purchasingAction(intent, async () => {
-        const { profile } = await getSupplierView(db, supplierId);
-        if (changedSinceShown(formData, profile)) {
+        const stored: Supplier | null = await db.supplier.findFirst({
+          where: { id: supplierId },
+        });
+        if (
+          stored &&
+          changedSinceShown(
+            formData,
+            supplierProfileValues(stored),
+            supplierProfileValues(input),
+          )
+        ) {
           return actionFailure(intent, CHANGED_SINCE_SHOWN_MESSAGE);
         }
         await updateSupplier(db, actor, supplierId, input);
@@ -183,6 +192,7 @@ export async function runSupplierIntent(
           changedSinceShown(
             formData,
             supplierTermFields(serializeDecimals(stored)),
+            supplierTermFields(serializeDecimals(input)),
           )
         ) {
           return actionFailure(intent, CHANGED_SINCE_SHOWN_MESSAGE);

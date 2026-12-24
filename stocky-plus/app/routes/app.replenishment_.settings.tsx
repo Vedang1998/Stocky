@@ -73,7 +73,8 @@ export const action = async ({ request, params }: ActionFunctionArgs) => {
   const formData = await request.formData();
   const parsed = parseDefaultsForm(formData);
   if (!parsed.ok) return { ok: false, errors: parsed.errors } satisfies ActionResult;
-  if (changedSinceShown(formData, defaultsFields(await getReplenishmentDefaults(db)))) {
+  const stored = defaultsFields(await getReplenishmentDefaults(db));
+  if (changedSinceShown(formData, stored, defaultsFields(parsed.values))) {
     return { ok: false, errors: { form: CHANGED_SINCE_SHOWN_MESSAGE } } satisfies ActionResult;
   }
   await saveReplenishmentDefaults(db, parsed.values);

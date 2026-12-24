@@ -55,7 +55,7 @@ export const action = async ({
   if (!parsed.ok) return { ok: false, errors: parsed.errors };
   try {
     const stored = await getVariantRule(db, parsed.variantGid, parsed.scopeKey);
-    if (changedSinceShown(formData, stored)) {
+    if (changedSinceShown(formData, stored, parsed.values)) {
       return { ok: false, errors: {}, message: CHANGED_SINCE_SHOWN_MESSAGE };
     }
     const outcome = await saveVariantRule(db, parsed);

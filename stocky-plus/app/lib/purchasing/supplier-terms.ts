@@ -1,15 +1,11 @@
+import type { SupplierProductInput } from "../../services/purchasing/suppliers.server";
+import type { WireDecimals } from "../decimal-wire.server";
 import type { StoredFields } from "../shown-values";
 
-/** What the "Edit product" form of a supplier edits, by field name. */
-export function supplierTermFields(product: {
-  vendorSku: string | null;
-  supplierCost: string | null;
-  moq: number;
-  packSize: number;
-  orderUnit: string | null;
-  leadTimeDaysOverride: number | null;
-  isPreferred: boolean;
-}): StoredFields {
+/** What the "Edit product" form of a supplier edits. */
+export function supplierTermFields(
+  product: WireDecimals<Omit<SupplierProductInput, "variantGid">>,
+): StoredFields {
   return {
     vendorSku: product.vendorSku,
     supplierCost: product.supplierCost,

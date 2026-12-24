@@ -43,9 +43,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   return {
     included: hasCapability(entitlements, "workflow.approvals"),
     shopCurrency,
-    shown: shownValues(policyFields(policy)),
-    required: policy.required,
-    minimum: policy.minimum?.toFixed(2) ?? "",
+    form: policyFields(policy),
     // A minimum entered before the store changed currency is shown as such.
     minimumCurrency: policy.currency,
     timeZone: profile.ianaTimezone,
@@ -72,7 +70,7 @@ export const action = async ({ request }: ActionFunctionArgs): Promise<ActionRes
   const policy = parseApprovalPolicyForm(form, currencyCode ?? "USD");
   if (!policy) return { ok: false, errors: form.errors };
   const stored = await getApprovalPolicy(db);
-  if (changedSinceShown(formData, policyFields(stored))) {
+  if (changedSinceShown(formData, policyFields(stored), policyFields(policy))) {
     return { ok: false, errors: { form: CHANGED_SINCE_SHOWN_MESSAGE } };
   }
   // Only turning approvals on needs the plan: a shop that moved to a smaller
@@ -85,8 +83,9 @@ export const action = async ({ request }: ActionFunctionArgs): Promise<ActionRes
 };
 
 export default function PurchaseOrderSettings() {
-  const { included, shopCurrency, shown, required, minimum, minimumCurrency, timeZone, lastChange } =
+  const { included, shopCurrency, form, minimumCurrency, timeZone, lastChange } =
     useLoaderData<typeof loader>();
+  const { approvalRequired: required, approvalMinimum: minimum } = form;
   const result = useActionData<typeof action>();
   const navigation = useNavigation();
   const errors = result && !result.ok ? result.errors : {};
@@ -117,7 +116,7 @@ export default function PurchaseOrderSettings() {
       )}
 
       <Form method="post">
-        <input type="hidden" name={SHOWN_FIELD} value={shown} />
+        <input type="hidden" name={SHOWN_FIELD} value={shownValues(form)} />
         <s-section heading="Approvals">
           <s-stack direction="block" gap="base">
             <s-paragraph>

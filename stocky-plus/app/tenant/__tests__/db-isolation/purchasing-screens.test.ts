@@ -65,7 +65,7 @@ import {
   updatePurchaseOrderHeader,
   type HeaderInput,
 } from "../../../services/purchasing/purchase-orders.server";
-import { CHANGED_SINCE_SHOWN_MESSAGE } from "../../../lib/shown-values";
+import { CHANGED_SINCE_SHOWN_MESSAGE, shownValues } from "../../../lib/shown-values";
 import { saveCostSyncSetting } from "../../../lib/replenishment/settings.server";
 import { readCostSyncState } from "../../../services/purchasing/average-cost-sync.server";
 import { createSupplier } from "../../../services/purchasing/suppliers.server";
@@ -1099,15 +1099,19 @@ describe("purchase-order pages", () => {
         onPlan("growth");
         const route = await settings();
         const opened = await route.loader(args());
-        await save({ approvalRequired: "on", approvalMinimum: "100", shown: opened.shown });
+        const shown = shownValues(opened.form);
+        const turnOn = { approvalRequired: "on", approvalMinimum: "100", shown };
+        await save(turnOn);
 
-        const stale = await save({ approvalMinimum: "250", shown: opened.shown });
+        const stale = await save({ approvalMinimum: "250", shown });
 
         expect(stale).toEqual({ ok: false, errors: { form: CHANGED_SINCE_SHOWN_MESSAGE } });
         expect(await getApprovalPolicy(dbA)).toMatchObject({ required: true });
         expect(await renderRoute(route.default, opened)).toContain('name="shown"');
-        const { shown } = await route.loader(args());
-        expect(await save({ approvalRequired: "on", approvalMinimum: "250", shown })).toEqual({ ok: true });
+        // The second half of a double press of Save is no one else's change.
+        expect(await save(turnOn)).toEqual({ ok: true });
+        const fresh = shownValues((await route.loader(args())).form);
+        expect(await save({ ...turnOn, approvalMinimum: "250", shown: fresh })).toEqual({ ok: true });
         expect((await getApprovalPolicy(dbA)).minimum?.toFixed(2)).toBe("250.00");
       });
 
