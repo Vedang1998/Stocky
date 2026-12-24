@@ -8,6 +8,7 @@
  * as done only by the run that finds nothing left.
  */
 import type { PrismaClient, PrivacyRequest } from "@prisma/client";
+import { closeSaveOffersForErasure } from "../billing/save-offer.server";
 import { getControlPlanePrisma } from "../sync/control-plane-db.server";
 
 /** Rows deleted per database transaction. */
@@ -138,6 +139,9 @@ async function eraseShop(
 ): Promise<ShopRedactOutcome> {
   await deps.deleteSessions(request.shopDomain);
   await deps.purgeQueuedJobs(shopId);
+  // While the shop row still stands: once it is gone the store can install
+  // again, and an offer accepted then is not this request's to end.
+  await closeSaveOffersForErasure(request.shopDomain, now);
 
   let erased = request.erasedRows ?? 0n;
   let finished = false;

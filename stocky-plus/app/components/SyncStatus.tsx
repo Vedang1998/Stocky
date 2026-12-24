@@ -20,11 +20,14 @@ function syncedLabel(lastSucceededAt: string | null, now: number): string {
 /** Per-domain sync state with the manual sync button. */
 export function SyncStatus({
   status,
+  orderHistory,
   now,
   submitting,
   locked,
 }: {
   status: SyncStatusView;
+  /** How far back the orders go (`orderHistoryNote`). */
+  orderHistory: string | null;
   now: number;
   /** The sync request itself is being sent. */
   submitting: boolean;
@@ -45,6 +48,7 @@ export function SyncStatus({
             </s-text>
           </s-stack>
         ))}
+        {orderHistory && <s-text color="subdued">{orderHistory}</s-text>}
         <s-text color="subdued">
           {status.inProgress
             ? "ProPo is copying your catalog from Shopify. This updates on its own; a large catalog can take several minutes."

@@ -24,7 +24,7 @@ A worksheet lists a supplier's products with ProPo's suggested order quantity fo
 
 "Stock" is available units plus units already incoming. Suggestions are rounded up to a whole unit and are never below zero. Sales are net of refunds and returns.
 
-You can choose a sales period of up to two years. ProPo imports the last 60 days of orders when you install it, so a longer period only fills up over time. When part of the period has no history, the suggestion carries a warning.
+You can choose a sales period of up to two years. ProPo imports the last 60 days of orders first when you install it, then older ones up to two years back, so a longer period fills up over the first hours or days. A worksheet you already generated keeps its numbers; generate a new one to use the longer history. When part of the period has no history, the suggestion carries a warning.
 
 ## Reading a worksheet
 

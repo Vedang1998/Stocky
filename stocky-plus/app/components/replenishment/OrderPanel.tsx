@@ -49,10 +49,17 @@ export function OrderResult({ result }: { result: CreateOrdersResult | null }) {
         </s-banner>
       )}
       {withdrawn.length > 0 && (
-        <s-banner tone="warning" heading="An order was cancelled or deleted while it was being created">
+        <s-banner
+          tone="warning"
+          heading={
+            withdrawn.length === 1
+              ? "An order was cancelled or deleted while it was being created"
+              : `${withdrawn.length} orders were cancelled or deleted while they were being created`
+          }
+        >
           <s-paragraph>
-            The rows for {withdrawn.map((order) => order.purchaseOrderNumber).join(", ")} are still open
-            here and can be ordered again.
+            The rows for {[...new Set(withdrawn.map((order) => order.supplierName))].join(", ")} are
+            still open here and can be ordered again.
           </s-paragraph>
         </s-banner>
       )}

@@ -59,6 +59,8 @@ const THROTTLED_MAX_MS = 120_000;
 const UNAVAILABLE_FIRST_PAUSE_MS = 2_000;
 const UNAVAILABLE_MAX_PAUSE_MS = 30_000;
 const REFUSED_PAUSE_MS = 60_000;
+/** No refusal is remembered for longer than this, whoever wrote it down. */
+export const LONGEST_RENEWAL_PAUSE_MS = THROTTLED_MAX_MS;
 /** A token answer is a few hundred bytes; a longer body is not read. */
 const MAX_BODY_BYTES = 16_384;
 const SHOP_DOMAIN = /^[a-zA-Z0-9][a-zA-Z0-9_-]*\.myshopify\.com$/;
@@ -264,6 +266,8 @@ export async function requestOfflineTokenRenewal(input: {
         grant_type: "refresh_token",
         refresh_token: input.refreshToken,
       }),
+      // A redirect would send this body, with the secret, to another host.
+      redirect: "error",
       signal: AbortSignal.any([
         AbortSignal.timeout(input.timeoutMs ?? REQUEST_TIMEOUT_MS),
         longAnswer.signal,

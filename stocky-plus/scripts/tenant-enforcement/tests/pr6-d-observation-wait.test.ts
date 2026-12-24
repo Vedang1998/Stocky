@@ -11,7 +11,6 @@ import {
   runOrderFactsSyncJob,
 } from "../../../app/jobs/workers/order-facts/sync-jobs";
 import {
-  ORDER_FACTS_BULK_POLL_MAX_ATTEMPTS,
   ORDER_FACTS_CURSOR_SWEEP,
   ORDER_FACTS_HEALTH_DOMAIN,
   ORDER_FACTS_OBSERVATION_WAIT_EXHAUSTED_CODE,
@@ -22,6 +21,10 @@ import {
 } from "../../../app/lib/order-facts/sync/constants";
 import { processOrderFactsWebhookJob } from "../../../app/lib/order-facts/sync";
 import { recordOrderFactsDataIssue } from "../../../app/lib/order-facts/sync/control-plane";
+import {
+  BULK_POLL_INTERVAL_MS,
+  BULK_POLL_MAX_ATTEMPTS,
+} from "../../../app/lib/catalog-facts/ingest/checkpoint";
 import { runOrderFactsImportStep } from "../../../app/lib/order-facts/sync/import";
 import { runOrderFactsReconcileStep } from "../../../app/lib/order-facts/sync/reconcile";
 import type { DirectOrderObservationHandle } from "../../../app/lib/order-facts/sync/observations";
@@ -517,10 +520,7 @@ describe("order jobs that meet another job's open read of the same order", () =>
     function useUpExportWaitAllowance(key: string) {
       return getControlPlanePrisma().syncRun.updateMany({
         where: { shopId: shopAId, correlationId: key },
-        data: {
-          examinedCount: ORDER_FACTS_BULK_POLL_MAX_ATTEMPTS,
-          bulkSubmitIntentAt: new Date(Date.now() - ELEVEN_MINUTES_MS),
-        },
+        data: { examinedCount: BULK_POLL_MAX_ATTEMPTS },
       });
     }
 
@@ -553,7 +553,62 @@ describe("order jobs that meet another job's open read of the same order", () =>
       expect(await issueCount()).toBe(issuesBefore);
     });
 
-    it("still gives up on an export that has not finished within the allowance", async () => {
+    it("imports the orders when Shopify first answers long after the import began (R365-1)", async () => {
+      const key = "import-wait-late-submit";
+      const gid = "gid://shopify/Order/wait-late-submit";
+      const down = {
+        graphql: async () => {
+          throw new Error("shopify_down");
+        },
+      };
+      await expect(
+        runPolledImport({ key, admin: down as never, roots: [] }),
+      ).rejects.toThrow("Shop timezone/currency read failure");
+      await getControlPlanePrisma().syncRun.updateMany({
+        where: { shopId: shopAId, correlationId: key },
+        data: { bulkSubmitIntentAt: new Date(Date.now() - ELEVEN_MINUTES_MS) },
+      });
+
+      const admin = createOrderFactsAdmin({
+        stores: { [gid]: standardStore(gid) },
+        bulk: {
+          id: "gid://shopify/BulkOperation/wait-late-submit",
+          status: "COMPLETED",
+          objectCount: "1",
+          rootObjectCount: "1",
+          url: "https://example.invalid/wait-late-submit.jsonl",
+        },
+      });
+      const roots = [bulkARoot(gid, { currentSubtotalLineItemsQuantity: 0 })];
+      const finished = await runPolledImport({ key, admin, roots });
+
+      expect(finished.status, JSON.stringify(finished)).toBe("SUCCEEDED");
+      expect(await factCount(gid)).toBe(1);
+    });
+
+    it("waits for an export as long as it keeps growing", async () => {
+      const key = "import-wait-export-grows";
+      const bulk = {
+        id: "gid://shopify/BulkOperation/wait-grows",
+        status: "RUNNING",
+        pollStatus: "RUNNING",
+        objectCount: "1000",
+        rootObjectCount: "500",
+      };
+      const admin = createOrderFactsAdmin({ stores: {}, bulk });
+      await runPolledImport({ key, admin, roots: [] });
+      await useUpExportWaitAllowance(key);
+
+      bulk.objectCount = "2000";
+      expect(await runPolledImport({ key, admin, roots: [] })).toEqual({
+        status: "CONTINUE",
+        backoffMs: BULK_POLL_INTERVAL_MS,
+        reason: "bulk_status_RUNNING",
+        waitsForExport: true,
+      });
+    });
+
+    it("still gives up on an export that has stopped growing", async () => {
       const key = "import-wait-export-never-finishes";
       const admin = createOrderFactsAdmin({
         stores: {},

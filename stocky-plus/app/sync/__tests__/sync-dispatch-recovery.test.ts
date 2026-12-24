@@ -6,7 +6,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import { PrismaClient } from "@prisma/client";
 import { Job, Queue, Worker } from "bullmq";
 import IORedis from "ioredis";
-import { ingestAuthenticatedWebhook } from "../intake.server";
+import { createDurableJob, ingestAuthenticatedWebhook } from "../intake.server";
 import {
   dispatchPendingJobs,
   enqueueWithDispatch,
@@ -20,6 +20,7 @@ import {
 import { resetControlPlanePrismaForTests } from "../control-plane-db.server";
 import { resetTenantJobEnvelopeSecretCache } from "../../tenant/job-envelope.server";
 import {
+  CRON_QUEUE,
   WEBHOOK_QUEUE,
   requireRedisUrl,
   resetQueueClientsForTests,
@@ -289,6 +290,31 @@ describe("test:sync-dispatch-recovery", () => {
     // At least the new dispatch should be waiting (old may be completed/failed).
     expect(waiting + (await q.getCompletedCount()) + (await q.getFailedCount())).toBeGreaterThanOrEqual(2);
 
+    await q.close();
+  });
+
+  it("puts filling in old orders behind every other background job", async () => {
+    const shop = await prisma.shop.findUniqueOrThrow({ where: { myshopifyDomain: SHOP } });
+    const create = (jobType: string, source: string) =>
+      createDurableJob({
+        shopId: shop.id,
+        jobType,
+        source,
+        queueName: CRON_QUEUE,
+        payloadSchemaVersion: `${jobType}-v1`,
+        sanitizedPayload: { shopId: shop.id },
+        idempotencyKey: `priority:${jobType}`,
+        correlationId: "priority",
+      });
+    const history = await create("order-facts-history", "order_facts_history");
+    const sync = await create("order-facts-sync", "order_facts_sync");
+    await dispatchPendingJobs({ batchSize: 10 });
+
+    const q = new Queue(CRON_QUEUE, { connection: redis.duplicate() });
+    const historyJob = await q.getJob(formatQueueJobId(history.id, 1));
+    const syncJob = await q.getJob(formatQueueJobId(sync.id, 1));
+    expect(await historyJob!.getState()).toBe("prioritized");
+    expect(await syncJob!.getState()).toBe("waiting");
     await q.close();
   });
 

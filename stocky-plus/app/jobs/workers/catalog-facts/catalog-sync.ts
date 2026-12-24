@@ -24,12 +24,16 @@ import {
   acknowledgeJsonlBatch,
   assertPolledBulkOperationMatches,
   attachBulkOperationGid,
+  BULK_POLL_INTERVAL_MS,
+  BULK_POLL_MAX_ATTEMPTS,
   completeSyncRunAndCursor,
   markSyncRunPartialFailure,
+  nextPollDelay,
   persistBulkCounts,
   persistBulkSubmitIntentAndFence,
   persistFullSyncFence,
   readResumePoint,
+  setIdlePolls,
 } from "../../../lib/catalog-facts/ingest/checkpoint";
 import {
   fingerprintBulkQuery,
@@ -51,15 +55,6 @@ import { recoverPendingCompatibilityProjection } from "./projection";
 const DOMAIN_ORDER = ["locations", "catalog", "inventory_levels"] as const;
 type CatalogSyncDomain = (typeof DOMAIN_ORDER)[number];
 
-export const BULK_POLL_INTERVAL_MS = 5_000;
-/** Longest wait between two looks at an export Shopify is still writing. */
-export const BULK_POLL_MAX_INTERVAL_MS = 30_000;
-/**
- * Looks in a row at which an export had not grown before it counts as stuck,
- * about an hour. An export that keeps growing is waited for however long it
- * takes: Shopify itself ends one after ten days.
- */
-export const BULK_POLL_MAX_ATTEMPTS = 120;
 /** How long an export that was asked for may stay out of sight. */
 export const BULK_POLL_WALL_CLOCK_MAX_MS = 600_000;
 
@@ -312,43 +307,6 @@ async function mayWaitForExport(run: SyncRun): Promise<boolean> {
   }
   await setIdlePolls(run, run.examinedCount + 1);
   return true;
-}
-
-/**
- * How long to wait before looking again at an export Shopify is writing, or
- * null when it has stopped growing. While an export runs, `examinedCount`
- * holds the looks in a row that found it no larger.
- */
-async function nextPollDelay(
-  run: SyncRun,
-  snapshot: { objectCount: string | null; rootObjectCount: string | null },
-): Promise<number | null> {
-  const grew =
-    snapshot.objectCount != null &&
-    snapshot.objectCount !== run.bulkObjectCount;
-  const idlePolls = grew ? 0 : run.examinedCount;
-  if (idlePolls >= BULK_POLL_MAX_ATTEMPTS) return null;
-  if (grew) {
-    await persistBulkCounts({
-      shopId: run.shopId,
-      syncRunId: run.id,
-      bulkOperationGid: run.bulkOperationGid!,
-      objectCount: snapshot.objectCount,
-      rootObjectCount: snapshot.rootObjectCount,
-    });
-  }
-  await setIdlePolls(run, idlePolls + 1);
-  return Math.min(
-    BULK_POLL_INTERVAL_MS * (idlePolls + 1),
-    BULK_POLL_MAX_INTERVAL_MS,
-  );
-}
-
-async function setIdlePolls(run: SyncRun, idlePolls: number): Promise<void> {
-  await getControlPlanePrisma().syncRun.updateMany({
-    where: { id: run.id, shopId: run.shopId },
-    data: { examinedCount: idlePolls },
-  });
 }
 
 /** Ways a read can break off that say nothing against the export itself. */

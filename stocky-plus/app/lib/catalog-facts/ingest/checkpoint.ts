@@ -292,6 +292,53 @@ export async function persistBulkCounts(
   });
 }
 
+export const BULK_POLL_INTERVAL_MS = 5_000;
+/** Longest wait between two looks at an export Shopify is still writing. */
+export const BULK_POLL_MAX_INTERVAL_MS = 30_000;
+/**
+ * Looks in a row at which an export had not grown before it counts as stuck,
+ * about an hour. An export that keeps growing is waited for however long it
+ * takes: Shopify itself ends one after ten days.
+ */
+export const BULK_POLL_MAX_ATTEMPTS = 120;
+
+/**
+ * How long to wait before looking again at an export Shopify is writing, or
+ * null when it has stopped growing. While an export runs, `examinedCount`
+ * holds the looks in a row that found it no larger.
+ */
+export async function nextPollDelay(
+  run: SyncRun,
+  snapshot: { objectCount: string | null; rootObjectCount: string | null },
+): Promise<number | null> {
+  const grew =
+    snapshot.objectCount != null &&
+    snapshot.objectCount !== run.bulkObjectCount;
+  const idlePolls = grew ? 0 : run.examinedCount;
+  if (idlePolls >= BULK_POLL_MAX_ATTEMPTS) return null;
+  if (grew) {
+    await persistBulkCounts({
+      shopId: run.shopId,
+      syncRunId: run.id,
+      bulkOperationGid: run.bulkOperationGid!,
+      objectCount: snapshot.objectCount,
+      rootObjectCount: snapshot.rootObjectCount,
+    });
+  }
+  await setIdlePolls(run, idlePolls + 1);
+  return Math.min(
+    BULK_POLL_INTERVAL_MS * (idlePolls + 1),
+    BULK_POLL_MAX_INTERVAL_MS,
+  );
+}
+
+export async function setIdlePolls(run: SyncRun, idlePolls: number): Promise<void> {
+  await getControlPlanePrisma().syncRun.updateMany({
+    where: { id: run.id, shopId: run.shopId },
+    data: { examinedCount: idlePolls },
+  });
+}
+
 export function fullSyncCursorValue(syncRunId: string): string {
   if (!syncRunId) throw new Error("sync_run_id_missing");
   return `full-sync-epoch:${syncRunId}`;

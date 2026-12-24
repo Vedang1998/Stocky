@@ -14,10 +14,8 @@ import {
   type AdminGraphQLClient,
 } from "../services/shopify-gql.server";
 import type { SubscriptionRecord } from "./entitlements";
-import {
-  loadPartnerApiConfig,
-  partnerApiSubscriptionSource,
-} from "./partner-subscription-source.server";
+import { loadPartnerApiConfig } from "./partner-api.server";
+import { partnerApiSubscriptionSource } from "./partner-subscription-source.server";
 import {
   devPlanOverride,
   devPlanOverrideSource,
@@ -163,7 +161,7 @@ const SHOP_ID_QUERY = `#graphql
     }
   }`;
 
-async function fetchShopGid(admin: AdminGraphQLClient): Promise<string> {
+export async function fetchShopGid(admin: AdminGraphQLClient): Promise<string> {
   const result = await shopifyGraphQL<{ shop: { id: string } }>(
     admin,
     SHOP_ID_QUERY,
@@ -171,6 +169,18 @@ async function fetchShopGid(admin: AdminGraphQLClient): Promise<string> {
   const shopGid = result.data?.shop?.id;
   if (!shopGid) throw new Error("Admin API returned no shop id");
   return shopGid;
+}
+
+/**
+ * Which source `subscriptionSourceFor` uses with these settings, without
+ * reading anything. Throws, as that function does, on incomplete Partner API
+ * settings.
+ */
+export function subscriptionSourceKind(
+  env: NodeJS.ProcessEnv = process.env,
+): SubscriptionSource["kind"] {
+  if (devPlanOverride(env)) return "dev_override";
+  return loadPartnerApiConfig(env) ? "partner_api" : "admin_api";
 }
 
 let warnedAboutAdminSource = false;

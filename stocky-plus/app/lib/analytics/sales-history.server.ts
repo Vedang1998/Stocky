@@ -35,6 +35,7 @@ import {
   type VariantDailySales,
 } from "./net-units";
 import { ORDER_HISTORY_WINDOW_DAYS } from "../order-facts/apply/constants";
+import { readOrderHistoryState } from "../order-facts/sync/history-state";
 import {
   addLocalDays,
   isWithinLocalRange,
@@ -102,7 +103,7 @@ export type SalesHistoryInput = {
    * diagnostics then describe only those orders.
    */
   onlyOrdersWithVariants?: boolean;
-  /** First install (`Shop.createdAt`); widens coverage by the import window. */
+  /** The shop's last install, for coverage until the history import has run. */
   installedAt?: Date | null;
   /** Orders per page; defaults to `SALES_HISTORY_ORDER_BATCH`. */
   orderBatchSize?: number;
@@ -113,10 +114,9 @@ export type SalesHistoryCoverage = {
   earliestOrderLocalDate: LocalDate | null;
   latestOrderLocalDate: LocalDate | null;
   /**
-   * First shop-local date the stored facts can speak for: the earlier of the
-   * first stored order and the start of Shopify's default order-history window
-   * at install (`ORDER_HISTORY_WINDOW_DAYS` before first install). Null when no
-   * order facts are stored yet.
+   * First shop-local date the stored facts can speak for: the day the history
+   * import has read back to, or `ORDER_HISTORY_WINDOW_DAYS` before the last
+   * install until it has run. Null when no order facts are stored yet.
    */
   historyStartLocalDate: LocalDate | null;
   /**
@@ -427,7 +427,8 @@ export async function loadSalesCoverage(
   startLocalDate: LocalDate,
   installedAt: Date | null,
 ): Promise<SalesHistoryCoverage> {
-  const [bounds, freshness] = await Promise.all([
+  const [stored, bounds, freshness] = await Promise.all([
+    readOrderHistoryState(db.authority.shopId),
     db.shopifyOrderFact.aggregate({
       where: { test: false, existenceState: LIVE, processedAt: { not: null } },
       _min: { processedAt: true },
@@ -441,15 +442,15 @@ export async function loadSalesCoverage(
   const earliest: Date | null = bounds._min.processedAt ?? null;
   const latest: Date | null = bounds._max.processedAt ?? null;
   const earliestOrderLocalDate = earliest ? localDateOf(earliest, timeZone) : null;
-  let historyStartLocalDate = earliestOrderLocalDate;
-  if (earliestOrderLocalDate != null && installedAt != null) {
-    const importWindowStart = addLocalDays(
-      localDateOf(installedAt, timeZone),
-      -ORDER_HISTORY_WINDOW_DAYS,
-    );
-    if (importWindowStart < earliestOrderLocalDate) {
-      historyStartLocalDate = importWindowStart;
-    }
+  let historyStartLocalDate: LocalDate | null = null;
+  if (earliestOrderLocalDate != null) {
+    // Not the earliest stored order: single old orders arrive when they are
+    // edited, and a day still being filled in holds only some of its orders.
+    historyStartLocalDate =
+      stored.state?.from ??
+      (installedAt
+        ? addLocalDays(localDateOf(installedAt, timeZone), -ORDER_HISTORY_WINDOW_DAYS)
+        : earliestOrderLocalDate);
   }
   return {
     earliestOrderLocalDate,

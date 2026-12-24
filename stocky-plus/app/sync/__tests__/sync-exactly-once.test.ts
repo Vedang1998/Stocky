@@ -31,7 +31,6 @@ import {
   completeAttemptSuccess,
 } from "../lifecycle.server";
 import { SyncControlPlaneError } from "../errors";
-import { runAbcAnalysis } from "../../services/forecasting.server";
 import {
   transitionRetryWaitToEnqueuedForTests,
   transitionToEnqueuedForTests,
@@ -1348,50 +1347,12 @@ describe("test:sync-exactly-once", () => {
     expect(rows[0].title).toBe("Catalog Widget");
   });
 
-  it("NEW-PR4-C03: ABC repeated execution is REBUILDABLE_IDEMPOTENT", async () => {
+  it("retired ABC job types fail closed (NO_AUTOMATIC_RETRY)", () => {
     expect(executionStrategyForJobType("abc-analysis-shop")).toBe(
-      "REBUILDABLE_IDEMPOTENT",
+      "NO_AUTOMATIC_RETRY",
     );
-    const today = todayUtc();
-    await prisma.salesDailyAggregate.createMany({
-      data: [
-        {
-          shop: SHOP,
-          shopId,
-          shopifyVariantId: "gid://shopify/ProductVariant/301",
-          locationId: "default",
-          date: today,
-          unitsSold: 100,
-          revenue: 1000,
-        },
-        {
-          shop: SHOP,
-          shopId,
-          shopifyVariantId: "gid://shopify/ProductVariant/302",
-          locationId: "default",
-          date: today,
-          unitsSold: 10,
-          revenue: 50,
-        },
-      ],
-    });
-
-    const db = ownerTenantShim(prisma, shopId);
-    await runAbcAnalysis(db, "REVENUE");
-    const first = await prisma.variantAbcClass.findMany({
-      where: { shop: SHOP, metric: "REVENUE" },
-      orderBy: { shopifyVariantId: "asc" },
-    });
-    expect(first.length).toBeGreaterThanOrEqual(2);
-
-    await runAbcAnalysis(db, "REVENUE");
-    const second = await prisma.variantAbcClass.findMany({
-      where: { shop: SHOP, metric: "REVENUE" },
-      orderBy: { shopifyVariantId: "asc" },
-    });
-    expect(second).toHaveLength(first.length);
-    expect(second.map((r) => [r.shopifyVariantId, r.abcClass])).toEqual(
-      first.map((r) => [r.shopifyVariantId, r.abcClass]),
+    expect(executionStrategyForJobType("abc-analysis")).toBe(
+      "NO_AUTOMATIC_RETRY",
     );
   });
 

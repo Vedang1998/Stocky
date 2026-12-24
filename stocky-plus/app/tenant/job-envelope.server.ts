@@ -29,10 +29,8 @@ export const ENVELOPE_SECRET_MIN_BYTES = 32;
 
 export const TENANT_JOB_SOURCES = [
   "catalog_sync",
-  "abc_analysis",
   "after_auth_catalog_sync",
   "inventory_state_reconcile",
-  "weekly_abc_analysis",
   "webhook:products/create",
   "webhook:products/update",
   "webhook:products/delete",
@@ -57,6 +55,7 @@ export const TENANT_JOB_SOURCES = [
   "webhook:order_transactions/create",
   "order_facts_sync",
   "order_facts_reconcile",
+  "order_facts_history",
 ] as const;
 
 export type TenantJobSource = (typeof TENANT_JOB_SOURCES)[number];
@@ -67,8 +66,6 @@ const SOURCE_SET = new Set<string>(TENANT_JOB_SOURCES);
 export const JOB_SOURCE_BY_NAME: Record<string, TenantJobSource> = {
   "catalog-sync": "catalog_sync",
   "inventory-state-reconcile": "inventory_state_reconcile",
-  "abc-analysis-shop": "abc_analysis",
-  "abc-analysis": "weekly_abc_analysis",
   "orders/create": "webhook:orders/create",
   "orders/cancelled": "webhook:orders/cancelled",
   "refunds/create": "webhook:refunds/create",
@@ -77,6 +74,7 @@ export const JOB_SOURCE_BY_NAME: Record<string, TenantJobSource> = {
   "order_transactions/create": "webhook:order_transactions/create",
   "order-facts-sync": "order_facts_sync",
   "order-facts-reconcile": "order_facts_reconcile",
+  "order-facts-history": "order_facts_history",
   "inventory_levels/update": "webhook:inventory_levels/update",
   "products/create": "webhook:products/create",
   "products/update": "webhook:products/update",

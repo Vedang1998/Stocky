@@ -1620,6 +1620,32 @@ export const PLATFORM_CONTROL_PLANE_TABLES: readonly NonMerchantTableSpec[] = [
     notes:
       "Compliance request log; outlives the shop it names (shopRecordId, no FK) — control-plane DML only",
   },
+  {
+    prismaModel: "SaveOffer",
+    sqlTable: "SaveOffer",
+    classification: "platform_control_plane",
+    shopIdNullableInPrisma: null,
+    legacyShopField: false,
+    rlsRequired: false,
+    immutabilityTriggerRequired: false,
+    bootstrapExemption: false,
+    expectedRuntimePrivileges: [],
+    notes:
+      "Cancel offers a store accepted; outlives the shop (keyed by domain, no FK) — control-plane DML only",
+  },
+  {
+    prismaModel: "SaveOfferCredit",
+    sqlTable: "SaveOfferCredit",
+    classification: "platform_control_plane",
+    shopIdNullableInPrisma: null,
+    legacyShopField: false,
+    rlsRequired: false,
+    immutabilityTriggerRequired: false,
+    bootstrapExemption: false,
+    expectedRuntimePrivileges: [],
+    notes:
+      "App credits sent for a save offer; deleted when the shop is erased — control-plane DML only",
+  },
 ] as const;
 
 /** SQL table names for control-plane privilege grants. */
@@ -1687,7 +1713,10 @@ export const ORDER_OBSERVATION_SET_LEASE_FN =
 /** Inventory operation ledger request/terminal-state immutability guard. */
 export const INVENTORY_OPERATION_GUARD_FN = "stocky_inventory_operation_guard";
 
-/** Daily stock history is written once; this guard refuses every UPDATE. */
+/**
+ * Daily stock history is written once: this guard refuses every UPDATE,
+ * except to the header of a day whose parts are still being written.
+ */
 export const DAILY_STOCK_HISTORY_GUARD_FN = "stocky_daily_stock_history_guard";
 
 /**

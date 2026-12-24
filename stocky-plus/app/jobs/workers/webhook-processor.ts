@@ -2,8 +2,6 @@ import { DelayedError, type Job } from "bullmq";
 import { randomUUID } from "node:crypto";
 import { unauthenticated } from "../../shopify.server";
 import type { WebhookJobData } from "../queue.server";
-import { enqueueAbcAnalysisForShop } from "../queue.server";
-import { runAbcAnalysis } from "../../services/forecasting.server";
 import {
   resolveTenantJobContext,
   TENANT_JOB_ENVELOPE_VERSION,
@@ -33,7 +31,6 @@ import {
   completeAttemptSuccess,
 } from "../../sync/lifecycle.server";
 import { SyncControlPlaneError } from "../../sync/errors";
-import { planPerShopSchedulerJobs } from "../../tenant/scheduler.server";
 import type { TenantDb } from "../../tenant/tenant-db.server";
 import { TenantAuthorityError } from "../../tenant/errors";
 import { keepAttemptLease } from "./attempt-lease";
@@ -66,6 +63,7 @@ import {
 } from "../../lib/order-facts/sync/constants";
 import type { OrderFactsMerchantHost } from "../../lib/order-facts/sync/types";
 import {
+  runOrderFactsHistoryJob,
   runOrderFactsReconcileJob,
   runOrderFactsSyncJob,
 } from "./order-facts/sync-jobs";
@@ -1025,14 +1023,6 @@ export async function processWebhookJob(
 export async function processCronJob(job: Job, token?: string) {
   const workerId = `cron-worker:${process.pid}:${randomUUID().slice(0, 8)}`;
 
-  if (job.name === "abc-analysis") {
-    const planned = await planPerShopSchedulerJobs();
-    for (const item of planned) {
-      await enqueueAbcAnalysisForShop(item.tenant);
-    }
-    return;
-  }
-
   const data = job.data as {
     tenant?: unknown;
     durableJobId?: string;
@@ -1042,11 +1032,11 @@ export async function processCronJob(job: Job, token?: string) {
   };
 
   if (
-    job.name === "abc-analysis-shop" ||
     job.name === "catalog-sync" ||
     job.name === "inventory-state-reconcile" ||
     job.name === "order-facts-sync" ||
-    job.name === "order-facts-reconcile"
+    job.name === "order-facts-reconcile" ||
+    job.name === "order-facts-history"
   ) {
     if (!isRecord(data.tenant)) {
       throw new TenantAuthorityError(
@@ -1120,18 +1110,6 @@ export async function processCronJob(job: Job, token?: string) {
         workerId,
       });
       try {
-        if (job.name === "abc-analysis-shop") {
-          await runAbcAnalysis(ctx.db, "REVENUE");
-          await runAbcAnalysis(ctx.db, "VOLUME");
-          await completeAttemptSuccess({
-            durableJobId: durable.id,
-            shopId: durable.shopId,
-            attemptId: attempt.id,
-            workerId,
-          });
-          return;
-        }
-
         if (
           job.name === "catalog-sync" &&
           durable.payloadSchemaVersion !== "catalog-facts-v1"
@@ -1151,7 +1129,8 @@ export async function processCronJob(job: Job, token?: string) {
           job.name !== "catalog-sync" &&
           job.name !== "inventory-state-reconcile" &&
           job.name !== "order-facts-sync" &&
-          job.name !== "order-facts-reconcile"
+          job.name !== "order-facts-reconcile" &&
+          job.name !== "order-facts-history"
         ) {
           throw new SyncControlPlaneError(
             "job_type_unsupported",
@@ -1165,7 +1144,8 @@ export async function processCronJob(job: Job, token?: string) {
         const writerConfig = await assertCanonicalWriterCapacityAtStartup();
         const boundsOwnPasses =
           job.name === "catalog-sync" ||
-          job.name === "inventory-state-reconcile";
+          job.name === "inventory-state-reconcile" ||
+          job.name === "order-facts-history";
         // On a job's last attempt an order job cannot ask to continue later,
         // so it records where it stopped instead.
         const finalAttempt = claimedJob.attemptCount >= claimedJob.maxAttempts;
@@ -1209,6 +1189,18 @@ export async function processCronJob(job: Job, token?: string) {
                     finalAttempt,
                     signal: lease.signal,
                   })
+                : job.name === "order-facts-history"
+                ? await runOrderFactsHistoryJob({
+                    authority: ctx.tenant,
+                    admin,
+                    db: ctx.db,
+                    durableJobId: durable.id,
+                    correlationId: durable.correlationId,
+                    requestedCanonicalIdentitiesPerTransaction:
+                      writerConfig.effectiveCanonicalIdentitiesPerTransaction,
+                    configuredWorstCaseConcurrentCanonicalTransactions:
+                      writerConfig.configuredWorstCaseConcurrentCanonicalTransactions,
+                  })
                 : await runOrderFactsReconcileJob({
                     authority: ctx.tenant,
                     admin,
@@ -1249,10 +1241,12 @@ export async function processCronJob(job: Job, token?: string) {
                   ? undefined
                   : 5_000,
             retryClassification: result.status.toLowerCase(),
-            // The next page of a large store is progress. Only a failure costs
-            // one of the job's attempts.
+            // The next page of a large store is progress, and so is an export
+            // Shopify is still writing. Only a failure costs one of the job's
+            // attempts.
             freeRetryLimit:
-              result.status === "CONTINUE" && boundsOwnPasses
+              result.status === "CONTINUE" &&
+              (boundsOwnPasses || ("waitsForExport" in result && result.waitsForExport))
                 ? "unlimited"
                 : undefined,
           });
@@ -1274,16 +1268,10 @@ export async function processCronJob(job: Job, token?: string) {
       return;
     }
 
-    const { db, tenant } = await requireJobContext(data.tenant, {
+    const { tenant } = await requireJobContext(data.tenant, {
       expectedJobNameOrTopic: job.name,
     });
     await assertShopProcessingEnabled(tenant.shopId);
-
-    if (job.name === "abc-analysis-shop") {
-      await runAbcAnalysis(db, "REVENUE");
-      await runAbcAnalysis(db, "VOLUME");
-      return;
-    }
     throw new SyncControlPlaneError(
       "legacy_envelope_unsupported",
       `${job.name} requires tenant-job-envelope-v3 after the PR5-F3 cutover`,
