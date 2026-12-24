@@ -1238,6 +1238,35 @@ describe("something deleted in Shopify", () => {
       ]);
     });
 
+    it("keeps which sync found out while one read is not enough to bring it back", async () => {
+      await product(1, [11]);
+      await product(2, [21]);
+      const variants = shopify.variants.get(1)!;
+      shopify.variants.delete(1);
+      await sync("run-1");
+      await settle("run-1");
+      const removed = () =>
+        prisma.shopifyProductFact.findFirstOrThrow({
+          where: { shopifyGid: gid("Product", 1) },
+          select: {
+            existenceState: true,
+            absenceNominationState: true,
+            absenceCandidateEpochId: true,
+          },
+        });
+      const before = await removed();
+      expect(before).toEqual({
+        existenceState: "ABSENT",
+        absenceNominationState: "CANDIDATE",
+        absenceCandidateEpochId: "run-1",
+      });
+
+      shopify.variants.set(1, variants);
+      await webhook("products/update", { id: 1 });
+
+      expect(await removed()).toEqual(before);
+    });
+
     it("is asked for once in a sync when it does not come back after all", async () => {
       await product(1, [11]);
       const variants = shopify.variants.get(1)!;
