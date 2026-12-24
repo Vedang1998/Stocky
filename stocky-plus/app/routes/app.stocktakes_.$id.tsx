@@ -80,6 +80,7 @@ import {
   recountEventText,
   signed,
   staffText,
+  unitCount,
   STOCKTAKE_SCOPE_LABEL,
   STOCKTAKE_STATUS_BADGE,
 } from "../services/stocktakes/stocktake-display";
@@ -717,7 +718,7 @@ export default function StocktakeCount() {
             {progress.countedCount.toLocaleString("en-US")} of{" "}
             {itemCount(progress.lineCount)} counted
             {progress.differenceCount !== null &&
-              ` · ${itemCount(progress.differenceCount)} with a difference (${(progress.unitsOver ?? 0).toLocaleString("en-US")} units over, ${(progress.unitsShort ?? 0).toLocaleString("en-US")} units short)`}
+              ` · ${itemCount(progress.differenceCount)} with a difference (${unitCount(progress.unitsOver ?? 0)} over, ${unitCount(progress.unitsShort ?? 0)} short)`}
           </s-text>
           {valueLine && <s-text>{valueLine}</s-text>}
           <s-stack direction="inline" gap="small">
@@ -935,7 +936,7 @@ export default function StocktakeCount() {
                 {showExpected && (
                   <s-table-header format="numeric">Expected</s-table-header>
                 )}
-                <s-table-header format="numeric" listSlot="secondary">
+                <s-table-header format="numeric">
                   Counted
                 </s-table-header>
                 {showExpected && (

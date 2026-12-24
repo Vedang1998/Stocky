@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import type { HeadersFunction, LoaderFunctionArgs } from "react-router";
 import { Outlet, useLoaderData, useRouteError } from "react-router";
 import { boundary } from "@shopify/shopify-app-react-router/server";
@@ -6,6 +7,7 @@ import { AppProvider } from "@shopify/shopify-app-react-router/react";
 import { RouteErrorPage } from "../components/RouteErrorPage";
 import { APP_HOME, APP_NAV_ITEMS } from "../lib/navigation";
 import { POLARIS_URL } from "../lib/polaris";
+import { refreshTableHeadersWhenReady } from "../lib/refresh-table-headers";
 import { describeRouteError, isShopifyAuthFlowResponse } from "../lib/route-error";
 import { authenticate } from "../shopify.server";
 
@@ -16,6 +18,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
 
 export default function App() {
   const { apiKey } = useLoaderData<typeof loader>();
+  useEffect(refreshTableHeadersWhenReady, []);
 
   return (
     <AppProvider apiKey={apiKey} polarisUrl={POLARIS_URL}>

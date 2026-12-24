@@ -120,7 +120,7 @@ function SuggestionRows({
           <s-table-header format="numeric">Spare there</s-table-header>
         )}
         {withSource && (
-          <s-table-header listSlot="secondary" format="numeric">
+          <s-table-header format="numeric">
             Suggested
           </s-table-header>
         )}
