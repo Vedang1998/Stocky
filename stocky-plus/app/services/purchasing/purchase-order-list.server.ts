@@ -9,12 +9,7 @@ import {
   isIncoming,
   type PurchaseOrderStatus,
 } from "../../lib/purchasing/status";
-import {
-  PURCHASE_ORDER_INCLUDE,
-  remainingQuantity,
-  totalsFor,
-  type PurchaseOrderRecord,
-} from "./purchase-order-records.server";
+import { remainingQuantity, totalsFor } from "./purchase-order-records.server";
 import { likeLiteral } from "../../lib/like-literal";
 
 export const PURCHASE_ORDER_VIEWS = [
@@ -125,7 +120,44 @@ function searchWhere(search: string): Prisma.PurchaseOrderWhereInput {
   };
 }
 
-function toListItem(po: PurchaseOrderRecord, today: Date | null): PurchaseOrderListItem {
+/**
+ * What a list row shows and its total is worked out from. An export reads
+ * thousands of orders with every line, so it leaves the other columns out.
+ */
+const LIST_ROW_SELECT = {
+  id: true,
+  poNumber: true,
+  status: true,
+  archivedAt: true,
+  supplierId: true,
+  locationId: true,
+  currency: true,
+  expectedOn: true,
+  updatedAt: true,
+  freightCost: true,
+  customsCost: true,
+  landedCostMethod: true,
+  supplier: { select: { name: true } },
+  lineItems: {
+    select: {
+      id: true,
+      position: true,
+      orderedQty: true,
+      cancelledQty: true,
+      receivedQty: true,
+      unitCost: true,
+      discountPercent: true,
+      taxRatePercent: true,
+      weight: true,
+      volume: true,
+    },
+  },
+  charges: { orderBy: [{ position: "asc" }, { id: "asc" }] },
+} satisfies Prisma.PurchaseOrderSelect;
+
+type ListRow = Prisma.PurchaseOrderGetPayload<{ select: typeof LIST_ROW_SELECT }>;
+
+function toListItem(po: ListRow, today: Date | null): PurchaseOrderListItem {
   const orderedUnits = po.lineItems.reduce(
     (sum, line) => sum + Math.max(0, line.orderedQty - line.cancelledQty),
     0,
@@ -212,11 +244,11 @@ export async function listPurchaseOrders(
   if (options.locationGid) filters.push({ locationId: options.locationGid });
   if (search) filters.push(searchWhere(search));
 
-  const [rows, counts]: [PurchaseOrderRecord[], Record<PurchaseOrderView, number>] =
+  const [rows, counts]: [ListRow[], Record<PurchaseOrderView, number>] =
     await Promise.all([
       db.purchaseOrder.findMany({
         where: { AND: filters },
-        include: PURCHASE_ORDER_INCLUDE,
+        select: LIST_ROW_SELECT,
         orderBy:
           view === "overdue" || view === "incoming"
             ? [{ expectedOn: { sort: "asc", nulls: "last" } }, { id: "asc" }]
@@ -281,9 +313,9 @@ export async function exportPurchaseOrders(
   const items: PurchaseOrderListItem[] = [];
   let cursor: string | null = null;
   while (items.length <= limit) {
-    const rows: PurchaseOrderRecord[] = await db.purchaseOrder.findMany({
+    const rows: ListRow[] = await db.purchaseOrder.findMany({
       where: { AND: filters },
-      include: PURCHASE_ORDER_INCLUDE,
+      select: LIST_ROW_SELECT,
       orderBy: [{ createdAt: "desc" }, { id: "desc" }],
       take: Math.min(batchSize, limit + 1 - items.length),
       ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),

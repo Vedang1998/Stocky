@@ -178,7 +178,28 @@ export function effectiveCharges(
   return legacy;
 }
 
-export function totalsFor(po: PurchaseOrderRecord): PurchaseOrderTotals {
+/** The columns of an order its totals are worked out from. */
+type PricedOrder = Pick<
+  PurchaseOrderRecord,
+  "charges" | "freightCost" | "customsCost" | "landedCostMethod"
+> & {
+  lineItems: Array<
+    Pick<
+      PurchaseOrderLineRecord,
+      | "id"
+      | "position"
+      | "orderedQty"
+      | "cancelledQty"
+      | "unitCost"
+      | "discountPercent"
+      | "taxRatePercent"
+      | "weight"
+      | "volume"
+    >
+  >;
+};
+
+export function totalsFor(po: PricedOrder): PurchaseOrderTotals {
   return computePurchaseOrderTotals(
     po.lineItems.map((line) => ({
       id: line.id,
