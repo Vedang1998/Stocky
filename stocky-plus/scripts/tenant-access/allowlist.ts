@@ -194,6 +194,7 @@ const ENFORCEMENT_FILES = [
   "scripts/tenant-enforcement/tests/transfer-workflow.test.ts",
   "scripts/tenant-enforcement/tests/stocktake-transfer-ledger-race.test.ts",
   "scripts/tenant-enforcement/tests/transfer-suggestions.test.ts",
+  "scripts/tenant-enforcement/tests/unfinished-stock-changes.test.ts",
 ] as const;
 
 function backfillExceptions(): AccessException[] {

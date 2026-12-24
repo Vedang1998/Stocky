@@ -12,6 +12,7 @@ import { startStrandedJobRecoveryLoop } from "./stranded-job-recovery";
 import { startExpiredAttemptRecoveryLoop } from "./expired-attempt-recovery";
 import { startDailyStockSnapshotLoop } from "./daily-stock-snapshots";
 import { startNightlyOrderReconcileLoop } from "./order-facts-nightly";
+import { startUnfinishedStockCheckLoop } from "./unfinished-stock-changes";
 import { startSaveOfferLoop } from "../../billing/save-offer-credits.server";
 
 async function main() {
@@ -48,6 +49,7 @@ async function main() {
   startPrivacyMaintenanceLoop();
   startDailyStockSnapshotLoop();
   startNightlyOrderReconcileLoop();
+  startUnfinishedStockCheckLoop();
   startSaveOfferLoop();
 
   console.log("Workers running. Press Ctrl+C to stop.");
