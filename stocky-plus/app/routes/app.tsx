@@ -1,5 +1,6 @@
 import type { HeadersFunction, LoaderFunctionArgs } from "react-router";
-import { Outlet, useLoaderData, useRouteError } from "react-router";
+import { useEffect } from "react";
+import { Outlet, useLoaderData, useNavigation, useRouteError } from "react-router";
 import { boundary } from "@shopify/shopify-app-react-router/server";
 import { AppProvider } from "@shopify/shopify-app-react-router/react";
 
@@ -7,6 +8,7 @@ import { RouteErrorPage } from "../components/RouteErrorPage";
 import { APP_HOME, APP_NAV_ITEMS } from "../lib/navigation";
 import { POLARIS_URL } from "../lib/polaris";
 import { describeRouteError, isShopifyAuthFlowResponse } from "../lib/route-error";
+import { markSaveEnded, wasSaving, watchSaves } from "../lib/save-in-flight";
 import { authenticate } from "../shopify.server";
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
@@ -16,6 +18,13 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
 
 export default function App() {
   const { apiKey } = useLoaderData<typeof loader>();
+  const navigation = useNavigation();
+
+  // The error page says "check before saving again" only if a save was sent.
+  useEffect(() => watchSaves(document), []);
+  useEffect(() => {
+    if (navigation.state === "idle") markSaveEnded();
+  }, [navigation.state]);
 
   return (
     <AppProvider apiKey={apiKey} polarisUrl={POLARIS_URL}>
@@ -44,7 +53,7 @@ export function ErrorBoundary() {
   if (isShopifyAuthFlowResponse(error)) {
     return boundary.error(error);
   }
-  return <RouteErrorPage view={describeRouteError(error)} />;
+  return <RouteErrorPage view={describeRouteError(error, wasSaving())} />;
 }
 
 export const headers: HeadersFunction = (headersArgs) => {

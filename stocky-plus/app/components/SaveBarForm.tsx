@@ -7,7 +7,11 @@ import {
   type ReactNode,
 } from "react";
 import { Form, useNavigation } from "react-router";
-import { initialSaveBarState, saveBarReducer } from "../lib/save-bar-state";
+import {
+  createSubmitGuard,
+  initialSaveBarState,
+  saveBarReducer,
+} from "../lib/save-bar-state";
 
 /**
  * A POST form that shows the admin's contextual save bar while it holds
@@ -37,6 +41,7 @@ export function SaveBarForm({
 }) {
   const [state, dispatch] = useReducer(saveBarReducer, initialSaveBarState);
   const formRef = useRef<HTMLFormElement>(null);
+  const guard = useRef(createSubmitGuard());
   const navigation = useNavigation();
   const busy = navigation.state !== "idle";
 
@@ -45,7 +50,14 @@ export function SaveBarForm({
     if (!form) return;
     // Capture: Polaris fields raise these on the field element itself.
     const edited = () => dispatch({ type: "edited" });
-    const submitted = () => dispatch({ type: "submitted" });
+    const submitted = (event: Event) => {
+      if (!guard.current.allow()) {
+        event.preventDefault();
+        event.stopPropagation();
+        return;
+      }
+      dispatch({ type: "submitted" });
+    };
     form.addEventListener("input", edited, true);
     form.addEventListener("change", edited, true);
     form.addEventListener("submit", submitted, true);
@@ -55,6 +67,10 @@ export function SaveBarForm({
       form.removeEventListener("submit", submitted, true);
     };
   }, [state.generation]);
+
+  useEffect(() => {
+    if (!state.saving) guard.current.release();
+  }, [state.saving]);
 
   useEffect(() => {
     dispatch({ type: "navigation", busy, failed });

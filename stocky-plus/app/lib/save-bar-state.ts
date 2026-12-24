@@ -70,3 +70,23 @@ export function saveBarReducer(
       };
   }
 }
+
+/**
+ * Lets one submit through at a time. The Save button is disabled while a save
+ * is on its way, but Enter in a field submits the form again, and the server
+ * would take that for a second save.
+ */
+export function createSubmitGuard() {
+  let sent = false;
+  return {
+    /** True for the first submit; false for any after it until `release`. */
+    allow(): boolean {
+      if (sent) return false;
+      sent = true;
+      return true;
+    },
+    release() {
+      sent = false;
+    },
+  };
+}

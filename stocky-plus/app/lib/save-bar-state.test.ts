@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  createSubmitGuard,
   initialSaveBarState,
   saveBarReducer,
   type SaveBarEvent,
@@ -71,5 +72,21 @@ describe("contextual save bar state", () => {
     // Enter pressed twice: the router stays busy across both submissions.
     const state = run(edited, submitted, busy, submitted, savedOk);
     expect(state).toMatchObject({ dirty: false, saving: false });
+  });
+});
+
+describe("createSubmitGuard", () => {
+  it("lets the first submit through and holds back Enter pressed again while it is on its way", () => {
+    const guard = createSubmitGuard();
+    expect(guard.allow()).toBe(true);
+    expect(guard.allow()).toBe(false);
+    expect(guard.allow()).toBe(false);
+  });
+
+  it("lets the next save through once the router is idle again", () => {
+    const guard = createSubmitGuard();
+    guard.allow();
+    guard.release();
+    expect(guard.allow()).toBe(true);
   });
 });
