@@ -251,6 +251,30 @@ function onDate(overrides: Partial<StockOnDateInput> = {}): StockOnDateInput {
 }
 
 describe("buildStockOnDateReport", () => {
+  it("totals levels that share a cost or a price, a negative one as zero", () => {
+    const four = new Decimal("4.00");
+    const report = buildStockOnDateReport(
+      onDate({
+        levels: [
+          level(1, 7, { unitCost: four }),
+          level(1, -2, { unitCost: four, locationGid: locationGid(2) }),
+          // The same amount, but not the same object.
+          level(3, 1, { price: new Decimal("0.10") }),
+          level(3, 5, { unitCost: null, locationGid: locationGid(2) }),
+        ],
+      }),
+    );
+    const tiles = Object.fromEntries(
+      tablePage(report, VIEW, "USD").tiles.map((t) => [t.label, t.value]),
+    );
+    expect(tiles).toEqual({
+      "Units on hand": "11",
+      "Cost value": "$32.00",
+      "Retail value": "$120.10",
+      Variants: "2",
+    });
+  });
+
   it("values the day's stock at the cost and price saved that day", () => {
     const report = buildStockOnDateReport(
       onDate({

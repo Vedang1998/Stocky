@@ -18,7 +18,6 @@
 import { Decimal, ZERO } from "../analytics/money";
 import { aggregateVariantWindow } from "../analytics/net-units";
 import { diffLocalDays, type LocalDate } from "../analytics/shop-calendar";
-import type { HistoricalStockLevel } from "../analytics/stock-history.server";
 import { formatCell } from "./present";
 import {
   IDENTITY_SEARCH_KEYS,
@@ -39,8 +38,10 @@ export type InventoryTurnsWindow = {
   closeDate: LocalDate;
   /** When the stock of `closeDate` was read. */
   closeCapturedAt: Date;
-  openLevels: readonly HistoricalStockLevel[];
-  closeLevels: readonly HistoricalStockLevel[];
+  /** Units on hand by variant when `openDate` closed. */
+  openUnits: ReadonlyMap<string, number>;
+  /** Units on hand by variant when `closeDate` closed. */
+  closeUnits: ReadonlyMap<string, number>;
   /** Sales from the day after `openDate` through `closeDate`. */
   sales: SalesReportInput;
 };
@@ -78,21 +79,12 @@ export type InventoryTurnsRow = {
   gmroi: Decimal | null;
 };
 
-function unitsByVariant(
-  levels: readonly HistoricalStockLevel[],
-): Map<string, number> {
-  const totals = new Map<string, number>();
-  for (const level of levels) {
-    if (level.onHand === null) continue;
-    totals.set(
-      level.variantGid,
-      (totals.get(level.variantGid) ?? 0) + level.onHand,
-    );
-  }
-  for (const [variantGid, units] of totals) {
-    totals.set(variantGid, Math.max(units, 0));
-  }
-  return totals;
+/** A variant with less than nothing on hand has no stock to turn. */
+function unitsIn(
+  stock: ReadonlyMap<string, number>,
+  variantGid: string,
+): number {
+  return Math.max(stock.get(variantGid) ?? 0, 0);
 }
 
 function emptyReport(
@@ -121,8 +113,7 @@ export function buildInventoryTurnsReport(
   }
 
   const days = diffLocalDays(window.openDate, window.closeDate);
-  const opening = unitsByVariant(window.openLevels);
-  const closing = unitsByVariant(window.closeLevels);
+  const { openUnits, closeUnits } = window;
   const windowSales = new Map(
     aggregateVariantWindow(window.sales.history.events).map((w) => [
       w.variantGid,
@@ -133,11 +124,15 @@ export function buildInventoryTurnsReport(
     [...windowSales].map(([gid, w]) => [gid, Math.max(0, w.netUnits)]),
   );
 
-  const gids = new Set([...opening.keys(), ...closing.keys(), ...sold.keys()]);
+  const gids = new Set([
+    ...openUnits.keys(),
+    ...closeUnits.keys(),
+    ...sold.keys(),
+  ]);
   const rows: InventoryTurnsRow[] = [];
   for (const variantGid of gids) {
-    const openingUnits = opening.get(variantGid) ?? 0;
-    const closingUnits = closing.get(variantGid) ?? 0;
+    const openingUnits = unitsIn(openUnits, variantGid);
+    const closingUnits = unitsIn(closeUnits, variantGid);
     const soldUnits = sold.get(variantGid) ?? 0;
     const average = new Decimal(openingUnits + closingUnits).dividedBy(2);
     if (average.isZero() && soldUnits === 0) continue;
@@ -210,6 +205,8 @@ function buildData(
   days?: number,
   window?: InventoryTurnsWindow,
 ): ReportData<InventoryTurnsRow> {
+  // The report may be kept, so nothing it returns holds on to the sales.
+  const { currencyCode } = input;
   return {
     columns: [
       ...identityColumns<InventoryTurnsRow>(),
@@ -359,7 +356,7 @@ function buildData(
         },
         {
           label: "Cost of goods sold",
-          value: formatCell("money", cogs, input.currencyCode),
+          value: formatCell("money", cogs, currencyCode),
           detail,
         },
         {
