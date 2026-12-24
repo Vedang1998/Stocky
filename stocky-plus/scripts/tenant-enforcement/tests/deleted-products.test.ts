@@ -1261,6 +1261,11 @@ describe("something deleted in Shopify", () => {
       await sync("run-2");
       await settle("run-2");
       expect(await listed(11)).toEqual([11]);
+      const { evidence } = await reconcileCatalogDiagnostics(
+        authority,
+        "catalog",
+      );
+      expect(evidence.absenceCandidateCount).toBe(0);
     });
 
     it("is no longer in question when a stock level is connected again", async () => {
