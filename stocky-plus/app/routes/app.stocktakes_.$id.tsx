@@ -936,7 +936,7 @@ export default function StocktakeCount() {
                 {showExpected && (
                   <s-table-header format="numeric">Expected</s-table-header>
                 )}
-                <s-table-header format="numeric" listSlot="secondary">
+                <s-table-header format="numeric">
                   Counted
                 </s-table-header>
                 {showExpected && (
