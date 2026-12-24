@@ -4,6 +4,7 @@
  */
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { PrismaClient } from "@prisma/client";
+import { saveOrderHistoryState } from "../../../lib/order-facts/sync/history-state";
 import { loadActivitySummary } from "../../../lib/analytics/activity-summary.server";
 import { loadAbcParityRun } from "../../../lib/analytics/abc-parity.server";
 import { loadCatalogVariants } from "../../../lib/analytics/catalog.server";
@@ -573,6 +574,48 @@ describe("reports analytics over canonical facts (RLS enforced)", () => {
     expect(historyB.events.map((e) => [e.orderGid, e.units])).toEqual([
       ["gid://shopify/Order/1", 500],
     ]);
+  });
+
+  it("counts only the days the history import has read through", async () => {
+    const load = async () =>
+      (
+        await loadSalesHistory(dbA, {
+          startLocalDate: "2026-07-01",
+          endLocalDate: "2026-10-19",
+          timeZone: TZ,
+          reportCurrency: "USD",
+          installedAt: new Date("2026-08-01T00:00:00Z"),
+        })
+      ).coverage;
+    const state = {
+      installedAt: "2026-08-01T00:00:00.000Z",
+      timeZone: TZ,
+      progress: "filling" as const,
+      // Orders from 09-01 on are stored, but the days before 09-15 are not
+      // all in yet.
+      from: "2026-09-15",
+      target: "2024-08-01",
+      after: null,
+      tries: 0,
+    };
+    try {
+      await saveOrderHistoryState(shopAId, state);
+      expect(await load()).toMatchObject({
+        earliestOrderLocalDate: "2026-09-01",
+        historyStartLocalDate: "2026-09-15",
+        startsBeforeCoverage: true,
+      });
+      await saveOrderHistoryState(shopAId, { ...state, from: "2024-08-01", progress: "complete" });
+      expect(await load()).toMatchObject({
+        historyStartLocalDate: "2024-08-01",
+        startsBeforeCoverage: false,
+      });
+      // One from before the shop's last install says nothing.
+      await saveOrderHistoryState(shopAId, { ...state, installedAt: "2025-01-01T00:00:00.000Z" });
+      expect((await load()).historyStartLocalDate).toBe("2026-06-01");
+    } finally {
+      await migrationPrisma.syncCursor.deleteMany({ where: { shopId: shopAId } });
+    }
   });
 
   it("counts units sold in the last 30, 60 and 90 days for this shop only", async () => {

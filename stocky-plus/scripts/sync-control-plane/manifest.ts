@@ -83,6 +83,13 @@ export const SYNC_SURFACES: readonly SyncSurface[] = [
     notes: "Coalesced order-facts window sweep / quarantine recovery producer",
   },
   {
+    kind: "producer",
+    id: "producer:order-facts-history",
+    path: "app/jobs/queue.server.ts",
+    symbol: "enqueueOrderFactsHistory",
+    notes: "One job per shop that fills in orders older than the install import",
+  },
+  {
     kind: "dispatcher",
     id: "dispatcher:pending-jobs",
     path: "app/sync/dispatcher.server.ts",
@@ -147,7 +154,14 @@ export const SYNC_SURFACES: readonly SyncSurface[] = [
     id: "worker:order-facts-sync-jobs",
     path: "app/jobs/workers/order-facts/sync-jobs.ts",
     symbol: "runOrderFactsSyncJob",
-    notes: "Durable order-facts-sync and order-facts-reconcile job steps",
+    notes: "Durable order-facts-sync, order-facts-reconcile and order-facts-history job steps",
+  },
+  {
+    kind: "worker",
+    id: "worker:order-facts-history-state",
+    path: "app/lib/order-facts/sync/history-state.ts",
+    symbol: "readOrderHistoryState",
+    notes: "Reads one shop's install time, history cursor and first import, each by shopId",
   },
   {
     kind: "worker",

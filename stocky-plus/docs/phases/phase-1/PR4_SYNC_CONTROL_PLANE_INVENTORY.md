@@ -5,8 +5,8 @@
 **Branch:** `phase-1/sync-control-plane`
 **Generator:** `scripts/sync-control-plane/inventory.ts` (deterministic)
 **Inventory version:** `phase1-pr4-sync-inventory-v3-d048-pr6d`
-**Content digest:** `524da376fdf611ab7c5f516a4eace76840055c95145bd40e3d77edad9ddab82e`
-**Surfaces:** 62
+**Content digest:** `9f0f4ef0f773049c7bff6270f273f5f0231e1ad2ddd082142abc4751877b4efd`
+**Surfaces:** 64
 
 > This file is mechanically generated. Do not edit by hand.
 > Regenerate with `npm run sync:inventory`.
@@ -19,12 +19,12 @@
 | control_plane_table | 13 |
 | dispatcher | 2 |
 | merchant_table | 1 |
-| producer | 7 |
+| producer | 8 |
 | queue | 2 |
 | replay_path | 1 |
 | sanitizer | 9 |
 | webhook_route | 12 |
-| worker | 15 |
+| worker | 16 |
 
 ## Surface inventory
 
@@ -38,6 +38,7 @@
 | producer | `producer:inventory-state-reconcile` | `app/jobs/queue.server.ts` | `enqueueInventoryStateReconcile` | Coalesced, webhook-deferred canonical inventory-state reconcile |
 | producer | `producer:order-facts-sync` | `app/jobs/queue.server.ts` | `enqueueOrderFactsSync` | Durable order-facts historical/incremental import producer |
 | producer | `producer:order-facts-reconcile` | `app/jobs/queue.server.ts` | `enqueueOrderFactsReconcile` | Coalesced order-facts window sweep / quarantine recovery producer |
+| producer | `producer:order-facts-history` | `app/jobs/queue.server.ts` | `enqueueOrderFactsHistory` | One job per shop that fills in orders older than the install import |
 | dispatcher | `dispatcher:pending-jobs` | `app/sync/dispatcher.server.ts` | `dispatchPendingJobs` | FOR UPDATE SKIP LOCKED claim + BullMQ enqueue |
 | dispatcher | `dispatcher:fair-claim-query` | `app/sync/fair-claim-query.server.ts` | `buildFairClaimLockedSelectSql` | D-050 split claim: buildFairClaimSchedulerLockSql + buildFairClaimJobCandidateSql + buildFairClaimReadinessReconcileSql (fresh-snapshot reconcile); buildFairClaimLockedSelectSql remains compatibility claim SELECT (no heal) shared with EXPLAIN harness |
 | worker | `worker:webhook` | `app/jobs/workers/webhook-processor.ts` | `processWebhookJob` | Durable lifecycle wrapper + legacy handlers |
@@ -46,7 +47,8 @@
 | worker | `worker:catalog-facts-refetch` | `app/jobs/workers/catalog-facts/resource-refetch.ts` | `applyCatalogFactWebhookRefetch` | Authoritative Admin refetch before canonical webhook application |
 | worker | `worker:catalog-facts-bulk-finish` | `app/jobs/workers/catalog-facts/bulk-finish.ts` | `signalBulkOperationContinuation` | CONTROL_ONLY bulk_operations/finish continuation of the persisted GID |
 | worker | `worker:catalog-facts-capacity` | `app/jobs/workers/catalog-facts/capacity.ts` | `assertCanonicalWriterCapacityAtStartup` | F-CLAUDE-PR5F3EC-01 D*max(B, Σ worker concurrency) fail-closed envelope |
-| worker | `worker:order-facts-sync-jobs` | `app/jobs/workers/order-facts/sync-jobs.ts` | `runOrderFactsSyncJob` | Durable order-facts-sync and order-facts-reconcile job steps |
+| worker | `worker:order-facts-sync-jobs` | `app/jobs/workers/order-facts/sync-jobs.ts` | `runOrderFactsSyncJob` | Durable order-facts-sync, order-facts-reconcile and order-facts-history job steps |
+| worker | `worker:order-facts-history-state` | `app/lib/order-facts/sync/history-state.ts` | `readOrderHistoryState` | Reads one shop's install time, history cursor and first import, each by shopId |
 | worker | `worker:order-facts-control-plane` | `app/lib/order-facts/sync/control-plane.ts` | `recordOrderFactsDataIssue` | Authorized DataIssue / SyncCursor / SyncHealth for order facts |
 | worker | `worker:catalog-facts-projection` | `app/jobs/workers/catalog-facts/projection.ts` | `projectAppliedCanonicalFacts` | Post-commit compatibility projection; live processingEnabled read |
 | worker | `worker:catalog-facts-diagnostic-reconciler` | `app/jobs/workers/catalog-facts/diagnostic-reconciler.ts` | `reconcileCatalogDiagnostics` | Catalog health evidence and diagnostic DataIssue reconcile |

@@ -67,6 +67,8 @@ export function executionStrategyForJobType(
       return "REBUILDABLE_IDEMPOTENT";
     case "order-facts-reconcile":
       return "REBUILDABLE_IDEMPOTENT";
+    case "order-facts-history":
+      return "REBUILDABLE_IDEMPOTENT";
     default:
       return "NO_AUTOMATIC_RETRY";
   }

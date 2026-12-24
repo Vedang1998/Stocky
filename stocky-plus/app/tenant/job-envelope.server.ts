@@ -55,6 +55,7 @@ export const TENANT_JOB_SOURCES = [
   "webhook:order_transactions/create",
   "order_facts_sync",
   "order_facts_reconcile",
+  "order_facts_history",
 ] as const;
 
 export type TenantJobSource = (typeof TENANT_JOB_SOURCES)[number];
@@ -73,6 +74,7 @@ export const JOB_SOURCE_BY_NAME: Record<string, TenantJobSource> = {
   "order_transactions/create": "webhook:order_transactions/create",
   "order-facts-sync": "order_facts_sync",
   "order-facts-reconcile": "order_facts_reconcile",
+  "order-facts-history": "order_facts_history",
   "inventory_levels/update": "webhook:inventory_levels/update",
   "products/create": "webhook:products/create",
   "products/update": "webhook:products/update",

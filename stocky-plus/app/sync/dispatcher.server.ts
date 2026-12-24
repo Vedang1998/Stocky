@@ -459,7 +459,13 @@ async function addJobToQueue(
       queueJobId: dispatch.queueJobId,
       payload,
     },
-    { ...DURABLE_DISPATCH_JOB_OPTIONS, jobId: dispatch.queueJobId },
+    {
+      ...DURABLE_DISPATCH_JOB_OPTIONS,
+      jobId: dispatch.queueJobId,
+      // One worker serves every shop: filling in old orders waits for all
+      // other work. Jobs without a priority run first.
+      ...(job.jobType === "order-facts-history" ? { priority: 1 } : {}),
+    },
   );
   return queue;
 }

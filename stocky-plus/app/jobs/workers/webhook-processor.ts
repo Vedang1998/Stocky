@@ -63,6 +63,7 @@ import {
 } from "../../lib/order-facts/sync/constants";
 import type { OrderFactsMerchantHost } from "../../lib/order-facts/sync/types";
 import {
+  runOrderFactsHistoryJob,
   runOrderFactsReconcileJob,
   runOrderFactsSyncJob,
 } from "./order-facts/sync-jobs";
@@ -1034,7 +1035,8 @@ export async function processCronJob(job: Job, token?: string) {
     job.name === "catalog-sync" ||
     job.name === "inventory-state-reconcile" ||
     job.name === "order-facts-sync" ||
-    job.name === "order-facts-reconcile"
+    job.name === "order-facts-reconcile" ||
+    job.name === "order-facts-history"
   ) {
     if (!isRecord(data.tenant)) {
       throw new TenantAuthorityError(
@@ -1127,7 +1129,8 @@ export async function processCronJob(job: Job, token?: string) {
           job.name !== "catalog-sync" &&
           job.name !== "inventory-state-reconcile" &&
           job.name !== "order-facts-sync" &&
-          job.name !== "order-facts-reconcile"
+          job.name !== "order-facts-reconcile" &&
+          job.name !== "order-facts-history"
         ) {
           throw new SyncControlPlaneError(
             "job_type_unsupported",
@@ -1141,7 +1144,8 @@ export async function processCronJob(job: Job, token?: string) {
         const writerConfig = await assertCanonicalWriterCapacityAtStartup();
         const boundsOwnPasses =
           job.name === "catalog-sync" ||
-          job.name === "inventory-state-reconcile";
+          job.name === "inventory-state-reconcile" ||
+          job.name === "order-facts-history";
         // On a job's last attempt an order job cannot ask to continue later,
         // so it records where it stopped instead.
         const finalAttempt = claimedJob.attemptCount >= claimedJob.maxAttempts;
@@ -1182,6 +1186,18 @@ export async function processCronJob(job: Job, token?: string) {
                       writerConfig.configuredWorstCaseConcurrentCanonicalTransactions,
                     finalAttempt,
                   })
+                : job.name === "order-facts-history"
+                ? await runOrderFactsHistoryJob({
+                    authority: ctx.tenant,
+                    admin,
+                    db: ctx.db,
+                    durableJobId: durable.id,
+                    correlationId: durable.correlationId,
+                    requestedCanonicalIdentitiesPerTransaction:
+                      writerConfig.effectiveCanonicalIdentitiesPerTransaction,
+                    configuredWorstCaseConcurrentCanonicalTransactions:
+                      writerConfig.configuredWorstCaseConcurrentCanonicalTransactions,
+                  })
                 : await runOrderFactsReconcileJob({
                     authority: ctx.tenant,
                     admin,
@@ -1221,10 +1237,12 @@ export async function processCronJob(job: Job, token?: string) {
                   ? undefined
                   : 5_000,
             retryClassification: result.status.toLowerCase(),
-            // The next page of a large store is progress. Only a failure costs
-            // one of the job's attempts.
+            // The next page of a large store is progress, and so is an export
+            // Shopify is still writing. Only a failure costs one of the job's
+            // attempts.
             freeRetryLimit:
-              result.status === "CONTINUE" && boundsOwnPasses
+              result.status === "CONTINUE" &&
+              (boundsOwnPasses || ("waitsForExport" in result && result.waitsForExport))
                 ? "unlimited"
                 : undefined,
           });

@@ -6,8 +6,14 @@ import { isTenantAuthority } from "../tenant/authority.server";
 import type { TenantJobEnvelopeV1 } from "../tenant/job-envelope.server";
 import type { TenantJobEnvelopeV2 } from "../sync/envelope-v2.server";
 import { TenantAuthorityError } from "../tenant/errors";
+import {
+  ORDER_FACTS_HISTORY_JOB_TYPE,
+  ORDER_FACTS_HISTORY_SCHEMA_VERSION,
+  ORDER_FACTS_HISTORY_SOURCE,
+} from "../lib/order-facts/sync/constants";
 import { createDurableJob } from "../sync/intake.server";
 import { getControlPlanePrisma } from "../sync/control-plane-db.server";
+import { lastInstalledAt } from "../sync/last-installed";
 import {
   CRON_WORKER_CONCURRENCY,
   WEBHOOK_WORKER_CONCURRENCY,
@@ -423,10 +429,7 @@ export async function enqueueOrderFactsSync(
       select: { createdAt: true, reinstalledAt: true },
     });
     if (!shop) return { enqueued: false, reason: "shop_missing" };
-    succeededSince =
-      shop.reinstalledAt && shop.reinstalledAt > shop.createdAt
-        ? shop.reinstalledAt
-        : shop.createdAt;
+    succeededSince = lastInstalledAt(shop);
   } else {
     succeededSince = new Date(now - ORDER_FACTS_SYNC_MIN_ENQUEUE_INTERVAL_MS);
   }
@@ -556,8 +559,7 @@ export async function orderFactsImportSettled(tenant: TenantAuthority): Promise<
     select: { createdAt: true, reinstalledAt: true },
   });
   if (!shop) return false;
-  const installedAt =
-    shop.reinstalledAt && shop.reinstalledAt > shop.createdAt ? shop.reinstalledAt : shop.createdAt;
+  const installedAt = lastInstalledAt(shop);
   const imports: Array<{ state: string }> = await prisma.durableJob.findMany({
     where: {
       shopId: auth.shopId,
@@ -570,6 +572,48 @@ export async function orderFactsImportSettled(tenant: TenantAuthority): Promise<
     select: { state: true },
   });
   return imports.length > 0 && imports.every((job) => job.state === "SUCCEEDED");
+}
+
+/**
+ * Create the job that fills in a shop's older orders, unless one is queued or
+ * running or was already created under this key.
+ */
+export async function enqueueOrderFactsHistory(
+  tenant: TenantAuthority,
+  options: { idempotencyKey: string },
+): Promise<{ enqueued: boolean }> {
+  const auth = requireAuthority(tenant, "enqueueOrderFactsHistory");
+  const existing = await getControlPlanePrisma().durableJob.findFirst({
+    where: {
+      shopId: auth.shopId,
+      jobType: ORDER_FACTS_HISTORY_JOB_TYPE,
+      OR: [
+        { idempotencyKey: options.idempotencyKey },
+        {
+          state: {
+            in: ["PENDING", "RETRY_WAIT", "DISPATCH_LEASED", "ENQUEUED", "RUNNING"],
+          },
+        },
+      ],
+    },
+    select: { id: true },
+  });
+  if (existing) return { enqueued: false };
+  await createDurableJob({
+    shopId: auth.shopId,
+    jobType: ORDER_FACTS_HISTORY_JOB_TYPE,
+    source: ORDER_FACTS_HISTORY_SOURCE,
+    queueName: CRON_QUEUE,
+    payloadSchemaVersion: ORDER_FACTS_HISTORY_SCHEMA_VERSION,
+    sanitizedPayload: { shopId: auth.shopId },
+    idempotencyKey: options.idempotencyKey,
+    correlationId: auth.correlationId,
+    causationId: auth.causationId,
+    // Failed passes only: the passes that read the history through are free.
+    maxAttempts: 25,
+  });
+  await kickDispatcher();
+  return { enqueued: true };
 }
 
 export function createWebhookWorker(
