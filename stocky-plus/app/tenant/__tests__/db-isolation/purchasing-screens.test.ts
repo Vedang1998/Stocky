@@ -1148,18 +1148,10 @@ describe("purchase-order pages", () => {
       expect((await getApprovalPolicy(dbA)).required).toBe(true);
     });
 
-    const orderPages = [
-      ["the page", () => import("../../../routes/app.purchase-orders_.$id")],
-      [
-        "the redesigned page",
-        () => import("../../../routes/app.purchase-orders_.$id_.preview"),
-      ],
-    ] as const;
-
-    it.each(orderPages)("shows the creator on %s that the order waits for approval, and offers another staff member the button", async (_page, importRoute) => {
+    it("shows the creator that the order waits for approval, and offers another staff member the button", async () => {
       await requireApproval();
       const po = await purchaseOrder();
-      const route = await importRoute();
+      const route = await import("../../../routes/app.purchase-orders_.$id");
       const args = {
         request: new Request(`https://app.example.test/app/purchase-orders/${po.id}`),
         params: { id: po.id },
@@ -1170,7 +1162,7 @@ describe("purchase-order pages", () => {
       requirePurchasingContext.mockResolvedValue(asManager());
       const managerHtml = await renderRoute(route.default, await route.loader(args));
 
-      expect(creatorHtml).toContain("Needs approval");
+      expect(creatorHtml).toContain('<s-badge tone="warning">Needs approval</s-badge>');
       expect(creatorHtml).toContain(
         "You created this purchase order, so another staff member has to approve it.",
       );
@@ -1185,7 +1177,7 @@ describe("purchase-order pages", () => {
 
       succeeded(await approve(po.id));
       const approvedHtml = await renderRoute(route.default, await route.loader(args));
-      expect(approvedHtml).toContain("Approved");
+      expect(approvedHtml).toContain('<s-badge tone="success">Approved</s-badge>');
       expect(approvedHtml).not.toContain("Needs approval");
       expect(approvedHtml).toContain("Mark as ordered");
       expect(approvedHtml).toContain("mailto:");
@@ -2152,7 +2144,9 @@ describe("purchase-order pages", () => {
 
       const confirming = await renderRoute(
         route.default,
-        await route.loader(loaderArgs(`${path}?confirm=cancel`, { id: po.id })),
+        await route.loader(loaderArgs(path, { id: po.id })),
+        undefined,
+        "?confirm=cancel",
       );
       const refused = await route.action(
         actionArgs(
@@ -2880,8 +2874,8 @@ describe("purchase-order pages", () => {
     });
   });
 
-  /** The page at /preview: the same order, forms and rules in a new layout. */
-  describe("redesigned order page", () => {
+  /** What the order page shows beside each line and about the supplier. */
+  describe("order page", () => {
     const observed = {
       existenceState: "LIVE",
       existenceKind: "LIVE_FULL_SYNC_PRESENT",
@@ -3003,7 +2997,7 @@ describe("purchase-order pages", () => {
 
     const request = (id: string, search = "") => ({
       request: new Request(
-        `https://app.example.test/app/purchase-orders/${id}/preview${search}`,
+        `https://app.example.test/app/purchase-orders/${id}${search}`,
       ),
       params: { id },
       context: {},
@@ -3011,7 +3005,7 @@ describe("purchase-order pages", () => {
 
     async function load(id: string, search = "") {
       const route =
-        await import("../../../routes/app.purchase-orders_.$id_.preview");
+        await import("../../../routes/app.purchase-orders_.$id");
       const page = await route.loader(
         request(id, search) as unknown as LoaderFunctionArgs,
       );
@@ -3041,7 +3035,6 @@ describe("purchase-order pages", () => {
             sales,
             timeZone: page.timeZone,
             editLineId: null,
-            pageHref: "/preview",
           }),
         null,
       );
@@ -3183,30 +3176,18 @@ describe("purchase-order pages", () => {
       expect(euro).not.toContain("Below the supplier");
     });
 
-    it("keeps its links and confirmations on the new page", async () => {
+    it("opens a line's editor and a confirmation from its own links", async () => {
       const po = await purchaseOrder();
-      const page = `/app/purchase-orders/${po.id}/preview`;
-      const html = await render(po.id, "?confirm=delete&find=widget");
+      const page = `/app/purchase-orders/${po.id}`;
+      const html = await render(po.id, "?confirm=delete");
       expect(html).toContain(
         `href="${page}?edit=${encodeURIComponent(po.blueLineId)}"`,
       );
       expect(html).toContain(`href="${page}?confirm=delete"`);
       expect(html).toContain("Delete this draft?");
-      expect(html).toContain("Widget - Red");
-      // Only the way back and the files point at the current page.
-      const elsewhere = [
-        ...html.matchAll(
-          new RegExp(`href="/app/purchase-orders/${po.id}([^"]*)"`, "g"),
-        ),
-      ]
-        .map((match) => match[1])
-        .filter((path) => !path.startsWith("/preview"));
-      expect(new Set(elsewhere)).toEqual(
-        new Set(["", "/pdf", "/receiver", "/csv"]),
-      );
     });
 
-    it("saves a line through the same action as the current page, and reopens refused details with the error", async () => {
+    it("saves a line, and reopens refused details with the error", async () => {
       const po = await purchaseOrder();
       const editing = await render(
         po.id,
@@ -3216,12 +3197,12 @@ describe("purchase-order pages", () => {
       expect(editing).not.toContain("Save details");
 
       const route =
-        await import("../../../routes/app.purchase-orders_.$id_.preview");
+        await import("../../../routes/app.purchase-orders_.$id");
       const post = (fields: Record<string, string>) =>
         route.action({
           ...request(po.id),
           request: new Request(
-            `https://app.example.test/app/purchase-orders/${po.id}/preview`,
+            `https://app.example.test/app/purchase-orders/${po.id}`,
             { method: "POST", body: new URLSearchParams(fields) },
           ),
         } as unknown as ActionFunctionArgs);
@@ -3310,11 +3291,11 @@ describe("purchase-order pages", () => {
 
     it("reads the order again after a save or a search, not to open a line", async () => {
       const { shouldRevalidate } =
-        await import("../../../routes/app.purchase-orders_.$id_.preview");
+        await import("../../../routes/app.purchase-orders_.$id");
       const reloads = (from: string, to: string, formMethod?: "GET" | "POST") =>
         shouldRevalidate({
-          currentUrl: new URL(`https://app.example.test/preview${from}`),
-          nextUrl: new URL(`https://app.example.test/preview${to}`),
+          currentUrl: new URL(`https://app.example.test/order${from}`),
+          nextUrl: new URL(`https://app.example.test/order${to}`),
           formMethod,
           defaultShouldRevalidate: true,
         } as Parameters<typeof shouldRevalidate>[0]);
@@ -3340,22 +3321,14 @@ describe("purchase-order pages", () => {
       expect(html).toContain("Find a product");
     });
 
-    it("tells a shop with no plan what is unavailable", async () => {
-      const po = await purchaseOrder({ ordered: true });
-      await withoutPlan(prisma, SHOP_A_DOMAIN, async () => {
-        expect(await render(po.id)).toContain(PLAN_REQUIRED_HEADING);
-      });
-    });
-
-    it("answers 404 for a purchase order of another shop, and for its sales", async () => {
+    it("answers 404 for the sales of another shop's purchase order", async () => {
       const po = await purchaseOrder();
       const shopB = await prisma.shop.findUniqueOrThrow({
         where: { myshopifyDomain: SHOP_B_DOMAIN },
       });
-      const theirs = context(shopB.id, dbB, SHOP_B_DOMAIN);
-      requireAdminTenant.mockResolvedValue(theirs);
-      requirePurchasingContext.mockResolvedValue({ ...theirs, actor: BUYER });
-      await expect(load(po.id)).rejects.toMatchObject({ status: 404 });
+      requireAdminTenant.mockResolvedValue(
+        context(shopB.id, dbB, SHOP_B_DOMAIN),
+      );
       await expect(loadSales(po.id)).rejects.toMatchObject({ status: 404 });
     });
   });

@@ -1,6 +1,6 @@
 /**
- * Which lifecycle buttons a purchase-order page shows, and which of them are
- * confirmed on the page first. Shared by the current and redesigned pages.
+ * Which lifecycle buttons the purchase-order page shows, and which of them are
+ * confirmed on the page first.
  */
 import {
   isIncoming,

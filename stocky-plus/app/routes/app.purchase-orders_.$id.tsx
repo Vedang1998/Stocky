@@ -2,29 +2,25 @@ import type {
   ActionFunctionArgs,
   HeadersFunction,
   LoaderFunctionArgs,
+  ShouldRevalidateFunctionArgs,
 } from "react-router";
-import { useActionData, useLoaderData } from "react-router";
+import { useActionData, useLoaderData, useSearchParams } from "react-router";
 import { boundary } from "@shopify/shopify-app-react-router/server";
 import { ActionFeedback } from "../components/ActionFeedback";
 import { PlanRequiredBanner } from "../components/PlanRequiredBanner";
 import { AddProducts } from "../components/purchasing/AddProducts";
 import { ChargesEditor } from "../components/purchasing/ChargesEditor";
+import { OrderHeader } from "../components/purchasing/OrderHeader";
+import { OrderLines, useLineSales } from "../components/purchasing/OrderLines";
 import {
   OrderActionButtons,
   OrderDocuments,
   OrderHistory,
   OrderNotices,
-  OrderStatusBadges,
   OrderTotals,
 } from "../components/purchasing/OrderPanels";
-import {
-  PurchaseOrderDetailsForm,
-  useEditedVersion,
-} from "../components/purchasing/PurchaseOrderDetailsForm";
-import {
-  PurchaseOrderLineEditor,
-  PurchaseOrderLines,
-} from "../components/purchasing/PurchaseOrderLines";
+import { PurchaseOrderDetailsPanel } from "../components/purchasing/PurchaseOrderDetailsForm";
+import { PurchaseOrderLineEditor } from "../components/purchasing/PurchaseOrderLineEditor";
 import { ReceiptsSection } from "../components/purchasing/ReceiptsSection";
 import { pageActions, pendingConfirmation } from "../lib/purchasing/order-page";
 import { finishingWithoutPlan } from "../lib/purchasing/status";
@@ -39,20 +35,39 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
   return loadPurchaseOrderPage({ context, request, params });
 };
 
+/** Opening a line or a confirmation shows what the page already has. */
+export function shouldRevalidate({
+  currentUrl,
+  nextUrl,
+  formMethod,
+  defaultShouldRevalidate,
+}: ShouldRevalidateFunctionArgs) {
+  const shown = (url: URL) => {
+    const search = new URLSearchParams(url.search);
+    search.delete("edit");
+    search.delete("confirm");
+    return `${url.pathname}?${search}`;
+  };
+  const onlyOpens =
+    formMethod === undefined &&
+    currentUrl.href !== nextUrl.href &&
+    shown(currentUrl) === shown(nextUrl);
+  return onlyOpens ? false : defaultShouldRevalidate;
+}
+
 export const action = (args: ActionFunctionArgs) =>
   purchaseOrderPageAction(args);
 
 export default function PurchaseOrderDetail() {
   const {
     order,
+    stock,
     planActive,
     planEnded,
     overLimit,
     receipts,
     history,
     productSearch,
-    editLineId,
-    confirm,
     timeZone,
     shopCurrency,
     emailHref,
@@ -62,21 +77,22 @@ export default function PurchaseOrderDetail() {
     allocationMethods,
   } = useLoaderData<typeof loader>();
   const actionData = useActionData<typeof action>();
+  // Not from the loader, which does not run again for them (shouldRevalidate).
+  const [search] = useSearchParams();
+  const confirm = search.get("confirm");
+  const sales = useLineSales(order);
   const failure = actionData && !actionData.ok ? actionData : null;
   const errorsFor = (intent: string) =>
     failure?.intent === intent ? failure.fieldErrors : {};
-  const detailsFailed = failure?.intent === "saveDetails";
-  const details = useEditedVersion(order.version, detailsFailed);
 
-  const editedLine = order.permissions.editLines
-    ? order.lines.find((line) => line.id === editLineId)
+  const { editLines } = order.permissions;
+  const editedLine = editLines
+    ? order.lines.find((line) => line.id === search.get("edit"))
     : undefined;
   const actions = pageActions(order);
-  const pendingAction = pendingConfirmation(actions, confirm);
-  const orderHref = `/app/purchase-orders/${order.id}`;
 
   return (
-    <s-page heading={`Purchase order ${order.poNumber}`}>
+    <s-page heading={`Purchase order ${order.poNumber}`} inlineSize="large">
       <s-link slot="breadcrumb-actions" href="/app/purchase-orders">
         Purchase orders
       </s-link>
@@ -88,27 +104,18 @@ export default function PurchaseOrderDetail() {
           overLimit={overLimit}
         />
       )}
-
       <ActionFeedback
         data={actionData}
         errorHeading="Purchase order not updated"
       />
-
       <OrderNotices
         order={order}
-        pendingAction={pendingAction}
-        pageHref={orderHref}
+        pendingAction={pendingConfirmation(actions, confirm)}
       />
 
-      <s-section heading="Products">
-        <s-stack direction="block" gap="base">
-          <OrderStatusBadges order={order} />
-          <PurchaseOrderLines
-            order={order}
-            editLineId={editedLine?.id ?? null}
-          />
-        </s-stack>
-      </s-section>
+      <OrderHeader order={order}>
+        <OrderActionButtons order={order} actions={actions} />
+      </OrderHeader>
 
       {editedLine && (
         <PurchaseOrderLineEditor
@@ -119,86 +126,70 @@ export default function PurchaseOrderDetail() {
             ...errorsFor("saveLine"),
             ...errorsFor("cancelUnits"),
           }}
-          pageHref={orderHref}
         />
       )}
 
-      {order.permissions.editLines && (
-        <AddProducts
-          pageHref={orderHref}
-          version={order.version}
-          currency={order.currency}
-          search={productSearch}
-        />
-      )}
-
-      <ChargesEditor
-        key={order.version}
-        order={order}
-        chargeKinds={chargeKinds}
-        allocationMethods={allocationMethods}
-        fieldErrors={errorsFor("saveCharges")}
-      />
-
-      <ReceiptsSection
-        order={order}
-        receipts={receipts}
-        confirmReverseId={
-          confirm?.startsWith("reverse:")
-            ? confirm.slice("reverse:".length)
-            : null
-        }
-        timeZone={timeZone}
-        receivingEnabled={receivingEnabled}
-        pageHref={orderHref}
-      />
-
-      <PurchaseOrderDetailsForm
-        key={`details-${details.version}`}
-        order={order}
-        shopCurrency={shopCurrency}
-        fieldErrors={errorsFor("saveDetails")}
-        failed={detailsFailed}
-        editedVersion={details.version}
-        onDiscard={details.release}
-      />
-
-      <s-section slot="aside" heading="Total">
-        <OrderTotals order={order} shopCurrency={shopCurrency} />
-      </s-section>
-
-      <s-section slot="aside" heading="Supplier">
-        <s-stack direction="block" gap="small-200">
-          <s-link href={`/app/suppliers/${order.supplier.id}`}>
-            {order.supplier.name}
-          </s-link>
-          {order.supplier.archived && <s-badge>Archived supplier</s-badge>}
-          {order.supplier.contactEmail && (
-            <s-text color="subdued">{order.supplier.contactEmail}</s-text>
-          )}
-        </s-stack>
-      </s-section>
-
-      <s-section slot="aside" heading="Actions">
-        <OrderActionButtons
+      <s-section heading="Products">
+        <OrderLines
           order={order}
-          actions={actions}
-          pageHref={orderHref}
+          stock={stock}
+          sales={sales}
+          timeZone={timeZone}
+          editLineId={editedLine?.id ?? null}
         />
       </s-section>
 
-      <s-section slot="aside" heading="Documents">
-        <OrderDocuments
-          order={order}
-          emailHref={emailHref}
-          pdfParts={pdfParts}
-          actions={actions}
-        />
-      </s-section>
+      <s-query-container>
+        <s-grid
+          gridTemplateColumns="@container (inline-size > 900px) 2fr 1fr, 1fr"
+          gap="base"
+          alignItems="start"
+        >
+          <s-stack direction="block" gap="base">
+            {editLines && <AddProducts order={order} search={productSearch} />}
+            <ChargesEditor
+              key={order.version}
+              order={order}
+              chargeKinds={chargeKinds}
+              allocationMethods={allocationMethods}
+              fieldErrors={errorsFor("saveCharges")}
+            />
+            <ReceiptsSection
+              order={order}
+              receipts={receipts}
+              confirmReverseId={
+                confirm?.startsWith("reverse:")
+                  ? confirm.slice("reverse:".length)
+                  : null
+              }
+              timeZone={timeZone}
+              receivingEnabled={receivingEnabled}
+            />
+          </s-stack>
 
-      <s-section slot="aside" heading="History">
-        <OrderHistory history={history} timeZone={timeZone} />
-      </s-section>
+          <s-stack direction="block" gap="base">
+            <s-section heading="Total">
+              <OrderTotals order={order} shopCurrency={shopCurrency} />
+            </s-section>
+            <PurchaseOrderDetailsPanel
+              order={order}
+              shopCurrency={shopCurrency}
+              result={actionData}
+            />
+            <s-section heading="Documents">
+              <OrderDocuments
+                order={order}
+                emailHref={emailHref}
+                pdfParts={pdfParts}
+                actions={actions}
+              />
+            </s-section>
+            <s-section heading="History">
+              <OrderHistory history={history} timeZone={timeZone} />
+            </s-section>
+          </s-stack>
+        </s-grid>
+      </s-query-container>
     </s-page>
   );
 }

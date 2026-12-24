@@ -172,7 +172,7 @@ describe("where the plan check is skipped for a finishing step (R222-2)", () => 
     expect(callsOf(/\badjustmentPlanStep\(/g)).toEqual({
       "routes/app.adjustments.tsx": 1,
     });
-    // The purchase order page's action, shared by its two layouts.
+    // The purchase order page's action.
     expect(callsOf(/\bpurchaseOrderPlanStep\(/g)).toEqual({
       "services/purchasing/purchase-order-page.server.ts": 1,
     });

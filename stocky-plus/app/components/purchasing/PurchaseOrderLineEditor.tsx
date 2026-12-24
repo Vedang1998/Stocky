@@ -1,106 +1,19 @@
 import { Form } from "react-router";
-import { formatMoney } from "../../lib/decimal-format";
 import type { FieldErrors } from "../../lib/purchasing/form-input";
 import { submitOnEnter } from "../../lib/submit-on-enter";
 import type {
   PurchaseOrderLineView,
   PurchaseOrderView,
 } from "../../services/purchasing/purchase-order-view.server";
-import {
-  lineCodes,
-  LineNotes,
-  Margin,
-  noProductsText,
-  UNIT_COST_DIGITS,
-  unitCostText,
-} from "./line-cells";
-
-export function PurchaseOrderLines({
-  order,
-  editLineId,
-}: {
-  order: PurchaseOrderView;
-  editLineId: string | null;
-}) {
-  if (order.lines.length === 0) {
-    return (
-      <s-paragraph>{noProductsText(order.permissions.editLines)}</s-paragraph>
-    );
-  }
-
-  return (
-    <s-table>
-      <s-table-header-row>
-        <s-table-header listSlot="primary">Product</s-table-header>
-        <s-table-header format="numeric">Ordered</s-table-header>
-        <s-table-header format="numeric">Received</s-table-header>
-        <s-table-header format="numeric">Remaining</s-table-header>
-        <s-table-header format="currency">Unit cost</s-table-header>
-        <s-table-header format="currency">Line total</s-table-header>
-        <s-table-header format="currency">Landed unit cost</s-table-header>
-        <s-table-header format="numeric">Margin</s-table-header>
-        {order.permissions.editLines && <s-table-header>Edit</s-table-header>}
-      </s-table-header-row>
-      <s-table-body>
-        {order.lines.map((line) => {
-          const codes = lineCodes(line);
-          return (
-            <s-table-row key={line.id}>
-              <s-table-cell>
-                <s-stack direction="block" gap="small-400">
-                  <s-text>{line.name}</s-text>
-                  {codes && <s-text color="subdued">{codes}</s-text>}
-                  <LineNotes line={line} />
-                </s-stack>
-              </s-table-cell>
-              <s-table-cell>{line.orderedQty}</s-table-cell>
-              <s-table-cell>{line.receivedQty}</s-table-cell>
-              <s-table-cell>{line.remainingQty}</s-table-cell>
-              <s-table-cell>{unitCostText(line, order.currency)}</s-table-cell>
-              <s-table-cell>
-                {formatMoney(line.netAmount, order.currency)}
-              </s-table-cell>
-              <s-table-cell>
-                {formatMoney(
-                  line.landedUnitCost,
-                  order.currency,
-                  UNIT_COST_DIGITS,
-                )}
-              </s-table-cell>
-              <s-table-cell>
-                <Margin line={line} />
-              </s-table-cell>
-              {order.permissions.editLines && (
-                <s-table-cell>
-                  {line.id === editLineId ? (
-                    <s-text color="subdued">Editing below</s-text>
-                  ) : (
-                    <s-link
-                      href={`/app/purchase-orders/${order.id}?edit=${encodeURIComponent(line.id)}`}
-                    >
-                      Edit
-                    </s-link>
-                  )}
-                </s-table-cell>
-              )}
-            </s-table-row>
-          );
-        })}
-      </s-table-body>
-    </s-table>
-  );
-}
 
 export function PurchaseOrderLineEditor({
   order,
   line,
   fieldErrors,
-  pageHref,
 }: {
   order: PurchaseOrderView;
   line: PurchaseOrderLineView;
   fieldErrors: FieldErrors;
-  pageHref: string;
 }) {
   const priceLocked = line.receivedQty > 0;
   const isDraft = order.status === "DRAFT";
@@ -182,7 +95,10 @@ export function PurchaseOrderLineEditor({
               <s-button type="submit" variant="primary">
                 Save line
               </s-button>
-              <s-button href={pageHref} variant="tertiary">
+              <s-button
+                href={`/app/purchase-orders/${order.id}`}
+                variant="tertiary"
+              >
                 Done
               </s-button>
             </s-stack>

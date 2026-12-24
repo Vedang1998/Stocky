@@ -20,6 +20,11 @@ export function unsafeWirePaths(value: unknown, path = "$"): string[] {
       unsafeWirePaths(entry, `${path}[${index}]`),
     );
   }
+  if (value instanceof Map) {
+    return [...value].flatMap(([key, entry]) =>
+      unsafeWirePaths(entry, `${path}.get(${key})`),
+    );
+  }
   const prototype = Object.getPrototypeOf(value);
   if (prototype !== Object.prototype && prototype !== null) return [path];
   return Object.entries(value).flatMap(([key, entry]) =>
