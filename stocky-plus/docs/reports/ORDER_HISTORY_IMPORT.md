@@ -40,7 +40,8 @@ in a connection.
   the day and the orders. That day counts as covered.
 - Orders left out are read again by a new job on the next UTC day, and once a
   day after that, until they are stored. The data issue then closes
-  (`skipped-orders.ts`).
+  (`skipped-orders.ts`). After 30 days they are given up: the issue stays open
+  as the record, and no job is started for it.
 - Do not deploy a change to the first import's export query while an import is
   running: that import cannot go on with the new query and fails.
 
@@ -62,7 +63,8 @@ opened later uses the days that are covered by then.
 
 If the shop has not granted the scope, the state is `limited`, nothing older
 is read, and the history starts 60 days before the import at install. The
-shop is asked again once a week.
+shop is asked again once a week. A history that already goes back two years
+stays `complete` if the shop takes the scope away later.
 
 ## What the merchant sees
 
