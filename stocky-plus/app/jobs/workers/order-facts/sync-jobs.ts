@@ -12,7 +12,7 @@ import {
 export type OrderFactsJobStepResult =
   | { status: "SUCCEEDED" }
   | { status: "CONTINUE"; backoffMs: number; reason: string; waitsForExport?: true }
-  | { status: "PARTIAL_FAILURE"; reason: string };
+  | { status: "PARTIAL_FAILURE"; reason: string; backoffMs?: number };
 
 export async function runOrderFactsSyncJob(input: {
   authority: TenantAuthority;
@@ -67,7 +67,11 @@ function jobStepResult(result: OrderFactsJobStepResult): OrderFactsJobStepResult
       ...(result.waitsForExport ? { waitsForExport: true } : {}),
     };
   }
-  return { status: "PARTIAL_FAILURE", reason: result.reason };
+  return {
+    status: "PARTIAL_FAILURE",
+    reason: result.reason,
+    backoffMs: result.backoffMs,
+  };
 }
 
 export async function runOrderFactsReconcileJob(input: {
