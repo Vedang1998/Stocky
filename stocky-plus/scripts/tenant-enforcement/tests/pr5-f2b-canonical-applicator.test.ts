@@ -2,7 +2,7 @@
  * PR5-F2B canonical applicator — disposable PostgreSQL races, fencing, RLS.
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import type { PrismaClient } from "@prisma/client";
+import { Prisma, type PrismaClient } from "@prisma/client";
 import { Client } from "pg";
 import {
   applyCanonicalFacts,
@@ -111,16 +111,9 @@ function completeLocationAttrs(attrs: Partial<LocationAttributes> = {}): Locatio
 function asQueryRaw(client: Client): CanonicalApplyDb {
   return {
     async $queryRaw(strings, ...values) {
-      let text = "";
-      const params: unknown[] = [];
-      strings.forEach((part, i) => {
-        text += part;
-        if (i < values.length) {
-          params.push(values[i]);
-          text += `$${params.length}`;
-        }
-      });
-      const result = await client.query(text, params);
+      // Prisma accepts SQL fragments as values; pg only knows parameters.
+      const query = Prisma.sql(strings, ...values);
+      const result = await client.query(query.text, query.values as unknown[]);
       return result.rows;
     },
   };
