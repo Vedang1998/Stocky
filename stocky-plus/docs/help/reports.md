@@ -10,7 +10,7 @@ Reports turn your sales, stock, purchasing and stocktake records into tables you
 - **Costs are today's costs.** Shopify keeps one cost per item and no history of it. Unless a report says otherwise, reports that use cost (profit, stock value, turns, excess stock) use the cost Shopify has now. Two reports say otherwise: Stock on a past date uses the cost saved that day, and Count accuracy uses the cost saved when the count was completed where there is one. If a cost changed, older results are an estimate.
 - **Order history.** The sales reports read the order history the app has imported from Shopify. While it is still importing, or has not been imported, the page shows a warning that the figures are incomplete. A range that starts before the history begins is flagged: the missing days are missing, not zero.
 - **Saved stock days.** Shopify can't tell you what your stock was on a past day, so the app saves its own copy of your stock once a day. Reports about past stock (Stock history, Stock on a past date, Inventory turns, Stockout days) only know the days the app saved. A day it didn't save is shown as "Not captured", never as zero.
-- **Download.** Every report has an Export CSV button. The file has the same columns as the table and follows your filters.
+- **Download.** Every report has a **Download CSV** button. The file has the same columns as the table and follows your filters.
 - **Net units.** Wherever a report says "net units sold", it means units ordered plus units added by an order edit, minus units refunded, returned or removed. Cancelled and test orders are never counted. A refund counts against the day of the original order.
 
 ---
