@@ -187,8 +187,11 @@ describe("reconcile across attempts", () => {
 });
 
 describe("a worker that lost the job", () => {
-  it("applies no further order and leaves the position to the worker that has it", async () => {
-    listing = orders(3);
+  it.each([
+    ["while more orders wait", 3],
+    ["with the last order", 1],
+  ])("applies nothing further and stores no position (%s)", async (_when, listed) => {
+    listing = orders(listed);
     const lost = new AbortController();
     vi.mocked(applyNominatedOrderGid).mockImplementationOnce(async () => {
       lost.abort(new Error("lost"));

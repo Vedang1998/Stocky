@@ -288,6 +288,7 @@ export async function runOrderFactsReconcileStep(input: {
   // Orders an earlier attempt of this job could not apply: the run is not
   // complete while any attempt left one, so the watermark stays behind them.
   incomplete += resume?.missed ?? 0;
+  input.signal?.throwIfAborted();
 
   // A sweep left with nothing but held-back orders comes back for them, with
   // no failure, health change or cursor. A sample never comes back and a job

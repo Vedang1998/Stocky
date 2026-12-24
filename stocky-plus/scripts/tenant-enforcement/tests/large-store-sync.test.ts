@@ -201,6 +201,9 @@ class FakeShopify implements CatalogAdminReadClient {
         },
       };
     }
+    if (query.includes("query CatalogFactBulkOperationRecovery(")) {
+      return { bulkOperations: { nodes: [] } };
+    }
     if (query.includes("query CatalogFactBulkOperation(")) {
       const id = String(variables.id);
       const domain = this.domainOf.get(id)!;
@@ -554,14 +557,29 @@ describe("catalog sync of a store of any size", () => {
       expect((await latestRun("catalog")).status).toBe("SUCCEEDED");
     }, 60_000);
 
-    it("is left to the worker that took the job over", async () => {
+    it.each([
+      ["the file was refused", 404],
+      ["it read the file", 200],
+    ])("is left to the worker that took the job over while %s", async (_when, status) => {
       const shopify = await startReading();
       const lost = new AbortController();
       const host = shopify.fetch;
       vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
         const file = await host(url, init);
-        lost.abort(new Error("lost"));
-        return file;
+        if (status !== 200) {
+          lost.abort(new Error("lost"));
+          return new Response("gone", { status });
+        }
+        return new Response(
+          file.body!.pipeThrough(
+            new TransformStream({
+              transform(chunk, body) {
+                lost.abort(new Error("lost"));
+                body.enqueue(chunk);
+              },
+            }),
+          ),
+        );
       });
 
       await expect(
@@ -674,6 +692,96 @@ describe("catalog sync of a store of any size", () => {
       status: "RUNNING",
       errorCode: null,
     });
+  });
+
+  it.each([
+    ["which columns it may read", "CatalogFactUnitCostProbeIdentity", "no export"],
+    ["how far the export is", "CatalogFactBulkOperation(", "an export"],
+    ["for the shop's currency", "CatalogFactShopCurrency", "an export"],
+    [
+      "for an export whose id it never got",
+      "CatalogFactBulkOperationRecovery(",
+      "an export without id",
+    ],
+  ])(
+    "writes nothing to the run once it lost the job while it asked %s",
+    async (_what, operation, runHas) => {
+      const shopify = connect({
+        products: 1,
+        variantsPerProduct: 1,
+        locations: 1,
+      });
+      await finishedRun("locations");
+      if (runHas !== "no export") await attempt(shopify);
+      if (runHas === "an export without id") {
+        await prisma.syncRun.updateMany({
+          where: { syncDomain: "catalog" },
+          data: { bulkOperationGid: null },
+        });
+      }
+      const lost = new AbortController();
+      const answer = shopify.graphql.bind(shopify);
+      let before: unknown;
+      vi.spyOn(shopify, "graphql").mockImplementation(async (query, options) => {
+        if (query.includes(operation)) {
+          before = await latestRun("catalog");
+          lost.abort(new Error("lost"));
+        }
+        // An answer that would be written down as a failure.
+        if (query.includes("CatalogFactShopCurrency")) {
+          return { json: async () => ({ data: { shop: null } }) };
+        }
+        return answer(query, options);
+      });
+
+      await expect(
+        attempt(shopify, runCatalogFactsSyncStep, 30_000, lost.signal),
+      ).rejects.toThrow("lost");
+
+      expect(before).toBeDefined();
+      expect(await latestRun("catalog")).toEqual(before);
+    },
+  );
+
+  it("starts no sync once another worker has the job", async () => {
+    const shopify = connect({
+      products: 1,
+      variantsPerProduct: 1,
+      locations: 1,
+    });
+    await expect(
+      attempt(
+        shopify,
+        runCatalogFactsSyncStep,
+        30_000,
+        AbortSignal.abort(new Error("lost")),
+      ),
+    ).rejects.toThrow("lost");
+    expect(await prisma.syncRun.count()).toBe(0);
+  });
+
+  it("copies nothing between the two exports once another worker has the job", async () => {
+    const shopify = connect({
+      products: 1,
+      variantsPerProduct: 1,
+      locations: 1,
+    });
+    let result: CatalogSyncStepResult;
+    do result = await attempt(shopify);
+    while (!("reason" in result) || result.reason !== "projection_continues");
+
+    // The step looks once for each of its three parts before it copies.
+    const { signal } = new AbortController();
+    let looks = 0;
+    vi.spyOn(signal, "throwIfAborted").mockImplementation(() => {
+      looks += 1;
+      if (looks > 3) throw new Error("lost");
+    });
+    await expect(
+      attempt(shopify, runCatalogFactsSyncStep, 30_000, signal),
+    ).rejects.toThrow("lost");
+
+    expect(await prisma.shopifyVariantCache.count()).toBe(0);
   });
 
   it("lets webhooks go first, but not for ever", async () => {
