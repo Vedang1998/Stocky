@@ -1,14 +1,17 @@
 import { buildSetupGuide, type SetupGuide } from "../lib/setup-guide";
 import type { TenantDb } from "../tenant/tenant-db.server";
+import {
+  getPurchasingProgress,
+  type PurchasingProgress,
+} from "./purchasing/progress.server";
 
 const LIVE = { existenceState: "LIVE", deletedAt: null } as const;
 
 export async function loadSetupGuide(db: TenantDb): Promise<SetupGuide> {
-  const [liveVariant, locations, supplierCount, purchaseOrderCount]: [
+  const [liveVariant, locations, purchasing]: [
     { shopifyGid: string } | null,
     Array<{ name: string }>,
-    number,
-    number,
+    PurchasingProgress,
   ] = await Promise.all([
     db.shopifyVariantFact.findFirst({
       where: LIVE,
@@ -19,14 +22,14 @@ export async function loadSetupGuide(db: TenantDb): Promise<SetupGuide> {
       select: { name: true },
       orderBy: { name: "asc" },
     }),
-    db.supplier.count({ where: {} }),
-    db.purchaseOrder.count({ where: {} }),
+    getPurchasingProgress(db),
   ]);
 
   return buildSetupGuide({
     catalogSynced: liveVariant !== null,
     locationNames: locations.map((location) => location.name),
-    supplierCount,
-    purchaseOrderCount,
+    supplierCount: purchasing.activeSuppliers,
+    orderPlaced: purchasing.firstOrderPlaced !== null,
+    draftOrderId: purchasing.latestDraftId,
   });
 }

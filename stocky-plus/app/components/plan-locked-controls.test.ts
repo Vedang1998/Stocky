@@ -26,7 +26,8 @@ const guide = buildSetupGuide({
   catalogSynced: false,
   locationNames: [],
   supplierCount: 0,
-  purchaseOrderCount: 0,
+  orderPlaced: false,
+  draftOrderId: null,
 });
 const status = buildSyncStatusView([]);
 

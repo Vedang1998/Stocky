@@ -4,8 +4,12 @@ export type SetupFacts = {
   catalogSynced: boolean;
   /** Names of active locations, in display order. */
   locationNames: string[];
+  /** Suppliers that are not archived. */
   supplierCount: number;
-  purchaseOrderCount: number;
+  /** A purchase order went from draft to sent or ordered in ProPo. */
+  orderPlaced: boolean;
+  /** The newest draft purchase order still waiting to be sent. */
+  draftOrderId: string | null;
 };
 
 export type SetupAction =
@@ -41,13 +45,55 @@ function describeLocations(names: string[]): string {
 }
 
 /**
+ * Done only when an order was placed here: orders imported from Stocky are
+ * history, and a draft still has to go to the supplier.
+ */
+function firstOrderStep({ orderPlaced, draftOrderId }: SetupFacts): SetupStep {
+  const step = {
+    id: "purchase_order",
+    title: "Place your first purchase order",
+  } as const;
+  if (orderPlaced) {
+    return {
+      ...step,
+      detail: "Your first purchase order is placed.",
+      done: true,
+      action: null,
+    };
+  }
+  if (draftOrderId) {
+    return {
+      ...step,
+      detail:
+        "You have a draft. Send it to your supplier, then mark it as sent or ordered.",
+      done: false,
+      action: {
+        kind: "link",
+        label: "Open your draft",
+        href: `/app/purchase-orders/${draftOrderId}`,
+      },
+    };
+  }
+  return {
+    ...step,
+    detail:
+      "Order stock from a supplier, then receive it by scanning as it arrives.",
+    done: false,
+    action: {
+      kind: "link",
+      label: "Create a purchase order",
+      href: "/app/purchase-orders/new",
+    },
+  };
+}
+
+/**
  * Setup steps for the Home page. Every step is derived from the shop's own
  * data, so the guide cannot claim progress that has not happened.
  */
 export function buildSetupGuide(facts: SetupFacts): SetupGuide {
   const hasLocations = facts.locationNames.length > 0;
   const hasSuppliers = facts.supplierCount > 0;
-  const hasPurchaseOrders = facts.purchaseOrderCount > 0;
 
   const steps: SetupStep[] = [
     {
@@ -85,21 +131,7 @@ export function buildSetupGuide(facts: SetupFacts): SetupGuide {
         ? null
         : { kind: "link", label: "Add a supplier", href: "/app/suppliers" },
     },
-    {
-      id: "purchase_order",
-      title: "Create your first purchase order",
-      detail: hasPurchaseOrders
-        ? `${plural(facts.purchaseOrderCount, "purchase order")} created.`
-        : "Order stock from a supplier, then receive it by scanning as it arrives.",
-      done: hasPurchaseOrders,
-      action: hasPurchaseOrders
-        ? null
-        : {
-            kind: "link",
-            label: "Create a purchase order",
-            href: "/app/purchase-orders",
-          },
-    },
+    firstOrderStep(facts),
   ];
 
   const doneCount = steps.filter((step) => step.done).length;

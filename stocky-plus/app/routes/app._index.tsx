@@ -249,7 +249,7 @@ export default function Dashboard() {
     trialNotice,
     now,
   } = useLoaderData<typeof loader>();
-  const appTour = useAppTour(tour.closed);
+  const appTour = useAppTour(tour.shop, tour.closed);
   const navigation = useNavigation();
   const syncing =
     navigation.state === "submitting" &&
@@ -279,7 +279,9 @@ export default function Dashboard() {
       {syncStatus.attention && (
         <SyncAttentionBanner attention={syncStatus.attention} />
       )}
-      {appTour.open && <AppTour stops={tour.stops} onClose={appTour.close} />}
+      {appTour.open && (
+        <AppTour shop={tour.shop} stops={tour.stops} onClose={appTour.close} />
+      )}
       {!setupGuide.complete && (
         <SetupGuide guide={setupGuide} syncing={syncing} locked={!planActive} />
       )}
