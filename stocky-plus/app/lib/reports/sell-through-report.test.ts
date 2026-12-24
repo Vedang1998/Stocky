@@ -6,7 +6,7 @@ import {
   cellsByColumn,
   salesHistory,
   salesInput,
-  stockLevel,
+  stockTotal,
   unitEvent,
 } from "./test-fixtures";
 import type { ReportViewRequest } from "./params";
@@ -50,12 +50,11 @@ function build(
       }),
       CATALOG,
     ),
-    levels: [
-      stockLevel(1, 1, 4),
-      stockLevel(1, 2, 0),
-      stockLevel(2, 1, 10),
-      stockLevel(3, 1, 7),
-      stockLevel(5, 1, 3),
+    stock: [
+      stockTotal(1, 4),
+      stockTotal(2, 10),
+      stockTotal(3, 7),
+      stockTotal(5, 3),
     ],
     today: overrides.today ?? "2026-11-03",
   });

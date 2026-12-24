@@ -7,7 +7,7 @@ import {
   cellsByColumn,
   salesHistory,
   salesInput,
-  stockLevel,
+  stockTotal,
   unitEvent,
 } from "./test-fixtures";
 
@@ -70,13 +70,13 @@ function build(
       }),
       CATALOG,
     ),
-    levels: [
-      stockLevel(1, 1, 200),
-      stockLevel(2, 1, 100),
-      stockLevel(3, 1, 50),
-      stockLevel(4, 1, 20),
-      stockLevel(5, 1, 100),
-      stockLevel(6, 1, 120),
+    stock: [
+      stockTotal(1, 200),
+      stockTotal(2, 100),
+      stockTotal(3, 50),
+      stockTotal(4, 20),
+      stockTotal(5, 100),
+      stockTotal(6, 120),
     ],
     today: overrides.today ?? "2026-11-10",
     coverDays: overrides.coverDays ?? 120,
