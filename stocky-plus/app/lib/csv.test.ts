@@ -87,3 +87,33 @@ describe("csvDownloadResponse", () => {
     expect(await response.text()).toBe("a,b\r\n");
   });
 });
+
+describe("a spreadsheet's view of a download", () => {
+  it("starts with a byte-order mark so accents open correctly in Excel", async () => {
+    const bytes = new Uint8Array(
+      await csvDownloadResponse(toCsv(["Name"], [["Café Crème"]]), "a.csv").arrayBuffer(),
+    );
+    expect([...bytes.slice(0, 3)]).toEqual([0xef, 0xbb, 0xbf]);
+    expect(new TextDecoder("utf-8", { ignoreBOM: true }).decode(bytes)).toContain("Café Crème");
+  });
+
+  it("keeps commas, quotes and accents in one cell and defuses formulas", () => {
+    const csv = toCsv(
+      ["Name", "Note"],
+      [
+        ['Crème "brûlée", large', "=HYPERLINK(\"http://x\")"],
+        ["+1 deal", "@SUM(A1)"],
+        ["-3 off", "naïve"],
+      ],
+    );
+    expect(csv).toBe(
+      [
+        "Name,Note",
+        '"Crème ""brûlée"", large","\'=HYPERLINK(""http://x"")"',
+        "'+1 deal,'@SUM(A1)",
+        "'-3 off,naïve",
+        "",
+      ].join("\r\n"),
+    );
+  });
+});
