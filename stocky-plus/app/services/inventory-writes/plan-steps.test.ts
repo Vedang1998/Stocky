@@ -54,8 +54,9 @@ describe("steps a lapsed plan may still take", () => {
     expect(adjustmentPlanStep("reverse")).toBe("start");
   });
 
-  it("on a purchase order: finishing a receipt, closing it short and cancelling, and nothing else", () => {
+  it("on a purchase order: finishing a receipt, approving, closing it short and cancelling, and nothing else", () => {
     expect([...PURCHASE_ORDER_FINISH_STEPS].sort()).toEqual([
+      "approve",
       "cancel",
       "close",
       "resumeReceipt",
@@ -202,6 +203,8 @@ describe("where the plan check is skipped for a finishing step (R222-2)", () => 
       "lib/pos/receiving-api.server.ts: step",
       'lib/pos/stocktake-api.server.ts: "finish"',
       'lib/pos/transfer-receiving-api.server.ts: "finish"',
+      'routes/api.pos.scan.ts: "start"',
+      'routes/api.pos.stock.ts: "start"',
       "routes/app.adjustments.tsx: step",
       "routes/app.purchase-orders_.$id.tsx: step",
       "routes/app.purchase-orders_.$id_.receive.tsx: step",

@@ -36,6 +36,8 @@ import { buildSyncStatusView } from "../lib/sync-status";
 import { useRevalidateWhile } from "../lib/use-revalidate-while";
 import { readCatalogSyncStatus } from "../sync/sync-status.server";
 import { planSummary } from "../billing/plan-display";
+import { storedPlanLacks } from "../billing/entitlements";
+import { planNamesWith } from "../billing/plans";
 import {
   planLimitRefusal,
   planLimitWarning,
@@ -123,6 +125,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     plan: planSummary(settings, now),
     planActive,
     planEnded: snapshotHasEnded(settings, now),
+    posIncluded: !storedPlanLacks(settings, "pos.receiving"),
     overLimit,
     nearLimit,
     lowStock: {
@@ -203,6 +206,7 @@ export default function Dashboard() {
     plan,
     planActive,
     planEnded,
+    posIncluded,
     overLimit,
     nearLimit,
     lowStock,
@@ -290,20 +294,20 @@ export default function Dashboard() {
         {!lowStock.hasWorksheet ? (
           <s-paragraph>
             Nothing to show yet. Low stock comes from the replenishment
-            worksheet, so{" "}
-            <s-link href="/app/replenishment">create a worksheet</s-link> to see
+            forecast, so{" "}
+            <s-link href="/app/replenishment/live">run a forecast</s-link> to see
             which variants are low or out of stock.
           </s-paragraph>
         ) : lowStock.lines.length === 0 ? (
           <s-paragraph>
-            Nothing is low or out of stock on the worksheet from{" "}
+            Nothing is low or out of stock in the forecast from{" "}
             {formatAge(lowStock.generatedAt, now) ?? "earlier"}.
           </s-paragraph>
         ) : (
           <>
             <s-paragraph>
               {lowStock.outOfStockCount} out of stock, {lowStock.lowCount} low,
-              from the replenishment worksheet created{" "}
+              from the forecast run{" "}
               {formatAge(lowStock.generatedAt, now) ?? "earlier"}.
             </s-paragraph>
             <s-table>
@@ -439,7 +443,7 @@ export default function Dashboard() {
       <s-section slot="aside" heading="Quick links">
         <s-unordered-list>
           <s-list-item>
-            <s-link href="/app/replenishment">Replenishment</s-link>
+            <s-link href="/app/replenishment/live">Replenishment</s-link>
           </s-list-item>
           <s-list-item>
             <s-link href="/app/purchase-orders">Purchase orders</s-link>
@@ -460,9 +464,9 @@ export default function Dashboard() {
 
       <s-section slot="aside" heading="On the shop floor">
         <s-paragraph>
-          Staff can check stock from Shopify POS. In the POS app, open the smart
-          grid, tap Add tile, choose App, then ProPo inventory. Stock also
-          appears on each product’s screen in POS.
+          {posIncluded
+            ? "Staff can check stock from Shopify POS. In the POS app, open the smart grid, tap Add tile, choose App, then ProPo inventory. Stock also appears on each product’s screen in POS."
+            : `ProPo in Shopify POS comes with the ${planNamesWith("pos.receiving")} plans.`}
         </s-paragraph>
         <s-paragraph>
           On a phone, open Inventory in the Shopify app and scan with the

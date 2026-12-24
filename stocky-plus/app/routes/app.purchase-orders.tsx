@@ -166,6 +166,9 @@ export default function PurchaseOrders() {
       <s-button slot="secondary-actions" href="/app/average-costs">
         Average costs
       </s-button>
+      <s-button slot="secondary-actions" href="/app/purchase-orders/settings">
+        Settings
+      </s-button>
 
       {!firstSteps && (
         <s-box paddingBlockEnd="base">
@@ -373,11 +376,11 @@ export const headers: HeadersFunction = (headersArgs) => {
 function FirstPurchaseOrder({ hasSuppliers }: { hasSuppliers: boolean }) {
   const [explanation, primary] = hasSuppliers
     ? [
-        "Start from a replenishment worksheet to order what is running low, with quantities already worked out, or create a purchase order and add products yourself.",
-        { label: "Open replenishment worksheet", href: "/app/replenishment" },
+        "Start from replenishment to order what is running low, with quantities already worked out, or create a purchase order and add products yourself.",
+        { label: "Open replenishment", href: "/app/replenishment/live" },
       ]
     : [
-        "A purchase order is sent to one supplier. Add your first supplier, then start from a replenishment worksheet or create the order yourself.",
+        "A purchase order is sent to one supplier. Add your first supplier, then start from replenishment or create the order yourself.",
         { label: "Add a supplier", href: "/app/suppliers/new" },
       ];
   return (

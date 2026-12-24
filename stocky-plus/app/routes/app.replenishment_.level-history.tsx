@@ -167,7 +167,7 @@ export default function LevelHistory() {
 
   return (
     <s-page heading="Level history">
-      <s-link slot="breadcrumb-actions" href="/app/replenishment">
+      <s-link slot="breadcrumb-actions" href="/app/replenishment/live">
         Replenishment
       </s-link>
       <s-section>

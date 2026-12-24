@@ -185,7 +185,10 @@ export default function Replenishment() {
     navigation.state !== "idle" && navigation.formData?.get("intent") === "generate";
 
   return (
-    <s-page heading="Replenishment">
+    <s-page heading="Custom worksheet">
+      <s-link slot="breadcrumb-actions" href="/app/replenishment/live">
+        Replenishment
+      </s-link>
       <s-button slot="secondary-actions" href="/app/replenishment/settings">
         Settings
       </s-button>

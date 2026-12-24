@@ -12,6 +12,10 @@ import {
   listSupplierVariantGids,
 } from "../../../services/purchasing/planning.server";
 import {
+  holdStandingOrder,
+  PURCHASE_ORDER_TRANSACTION,
+} from "../../../services/purchasing/purchase-order-records.server";
+import {
   createPurchaseOrderDraft,
   MAX_LINES_PER_ORDER,
 } from "../../../services/purchasing/purchase-orders.server";
@@ -47,6 +51,12 @@ export function draftOrderPort(
         today: context.today,
       });
       return { id: order.id, poNumber: order.poNumber, created: order.created };
+    },
+    whileStanding(orderId, run) {
+      return db.$transaction(
+        async (tx) => ((await holdStandingOrder(tx, orderId)) ? run(tx) : null),
+        PURCHASE_ORDER_TRANSACTION,
+      );
     },
   };
 }

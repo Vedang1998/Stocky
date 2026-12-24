@@ -4,11 +4,7 @@
  * estimated.
  */
 import type { TenantDb } from "../tenant/tenant-db.server";
-import {
-  currentMonthlyBillingPeriod,
-  type PlanUsage,
-  type SubscriptionRecord,
-} from "./entitlements";
+import type { PlanUsage } from "./entitlements";
 
 /**
  * Active Shopify locations, from synced catalog facts. Locations that a
@@ -49,31 +45,10 @@ export function countActiveVariants(
   });
 }
 
-/**
- * Purchase orders created in the subscription's current 30-day billing
- * period, or null for annual billing, which has no monthly period.
- */
-export async function countMonthlyPurchaseOrders(
-  db: TenantDb,
-  subscription: SubscriptionRecord,
-  now: Date,
-): Promise<number | null> {
-  const period = currentMonthlyBillingPeriod(subscription, now);
-  if (!period) return null;
-  return db.purchaseOrder.count({
-    where: { createdAt: { gte: period.start, lt: period.end } },
-  });
-}
-
-export async function getPlanUsage(
-  db: TenantDb,
-  subscription: SubscriptionRecord,
-  now: Date,
-): Promise<PlanUsage> {
-  const [activeLocations, activeVariants, purchaseOrders] = await Promise.all([
+export async function getPlanUsage(db: TenantDb): Promise<PlanUsage> {
+  const [activeLocations, activeVariants] = await Promise.all([
     countActiveLocations(db),
     countActiveVariants(db),
-    countMonthlyPurchaseOrders(db, subscription, now),
   ]);
 
   return {
@@ -82,6 +57,5 @@ export async function getPlanUsage(
     locations: activeLocations > 0 ? activeLocations : null,
     // Likewise, zero variants means the catalog has not been synced yet.
     activeVariants: activeVariants > 0 ? activeVariants : null,
-    monthlyPurchaseOrders: purchaseOrders,
   };
 }

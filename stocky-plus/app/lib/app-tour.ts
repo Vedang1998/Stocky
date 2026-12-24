@@ -40,8 +40,8 @@ export function buildAppTour(writes: TourWrites): TourStop[] {
     {
       id: "replenishment",
       title: "Replenishment",
-      body: "Create a worksheet that suggests how much of each variant to reorder from your sales and stock, then turn the suggestions into draft purchase orders.",
-      link: { label: "Open Replenishment", href: "/app/replenishment" },
+      body: "See how much of each variant to reorder, worked out from your sales and stock, then tick rows to turn the suggestions into draft purchase orders.",
+      link: { label: "Open Replenishment", href: "/app/replenishment/live" },
     },
     {
       id: "purchase_orders",

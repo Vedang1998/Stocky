@@ -4,6 +4,8 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { PrismaClient } from "@prisma/client";
 import { getMigrationClient } from "../connection";
+import { ENFORCEMENT_CONTEXT_VERSION } from "../manifest";
+import { tenantPredicateSql } from "../sql";
 import {
   detectEnforcementDrift,
   verifyEnforcement,
@@ -80,9 +82,7 @@ describe("PR3 RLS / composite / trigger definition drift", () => {
         DROP POLICY "Supplier_tenant_update" ON "Supplier";
         CREATE POLICY "Supplier_tenant_update" ON "Supplier"
           FOR UPDATE TO stocky_runtime
-          USING ("shopId" IS NOT NULL AND "shopId" = stocky_current_tenant_id()
-            AND stocky_current_tenant_context_version() = 'phase1-db-tenant-context-v1'
-            AND stocky_shop_processing_enabled("shopId"));
+          USING (${tenantPredicateSql()});
       `);
       const rls = await verifyRlsOnly(client);
       expect(rls.ok).toBe(false);
@@ -100,9 +100,7 @@ describe("PR3 RLS / composite / trigger definition drift", () => {
         DROP POLICY "Supplier_tenant_select" ON "Supplier";
         CREATE POLICY "Supplier_tenant_select" ON "Supplier"
           FOR SELECT TO PUBLIC
-          USING ("shopId" IS NOT NULL AND "shopId" = stocky_current_tenant_id()
-            AND stocky_current_tenant_context_version() = 'phase1-db-tenant-context-v1'
-            AND stocky_shop_processing_enabled("shopId"));
+          USING (${tenantPredicateSql()});
       `);
       const rls = await verifyRlsOnly(client);
       expect(rls.ok).toBe(false);
@@ -136,9 +134,7 @@ describe("PR3 RLS / composite / trigger definition drift", () => {
         DROP POLICY "Supplier_tenant_select" ON "Supplier";
         CREATE POLICY "Supplier_tenant_select" ON "Supplier"
           FOR SELECT TO stocky_runtime
-          USING ("shopId" IS NOT NULL AND "shopId" = stocky_current_tenant_id()
-            AND stocky_current_tenant_context_version() = 'wrong-version'
-            AND stocky_shop_processing_enabled("shopId"));
+          USING (${tenantPredicateSql().replace(ENFORCEMENT_CONTEXT_VERSION, "wrong-version")});
       `);
       const rls = await verifyRlsOnly(client);
       expect(rls.ok).toBe(false);

@@ -150,6 +150,16 @@ function Summary({ result }: { result: Extract<ActionResult, { ok: true }> }) {
     `${plural(counts.supplierProducts.added, "supplier product", "supplier products")} ${
       will ? "will be added" : "added"
     }; ${counts.supplierProducts.alreadyLinked.toLocaleString("en-US")} already linked.`,
+    `${plural(counts.purchaseOrders.added, "purchase order", "purchase orders")} ${
+      will ? "will be added" : "added"
+    }${
+      counts.purchaseOrders.open > 0
+        ? ` (${counts.purchaseOrders.open.toLocaleString("en-US")} still open, counted as incoming stock)`
+        : ""
+    }; ${counts.purchaseOrders.alreadyImported.toLocaleString("en-US")} already imported.`,
+    `${plural(counts.averageCosts.set, "variant", "variants")} ${
+      will ? "will start" : "started"
+    } from Stocky's average cost; ${counts.averageCosts.alreadySet.toLocaleString("en-US")} already had an average in ProPo, kept as it is.`,
   ];
   const { levels } = counts;
   if (levels.variants > 0) {
@@ -173,7 +183,24 @@ function Summary({ result }: { result: Extract<ActionResult, { ok: true }> }) {
       } left out.`,
     );
   }
-  const notInCatalog = counts.supplierProducts.notInCatalog + counts.levels.notInCatalog;
+  if (counts.suppliers.fromVendors > 0) {
+    items.push(
+      `${plural(counts.suppliers.fromVendors, "supplier", "suppliers")} ${
+        will ? "will be added" : "added"
+      } for purchase orders Stocky made out to a vendor.`,
+    );
+  }
+  if (counts.purchaseOrders.deleted > 0) {
+    items.push(
+      `${plural(counts.purchaseOrders.deleted, "purchase order", "purchase orders")} deleted in Stocky ${
+        will ? "will be" : "were"
+      } left out.`,
+    );
+  }
+  const notInCatalog =
+    counts.supplierProducts.notInCatalog +
+    counts.levels.notInCatalog +
+    counts.averageCosts.notInCatalog;
   return (
     <s-banner tone={will ? "info" : "success"} heading={will ? "What the import will do" : "Import finished"}>
       <s-stack direction="block" gap="small-200">
@@ -212,15 +239,24 @@ export default function StockyImport() {
           <s-paragraph>
             Upload the data export Stocky emails you (a ZIP file). ProPo takes over your suppliers,
             the products each supplier sells with its supplier code, cost, minimum order and pack
-            size, and your planning levels (minimum stock, shelf limit, reorder point and lead
-            time). Nothing is changed in Shopify.
+            size, your planning levels (minimum stock, shelf limit, reorder point and lead
+            time), your purchase orders, and each product&rsquo;s average cost as the starting point
+            for <s-link href="/app/average-costs">Average costs</s-link>. Nothing is changed in
+            Shopify.
+          </s-paragraph>
+          <s-paragraph>
+            Purchase orders keep their Stocky number with &ldquo;STOCKY-&rdquo; in front. Importing
+            them does not change stock or average costs, since Stocky already counted what was
+            received. An order with units still to come stays open: it counts as incoming stock and
+            you can receive or close it in ProPo.
           </s-paragraph>
           <s-paragraph>
             Check the file first to see what will happen. Importing again later is safe for
-            suppliers: those already in ProPo keep their details and products they already sell
-            keep their terms. Planning levels are set to Stocky&apos;s values each time, so a level
-            changed in ProPo since then goes back to Stocky&apos;s; the level history keeps the
-            earlier value.
+            suppliers, purchase orders and average costs: suppliers already in ProPo keep their
+            details, products they already sell keep their terms, purchase orders already imported
+            are not added twice, and an average ProPo already has is kept. Planning levels are set
+            to Stocky&apos;s values each time, so a level changed in ProPo since then goes back to
+            Stocky&apos;s; the level history keeps the earlier value.
           </s-paragraph>
           <fetcher.Form method="post" encType="multipart/form-data">
             <input type="hidden" name="intent" defaultValue="check" />

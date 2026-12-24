@@ -1,10 +1,12 @@
 import { createHmac } from "node:crypto";
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { LoaderFunctionArgs } from "react-router";
 import type { PrismaClient } from "@prisma/client";
 import type { JwtPayload } from "@shopify/shopify-api";
 import IORedis from "ioredis";
+import { persistEntitlementSnapshot } from "../../billing/entitlements.server";
 import { requireRedisUrl } from "../../jobs/queue.server";
+import { POS_NO_PLAN_MESSAGE } from "../../lib/pos/pos-plan.server";
 import {
   POS_STAFF_LIMIT,
   posRateLimitKeys,
@@ -392,10 +394,27 @@ describe("POS tenant authority", () => {
       stock = (await import("../../routes/api.pos.stock")).loader;
     });
 
-    beforeEach(() => {
+    beforeEach(async () => {
       vi.stubEnv("SHOPIFY_API_KEY", API_KEY);
       vi.stubEnv("SHOPIFY_APP_URL", APP_URL);
       vi.spyOn(console, "warn").mockImplementation(() => {});
+      const plan = { subscriptionActive: true, subscriptionPlan: "growth" };
+      for (const [shop, shopId] of [
+        [SHOP_A_DOMAIN, shopAId],
+        [SHOP_B_DOMAIN, shopBId],
+      ]) {
+        await prisma.shopSettings.upsert({
+          where: { shop },
+          create: { shop, shopId, ...plan },
+          update: { shopId, ...plan },
+        });
+      }
+    });
+
+    afterEach(async () => {
+      await prisma.shopSettings.deleteMany({
+        where: { shop: { in: [SHOP_A_DOMAIN, SHOP_B_DOMAIN] } },
+      });
     });
 
     it("returns the calling shop's match and stock, never the other shop's", async () => {
@@ -462,6 +481,79 @@ describe("POS tenant authority", () => {
       expect(response.status).toBe(403);
       expect(response.headers.get("Access-Control-Allow-Origin")).toBe("*");
       expect((await response.json()).error.code).toBe("forbidden");
+    });
+
+    it("closes POS to a shop that moves down to Essentials, keeps its records, and opens it again on Growth", async () => {
+      await seedCatalogVariant(prisma, shopAId, "1001", BARCODE);
+      await seedCatalogVariant(prisma, shopBId, "2001", BARCODE);
+      const { db } = await requirePosTenant({
+        request: posRequest(),
+        authenticatePos: posAuth(),
+        apiKey: API_KEY,
+      });
+      const move = (subscriptionPlan: string) =>
+        persistEntitlementSnapshot(db, {
+          subscriptionActive: true,
+          subscriptionPlan,
+          subscriptionEndsAt: null,
+          trialEndsAt: null,
+        });
+      const scanAs = (shopDomain: string) =>
+        scan(signedRequest(`/api/pos/scan?code=${BARCODE}`, signSessionToken(shopDomain)));
+      const count = await prisma.stocktake.create({
+        data: { shop: SHOP_A_DOMAIN, shopId: shopAId, locationId: "1001", name: "Shelf count" },
+      });
+      try {
+        await move("growth");
+        expect((await scanAs(SHOP_A_DOMAIN)).status).toBe(200);
+
+        await move("essentials");
+        const refused = await scanAs(SHOP_A_DOMAIN);
+        expect(refused.status).toBe(403);
+        expect(refused.headers.get("Access-Control-Allow-Origin")).toBe("*");
+        expect((await refused.json()).error.code).toBe("plan_not_included");
+        // One shop's plan never decides for another.
+        expect((await scanAs(SHOP_B_DOMAIN)).status).toBe(200);
+        expect(await db.stocktake.findUnique({ where: { id: count.id } })).toMatchObject({
+          name: "Shelf count",
+        });
+
+        await move("growth");
+        expect((await scanAs(SHOP_A_DOMAIN)).status).toBe(200);
+      } finally {
+        await prisma.stocktake.deleteMany({ where: { id: count.id } });
+      }
+    });
+
+    it("looks up no stock for a shop without an active plan (R349-1)", async () => {
+      const a = await seedCatalogVariant(prisma, shopAId, "1001", BARCODE);
+      await seedCatalogVariant(prisma, shopBId, "2001", BARCODE);
+      await prisma.shopSettings.update({
+        where: { shop: SHOP_A_DOMAIN },
+        data: { subscriptionActive: false, subscriptionPlan: null },
+      });
+
+      const refusals = [
+        await scan(signedRequest(`/api/pos/scan?code=${BARCODE}`, signSessionToken(SHOP_A_DOMAIN))),
+        await stock(
+          signedRequest(
+            `/api/pos/stock?variant=${encodeURIComponent(a.variantGid)}`,
+            signSessionToken(SHOP_A_DOMAIN),
+          ),
+        ),
+      ];
+      for (const response of refusals) {
+        expect(response.status).toBe(403);
+        expect((await response.json()).error).toEqual({
+          code: "forbidden",
+          message: POS_NO_PLAN_MESSAGE,
+        });
+      }
+
+      const otherShop = await scan(
+        signedRequest(`/api/pos/scan?code=${BARCODE}`, signSessionToken(SHOP_B_DOMAIN)),
+      );
+      expect(otherShop.status).toBe(200);
     });
 
     it("refuses an uninstalled shop even with a still-valid token", async () => {
