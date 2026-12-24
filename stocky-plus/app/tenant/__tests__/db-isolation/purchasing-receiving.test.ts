@@ -339,6 +339,28 @@ describe("purchase-order receiving", () => {
       });
     });
 
+    it("measures the lead time from when the order was first sent, not from when it was marked as ordered", async () => {
+      const po = await orderedPo();
+      await prisma.purchaseOrder.update({
+        where: { id: po.id },
+        data: {
+          sentAt: new Date(Date.now() - 5 * 86_400_000),
+          orderedAt: new Date(Date.now() - 3 * 86_400_000),
+        },
+      });
+
+      await receive(po.id, [
+        { lineItemId: po.lineId(BLUE), acceptedQty: 10 },
+        { lineItemId: po.lineId(RED), acceptedQty: 6 },
+      ]);
+
+      expect((await received(po.id)).status).toBe("RECEIVED");
+      const snapshot = await prisma.leadTimeSnapshot.findFirstOrThrow({
+        where: { purchaseOrderId: po.id },
+      });
+      expect(snapshot.leadTimeDays).toBeCloseTo(5, 1);
+    });
+
     it("marks the order received once the last delivery is in, and measures the lead time", async () => {
       const po = await orderedPo();
       await prisma.purchaseOrder.update({

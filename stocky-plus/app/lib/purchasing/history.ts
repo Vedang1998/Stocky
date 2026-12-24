@@ -121,6 +121,12 @@ export function describePurchasingEvent(
         ? `Draft created${origin}.`
         : `Draft created${origin} with ${plural(lines, "line", "lines")}.`;
     }
+    case "purchase_order.imported": {
+      const lines = count(details.lineCount);
+      return lines === null
+        ? "Imported from Stocky."
+        : `Imported from Stocky with ${plural(lines, "line", "lines")}.`;
+    }
     case "purchase_order.approved": {
       const version = count(details.version);
       return version === null ? "Approved." : `Approved version ${version}.`;
