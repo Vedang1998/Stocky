@@ -8,7 +8,14 @@ import { PurchasingError } from "./errors";
 
 export type PurchasingActionResult =
   | { ok: true; intent: string; notice: string }
-  | { ok: false; intent: string; error: string; fieldErrors: FieldErrors };
+  | {
+      ok: false;
+      intent: string;
+      error: string;
+      fieldErrors: FieldErrors;
+      /** Refused by the plan rule: the page links to Billing. */
+      needsPlan?: true;
+    };
 
 export const FIX_FIELDS_MESSAGE = "Fix the highlighted fields and try again.";
 
@@ -23,6 +30,33 @@ export function actionFailure(
   fieldErrors: FieldErrors = {},
 ): PurchasingActionResult {
   return { ok: false, intent, error, fieldErrors };
+}
+
+/**
+ * Runs the page's plan check (`requirePlanFor`). A refusal comes back as a
+ * failure to show, so the merchant stays on the record with what they typed
+ * and a way to Billing; the caller must return it and do nothing else. Null
+ * means the change may go on.
+ */
+export async function planRefusal(
+  intent: string,
+  check: () => Promise<void>,
+): Promise<PurchasingActionResult | null> {
+  try {
+    await check();
+    return null;
+  } catch (error) {
+    if (error instanceof Response && error.status === 403) {
+      return {
+        ok: false,
+        intent,
+        error: await error.text(),
+        fieldErrors: {},
+        needsPlan: true,
+      };
+    }
+    throw error;
+  }
 }
 
 /** The failure for a form whose reader recorded field errors. */

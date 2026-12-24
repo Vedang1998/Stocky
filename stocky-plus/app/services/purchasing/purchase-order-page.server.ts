@@ -14,7 +14,7 @@ import {
   requirePlanFor,
 } from "../inventory-writes/plan-access.server";
 import { purchaseOrderPlanStep } from "../inventory-writes/plan-steps";
-import { actionFailure } from "./action-result.server";
+import { actionFailure, planRefusal } from "./action-result.server";
 import type { PurchasingContext } from "./actor.server";
 import { purchaseOrderPdfParts, supplierEmailHref } from "./documents.server";
 import { PurchasingError } from "./errors";
@@ -143,8 +143,11 @@ export async function purchaseOrderPageAction({
   // receipt finished, be closed short or be cancelled; every other step
   // needs one.
   const step = purchaseOrderPlanStep(form.get("intent"));
-  await requirePlanFor(step, context.db, context.admin, {
-    document: "purchase order",
-  });
+  const refusal = await planRefusal(String(form.get("intent") ?? ""), () =>
+    requirePlanFor(step, context.db, context.admin, {
+      document: "purchase order",
+    }),
+  );
+  if (refusal) return refusal;
   return runPurchaseOrderIntent(context, params.id ?? "", form);
 }
