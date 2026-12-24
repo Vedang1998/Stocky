@@ -6,6 +6,7 @@ import {
   ACCESS_EXCEPTIONS,
   assertAllowlistPathsAreExact,
   exceptionForPath,
+  RAW_SQL_GATEWAYS,
 } from "./allowlist";
 import { inventoryRows, renderTenantAccessInventory } from "./inventory-render";
 import { assertNoViolations, scanRepository, type AccessFinding } from "./scan";
@@ -33,6 +34,21 @@ function scanFixture(
     checkAllowlistPaths: false,
   });
   return result.violations;
+}
+
+/** Scans files written from the given sources, keyed by their path. */
+function scanSources(sources: Record<string, string>) {
+  fs.rmSync(TMP, { recursive: true, force: true });
+  for (const [relPath, source] of Object.entries(sources)) {
+    const dest = path.join(TMP, relPath);
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    fs.writeFileSync(dest, source);
+  }
+  return scanRepository({
+    roots: [TMP],
+    pathRoot: TMP,
+    checkAllowlistPaths: false,
+  });
 }
 
 describe("tenant access architecture audit", () => {
@@ -355,20 +371,6 @@ describe("tenant access inventory rendering", () => {
     "utf8",
   );
 
-  function scanSources(sources: Record<string, string>) {
-    fs.rmSync(TMP, { recursive: true, force: true });
-    for (const [relPath, source] of Object.entries(sources)) {
-      const dest = path.join(TMP, relPath);
-      fs.mkdirSync(path.dirname(dest), { recursive: true });
-      fs.writeFileSync(dest, source);
-    }
-    return scanRepository({
-      roots: [TMP],
-      pathRoot: TMP,
-      checkAllowlistPaths: false,
-    });
-  }
-
   it("is unchanged when access sites only move within a file", () => {
     const original = scanSources({ [ROUTE]: SOURCE });
     const moved = scanSources({
@@ -447,5 +449,243 @@ describe("tenant access inventory rendering", () => {
     expect(siteTotal).toBe(
       result.findings.filter((f) => f.kind !== "type_only_prisma_import").length,
     );
+  });
+});
+
+describe("raw SQL in the tenant access audit", () => {
+  const LIB = "app/lib/stock/read.ts";
+  /** A file RAW_SQL_GATEWAYS lists. */
+  const LISTED = "app/lib/catalog-facts/observation-generation.ts";
+  const TYPES = `type Db = { $queryRaw: (s: TemplateStringsArray, ...v: unknown[]) => Promise<unknown> };\n`;
+
+  const rawSql = (sources: Record<string, string>) =>
+    scanSources(sources).violations.filter((v) => v.kind === "raw_sql");
+
+  /** Runs `scan` with `paths` added to the gateway list, then takes them out again. */
+  function withGateways<T>(paths: string[], scan: () => T): T {
+    const added = paths.map((gatewayPath) => ({ path: gatewayPath, reason: "test" }));
+    RAW_SQL_GATEWAYS.push(...added);
+    try {
+      return scan();
+    } finally {
+      for (const gateway of added) {
+        RAW_SQL_GATEWAYS.splice(RAW_SQL_GATEWAYS.indexOf(gateway), 1);
+      }
+    }
+  }
+
+  it("fails on raw SQL written as a tagged template", () => {
+    const violations = rawSql({
+      [LIB]: `${TYPES}export const read = (db: Db) =>\n  db.$queryRaw\`SELECT 1\`;\n`,
+    });
+
+    expect(violations.map((v) => [v.file, v.line, v.symbol])).toEqual([
+      [LIB, 3, "$queryRaw"],
+    ]);
+  });
+
+  it("fails on a tagged template with a row type", () => {
+    const violations = rawSql({
+      [LIB]: `${TYPES}export const read = (db: any) => db.$executeRaw<number>\`SELECT 1\`;\n`,
+    });
+
+    expect(violations.map((v) => v.symbol)).toEqual(["$executeRaw"]);
+  });
+
+  it.each([
+    ["bound", "const run = db.$queryRaw.bind(db);"],
+    ["kept in a variable", "const run = db.$queryRaw;"],
+    ["handed on in an object", "const view = { $queryRaw: db.$queryRaw };"],
+    ["read through a string key", 'const run = db["$queryRawUnsafe"];'],
+    ["read through a key marked as const", 'const run = db["$queryRaw" as const];'],
+    ["read through a key in brackets", 'const run = db[("$queryRaw")];'],
+    ["read through a key held in a constant", 'const key = "$queryRaw";\n  const run = db[key];'],
+    ["read through a key joined from parts", 'const run = db["$query" + "Raw"];'],
+    ["read with Reflect.get", 'const run = Reflect.get(db, "$executeRaw");'],
+    ["taken by destructuring", "const { $queryRaw } = db;"],
+    ["taken by destructuring under another name", "const { $executeRaw: run } = db;"],
+    ["taken by destructuring through a key", 'const { ["$queryRaw"]: run } = db;'],
+    ["taken apart by an assignment", "let $queryRaw;\n  ({ $queryRaw } = db);"],
+    ["taken apart by an assignment under another name", "let run;\n  ({ $executeRaw: run } = db);"],
+    ["taken apart by a nested assignment", "let run;\n  ({ db: { $queryRaw: run } } = { db });"],
+    ["taken apart by an assignment from a list", "let run;\n  [{ $queryRaw: run }] = [db];"],
+    ["taken apart by a loop", "let run;\n  for ({ $queryRaw: run } of [db]) void run;"],
+    ["the typed form", "const rows = db.$queryRawTyped(statement);"],
+  ])("fails on a raw method that is %s", (_how, statement) => {
+    const violations = rawSql({
+      [LIB]: `${TYPES}export function read(db: any) {\n  ${statement}\n}\n`,
+    });
+
+    expect(violations).toHaveLength(1);
+  });
+
+  it("fails on a raw method taken apart by an assignment in a route", () => {
+    const route = "app/routes/app.stock.tsx";
+
+    expect(
+      rawSql({
+        [route]: `export function read(db: any) {\n  let run;\n  ({ $queryRaw: run } = db);\n}\n`,
+      }).map((v) => v.file),
+    ).toEqual([route]);
+  });
+
+  it("does not report a raw method named only in a type, a string or a new object", () => {
+    const result = scanSources({
+      [LIB]: `${TYPES}type Run = Db["$queryRaw"];\nexport const names = ["$queryRaw", "$executeRaw"];\nexport const stand = { $queryRaw: async () => [] };\nexport type { Run };\n`,
+    });
+
+    expect(result.findings.filter((f) => f.kind === "raw_sql")).toEqual([]);
+  });
+
+  it("lets a listed file run raw SQL, and nothing else", () => {
+    const result = scanSources({
+      [LISTED]: `import prisma from "../../db.server";\nexport const next = () => prisma.$queryRaw\`SELECT 1\`;\n`,
+    });
+
+    const raw = result.findings.filter((f) => f.kind === "raw_sql");
+    expect(raw.map((f) => f.conversionStatus)).toEqual(["approved_exception"]);
+    expect(raw[0].authoritySource).toBe("raw_sql_gateway");
+    expect(result.violations.map((v) => v.kind)).toContain("db_server_import");
+  });
+
+  it.each([
+    ["app/routes/app.stock.tsx"],
+    ["app/services/stock/read.server.ts"],
+    ["app/routes/app.stock.export.tsx"],
+  ])("never lets %s be listed", (surface) => {
+    const result = withGateways([surface], () =>
+      scanSources({
+        [surface]: `${TYPES}export const read = (db: Db) => db.$queryRaw\`SELECT 1\`;\n`,
+      }),
+    );
+
+    expect(result.violations.map((v) => [v.kind, v.file]).sort()).toEqual([
+      ["raw_sql", surface],
+      ["raw_sql_gateway_list", surface],
+    ]);
+    expect(
+      result.violations.find((v) => v.kind === "raw_sql_gateway_list")
+        ?.newAccessMethod,
+    ).toBe("a route or a service cannot be a raw SQL gateway");
+  });
+
+  it("needs a listed entry, not a general exception, in privacy code", () => {
+    const erasure = "app/privacy/erasure.server.ts";
+    expect(exceptionForPath(erasure)?.category).toBe("pr4_sync_control_plane");
+    const source = `${TYPES}export const read = (db: Db) => db.$queryRaw\`SELECT 1\`;\n`;
+    const listed = RAW_SQL_GATEWAYS.findIndex((gateway) => gateway.path === erasure);
+    const [entry] = RAW_SQL_GATEWAYS.splice(listed, 1);
+    try {
+      expect(rawSql({ [erasure]: source })).toHaveLength(1);
+    } finally {
+      RAW_SQL_GATEWAYS.splice(listed, 0, entry);
+    }
+    expect(rawSql({ [erasure]: source })).toEqual([]);
+  });
+
+  it.each([
+    ["app/lib/*.ts", "wildcard/directory raw SQL gateway forbidden"],
+    ["app/lib/stock/", "wildcard/directory raw SQL gateway forbidden"],
+  ])("rejects the listed path %s", (gatewayPath, fault) => {
+    const result = withGateways([gatewayPath], () => scanSources({}));
+
+    expect(
+      result.violations.map((v) => [v.kind, v.file, v.newAccessMethod]),
+    ).toEqual([["raw_sql_gateway_list", gatewayPath, fault]]);
+  });
+
+  it("rejects a listed file that is gone or reads no raw method any more", () => {
+    const result = withGateways(
+      ["app/lib/no-such-file.ts", "app/tenant/models.ts"],
+      () => scanRepository(),
+    );
+
+    expect(
+      result.violations.map((v) => [v.file, v.newAccessMethod]).sort(),
+    ).toEqual([
+      ["app/lib/no-such-file.ts", "stale raw SQL gateway path"],
+      ["app/tenant/models.ts", "raw SQL gateway entry is not needed any more"],
+    ]);
+  });
+
+  describe("a statement on a merchant table", () => {
+    const HELPER = `declare const queryRows: (db: unknown) => (s: TemplateStringsArray, ...v: unknown[]) => Promise<unknown[]>;\n`;
+    const unfenced = (statement: string, file = LIB) =>
+      scanSources({
+        [file]: `${HELPER}export const read = (db: unknown, shopId: string, id: string) =>\n  queryRows(db)\`${statement}\`;\n`,
+      })
+        .violations.filter((v) => v.kind === "raw_sql_without_shop")
+        .map((v) => [v.file, v.line, v.symbol]);
+
+    it("fails when it never compares shopId", () => {
+      expect(unfenced('SELECT id FROM "Supplier" WHERE id = ${id}')).toEqual([
+        [LIB, 3, "Supplier"],
+      ]);
+    });
+
+    it("names every merchant table of the statement", () => {
+      expect(
+        unfenced(
+          'UPDATE "PurchaseOrder" po SET "supplierId" = s.id FROM "Supplier" s WHERE po.id = ${id}',
+        ),
+      ).toEqual([[LIB, 3, "PurchaseOrder,Supplier"]]);
+    });
+
+    it.each([
+      ["shopId is only selected", 'SELECT "shopId", id FROM "Supplier" WHERE id = ${id}'],
+      [
+        "a join compares shopId only between its tables",
+        'SELECT po.id FROM "PurchaseOrder" po JOIN "Supplier" s ON s."shopId" = po."shopId" WHERE true',
+      ],
+      [
+        "an INSERT reads another merchant table without a filter",
+        'INSERT INTO "DailyStockLevel" ("shopId", "variantGid") SELECT "shopId", "shopifyGid" FROM "ShopifyVariantFact"',
+      ],
+      [
+        "an INSERT names shopId only after its column list",
+        'INSERT INTO "Supplier" ("id") VALUES (${id}) ON CONFLICT ("shopId", "id") DO NOTHING',
+      ],
+      ["shopId is compared only after OR", 'SELECT id FROM "Supplier" WHERE id = ${id} OR "shopId" = ${shopId}'],
+      ["shopId is assigned, not compared", 'UPDATE "Supplier" SET "shopId" = ${shopId} WHERE id = ${id}'],
+      ["the comparison is in a comment", 'SELECT id FROM "Supplier" WHERE id = ${id} -- AND "shopId" = ${shopId}'],
+      ["the comparison is in a block comment", 'SELECT id FROM "Supplier" /* WHERE "shopId" = ${shopId} */ WHERE id = ${id}'],
+      ["shopId is compared with a fixed text", `SELECT id FROM "Supplier" WHERE "shopId" = 'a'`],
+      ["it is written in small letters", 'select id from "Supplier" where id = ${id}'],
+      ["it empties the table", 'TRUNCATE "Supplier"'],
+      ["it merges into the table", 'MERGE INTO "Supplier" s USING incoming i ON s.id = i.id WHEN MATCHED THEN DO NOTHING'],
+    ])("fails when %s", (_what, statement) => {
+      expect(unfenced(statement)).toHaveLength(1);
+    });
+
+    it.each([
+      ['SELECT id FROM "Supplier" WHERE "shopId" = ${shopId} AND id = ${id}'],
+      ['SELECT s.id FROM "Supplier" s WHERE ${shopId} = s."shopId"'],
+      ['SELECT id FROM "Supplier" WHERE id = ${id} AND ("shopId" = ${shopId} OR "archived")'],
+      ['SELECT id FROM "Supplier" WHERE "shopId" IN (${shopId})'],
+      ['SELECT id FROM "Supplier" WHERE "shopId" = ANY(${shopId})'],
+      ['select id from "Supplier" where "shopId" = ${shopId}'],
+      ['SELECT po.id FROM "PurchaseOrder" po JOIN "Supplier" s ON s."shopId" = po."shopId" WHERE po."shopId" = ${shopId}'],
+      ['DELETE FROM "Supplier" WHERE "shopId" = ${shopId}'],
+      ['INSERT INTO "Supplier" (id, "shopId", name) VALUES (${id}, ${shopId}, \'a\')'],
+      [
+        'INSERT INTO "DailyStockLevel" ("shopId", "variantGid") SELECT "shopId", "shopifyGid" FROM "ShopifyVariantFact" WHERE "shopId" = ${shopId}',
+      ],
+    ])("passes %s", (statement) => {
+      expect(unfenced(statement)).toEqual([]);
+    });
+
+    it("leaves other tables, other text and tests alone", () => {
+      expect(unfenced('SELECT id FROM "SyncDurableJob" WHERE id = ${id}')).toEqual([]);
+      expect(unfenced('The "Supplier" was not found: ${id}')).toEqual([]);
+      for (const notRuntime of [
+        "app/lib/stock/read.test.ts",
+        "app/test-utils/stock.ts",
+        "scripts/stock/read.ts",
+      ]) {
+        expect(
+          unfenced('SELECT id FROM "Supplier" WHERE id = ${id}', notRuntime),
+        ).toEqual([]);
+      }
+    });
   });
 });

@@ -905,6 +905,107 @@ function assertExactAllowlistShape(): void {
 assertExactAllowlistShape();
 
 /**
+ * A file that may read a raw SQL method (`$queryRaw`, `$executeRaw` and their
+ * Unsafe forms). An entry is added only after every statement the file runs
+ * was read. It permits raw SQL and nothing else: unlike an AccessException it
+ * does not excuse a raw client import, a construction or a delegate call.
+ * A route (an export route too) or a service can never be listed.
+ */
+export type RawSqlGateway = {
+  /** Exact relative path, never a directory or a pattern. */
+  path: string;
+  /** What the file runs, and what keeps it to one shop. */
+  reason: string;
+};
+
+const IN_TENANT_TRANSACTION =
+  "runs on the in-transaction TenantDb view, so row security applies";
+
+export const RAW_SQL_GATEWAYS: RawSqlGateway[] = [
+  {
+    path: "app/lib/catalog-facts/advisory-lock.ts",
+    reason: `Tenant setting read, lock_timeout and pg_advisory_xact_lock only; no table; ${IN_TENANT_TRANSACTION}`,
+  },
+  {
+    path: "app/lib/order-facts/advisory-lock.ts",
+    reason: `Tenant setting read, lock_timeout and pg_advisory_xact_lock only; no table; ${IN_TENANT_TRANSACTION}`,
+  },
+  {
+    path: "app/lib/catalog-facts/apply/sql.ts",
+    reason: `queryRows: hands a tagged statement to $queryRaw with its values bound; ${IN_TENANT_TRANSACTION}; each statement must compare shopId (checked per statement)`,
+  },
+  {
+    path: "app/lib/order-facts/apply/sql.ts",
+    reason: `queryRows: hands a tagged statement to $queryRaw with its values bound; ${IN_TENANT_TRANSACTION}; each statement must compare shopId (checked per statement)`,
+  },
+  {
+    path: "app/lib/order-facts/sync/apply-composition.ts",
+    reason: `Hands the transaction's $queryRaw to the order applicator; runs no statement itself; ${IN_TENANT_TRANSACTION}`,
+  },
+  {
+    path: "app/lib/catalog-facts/observation-generation.ts",
+    reason: "nextval of the observation sequence only; no table",
+  },
+  {
+    path: "app/lib/replenishment/rules.server.ts",
+    reason: `set_config('plan_cache_mode') for one transaction only; no table; ${IN_TENANT_TRANSACTION}`,
+  },
+  {
+    path: "app/lib/stock-history/capture.server.ts",
+    reason: `Daily stock history written from the shop's facts, a per-shop advisory lock, every statement on the authority's shopId; ${IN_TENANT_TRANSACTION}`,
+  },
+  {
+    path: "app/lib/stock-history/read.server.ts",
+    reason: `Page boundary read on DailyStockLevel WHERE "shopId" = the authority's shop; ${IN_TENANT_TRANSACTION}`,
+  },
+  {
+    path: "app/lib/analytics/stock-history.server.ts",
+    reason: `Stock history reads for reports, each on the authority's shopId (latestLevelsSql takes it as its first argument); ${IN_TENANT_TRANSACTION}`,
+  },
+  {
+    path: "app/sync/application-receipt.server.ts",
+    reason: `SyncApplicationReceipt insert with the authority's shopId, ON CONFLICT DO NOTHING; ${IN_TENANT_TRANSACTION}`,
+  },
+  {
+    path: "app/jobs/workers/catalog-facts/fact-diagnostics.ts",
+    reason: `Absence marks on the five fact tables, each WHERE "shopId" = the identity's shop; ${IN_TENANT_TRANSACTION}`,
+  },
+  {
+    path: "app/jobs/workers/catalog-facts/capacity.ts",
+    reason: "Reads three server settings at worker start on the control-plane client; no table",
+  },
+  {
+    path: "app/privacy/erasure.server.ts",
+    reason: "Control-plane client: leases due PrivacyRequest rows (all shops, by design) and calls stocky_privacy_erase_shop_batch for one shopId",
+  },
+  {
+    path: "app/tenant/bootstrap.server.ts",
+    reason: "Token renewal lock: pg_try_advisory_xact_lock on the shop domain and a transaction-local timeout; no table",
+  },
+  {
+    path: "app/tenant/legacy-scope.ts",
+    reason: "Legacy shop-form read: rows with no shopId whose shop domain, normalized, equals the authority's own domain",
+  },
+  {
+    path: "app/test-utils/prisma-tenant-context-mock.ts",
+    reason: "Unit-test mock: assigns stand-ins to the raw methods; no database",
+  },
+  {
+    path: "scripts/tenant-enforcement/tests/pr5-f2b-canonical-applicator.test.ts",
+    reason: "Migration test: forwards the applicator's $queryRaw to a disposable database",
+  },
+  {
+    path: "scripts/tenant-enforcement/tests/pr6-d-pg-harness.ts",
+    reason: "Migration test harness: binds $queryRaw on a pg client of a disposable database",
+  },
+];
+
+export function rawSqlGatewayForPath(relPath: string): RawSqlGateway | undefined {
+  const normalized = relPath.replace(/\\/g, "/").replace(/^\.\//, "");
+  return RAW_SQL_GATEWAYS.find((gateway) => normalized === gateway.path);
+}
+
+/**
  * Resolve an allowlist exception for a repository-root-relative path.
  *
  * Production matching is exact only (F-PR2C-11). Fixture scans must pass
