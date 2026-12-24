@@ -2,7 +2,8 @@
  * The Import from Stocky page in a real browser, with its own buttons pressed:
  * Import once sent "check", because the button submits the form before its
  * click handler runs, and pressing Import without a file made the next Check
- * import (issue 418). Each press here is a double click.
+ * import (issue 418). Its buttons are off while the store waits for its next
+ * turn (R327-1).
  */
 import { expect, it } from "vitest";
 import { runInBrowser } from "../../test-utils/browser-page";
@@ -21,6 +22,8 @@ const counts = {
   levels: { variants: 0, notInLocations: 0, notInCatalog: 0 },
 };
 const sent = [];
+// What the server answers next, over the usual success.
+let answer = {};
 const router = createMemoryRouter([{
   path: "/",
   Component: StockyImport,
@@ -29,7 +32,7 @@ const router = createMemoryRouter([{
     const form = await request.formData();
     const file = form.get("export");
     sent.push({ intents: form.getAll("intent"), file: file.name, text: await file.text() });
-    return { ok: true, intent: form.get("intent"), counts, problems: [], problemCount: 0 };
+    return { ok: true, intent: form.get("intent"), counts, problems: [], problemCount: 0, waitMs: 0, ...answer };
   },
 }]);
 createRoot(document.getElementById("root")).render(<RouterProvider router={router} />);
@@ -49,24 +52,55 @@ const shownAfter = async (label) => {
   return banner();
 };
 
+const chooseFile = () => {
+  const chosen = new DataTransfer();
+  chosen.items.add(new File(["made-up export"], "stocky.zip", { type: "application/zip" }));
+  document.querySelector('input[type="file"]').files = chosen.files;
+};
+
 (async () => {
   await until(() => button("Import"));
+  report(await scenario());
+})();
+
+async function scenario() {
+`;
+
+const PRESSES = `
   press("Import");
   await new Promise((resolve) => setTimeout(resolve, 200));
   const sentWithoutFile = sent.length;
 
-  const chosen = new DataTransfer();
-  chosen.items.add(new File(["made-up export"], "stocky.zip", { type: "application/zip" }));
-  document.querySelector('input[type="file"]').files = chosen.files;
+  chooseFile();
   const shown = [];
   for (const label of ["Check file", "Import", "Check file"]) shown.push(await shownAfter(label));
-  report({ sentWithoutFile, sent, shown });
-})();
-`;
+  return { sentWithoutFile, sent, shown };
+}`;
+
+const WAIT = `
+  answer = OUTCOME;
+  chooseFile();
+  press("Check file");
+  const waiting = () => document.body.textContent.match(/You can send a file again in [^.]*/)?.[0] ?? null;
+  const state = () => ({
+    off: ["Check file", "Import"].map((label) => button(label).getAttribute("disabled")),
+    waiting: waiting(),
+  });
+  await until(waiting);
+  const atFirst = state();
+  press("Import");
+  await until(() => waiting() !== atFirst.waiting);
+  const later = state();
+  await until(() => !waiting());
+  const after = state();
+  press("Import");
+  await until(() => sent.length === 2);
+  return { atFirst, later, after, intents: sent.map(({ intents }) => intents[0]) };
+}`;
 
 it("sends what the pressed button says, once, with the chosen file, and nothing without one", async () => {
   const file = { file: "stocky.zip", text: "made-up export" };
-  expect(await runInBrowser(PAGE, __dirname)).toEqual({
+  expect(await runInBrowser(PAGE + PRESSES, __dirname)).toEqual({
     sentWithoutFile: 0,
     sent: [
       { intents: ["check"], ...file },
@@ -74,5 +108,18 @@ it("sends what the pressed button says, once, with the chosen file, and nothing 
       { intents: ["check"], ...file },
     ],
     shown: ["What the import will do", "Import finished", "What the import will do"],
+  });
+}, 90_000);
+
+it.each([
+  ["a check", {}],
+  ["a refused upload (R327-2)", { ok: false, message: "This is not a ZIP file." }],
+])("keeps both buttons off and counts down while the store waits after %s", async (_, outcome) => {
+  const script = PAGE + WAIT.replace("OUTCOME", JSON.stringify({ ...outcome, waitMs: 1_500 }));
+  expect(await runInBrowser(script, __dirname)).toEqual({
+    atFirst: { off: ["true", "true"], waiting: "You can send a file again in 2 seconds" },
+    later: { off: ["true", "true"], waiting: "You can send a file again in 1 second" },
+    after: { off: ["false", "false"], waiting: null },
+    intents: ["check", "import"],
   });
 }, 90_000);

@@ -67,6 +67,7 @@ describe("Stocky import page action", () => {
       ok: false,
       message:
         "ProPo is reading another Stocky export right now. Try again in a minute; nothing was imported.",
+      waitMs: 0,
     });
     expect(mocks.authenticate).toHaveBeenCalledTimes(2);
     expect(mocks.context).toHaveBeenCalledTimes(1);
@@ -79,7 +80,7 @@ describe("Stocky import page action", () => {
     mocks.authenticate.mockResolvedValue(auth);
     mocks.context.mockResolvedValue(null);
 
-    expect(await upload()).toEqual({ ok: false, message: "The file is larger than 25 MB." });
+    expect(await upload()).toMatchObject({ ok: false, message: "The file is larger than 25 MB." });
     expect(mocks.authenticate).toHaveBeenCalledTimes(1);
     expect(mocks.context).toHaveBeenCalledWith(expect.objectContaining({ authenticated: auth }));
   });
@@ -91,20 +92,25 @@ describe("Stocky import page action", () => {
     expect(mocks.context).not.toHaveBeenCalled();
   });
 
-  it("makes the shop wait twice its turn and says for how long", async () => {
+  it("makes the shop wait twice its turn and says for how long, after a turn that failed too (R327-2)", async () => {
     vi.useFakeTimers();
     mocks.authenticate.mockResolvedValue(signedIn("repeat.myshopify.com"));
     mocks.context.mockImplementation(async () => {
       await vi.advanceTimersByTimeAsync(20_000);
-      throw new Response(null, { status: 403 });
+      return null;
     });
 
-    await expect(upload()).rejects.toBeInstanceOf(Response);
     expect(await upload()).toEqual({
       ok: false,
-      message: `Each Stocky upload makes this store wait twice as long as ProPo spent on it, so other stores get a turn. Try again in ${
-        (WAIT_PER_HELD * 20_000) / 1000
-      } seconds; nothing was imported.`,
+      message: "The file is larger than 25 MB.",
+      waitMs: WAIT_PER_HELD * 20_000,
+    });
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(await upload()).toEqual({
+      ok: false,
+      message:
+        "Each Stocky upload makes this store wait twice as long as ProPo spent on it, so other stores get a turn. Nothing was imported.",
+      waitMs: WAIT_PER_HELD * 20_000 - 10_000,
     });
     expect(mocks.context).toHaveBeenCalledTimes(1);
   });
@@ -118,15 +124,19 @@ describe("Stocky import page action", () => {
     expect(await first).toEqual({
       ok: false,
       message:
-        "The upload took longer than 90 seconds, so nothing was imported. Try again in 5 minutes, on a faster connection if you can.",
+        "The upload took longer than 90 seconds, so nothing was imported. Use a faster connection if you can.",
+      waitMs: AFTER_TIMEOUT_WAIT_MS,
     });
 
     // Past twice the time it held the slot, still inside the five minutes.
     await vi.advanceTimersByTimeAsync(WAIT_PER_HELD * UPLOAD_DEADLINE_MS + 1_000);
-    expect(await upload()).toMatchObject({ ok: false, message: expect.stringMatching(/Try again in 2 minutes/) });
+    expect(await upload()).toMatchObject({
+      ok: false,
+      waitMs: AFTER_TIMEOUT_WAIT_MS - WAIT_PER_HELD * UPLOAD_DEADLINE_MS - 1_000,
+    });
     await vi.advanceTimersByTimeAsync(AFTER_TIMEOUT_WAIT_MS);
     mocks.context.mockResolvedValue(null);
-    expect(await upload()).toEqual({ ok: false, message: "The file is larger than 25 MB." });
+    expect(await upload()).toMatchObject({ ok: false, message: "The file is larger than 25 MB." });
   });
 
   it("matches what the Stocky import guide tells merchants", () => {
