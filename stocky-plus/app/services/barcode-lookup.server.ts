@@ -67,8 +67,17 @@ const VARIANT_SELECT = {
 
 const LIVE = { existenceState: "LIVE", deletedAt: null } as const;
 
+const DEFAULT_TITLE_SUFFIX = " - Default Title";
+
+/** Shopify names a product's only variant "Default Title" and adds it to the display name. */
+export function withoutDefaultTitle(displayName: string): string {
+  return displayName.endsWith(DEFAULT_TITLE_SUFFIX)
+    ? displayName.slice(0, -DEFAULT_TITLE_SUFFIX.length)
+    : displayName;
+}
+
 function composeDisplayName(variant: VariantRow, product: ProductRow | undefined) {
-  if (variant.displayName) return variant.displayName;
+  if (variant.displayName) return withoutDefaultTitle(variant.displayName);
   if (!product) return variant.title;
   return variant.title === "Default Title"
     ? product.title
