@@ -3,6 +3,7 @@ import {
   createWebhookWorker,
   removeRetiredAbcSchedule,
 } from "../queue.server";
+import { logFailedJob, logFinishedJob } from "./job-log";
 import { processCronJob, processWebhookJob } from "./webhook-processor";
 import { cancelRetiredAbcJobs } from "../../sync/dispatcher.server";
 import { startDispatcherLoop } from "./dispatcher-loop";
@@ -24,17 +25,16 @@ async function main() {
   const webhookWorker = createWebhookWorker(processWebhookJob);
   const cronWorker = createCronWorker(processCronJob);
 
-  webhookWorker.on("completed", (job) => {
-    console.log(`Webhook job ${job.id} (${job.data.topic}) completed`);
-  });
-
-  webhookWorker.on("failed", (job, err) => {
-    console.error(`Webhook job ${job?.id} failed:`, err.message);
-  });
-
-  cronWorker.on("completed", (job) => {
-    console.log(`Cron job ${job.id} (${job.name}) completed`);
-  });
+  webhookWorker.on("completed", (job, result) =>
+    logFinishedJob("Webhook", job, result),
+  );
+  webhookWorker.on("failed", (job, err) =>
+    logFailedJob("Webhook", job, err.message),
+  );
+  cronWorker.on("completed", (job, result) =>
+    logFinishedJob("Cron", job, result),
+  );
+  cronWorker.on("failed", (job, err) => logFailedJob("Cron", job, err.message));
 
   await removeRetiredAbcSchedule();
   const retired = await cancelRetiredAbcJobs();

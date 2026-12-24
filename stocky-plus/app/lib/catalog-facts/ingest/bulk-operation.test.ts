@@ -1,3 +1,4 @@
+import { GraphqlQueryError } from "@shopify/shopify-api";
 import { describe, expect, it, vi } from "vitest";
 import type { CatalogAdminReadClient } from "../admin-read";
 import {
@@ -55,6 +56,58 @@ describe("F3 BulkOperation submit and orphan recovery", () => {
     await expect(
       submitCatalogFactBulkOperation(admin, "{ products { nodes { id } } }"),
     ).rejects.toThrow("invalid bulk");
+  });
+
+  describe("when Shopify does not let the app run exports", () => {
+    const message =
+      "Access denied for bulkOperationRunQuery field. Required access: Only accessible by supported access tokens.";
+    const coded = { message: "Not allowed", extensions: { code: "ACCESS_DENIED" } };
+    const thrown = (errors: unknown[]): CatalogAdminReadClient => ({
+      graphql: async () => {
+        throw new GraphqlQueryError({
+          message: "GraphQL operation failed",
+          response: {},
+          body: { errors: { graphQLErrors: errors } },
+        });
+      },
+    });
+
+    it.each([
+      ["thrown by the app's client", thrown([coded])],
+      ["thrown without a code", thrown([{ message }])],
+      ["at the top of the answer", mockAdmin({ errors: [coded] }).admin],
+      [
+        "as a user error",
+        mockAdmin({
+          data: {
+            bulkOperationRunQuery: {
+              bulkOperation: null,
+              userErrors: [{ message }],
+            },
+          },
+        }).admin,
+      ],
+    ])("says so, whether the refusal comes %s", async (_where, admin) => {
+      await expect(
+        submitCatalogFactBulkOperation(admin, "{ shop { id } }"),
+      ).rejects.toMatchObject({
+        name: "ExportUnavailableError",
+        code: "export_access_denied",
+      });
+    });
+
+    it("takes no other error for a refusal", async () => {
+      const throttled = { message: "Throttled", extensions: { code: "THROTTLED" } };
+      await expect(
+        submitCatalogFactBulkOperation(thrown([throttled]), "{ shop { id } }"),
+      ).rejects.toBeInstanceOf(GraphqlQueryError);
+      await expect(
+        submitCatalogFactBulkOperation(
+          mockAdmin({ errors: [throttled] }).admin,
+          "{ shop { id } }",
+        ),
+      ).rejects.toMatchObject({ code: "bulk_operation_submit_failed" });
+    });
   });
 
   it("fails closed on a non-BulkOperation returned GID", async () => {

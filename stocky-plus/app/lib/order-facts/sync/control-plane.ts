@@ -208,3 +208,27 @@ export async function assertShopProcessingEnabled(
     throw new Error("shop_processing_disabled");
   }
 }
+
+/** Closes one run of a job as failed and says how many runs the job has had. */
+export async function closeOrderFactsSyncRun(input: {
+  shopId: string;
+  syncRunId: string;
+  correlationId: string;
+  errorCode: string;
+  failureSummary: string;
+}): Promise<number> {
+  const { shopId, syncRunId, correlationId } = input;
+  const runs = getControlPlanePrisma().syncRun;
+  await runs.updateMany({
+    where: { id: syncRunId, shopId },
+    data: {
+      status: "FAILED",
+      failedAt: new Date(),
+      errorCode: input.errorCode,
+      failureSummary: input.failureSummary,
+    },
+  });
+  return runs.count({
+    where: { shopId, correlationId, syncDomain: ORDER_FACTS_SYNC_DOMAIN },
+  });
+}
