@@ -6,7 +6,11 @@
 import { getControlPlanePrisma } from "../../../sync/control-plane-db.server";
 import { lastInstalledAt } from "../../../sync/last-installed";
 import { isLocalDate, type LocalDate } from "../../analytics/shop-calendar";
-import { ORDER_FACTS_CURSOR_HISTORY, ORDER_FACTS_SYNC_JOB_TYPE } from "./constants";
+import {
+  ORDER_FACTS_CURSOR_HISTORY,
+  ORDER_FACTS_SYNC_DOMAIN,
+  ORDER_FACTS_SYNC_JOB_TYPE,
+} from "./constants";
 import { persistOrderFactsCursor } from "./control-plane";
 
 /**
@@ -88,22 +92,26 @@ export async function readOrderHistoryState(
   };
 }
 
-/** When the first import that succeeded since the install was requested. */
+/**
+ * When the first import that succeeded since the install began. Its export
+ * goes back from there (`import.ts`), however long its job had waited.
+ */
 export async function readFirstImportAt(
   shopId: string,
   installedAt: Date,
 ): Promise<Date> {
-  const job = await getControlPlanePrisma().durableJob.findFirst({
+  const run = await getControlPlanePrisma().syncRun.findFirst({
     where: {
       shopId,
-      jobType: ORDER_FACTS_SYNC_JOB_TYPE,
-      state: "SUCCEEDED",
+      syncDomain: ORDER_FACTS_SYNC_DOMAIN,
+      source: ORDER_FACTS_SYNC_JOB_TYPE,
+      status: "SUCCEEDED",
       createdAt: { gte: installedAt },
     },
     orderBy: { createdAt: "asc" },
     select: { createdAt: true },
   });
-  return job?.createdAt ?? installedAt;
+  return run?.createdAt ?? installedAt;
 }
 
 export async function saveOrderHistoryState(

@@ -25,13 +25,14 @@ const state = (progress: OrderHistoryProgress): OrderHistoryState => ({
 
 function schedule(
   stored: OrderHistoryState | null,
-  { settled = true, savedAt = NOW } = {},
+  { settled = true, savedAt = NOW, skipped = false } = {},
 ) {
   const enqueue = vi.fn().mockResolvedValue({ enqueued: true });
   const run = scheduleOrderHistoryImports(
     {
       planShops: async () => [shop("a")],
       readState: async () => ({ installedAt, state: stored, savedAt }),
+      hasSkippedOrders: async () => skipped,
       importSettled: async () => settled,
       enqueue,
     },
@@ -65,6 +66,12 @@ describe("scheduleOrderHistoryImports", () => {
     expect(await schedule(stored, { savedAt }).run).toBe(queued);
   });
 
+  it("queues a complete history again while orders are left out of it (R353-1)", async () => {
+    expect(await schedule(state("complete"), { skipped: true }).run).toBe(1);
+    // Without access to older orders they cannot be read again either.
+    expect(await schedule(state("limited"), { skipped: true }).run).toBe(0);
+  });
+
   it("goes on to the next shop when one fails", async () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     const enqueue = vi.fn().mockResolvedValue({ enqueued: true });
@@ -76,6 +83,7 @@ describe("scheduleOrderHistoryImports", () => {
             if (shopId === "a") throw new Error("down");
             return { installedAt, state: null, savedAt: null };
           },
+          hasSkippedOrders: async () => false,
           importSettled: async () => true,
           enqueue,
         },

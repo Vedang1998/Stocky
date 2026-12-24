@@ -34,9 +34,15 @@ in a connection.
   about two minutes and goes on from the saved position (R-196 in
   `docs/RISK_REGISTER.md`). That costs one attempt.
 - An order that cannot be written (another job is reading it, or Shopify
-  returned an incomplete answer) is tried in five passes. The import then goes
-  on without it and records the data issue
-  `order_facts_history_orders_skipped`, which names the day and the orders.
+  returned an incomplete answer) is tried in five passes; one whose answer
+  can never be stored is not waited for. The import then goes on without it
+  and records the data issue `order_facts_history_orders_skipped`, which names
+  the day and the orders. That day counts as covered.
+- Orders left out are read again by a new job on the next UTC day, and once a
+  day after that, until they are stored. The data issue then closes
+  (`skipped-orders.ts`).
+- Do not deploy a change to the first import's export query while an import is
+  running: that import cannot go on with the new query and fails.
 
 ## What counts as covered
 
