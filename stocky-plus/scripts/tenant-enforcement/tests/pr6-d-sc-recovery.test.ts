@@ -557,8 +557,23 @@ describe("PR6-D SC-02 reordered recovery and mutation rejection", () => {
           expectedRootObjectCount: "1",
         }),
       );
-    const [left, right] = await Promise.all([runOnce(), runOnce()]);
-    expect([left.status, right.status].sort()).toContain("SUCCEEDED");
+    // Wait for both, so that neither still holds the import space when the next
+    // test starts.
+    const results = await Promise.allSettled([runOnce(), runOnce()]);
+    expect(
+      results.flatMap((result) =>
+        result.status === "fulfilled" ? [result.value.status] : [],
+      ),
+    ).toContain("SUCCEEDED");
+    // Both may find the run before either has asked for its export. The second
+    // to ask is then refused, and that is the only error allowed here.
+    for (const result of results) {
+      if (result.status === "rejected") {
+        expect(result.reason).toMatchObject({
+          code: "bulk_submit_already_intended",
+        });
+      }
+    }
     expect(await factCount(gid)).toBe(1);
   });
 
