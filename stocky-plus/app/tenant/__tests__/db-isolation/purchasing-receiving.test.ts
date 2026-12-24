@@ -7,6 +7,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { RECEIVING_OFF_MESSAGE } from "../../../lib/po-display";
+import { findScannedLine } from "../../../lib/purchasing/receiving-scan";
 import { saveCostSyncSetting } from "../../../lib/replenishment/settings.server";
 import { STAFF_REQUIRED_MESSAGE } from "../../../services/inventory-writes/actor.server";
 import type { ExecuteInventoryOperationOptions } from "../../../services/inventory-writes/execute.server";
@@ -810,6 +811,104 @@ describe("purchase-order receiving", () => {
     });
   });
 
+  describe("after something changed in Shopify since the order was placed", () => {
+    const deleted = {
+      existenceState: "ABSENT",
+      existenceKind: "ABSENT_CONFIRMED_QUERY",
+      deletedAt: new Date("2026-11-09T00:00:00.000Z"),
+      deletionSource: "CONFIRMED_QUERY",
+    } as const;
+    const live = {
+      existenceState: "LIVE",
+      existenceKind: "LIVE_REFETCH",
+      deletedAt: null,
+      deletionSource: null,
+    } as const;
+    const setCodes = (shopifyGid: string, sku: string | null, barcode: string | null) =>
+      prisma.shopifyVariantFact.updateMany({ where: { shopifyGid }, data: { sku, barcode } });
+    const scan = async (purchaseOrderId: string, code: string) =>
+      findScannedLine((await getReceivingWorksheet(dbA, purchaseOrderId)).lines, code)
+        ?.lineItemId ?? null;
+
+    afterEach(async () => {
+      await setCodes(BLUE, null, null);
+      await setCodes(RED, null, null);
+      await prisma.shopifyVariantFact.updateMany({ where: { shopifyGid: RED }, data: live });
+      await prisma.shopifyLocationFact.updateMany({
+        where: { shopifyGid: WAREHOUSE },
+        data: live,
+      });
+    });
+
+    it("counts a delivery by a barcode that was added after the order was placed", async () => {
+      const po = await orderedPo();
+
+      await setCodes(BLUE, "BLUE-1", "5010001");
+
+      expect(await scan(po.id, "5010001")).toBe(po.lineId(BLUE));
+      expect(await scan(po.id, "blue-1")).toBe(po.lineId(BLUE));
+    });
+
+    it("counts the right product after two swapped barcodes were corrected", async () => {
+      await setCodes(BLUE, null, "5010001");
+      await setCodes(RED, null, "5010002");
+      const po = await orderedPo();
+      expect(await scan(po.id, "5010001")).toBe(po.lineId(BLUE));
+
+      await setCodes(BLUE, null, "5010002");
+      await setCodes(RED, null, "5010001");
+
+      expect(await scan(po.id, "5010001")).toBe(po.lineId(RED));
+      expect(await scan(po.id, "5010002")).toBe(po.lineId(BLUE));
+    });
+
+    it("keeps the SKU and barcode a deleted product was ordered with", async () => {
+      await setCodes(RED, "RED-1", "5010002");
+      const po = await orderedPo();
+
+      await prisma.shopifyVariantFact.updateMany({ where: { shopifyGid: RED }, data: deleted });
+
+      const { lines } = await getReceivingWorksheet(dbA, po.id);
+      expect(lines.find((line) => line.lineItemId === po.lineId(RED))).toMatchObject({
+        sku: "RED-1",
+        barcode: "5010002",
+      });
+    });
+
+    it.each([
+      [
+        "switched off",
+        { isActive: false },
+        "Warehouse is deactivated in Shopify, so stock cannot be received there. Reactivate the location in Shopify, or",
+      ],
+      [
+        "deleted",
+        deleted,
+        "The destination of this purchase order is not among the locations ProPo has from Shopify, so nothing was received. If the location is new, sync the catalog and try again. If it was deleted,",
+      ],
+    ])("names a way out when the location was %s", async (_, change, reason) => {
+      const po = await orderedPo();
+      const deliver = () => receive(po.id, [{ lineItemId: po.lineId(BLUE), acceptedQty: 1 }]);
+      const setLocation = (data: Record<string, unknown>) =>
+        prisma.shopifyLocationFact.updateMany({ where: { shopifyGid: WAREHOUSE }, data });
+
+      await setLocation(change);
+      expect((await purchasingError(deliver())).message).toBe(
+        `${reason} change where this order is delivered.`,
+      );
+
+      await setLocation({ ...live, isActive: true });
+      await deliver();
+      await setLocation(change);
+      expect((await purchasingError(deliver())).message).toBe(
+        `${reason} close this order and order what is still expected to another location.`,
+      );
+      const { version } = await loadPurchaseOrder(dbA, po.id);
+      await transitionPurchaseOrder(dbA, BUYER, po.id, version, "close");
+      expect((await received(po.id)).status).toBe("CLOSED");
+    });
+  });
+
   describe("when Shopify does not confirm", () => {
     it("records nothing while receiving is switched off", async () => {
       const po = await orderedPo();
@@ -1197,11 +1296,11 @@ describe("purchase-order receiving", () => {
 
       expect(error.code).toBe("invalid_input");
       expect(error.message).toBe(
-        "Some items are not stocked at Warehouse in Shopify. Nothing was received. Stock them at that location in Shopify, then receive the delivery again.",
+        "Some items are not stocked at Warehouse in Shopify. Nothing was received. Stock them at that location in Shopify, or clear their counts to receive the rest.",
       );
       expect(error.fieldErrors).toEqual({
         [`line:${po.lineId(RED)}`]:
-          "Shopify does not stock this item at Warehouse, so the units would not become available there. Stock it at that location in Shopify first.",
+          "Shopify does not stock this item at Warehouse, so the units would not become available there. Stock it at that location in Shopify, or clear its count if the product was deleted.",
       });
       expect(await receiptRows()).toBe(0);
       expect(await ledgerRows()).toBe(0);

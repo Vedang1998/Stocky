@@ -989,6 +989,44 @@ describe("purchasing ledger", () => {
       ]);
     });
 
+    it("keeps the cost of a product deleted in Shopify when its quantity changes", async () => {
+      const { id } = await draft(await acme(), [{ variantGid: GADGET, quantity: 5 }]);
+      const line = (await loadPurchaseOrder(dbA, id)).lineItems[0]!;
+      expect([line.unitCost.toFixed(2), line.manualCostOverride]).toEqual(["4.00", false]);
+      const setDeleted = (data: Record<string, unknown>) =>
+        migrationPrisma.shopifyVariantFact.updateMany({ where: { shopifyGid: GADGET }, data });
+      await setDeleted({
+        existenceState: "ABSENT",
+        existenceKind: "ABSENT_CONFIRMED_QUERY",
+        deletedAt: new Date("2026-11-09T00:00:00.000Z"),
+        deletionSource: "CONFIRMED_QUERY",
+      });
+
+      try {
+        await updatePurchaseOrderLine(dbA, STAFF, id, await versionOf(id), line.id, {
+          quantity: 3,
+          unitCost: decimal("4.00"),
+          discountPercent: null,
+          taxRatePercent: null,
+          note: null,
+        });
+      } finally {
+        await setDeleted({
+          existenceState: "LIVE",
+          existenceKind: "LIVE_REFETCH",
+          deletedAt: null,
+          deletionSource: null,
+        });
+      }
+
+      const after = (await loadPurchaseOrder(dbA, id)).lineItems[0]!;
+      expect([after.orderedQty, after.unitCost.toFixed(2), after.manualCostOverride]).toEqual([
+        3,
+        "4.00",
+        false,
+      ]);
+    });
+
     it("keeps supplier pricing when the posted cost is the automatic one", async () => {
       const supplierId = await acme();
       await saveSupplierProduct(dbA, STAFF, supplierId, productTerms());

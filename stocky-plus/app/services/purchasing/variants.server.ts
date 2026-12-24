@@ -236,6 +236,25 @@ export async function resolveVariants(
   return resolved;
 }
 
+/** SKU and barcode as Shopify has them now, keyed by variant GID. Variants no longer in the catalog are absent. */
+export async function findCurrentCodes(
+  db: TenantDb,
+  variantGids: readonly string[],
+): Promise<Map<string, { sku: string | null; barcode: string | null }>> {
+  const codes = new Map<string, { sku: string | null; barcode: string | null }>();
+  for (const gids of chunk([...new Set(variantGids)], CATALOG_CHUNK)) {
+    const rows: Array<{ shopifyGid: string; sku: string | null; barcode: string | null }> =
+      await db.shopifyVariantFact.findMany({
+        where: { shopifyGid: { in: gids }, existenceState: "LIVE" },
+        select: { shopifyGid: true, sku: true, barcode: true },
+      });
+    for (const { shopifyGid, sku, barcode } of rows) {
+      codes.set(shopifyGid, { sku: sku || null, barcode: barcode || null });
+    }
+  }
+  return codes;
+}
+
 /** Live variants whose SKU or barcode equals the scanned or typed code. */
 export async function findVariantGidsByCode(
   db: TenantDb,

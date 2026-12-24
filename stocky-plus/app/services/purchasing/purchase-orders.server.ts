@@ -914,14 +914,18 @@ export async function updatePurchaseOrderLine(
         loadSupplierTerms(tx, po.supplierId, [line.shopifyVariantId]),
         resolveVariants(tx, [line.shopifyVariantId]),
       ]);
+      const variant = variants.get(line.shopifyVariantId);
+      // A product deleted in Shopify takes its cost with it: the line keeps
+      // the automatic cost it was ordered at, so the order's total stands.
+      const withoutCost = variant || line.manualCostOverride ? ZERO : line.unitCost;
       const resolved =
         resolveUnitCost(
           costContext(po),
           terms,
-          variants.get(line.shopifyVariantId),
+          variant,
           line.shopifyVariantId,
           input.quantity,
-        ) ?? ZERO;
+        ) ?? withoutCost;
       if (!resolved.equals(line.unitCost)) data.unitCost = resolved;
       if (line.manualCostOverride) data.manualCostOverride = false;
     }
