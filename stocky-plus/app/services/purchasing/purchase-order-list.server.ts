@@ -10,10 +10,10 @@ import {
   type PurchaseOrderStatus,
 } from "../../lib/purchasing/status";
 import {
-  PRICED_LINE_SELECT,
-  PRICED_ORDER_SELECT,
+  PURCHASE_ORDER_INCLUDE,
   remainingQuantity,
   totalsFor,
+  type PurchaseOrderRecord,
 } from "./purchase-order-records.server";
 import { likeLiteral } from "../../lib/like-literal";
 
@@ -125,25 +125,7 @@ function searchWhere(search: string): Prisma.PurchaseOrderWhereInput {
   };
 }
 
-/** What a list row shows, and its total is worked out from. */
-const LIST_ROW_SELECT = {
-  ...PRICED_ORDER_SELECT,
-  id: true,
-  poNumber: true,
-  status: true,
-  archivedAt: true,
-  supplierId: true,
-  locationId: true,
-  currency: true,
-  expectedOn: true,
-  updatedAt: true,
-  supplier: { select: { name: true } },
-  lineItems: { select: { ...PRICED_LINE_SELECT, receivedQty: true } },
-} satisfies Prisma.PurchaseOrderSelect;
-
-type ListRow = Prisma.PurchaseOrderGetPayload<{ select: typeof LIST_ROW_SELECT }>;
-
-function toListItem(po: ListRow, today: Date | null): PurchaseOrderListItem {
+function toListItem(po: PurchaseOrderRecord, today: Date | null): PurchaseOrderListItem {
   const orderedUnits = po.lineItems.reduce(
     (sum, line) => sum + Math.max(0, line.orderedQty - line.cancelledQty),
     0,
@@ -230,11 +212,11 @@ export async function listPurchaseOrders(
   if (options.locationGid) filters.push({ locationId: options.locationGid });
   if (search) filters.push(searchWhere(search));
 
-  const [rows, counts]: [ListRow[], Record<PurchaseOrderView, number>] =
+  const [rows, counts]: [PurchaseOrderRecord[], Record<PurchaseOrderView, number>] =
     await Promise.all([
       db.purchaseOrder.findMany({
         where: { AND: filters },
-        select: LIST_ROW_SELECT,
+        include: PURCHASE_ORDER_INCLUDE,
         orderBy:
           view === "overdue" || view === "incoming"
             ? [{ expectedOn: { sort: "asc", nulls: "last" } }, { id: "asc" }]
@@ -299,9 +281,9 @@ export async function exportPurchaseOrders(
   const items: PurchaseOrderListItem[] = [];
   let cursor: string | null = null;
   while (items.length <= limit) {
-    const rows: ListRow[] = await db.purchaseOrder.findMany({
+    const rows: PurchaseOrderRecord[] = await db.purchaseOrder.findMany({
       where: { AND: filters },
-      select: LIST_ROW_SELECT,
+      include: PURCHASE_ORDER_INCLUDE,
       orderBy: [{ createdAt: "desc" }, { id: "desc" }],
       take: Math.min(batchSize, limit + 1 - items.length),
       ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
