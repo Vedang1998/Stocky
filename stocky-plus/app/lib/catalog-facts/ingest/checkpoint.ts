@@ -14,7 +14,8 @@ export class JsonlCheckpointError extends Error {
       | "shop_processing_disabled"
       | "bulk_operation_gid_mismatch"
       | "checkpoint_ordinal_invalid"
-      | "checkpoint_regression",
+      | "checkpoint_regression"
+      | "bulk_submit_already_intended",
     message: string,
   ) {
     super(message);
@@ -120,7 +121,18 @@ async function persistFence(
   }
   return prisma.$transaction(async (tx) => {
     await requireProcessingEnabled(tx, input.shopId);
-    await lockSyncRun(tx, input.syncRunId, input.shopId);
+    const run = await lockSyncRun(tx, input.syncRunId, input.shopId);
+    // Another worker asked for this run's export. A second fence would make
+    // that export look younger than it is.
+    if (
+      input.bulkQueryFingerprint !== undefined &&
+      (run.bulkSubmitIntentAt || run.bulkOperationGid)
+    ) {
+      throw new JsonlCheckpointError(
+        "bulk_submit_already_intended",
+        "SyncRun already has an export; it must not be asked for again",
+      );
+    }
     const generated = await tx.$queryRaw<
       Array<{ generation: bigint; observed_at: Date }>
     >`

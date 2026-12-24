@@ -129,6 +129,22 @@ describe("a backlog of webhooks (issue 363)", () => {
     expect((await dispatchPendingJobs()).enqueued).toBe(10);
   });
 
+  it("counts the room of the queue over all the stores of a pass", async () => {
+    const busy = await createShop("busy");
+    await addJobs(busy, "webhook:products/update", WEBHOOK_QUEUE_WINDOW - 2);
+    await dispatchPendingJobs();
+    for (const name of ["one", "two", "three", "four", "five", "six"]) {
+      const shopId = await createShop(name);
+      await addJobs(shopId, "webhook:products/update", 1, 1_000);
+    }
+
+    // The first round looks at four stores, and the next one at two more.
+    expect((await dispatchPendingJobs({ batchSize: 4 })).enqueued).toBe(2);
+    expect(await getWebhookQueue().getWaitingCount()).toBe(
+      WEBHOOK_QUEUE_WINDOW,
+    );
+  });
+
   it("takes the change of a second store in the next pass, not after the first store's backlog", async () => {
     const busy = await createShop("busy");
     const quiet = await createShop("quiet");

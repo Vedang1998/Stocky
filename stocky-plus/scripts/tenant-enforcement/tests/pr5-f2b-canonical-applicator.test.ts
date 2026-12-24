@@ -2,7 +2,7 @@
  * PR5-F2B canonical applicator — disposable PostgreSQL races, fencing, RLS.
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import type { PrismaClient } from "@prisma/client";
+import { Prisma, type PrismaClient } from "@prisma/client";
 import { Client } from "pg";
 import {
   applyCanonicalFacts,
@@ -111,16 +111,9 @@ function completeLocationAttrs(attrs: Partial<LocationAttributes> = {}): Locatio
 function asQueryRaw(client: Client): CanonicalApplyDb {
   return {
     async $queryRaw(strings, ...values) {
-      let text = "";
-      const params: unknown[] = [];
-      strings.forEach((part, i) => {
-        text += part;
-        if (i < values.length) {
-          params.push(values[i]);
-          text += `$${params.length}`;
-        }
-      });
-      const result = await client.query(text, params);
+      // Prisma accepts SQL fragments as values; pg only knows parameters.
+      const query = Prisma.sql(strings, ...values);
+      const result = await client.query(query.text, query.values as unknown[]);
       return result.rows;
     },
   };
@@ -234,6 +227,7 @@ function variantLive(
   responseGen: bigint,
   attrs: {
     title?: string;
+    displayName?: string;
     updatedAt?: Date | null;
     priceAmount?: string;
     compareAtPriceAmount?: string | null;
@@ -254,6 +248,7 @@ function variantLive(
     sourceKind: "INCREMENTAL_REFETCH",
     attributes: completeVariantAttrs(productGid, {
       title: attrs.title,
+      displayName: attrs.displayName,
       priceAmount: attrs.priceAmount,
       compareAtPriceAmount: attrs.compareAtPriceAmount,
       currencyCode: attrs.currencyCode,
@@ -432,11 +427,7 @@ function levelFullSync(
     shopifyInventoryLevelGid?: string | null;
     omitResourceAttributes?: boolean;
     updatedAt?: Date | null;
-    quantities?: Array<{
-      name: "available" | "committed";
-      quantity: number | null;
-      shopifyUpdatedAt: Date | null;
-    }>;
+    quantities?: QuantityObservation[];
   } = {},
 ): FullSyncCanonicalObservation {
   const resource: InventoryLevelAttributes = attrs.omitResourceAttributes
@@ -1381,6 +1372,196 @@ describe("PR5-F2B canonical applicator PostgreSQL races", () => {
       expect(live.rows[0].existenceState).toBe("LIVE");
       expect(live.rows[0].availableQuantity).toBe(5);
       expect(live.rows[0].committedQuantity).toBe(1);
+    });
+  });
+
+  describe("a stock change whose on-hand number still has its old date (#374)", () => {
+    const BEFORE = new Date("2026-08-01T00:00:00.000Z");
+    const AFTER = new Date("2026-08-01T00:06:00.000Z");
+    type Stock = { value: number; available: Date; onHand: Date };
+
+    /** A stored level with 18 of both, and ways to observe it again. */
+    async function stockedLevel(client: Client, db: CanonicalApplyDb, id: string) {
+      const itemGid = `gid://shopify/InventoryItem/${id}`;
+      const locGid = `gid://shopify/Location/${id}`;
+      await seedCatalogParents(client, db, shopAId, {
+        prefix: id,
+        productGid: `gid://shopify/Product/${id}`,
+        variantGid: `gid://shopify/ProductVariant/${id}`,
+        itemGid,
+        locGid,
+      });
+      const quantities = (stock: Stock): QuantityObservation[] => [
+        {
+          name: "available",
+          quantity: stock.value,
+          shopifyUpdatedAt: stock.available,
+        },
+        {
+          name: "onHand",
+          quantity: stock.value,
+          shopifyUpdatedAt: stock.onHand,
+        },
+        // Shopify has no date for a number that never changed.
+        { name: "incoming", quantity: 0, shopifyUpdatedAt: null },
+      ];
+      const apply = async (observation: CanonicalObservation) => {
+        const { results } = await applyCanonicalFacts(db, {
+          shopId: shopAId,
+          observations: [observation],
+        });
+        return results[0]!;
+      };
+      let reads = 0;
+      const webhook = async (stock: Stock) => {
+        const token = `${id}-${++reads}`;
+        const requestGen = await allocateCatalogObservationGeneration(db);
+        await insertObservation(client, {
+          id: token,
+          shopId: shopAId,
+          resourceKind: "InventoryLevel",
+          inventoryItemGid: itemGid,
+          locationGid: locGid,
+          requestGen,
+          leaseMs: 60_000,
+        });
+        return apply(
+          levelLive(
+            shopAId,
+            token,
+            itemGid,
+            locGid,
+            requestGen,
+            await allocateCatalogObservationGeneration(db),
+            { quantities: quantities(stock), updatedAt: BEFORE },
+          ),
+        );
+      };
+      const fullSync = (fence: bigint, stock: Stock) =>
+        apply(
+          levelFullSync(shopAId, itemGid, locGid, fence, `epoch-${fence}`, {
+            quantities: quantities(stock),
+            updatedAt: BEFORE,
+          }),
+        );
+      const stored = async () => {
+        const { rows } = await client.query(
+          `SELECT "availableQuantity" AS available, "onHandQuantity" AS "onHand",
+                  "attributeFreshnessState" AS freshness,
+                  "existenceDiagnosticState" AS diagnostic
+           FROM "ShopifyInventoryLevelFact" WHERE "inventoryItemGid" = $1`,
+          [itemGid],
+        );
+        return rows[0];
+      };
+      await webhook({ value: 18, available: BEFORE, onHand: BEFORE });
+      return { webhook, fullSync, stored };
+    }
+
+    const settled = (value: number) => ({
+      available: value,
+      onHand: value,
+      freshness: "ORDERED",
+      diagnostic: null,
+    });
+
+    it("follows the change, and the next one", async () => {
+      await withTenant(async (client, db) => {
+        const level = await stockedLevel(client, db, "lag-hook");
+        const result = await level.webhook({
+          value: 15,
+          available: AFTER,
+          onHand: BEFORE,
+        });
+        expect(result).toMatchObject({
+          outcome: "applied",
+          diagnosticState: null,
+        });
+        expect(await level.stored()).toEqual(settled(15));
+
+        await level.webhook({ value: 14, available: AFTER, onHand: BEFORE });
+        expect(await level.stored()).toEqual(settled(14));
+
+        const fence = await allocateCatalogObservationGeneration(db);
+        await level.fullSync(fence, {
+          value: 14,
+          available: AFTER,
+          onHand: AFTER,
+        });
+        expect(await level.stored()).toEqual(settled(14));
+      });
+    });
+
+    it("is followed by a full sync, which also corrects a number refused before", async () => {
+      await withTenant(async (client, db) => {
+        const level = await stockedLevel(client, db, "lag-sync");
+        await client.query(
+          `UPDATE "ShopifyInventoryLevelFact"
+           SET "attributeFreshnessState" = 'DEGRADED',
+               "existenceDiagnosticState" = 'EQUAL_VERSION_CONFLICT',
+               "availableQuantity" = 15, "availableQuantityUpdatedAt" = $1
+           WHERE "inventoryItemGid" = 'gid://shopify/InventoryItem/lag-sync'`,
+          [AFTER],
+        );
+        const fence = await allocateCatalogObservationGeneration(db);
+        await level.fullSync(fence, {
+          value: 15,
+          available: AFTER,
+          onHand: BEFORE,
+        });
+        expect(await level.stored()).toEqual(settled(15));
+      });
+    });
+
+    it("is not undone by an export from before the change that is stored later", async () => {
+      await withTenant(async (client, db) => {
+        const level = await stockedLevel(client, db, "lag-late");
+        const fence = await allocateCatalogObservationGeneration(db);
+        await level.webhook({ value: 15, available: AFTER, onHand: BEFORE });
+        await level.fullSync(fence, {
+          value: 18,
+          available: BEFORE,
+          onHand: BEFORE,
+        });
+        expect(await level.stored()).toMatchObject({
+          available: 15,
+          onHand: 15,
+          diagnostic: null,
+        });
+      });
+    });
+
+    it("is not undone by an export that caught the stock on its way out and back", async () => {
+      await withTenant(async (client, db) => {
+        const level = await stockedLevel(client, db, "lag-back");
+        const fence = await allocateCatalogObservationGeneration(db);
+        await level.webhook({ value: 18, available: AFTER, onHand: BEFORE });
+        await level.fullSync(fence, {
+          value: 17,
+          available: BEFORE,
+          onHand: BEFORE,
+        });
+        expect(await level.stored()).toMatchObject({
+          available: 18,
+          onHand: 18,
+          diagnostic: null,
+        });
+      });
+    });
+
+    it("is not undone by a number with an older date", async () => {
+      await withTenant(async (client, db) => {
+        const level = await stockedLevel(client, db, "lag-old");
+        await level.webhook({ value: 15, available: AFTER, onHand: AFTER });
+        await level.webhook({ value: 18, available: BEFORE, onHand: BEFORE });
+        const fence = await allocateCatalogObservationGeneration(db);
+        await level.fullSync(fence, {
+          value: 18,
+          available: BEFORE,
+          onHand: BEFORE,
+        });
+        expect(await level.stored()).toEqual(settled(15));
+      });
     });
   });
 
@@ -2344,6 +2525,177 @@ describe("PR5-F2B canonical applicator PostgreSQL races", () => {
       );
       expect(row.rows[0].shopifyProductGid).toBe(productA);
       expect(String(row.rows[0].existenceDiagnosticState)).toContain("EQUAL_VERSION_CONFLICT");
+    });
+  });
+
+  describe("a renamed product, which leaves its variants' updatedAt as it was (#372)", () => {
+    /** A stored variant called "Old", and ways to observe it again. */
+    async function renamedProduct(client: Client, db: CanonicalApplyDb, id: string) {
+      const productGid = `gid://shopify/Product/${id}`;
+      const variantGid = `gid://shopify/ProductVariant/${id}`;
+      const startRead = async (
+        token: string,
+        resourceKind: "Product" | "ProductVariant",
+        shopifyGid: string,
+      ) => {
+        const requestGen = await allocateCatalogObservationGeneration(db);
+        await insertObservation(client, {
+          id: token,
+          shopId: shopAId,
+          resourceKind,
+          shopifyGid,
+          requestGen,
+          leaseMs: 60_000,
+        });
+        return requestGen;
+      };
+      const apply = async (observation: CanonicalObservation) => {
+        const { results } = await applyCanonicalFacts(db, {
+          shopId: shopAId,
+          observations: [observation],
+        });
+        return results[0]!;
+      };
+      const webhook = async (
+        token: string,
+        attrs: { displayName: string; priceAmount?: string },
+      ) => {
+        const requestGen = await startRead(token, "ProductVariant", variantGid);
+        return apply(
+          variantLive(
+            shopAId,
+            token,
+            variantGid,
+            productGid,
+            requestGen,
+            await allocateCatalogObservationGeneration(db),
+            attrs,
+          ),
+        );
+      };
+      const fullSync = (fenceGeneration: bigint, displayName: string) =>
+        apply({
+          identity: {
+            shopId: shopAId,
+            resourceKind: "ProductVariant",
+            shopifyGid: variantGid,
+          },
+          observationKind: "full_sync",
+          fenceGeneration,
+          epochId: `epoch-${fenceGeneration}`,
+          existenceKind: "LIVE_FULL_SYNC_PRESENT",
+          existenceObservedAt: new Date("2026-08-17T00:00:00.000Z"),
+          shopifyUpdatedAt: new Date("2026-08-01T00:00:00.000Z"),
+          sourceKind: "FULL_SYNC",
+          attributes: completeVariantAttrs(productGid, { displayName }),
+        });
+      const stored = async () => {
+        const { rows } = await client.query(
+          `SELECT "displayName", "priceAmount"::text AS price,
+                  "attributeFreshnessState" AS freshness,
+                  "existenceDiagnosticState" AS diagnostic
+           FROM "ShopifyVariantFact" WHERE "shopifyGid" = $1`,
+          [variantGid],
+        );
+        return rows[0];
+      };
+
+      const productRead = await startRead(`${id}-p`, "Product", productGid);
+      await apply(
+        productLive(
+          shopAId,
+          `${id}-p`,
+          productGid,
+          productRead,
+          await allocateCatalogObservationGeneration(db),
+          { title: "Old", handle: id },
+        ),
+      );
+      await webhook(`${id}-v`, { displayName: "Old - Blue" });
+      return { webhook, fullSync, stored };
+    }
+
+    it("gives the variant its new name when the change arrives", async () => {
+      await withTenant(async (client, db) => {
+        const variant = await renamedProduct(client, db, "rename-hook");
+        const result = await variant.webhook("rename-hook-2", {
+          displayName: "New - Blue",
+        });
+        expect(result).toMatchObject({
+          outcome: "applied",
+          attributesApplied: true,
+          diagnosticState: null,
+        });
+        expect(await variant.stored()).toMatchObject({
+          displayName: "New - Blue",
+          freshness: "ORDERED",
+          diagnostic: null,
+        });
+      });
+    });
+
+    it("corrects a name that was refused before, in a full sync", async () => {
+      await withTenant(async (client, db) => {
+        const variant = await renamedProduct(client, db, "rename-sync");
+        await client.query(
+          `UPDATE "ShopifyVariantFact"
+           SET "attributeFreshnessState" = 'DEGRADED',
+               "existenceDiagnosticState" = 'EQUAL_VERSION_CONFLICT'
+           WHERE "shopifyGid" = 'gid://shopify/ProductVariant/rename-sync'`,
+        );
+        const fence = await allocateCatalogObservationGeneration(db);
+        await variant.fullSync(fence, "New - Blue");
+        expect(await variant.stored()).toMatchObject({
+          displayName: "New - Blue",
+          freshness: "ORDERED",
+          diagnostic: null,
+        });
+      });
+    });
+
+    it("keeps the new name when an export from before the change is stored later", async () => {
+      await withTenant(async (client, db) => {
+        const variant = await renamedProduct(client, db, "rename-late");
+        const fence = await allocateCatalogObservationGeneration(db);
+        await variant.webhook("rename-late-2", { displayName: "New - Blue" });
+        await variant.fullSync(fence, "Old - Blue");
+        expect(await variant.stored()).toMatchObject({
+          displayName: "New - Blue",
+          freshness: "ORDERED",
+          diagnostic: null,
+        });
+      });
+    });
+
+    it("keeps the name of a product renamed and renamed back while a full sync ran", async () => {
+      await withTenant(async (client, db) => {
+        const variant = await renamedProduct(client, db, "rename-back");
+        const fence = await allocateCatalogObservationGeneration(db);
+        await variant.webhook("rename-back-2", { displayName: "Old - Blue" });
+        await variant.fullSync(fence, "New - Blue");
+        expect(await variant.stored()).toMatchObject({
+          displayName: "Old - Blue",
+          freshness: "ORDERED",
+          diagnostic: null,
+        });
+      });
+    });
+
+    it("still refuses a different price with the same date", async () => {
+      await withTenant(async (client, db) => {
+        const variant = await renamedProduct(client, db, "rename-price");
+        const before = await variant.stored();
+        const result = await variant.webhook("rename-price-2", {
+          displayName: "New - Blue",
+          priceAmount: "99.00",
+        });
+        expect(result.attributesApplied).toBe(false);
+        expect(await variant.stored()).toEqual({
+          ...before,
+          freshness: "DEGRADED",
+          diagnostic: "EQUAL_VERSION_CONFLICT",
+        });
+      });
     });
   });
 

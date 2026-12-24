@@ -23,6 +23,7 @@
 import { PR5_CANONICAL_ADVISORY_LOCK_TIMEOUT_MS } from "./constants";
 import {
   deriveCanonicalLockKey,
+  orderCanonicalLockKeysForAcquisition,
   type CanonicalLockIdentity,
   type CanonicalLockKey,
 } from "./lock-key";
@@ -30,9 +31,10 @@ import {
 export class CanonicalAdvisoryLockTimeoutError extends Error {
   readonly code = "canonical_advisory_lock_timeout";
   readonly timeoutMs: number;
-  readonly identity: CanonicalLockIdentity;
+  /** Null when several were asked for: PostgreSQL does not say which one. */
+  readonly identity: CanonicalLockIdentity | null;
 
-  constructor(timeoutMs: number, identity: CanonicalLockIdentity) {
+  constructor(timeoutMs: number, identity: CanonicalLockIdentity | null) {
     super(
       `Canonical advisory lock timed out after ${timeoutMs}ms (pg_advisory_xact_lock)`,
     );
@@ -68,8 +70,7 @@ function isPostgresLockTimeoutError(error: unknown): boolean {
   const code = err.code ?? err.meta?.code;
   const message = `${err.message ?? ""} ${err.meta?.message ?? ""}`;
   return (
-    code === "55P03" ||
-    /canceling statement due to lock timeout/i.test(message)
+    code === "55P03" || /canceling statement due to lock timeout/i.test(message)
   );
 }
 
@@ -116,38 +117,73 @@ export async function acquireCanonicalIdentityAdvisoryLock(
   identity: CanonicalLockIdentity,
   options?: { timeoutMs?: number },
 ): Promise<CanonicalLockKey> {
+  const [key] = await acquireCanonicalIdentityAdvisoryLocks(
+    db,
+    [identity],
+    options,
+  );
+  return key!;
+}
+
+/**
+ * The same for the identities of one shop, each once, in the ascending key
+ * order every canonical writer uses. The timeout applies to each lock. Returns
+ * the keys in that order.
+ */
+export async function acquireCanonicalIdentityAdvisoryLocks(
+  db: CanonicalLockQueryRaw,
+  identities: readonly CanonicalLockIdentity[],
+  options?: { timeoutMs?: number },
+): Promise<CanonicalLockKey[]> {
   const timeoutMs =
     options?.timeoutMs ?? PR5_CANONICAL_ADVISORY_LOCK_TIMEOUT_MS;
   if (!Number.isInteger(timeoutMs) || timeoutMs < 1) {
-    throw new Error("Canonical advisory lock timeoutMs must be an integer >= 1");
+    throw new Error(
+      "Canonical advisory lock timeoutMs must be an integer >= 1",
+    );
+  }
+  const [first] = identities;
+  if (!first) return [];
+  if (identities.some((identity) => identity.shopId !== first.shopId)) {
+    throw new CanonicalAdvisoryLockTenantError(
+      "Canonical advisory locks must all belong to one shop",
+    );
   }
 
-  await requireMatchingTenantContext(db, identity.shopId);
-  const key = deriveCanonicalLockKey(identity);
+  await requireMatchingTenantContext(db, first.shopId);
+  const keys = orderCanonicalLockKeysForAcquisition(
+    identities.map(deriveCanonicalLockKey),
+  );
   const priorLockTimeout = await readTransactionLockTimeout(db);
 
   await db.$queryRaw`SELECT set_config('lock_timeout', ${`${timeoutMs}ms`}, true)`;
   try {
     // PostgreSQL exposes pg_advisory_xact_lock(integer, integer) and
-    // pg_advisory_xact_lock(bigint), not a two-argument bigint overload.
-    // Prisma $queryRaw sends JS numbers as bigint (SQLSTATE 42883). CAST to
-    // INTEGER selects the frozen two-key identity-anchor signature used by
-    // signed int32 keys. The pg-Client F2B adapter still accepts the CAST.
-    // Prisma also cannot deserialize void; the CTE projects a scalar row.
+    // pg_advisory_xact_lock(bigint), not a two-argument bigint overload, so
+    // the arrays are cast to INTEGER for the frozen two-key signature.
+    // unnest gives the pairs in array order, and the locks are taken row by
+    // row as it does. Prisma cannot deserialize void; the CTE projects a scalar.
     await db.$queryRaw`
-      WITH _canonical_identity_lock AS (
-        SELECT pg_advisory_xact_lock(CAST(${key.key1} AS INTEGER), CAST(${key.key2} AS INTEGER))
+      WITH _canonical_identity_lock AS MATERIALIZED (
+        SELECT pg_advisory_xact_lock(k.key1, k.key2)
+        FROM unnest(
+          ${keys.map((key) => key.key1)}::INTEGER[],
+          ${keys.map((key) => key.key2)}::INTEGER[]
+        ) AS k(key1, key2)
       )
-      SELECT 1 AS acquired FROM _canonical_identity_lock
+      SELECT count(*)::INTEGER AS acquired FROM _canonical_identity_lock
     `;
   } catch (error) {
     if (isPostgresLockTimeoutError(error)) {
       // Transaction is aborted. Do not restore. Caller must ROLLBACK.
-      throw new CanonicalAdvisoryLockTimeoutError(timeoutMs, identity);
+      throw new CanonicalAdvisoryLockTimeoutError(
+        timeoutMs,
+        identities.length === 1 ? first : null,
+      );
     }
     throw error;
   }
 
   await db.$queryRaw`SELECT set_config('lock_timeout', ${priorLockTimeout}, true)`;
-  return key;
+  return keys;
 }

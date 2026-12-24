@@ -62,12 +62,14 @@ describe("PR5-F1 foundation safety", () => {
     ).toEqual([]);
     const advisorySource = readFileSync(path.join(DIR, "advisory-lock.ts"), "utf8");
     expect(advisorySource).toMatch(/pg_advisory_xact_lock/);
+    // Two INTEGER keys for each lock, taken in the order of the arrays.
+    expect(advisorySource).toMatch(/pg_advisory_xact_lock\(k\.key1, k\.key2\)/);
+    expect(advisorySource).toMatch(/key\.key1\)\}::INTEGER\[\]/);
+    expect(advisorySource).toMatch(/key\.key2\)\}::INTEGER\[\]/);
+    expect(advisorySource).toMatch(/orderCanonicalLockKeysForAcquisition\(/);
     expect(advisorySource).toMatch(
-      /pg_advisory_xact_lock\(CAST\(\$\{key\.key1\} AS INTEGER\), CAST\(\$\{key\.key2\} AS INTEGER\)\)/,
+      /WITH _canonical_identity_lock AS MATERIALIZED/,
     );
-    expect(advisorySource).toMatch(
-      /WITH _canonical_identity_lock AS/,
-    );
-    expect(advisorySource).toMatch(/SELECT 1 AS acquired FROM _canonical_identity_lock/);
+    expect(advisorySource).toMatch(/AS acquired FROM _canonical_identity_lock/);
   });
 });
