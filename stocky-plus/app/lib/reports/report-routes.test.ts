@@ -66,7 +66,7 @@ const queryRaw = vi.fn(async (strings: TemplateStringsArray) => {
   const sql = strings.join("?");
   if (sql.includes('FROM "ShopifyVariantFact"')) return [CATALOG_ROW];
   if (sql.includes('FROM "ShopifyInventoryLevelFact"')) return [LEVEL_ROW];
-  if (sql.includes('FROM "ShopifyOrderLineFact"')) return [];
+  if (sql.includes('FROM "ShopifyOrder')) return [];
   throw new Error(`Unexpected statement: ${sql}`);
 });
 
@@ -303,14 +303,23 @@ describe("report page route", () => {
         /up to Nov 9, 2026, 10:00 AM EST\. These figures were worked out at .+ and are kept for 5 minutes/,
       );
 
-      // Another option is another report, another shop reads its own stock,
-      // and so does this shop on its next day.
+      // Another option is another report, and another shop reads its own stock.
       await open("stock-on-hand?stock=all", "slow-shop");
       expect(queryRaw).toHaveBeenCalledTimes(reads * 2);
       await open("stock-on-hand", "other-shop");
       expect(queryRaw).toHaveBeenCalledTimes(reads * 3);
-      await open("stock-on-hand", "slow-shop", { today: "2026-11-11" });
-      expect(queryRaw).toHaveBeenCalledTimes(reads * 4);
+    });
+
+    it("works out the same range again on the shop's next day", async () => {
+      // Whether the range has ended is part of what the report says.
+      const range = "sell-through?range=custom&start=2026-11-01&end=2026-11-10";
+      const ended = "Stock is today's, not the end of the range";
+      const headings = async (today: string) =>
+        (await open(range, "next-day-shop", { today })).notices.map(
+          (notice) => notice.heading,
+        );
+      expect(await headings("2026-11-10")).not.toContain(ended);
+      expect(await headings("2026-11-11")).toContain(ended);
     });
 
     it("works out again what was read before the order history was in", async () => {
