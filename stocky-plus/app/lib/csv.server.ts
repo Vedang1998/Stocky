@@ -59,6 +59,13 @@ function quote(text: string): string {
   return NEEDS_QUOTING.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
 }
 
+/**
+ * Excel reads a CSV with no byte-order mark in the computer's old text
+ * encoding, which turns accented letters into garbage. The mark tells it the
+ * file is UTF-8. Other readers, and this app's own CSV import, ignore it.
+ */
+const BYTE_ORDER_MARK = "\uFEFF";
+
 /** Encode one value as a CSV field. */
 export function csvCell(value: CsvCell): string {
   if (value === null || value === undefined) return "";
@@ -100,7 +107,9 @@ export function csvDownloadResponse(
   body: string | ReadableStream<Uint8Array>,
   filename: string,
 ): Response {
-  return new Response(body, {
+  const content =
+    typeof body === "string" ? `${BYTE_ORDER_MARK}${body}` : body;
+  return new Response(content, {
     headers: downloadHeaders({
       contentType: "text/csv; charset=utf-8",
       filename,
