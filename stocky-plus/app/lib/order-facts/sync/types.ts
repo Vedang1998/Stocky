@@ -207,6 +207,8 @@ export type JsonlAssemblyResult =
   | {
       status: Exclude<JsonlAssemblyStatus, "COMPLETE">;
       reason: string;
+      /** Another import that still runs holds the space this one needs. */
+      waitsForScratch?: true;
       rootGids: string[];
       objectCount: number;
       rootCount: number;

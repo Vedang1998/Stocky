@@ -122,6 +122,15 @@ export const ORDER_FACTS_SCRATCH_RESERVATION_TMP_PREFIX =
 export const ORDER_FACTS_SCRATCH_METADATA_ALLOWANCE_BYTES = 65_536;
 export const ORDER_FACTS_SCRATCH_RESOURCE_REASON =
   "order_facts_scratch_resource" as const;
+/**
+ * An import that finds the space in use by another running import comes back
+ * after this delay, at no cost to its attempts. Past the limit the other import
+ * counts as stuck, and the wait is a failure that someone gets to see.
+ */
+export const ORDER_FACTS_SCRATCH_WAIT_RETRY_MS = 30_000;
+export const ORDER_FACTS_SCRATCH_WAIT_LIMIT_MS = 24 * 60 * 60 * 1000;
+export const ORDER_FACTS_SCRATCH_WAIT_REASON =
+  "waiting_for_another_import" as const;
 /** One large staging attempt may reserve remaining namespace capacity. */
 export const ORDER_FACTS_SCRATCH_SINGLE_LARGE_IMPORT_DEFAULT = true as const;
 export const ORDER_FACTS_FIRST_CONFIRMATION_RETRY_MS = 5_000;
