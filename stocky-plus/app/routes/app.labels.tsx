@@ -501,7 +501,7 @@ function Labels() {
             <s-stack direction="inline" gap="small">
               <s-button
                 variant="primary"
-                disabled={!canPrintFromBrowser}
+                {...(canPrintFromBrowser ? {} : { disabled: true })}
                 onClick={() => setPrinting(true)}
               >
                 Print labels
@@ -550,7 +550,7 @@ function Labels() {
               <s-checkbox
                 key={field.id}
                 label={field.name}
-                checked={template.fields.includes(field.id)}
+                {...(template.fields.includes(field.id) ? { checked: true } : {})}
                 onChange={(event) =>
                   changeTemplate(withField(template, field.id as LabelFieldId, event.currentTarget.checked))
                 }

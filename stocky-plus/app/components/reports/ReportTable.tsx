@@ -172,14 +172,14 @@ export function ReportTable({
       <s-stack direction="inline" gap="base" alignItems="center">
         <s-button
           href={hasPrevious ? href({ page: table.page - 1 }) : undefined}
-          disabled={!hasPrevious}
+          {...(hasPrevious ? {} : { disabled: true })}
           variant="secondary"
         >
           Previous
         </s-button>
         <s-button
           href={hasNext ? href({ page: table.page + 1 }) : undefined}
-          disabled={!hasNext}
+          {...(hasNext ? {} : { disabled: true })}
           variant="secondary"
         >
           Next

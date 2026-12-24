@@ -234,4 +234,14 @@ describe("Labels page opened for a transfer", () => {
       "open this page from a receipt, a transfer or a count to fill it in for you.",
     );
   });
+
+  // Shopify's components take checked="false" as ticked.
+  it("ticks only the fields that are on the label in the page the server sends", () => {
+    const html = render({});
+
+    const ticked = [...html.matchAll(/<s-checkbox([^>]*)>/g)]
+      .filter(([, attributes]) => /\bchecked\b/.test(attributes))
+      .map(([, attributes]) => attributes.match(/label="([^"]*)"/)![1]);
+    expect(ticked).toEqual(["Product name", "Variant", "Barcode", "Price"]);
+  });
 });

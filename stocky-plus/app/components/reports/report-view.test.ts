@@ -152,6 +152,22 @@ describe("ReportView empty states", () => {
     expect(out).not.toContain("Show the last 365 days");
   });
 
+  // Shopify's components take disabled="false" as disabled.
+  it("leaves Next and Download CSV usable on the first page the server sends", () => {
+    const base = page();
+    const out = html(
+      page({
+        table: { ...base.table, totalRows: 60, filteredRows: 60, pageCount: 2 },
+      }),
+    );
+    expect(out).not.toMatch(/ (disabled|loading)="false"/);
+    const button = (label: string) =>
+      out.match(new RegExp(`<s-button([^>]*)>${label}</s-button>`))![1];
+    expect(button("Previous")).toContain('disabled="true"');
+    expect(button("Next")).not.toContain("disabled");
+    expect(button("Download CSV")).not.toMatch(/disabled|loading/);
+  });
+
   it("uses a report's own empty text", () => {
     const out = html(
       empty({

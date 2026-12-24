@@ -72,8 +72,9 @@ export function CsvDownloadButton({ href, fallbackFilename }: Props) {
     <s-stack direction="block" gap="small">
       <s-button
         variant="secondary"
-        loading={state.status === "working"}
-        disabled={state.status === "working"}
+        {...(state.status === "working"
+          ? { loading: true, disabled: true }
+          : {})}
         onClick={download}
       >
         Download CSV
