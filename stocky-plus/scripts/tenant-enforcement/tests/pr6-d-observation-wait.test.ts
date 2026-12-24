@@ -336,9 +336,12 @@ describe("order jobs that meet another job's open read of the same order", () =>
     await endWebhookObservation(webhook);
   });
 
-  it("leaves the rest of the file and the run to the worker that took the job over", async () => {
-    const key = "import-lost-job";
-    const gids = ["gid://shopify/Order/lost-1", "gid://shopify/Order/lost-2"];
+  it.each([
+    ["the rest of the file and the run", ["1", "2"]],
+    ["the run, with nothing left to import", ["only"]],
+  ])("leaves %s to the worker that took the job over", async (_what, names) => {
+    const key = `import-lost-job-${names.length}`;
+    const gids = names.map((name) => `gid://shopify/Order/lost-${name}`);
     const shopify = createOrderFactsAdmin({
       stores: Object.fromEntries(gids.map((gid) => [gid, standardStore(gid)])),
     });
@@ -361,13 +364,58 @@ describe("order jobs that meet another job's open read of the same order", () =>
     ).rejects.toThrow("lost");
 
     expect(await factCount(gids[0])).toBe(1);
-    expect(await factCount(gids[1])).toBe(0);
+    for (const gid of gids.slice(1)) expect(await factCount(gid)).toBe(0);
     expect(await issueCount()).toBe(issuesBefore);
     const run = await latestRun(key);
     expect(run?.status).not.toBe("PARTIAL_FAILURE");
     expect(run?.errorCode).toBeNull();
     expect(run?.completedAt).toBeNull();
   });
+
+  it.each([
+    ["for the shop's time zone", "ShopTimezoneCurrency", 0],
+    ["how far the export is", "CatalogFactBulkOperation(", 1],
+  ])(
+    "asks for no export and fails no run once it lost the job while it asked %s",
+    async (_what, operation, exports) => {
+      const key = `import-lost-${exports}`;
+      const shopify = createOrderFactsAdmin({
+        stores: {},
+        bulk: { id: `gid://shopify/BulkOperation/${key}`, status: "FAILED" },
+      });
+      const lost = new AbortController();
+
+      await expect(
+        withTxnHost(shopAId, (db) =>
+          runOrderFactsImportStep({
+            db,
+            admin: {
+              graphql: async (query, options) => {
+                const answer = await shopify.graphql(query, options);
+                if (query.includes(operation)) lost.abort(new Error("lost"));
+                return answer;
+              },
+            },
+            shop: { id: shopAId, myshopifyDomain: SHOP_A_DOMAIN },
+            shopId: shopAId,
+            durableJobId: key,
+            correlationId: key,
+            signal: lost.signal,
+          }),
+        ),
+      ).rejects.toThrow("lost");
+
+      expect(
+        shopify.calls.filter(
+          (call) => call.name === "CatalogFactBulkOperationRunQuery",
+        ),
+      ).toHaveLength(exports);
+      expect(await latestRun(key)).toMatchObject({
+        status: "RUNNING",
+        errorCode: null,
+      });
+    },
+  );
 
   it("hands the wait to the worker as a continuation, not a partial failure", async () => {
     const key = "import-wait-worker";

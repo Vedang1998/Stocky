@@ -343,6 +343,9 @@ async function runBulkDomain(input: {
           unitCostAccess: "QUERY_ERROR_ISOLATED" as UnitCostAccess,
           unitCostSelected: false,
         };
+  // The job can go to another worker while Shopify answers. The run is then
+  // that worker's to write to, so every answer is followed by a look.
+  input.signal?.throwIfAborted();
   let run = input.run;
 
   if (!run.bulkOperationGid && !run.bulkSubmitIntentAt) {
@@ -363,6 +366,8 @@ async function runBulkDomain(input: {
       input.admin,
       choice.query,
     );
+    // Noted without a look: this export belongs to the fence stored above,
+    // also when another worker goes on with it.
     await attachBulkOperationGid({
       shopId: input.authority.shopId,
       syncRunId: run.id,
@@ -393,6 +398,7 @@ async function runBulkDomain(input: {
       bulkSubmitIntentAt: run.bulkSubmitIntentAt,
       bulkQueryFingerprint: run.bulkQueryFingerprint,
     });
+    input.signal?.throwIfAborted();
     if (recovered.status === "ADOPTED") {
       await attachBulkOperationGid({
         shopId: input.authority.shopId,
@@ -422,6 +428,7 @@ async function runBulkDomain(input: {
   }
 
   const polled = await readBulkOperationById(input.admin, run.bulkOperationGid);
+  input.signal?.throwIfAborted();
   if (!polled) {
     if (await mayWaitForExport(run)) {
       return {
@@ -481,6 +488,7 @@ async function runBulkDomain(input: {
     input.domain === "catalog"
       ? await readShopCurrencyCode(input.admin)
       : "USD";
+  input.signal?.throwIfAborted();
   if (!currencyCode) {
     await markSyncRunPartialFailure({
       shopId: input.authority.shopId,
@@ -495,6 +503,7 @@ async function runBulkDomain(input: {
     polled.snapshot.url,
     readResumePoint(run),
   );
+  input.signal?.throwIfAborted();
   if (!result.ok) {
     // Shopify signs a new address at the next look, so a busy or broken file
     // host is asked again. Only a refusal means this file cannot be had.

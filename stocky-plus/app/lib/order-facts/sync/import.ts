@@ -267,6 +267,7 @@ export async function runOrderFactsImportStep(input: {
         admin: countRunAdmin,
         shop: input.shop,
       });
+      input.signal?.throwIfAborted();
       await input.db.$transaction((tx) =>
         persistShopTimezoneCurrencyValues(
           asApplyDb(tx),
@@ -289,6 +290,7 @@ export async function runOrderFactsImportStep(input: {
       countRunAdmin as CatalogAdminReadClient,
       bulkOperationGid,
     );
+    input.signal?.throwIfAborted();
     if (!polled) {
       return failImport({
         shopId: input.shopId,
@@ -700,6 +702,7 @@ export async function runOrderFactsImportStep(input: {
     });
   }
 
+  input.signal?.throwIfAborted();
   if (assembled.status !== "COMPLETE") {
     return failImport({
       shopId: input.shopId,

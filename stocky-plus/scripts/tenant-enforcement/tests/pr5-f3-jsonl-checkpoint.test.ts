@@ -102,6 +102,26 @@ describe("PR5-F3 paired JSONL checkpoint PostgreSQL boundaries", () => {
     expect(stored.bulkSubmitIntentAt).toBeInstanceOf(Date);
   });
 
+  it("keeps the fence of the worker that asked for the export first", async () => {
+    const created = await run();
+    const ask = () =>
+      persistBulkSubmitIntentAndFence(
+        {
+          shopId: shopAId,
+          syncRunId: created.id,
+          bulkQueryFingerprint: "a".repeat(64),
+        },
+        prisma,
+      );
+    const first = await ask();
+    await expect(ask()).rejects.toMatchObject({
+      code: "bulk_submit_already_intended",
+    });
+    expect(
+      await prisma.syncRun.findUniqueOrThrow({ where: { id: created.id } }),
+    ).toMatchObject({ fenceGeneration: first.fenceGeneration });
+  });
+
   it("FX-BULK-012 atomically resets ordinal when a new GID is attached", async () => {
     const created = await run();
     await prisma.syncRun.update({
