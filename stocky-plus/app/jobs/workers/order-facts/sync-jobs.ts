@@ -2,6 +2,7 @@ import type { TenantAuthority } from "../../../tenant/authority.server";
 import type { OrderAdminReadClient } from "../../../lib/order-facts/admin-read";
 import type { OrderFactsTxnHost } from "../../../lib/order-facts/sync/apply-composition";
 import { runOrderFactsImportStep } from "../../../lib/order-facts/sync/import";
+import { runOrderHistoryStep } from "../../../lib/order-facts/sync/history";
 import { runOrderFactsReconcileStep } from "../../../lib/order-facts/sync/reconcile";
 import {
   ORDER_FACTS_RECONCILE_JOB_TYPE,
@@ -10,7 +11,7 @@ import {
 
 export type OrderFactsJobStepResult =
   | { status: "SUCCEEDED" }
-  | { status: "CONTINUE"; backoffMs: number; reason: string }
+  | { status: "CONTINUE"; backoffMs: number; reason: string; waitsForExport?: true }
   | { status: "PARTIAL_FAILURE"; reason: string };
 
 export async function runOrderFactsSyncJob(input: {
@@ -56,18 +57,14 @@ export async function runOrderFactsSyncJob(input: {
   return jobStepResult(result);
 }
 
-function jobStepResult(
-  result:
-    | { status: "SUCCEEDED" }
-    | { status: "CONTINUE"; backoffMs: number; reason: string }
-    | { status: "PARTIAL_FAILURE"; reason: string },
-): OrderFactsJobStepResult {
+function jobStepResult(result: OrderFactsJobStepResult): OrderFactsJobStepResult {
   if (result.status === "SUCCEEDED") return { status: "SUCCEEDED" };
   if (result.status === "CONTINUE") {
     return {
       status: "CONTINUE",
       backoffMs: result.backoffMs,
       reason: result.reason,
+      ...(result.waitsForExport ? { waitsForExport: true } : {}),
     };
   }
   return { status: "PARTIAL_FAILURE", reason: result.reason };
@@ -120,4 +117,21 @@ export async function runOrderFactsReconcileJob(input: {
     finalAttempt: input.finalAttempt,
   });
   return jobStepResult(result);
+}
+
+export function runOrderFactsHistoryJob(input: {
+  authority: TenantAuthority;
+  admin: OrderAdminReadClient;
+  db: OrderFactsTxnHost;
+  durableJobId: string;
+  correlationId: string;
+  requestedCanonicalIdentitiesPerTransaction?: number;
+  configuredWorstCaseConcurrentCanonicalTransactions?: number;
+}): Promise<OrderFactsJobStepResult> {
+  const { authority, ...job } = input;
+  return runOrderHistoryStep({
+    ...job,
+    shop: { id: authority.shopId, myshopifyDomain: authority.myshopifyDomain },
+    shopId: authority.shopId,
+  });
 }

@@ -21,7 +21,10 @@ import {
   APPLICATION_OUTCOME_UNCERTAIN,
   executionStrategyForJobType,
 } from "./execution-strategy.server";
-import { assertTransition } from "./state-machine.server";
+import {
+  assertTransition,
+  CANCELLABLE_DURABLE_JOB_STATES,
+} from "./state-machine.server";
 import { SyncControlPlaneError } from "./errors";
 import {
   classifyAfterQueueAdd,
@@ -445,15 +448,9 @@ async function addJobToQueue(
     return queue;
   }
 
-  const name =
-    job.jobType === "catalog-sync"
-      ? "catalog-sync"
-      : job.jobType === "abc-analysis-shop"
-        ? "abc-analysis-shop"
-        : job.jobType;
   const queue = getCronQueue();
   await queue.add(
-    name,
+    job.jobType,
     {
       tenant: envelope,
       durableJobId: job.id,
@@ -462,7 +459,13 @@ async function addJobToQueue(
       queueJobId: dispatch.queueJobId,
       payload,
     },
-    { ...DURABLE_DISPATCH_JOB_OPTIONS, jobId: dispatch.queueJobId },
+    {
+      ...DURABLE_DISPATCH_JOB_OPTIONS,
+      jobId: dispatch.queueJobId,
+      // One worker serves every shop: filling in old orders waits for all
+      // other work. Jobs without a priority run first.
+      ...(job.jobType === "order-facts-history" ? { priority: 1 } : {}),
+    },
   );
   return queue;
 }
@@ -1370,6 +1373,33 @@ export async function recoverStrandedEnqueuedJobs(options?: {
     indeterminate,
     isolatedFailures,
   };
+}
+
+/**
+ * Cancels every open job of the retired weekly ABC type, and returns how many
+ * there were. Its envelope source is no longer approved, so the dispatcher
+ * would refuse such a job on every claim and it would go back to PENDING for
+ * good. This runs when a worker starts and not in a migration, because
+ * "DurableJob" has forced row security and only the control-plane role may
+ * write to it: the role that owns the tables would update nothing.
+ */
+export async function cancelRetiredAbcJobs(): Promise<number> {
+  const { count } = await getControlPlanePrisma().durableJob.updateMany({
+    where: {
+      jobType: "abc-analysis-shop",
+      state: { in: [...CANCELLABLE_DURABLE_JOB_STATES] },
+    },
+    data: {
+      state: "CANCELLED",
+      cancelledAt: new Date(),
+      failureCode: "job_type_retired",
+      failureSummary:
+        "Cancelled: the weekly ABC analysis job was retired with the Buying Table",
+      leaseOwner: null,
+      leaseExpiresAt: null,
+    },
+  });
+  return count;
 }
 
 export type DispatchPendingJobsResult = {

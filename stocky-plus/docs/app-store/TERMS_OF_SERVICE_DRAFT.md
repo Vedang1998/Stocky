@@ -1,7 +1,7 @@
 # ProPo terms of service — DRAFT
 
 > **DRAFT — NOT FOR PUBLICATION. Requires review by a qualified lawyer before use.**
-> Prepared 2026-12-18 against `main` at `34b09cf`. To be published at `https://propohq.com/terms`, next to the privacy policy (`PRIVACY_POLICY_DRAFT.md`). Every statement about what ProPo does is checked against the code (see the table below). The legal clauses (warranty, liability, disputes, governing law) are placeholders for counsel. They are not advice. Remove this box and the checklist below before publishing.
+> Prepared 2026-12-18 against `main` at `34b09cf`. To be published at `https://propohq.com/terms`, next to the privacy policy (`PRIVACY_POLICY_DRAFT.md`). Every statement about what ProPo does is checked against the code (see the table below). The legal clauses (warranty, liability, disputes, governing law) are placeholders for counsel. They are not advice. Rechecked 2026-12-23 for a worldwide launch (owner decision) and against Shopify's API Terms: open items 10 to 14. Remove this box and the checklist below before publishing.
 
 ## Before publishing (remove this section from the public page)
 
@@ -29,9 +29,14 @@
 | 4 | Support hours and response time, if any are promised. Do not promise uptime: ProPo has no uptime monitoring or status page today. | `OWNER TO FILL` |
 | 5 | Minimum age or business-use wording. | Counsel |
 | 6 | How changes to the terms are announced (email or in-app notice). ProPo stores no merchant email address today, so "we will email you" needs a source for the address. | `OWNER TO FILL` |
-| 7 | Stocky import (#251): add a line under section 4 when it merges. Import is the merchant's choice and copies the file's suppliers, supplier products and planning levels into ProPo. Nothing is written to Shopify. | App Store lane |
+| 7 | Stocky import (#251, on `main`): line added to section 4. When #264 and #260 merge, add purchase order history and average cost to it. | App Store lane |
 | 8 | Migration help (section 7): files sent for assisted migration may be processed with outside AI tools named in the privacy policy. **Counsel question:** is the consent wording in section 7 enough, and do the tools need a data processing agreement? See privacy checklist item 7. | Counsel |
 | 9 | Today the replenishment worksheets, planning levels and the worksheet CSV refuse a store with no active plan (`requireCapability(…, "core.replenishment")`), so sections 3 and 4 promise more than the app does. Decided 2026-12-21 (coordinator): keep "can still view and export"; the replenishment lane is changing the app to match. Do not publish sections 3 and 4 until that change merges. | Replenishment lane (code), App Store lane (remove this row) |
+| 10 | Worldwide launch (owner decision 2026-12-23). **Counsel question:** do these terms work for merchants in every country, or do some need their own wording (mandatory local law, liability limits that cannot apply, renewal and cancellation rules, sole traders treated as consumers, other languages)? Should any country be left out? | Counsel |
+| 11 | Other laws that may reach a business app sold worldwide. **Counsel question:** for example, do the EU Data Act's rules on switching and exporting data for online services ([Commission explainer](https://digital-strategy.ec.europa.eu/en/factpages/data-act-explained)) apply to ProPo, and what would the terms and the export have to say? | Counsel |
+| 12 | Shopify's [API Terms](https://www.shopify.com/legal/api-terms), section 6, require the merchant agreement to protect Shopify and to tell merchants four things about IVYY's responsibility. Added to section 11 as a draft. The same section bars a ban on merchants building competing products, so that ban was taken out of section 5. | Counsel to confirm the wording |
+| 13 | Postal address. Owner decision 2026-12-23: publish none if the law allows that. **Counsel question:** see privacy checklist item 8. UK law, for example, lists a geographic address among the details an online service provider gives ([Electronic Commerce Regulations 2002, regulation 6](https://www.legislation.gov.uk/uksi/2002/2013/regulation/6)); does that reach a US company? Where are legal notices sent if no address is published? | Counsel |
+| 14 | Acceptance. Installing accepts the terms today; the app shows no checkbox. **Counsel question:** is that enough in every country, and for a data processing agreement? | Counsel |
 
 ---
 
@@ -70,6 +75,7 @@ ProPo shows a notice on the affected pages and links to the Billing page.
 
 - **You own your data.** This means your store's products, stock, orders, suppliers, purchase orders and the other records you create in ProPo. You give us permission to process it only to provide ProPo to you, as the privacy policy describes.
 - **Export.** ProPo's reports and replenishment worksheets can be downloaded as CSV files, and purchase orders as PDF files, while ProPo is installed (`DO NOT PUBLISH` until open item 9 is closed).
+- **Import from Stocky.** If you upload a Stocky data export, ProPo copies its suppliers, supplier products and planning levels into your ProPo records. It writes nothing to Shopify.
 - **Deletion.** When you uninstall ProPo, we stop processing your store and delete your store's data as section 6 of the privacy policy describes. Deleted data cannot be recovered, so export anything you want to keep before you uninstall.
 - **Supplier contacts.** If you enter details of people at your suppliers, you confirm that you may share those details with us for this purpose.
 
@@ -79,7 +85,7 @@ ProPo shows a notice on the affected pages and links to the Billing page.
 - **Stock changes in Shopify.** ProPo changes inventory quantities in your Shopify store only when a member of your staff completes a step that changes stock, or reverses one: a receipt, a stock count, a transfer step or an adjustment. Shopify remains the record of your sellable stock. Check counts and receipts before you complete them.
 - **Purchase orders to suppliers.** ProPo creates purchase orders and lets you download them as PDF files. It does not send them to your suppliers or place orders for you.
 - **Your staff.** Anyone with access to ProPo in your Shopify admin or Shopify POS can use it. Control that access in Shopify.
-- **Lawful use.** Use ProPo only for your own store's business, in line with the law and Shopify's terms. Do not try to reach other stores' data, interfere with the service, test its security without our written permission, copy or resell it, or use it to build a competing product.
+- **Lawful use.** Use ProPo only for your own store's business, in line with the law and Shopify's terms. Do not try to reach other stores' data, interfere with the service, test its security without our written permission, or copy or resell it.
 
 ## 6. Availability and changes to ProPo
 
@@ -107,11 +113,13 @@ We may update these terms. We will post the new version on this page and change 
 
 ## 11. General
 
+**ProPo and Shopify.** IVYY, not Shopify, provides ProPo. IVYY is solely responsible for ProPo and for any liability that arises from your access to or use of it, including how it is developed, marketed, supported and used, and how IVYY accesses, uses, shares and stores your store's data. Shopify is not liable for any fault in ProPo or any harm that results from installing or using it. Unless Shopify says otherwise, it cannot help you install or use ProPo. `COUNSEL TO CONFIRM (open item 12).`
+
 `COUNSEL TO DRAFT:` governing law, courts or arbitration, assignment, entire agreement, severability, no waiver, and notices.
 
 ## 12. Contact
 
 IVYY LLC
-`OWNER TO FILL: registered address`
+`COUNSEL TO CONFIRM: no postal address is given here (open item 13).`
 Email: `OWNER TO CONFIRM: support@propohq.com`
 Website: https://propohq.com
