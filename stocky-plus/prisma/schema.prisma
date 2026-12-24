@@ -853,6 +853,9 @@ model ShopSettings {
   /// End of the free trial as of the last plan read, while it is still
   /// running; null once it has ended, or with no plan or no trial.
   trialEndsAt         DateTime?
+  /// An active plan was stored for this shop at some point; never cleared.
+  /// Tells a plan that has ended from a shop that never chose one.
+  hadPlan             Boolean   @default(false)
 
   @@index([shopId])
   @@unique([shopId, id])
