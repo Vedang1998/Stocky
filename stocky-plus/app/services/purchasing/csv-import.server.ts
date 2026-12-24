@@ -207,17 +207,36 @@ export function parseWholeNumber(text: string, min: number, max: number): number
   return value >= min && value <= max ? value : null;
 }
 
-/**
- * A unit cost such as 12.50 or 12,50, with at most 4 decimals. A comma before
- * exactly three digits is refused: 1,234 is 1.234 to some and 1234 to others.
- */
-const UNIT_COST = /^\d{1,6}(?:\.\d{1,4}|,\d{1,2}|,\d{4})?$/;
+/** A cost such as 12.50 or 12,50, with at most 4 decimals. */
+const COST = /^\d{1,6}(?:[.,]\d{1,4})?$/;
+/** 1,234 is 1.234 to some and 1234 to others, and so is 1.234. */
+const COST_OR_THOUSANDS = /^[1-9]\d{0,2}[.,]\d{3}$/;
 
-/** A cell's unit cost up to `max`, or null when it is not one. */
-export function parseUnitCost(text: string, max: Prisma.Decimal.Value): Prisma.Decimal | null {
-  if (!UNIT_COST.test(text)) return null;
-  const value = new Prisma.Decimal(text.replace(",", "."));
-  return value.greaterThan(max) ? null : value;
+/**
+ * Reads the costs of one file: a cell's cost up to `max`, or the row's
+ * problem. A sign that may separate thousands is refused: always a comma,
+ * and a point too in a file that writes its decimals with a comma, as its
+ * semicolons or another of its costs show.
+ */
+export function costReader(
+  csv: string,
+  records: string[][],
+  names: readonly string[],
+  max: Prisma.Decimal.Value,
+  rule: string,
+): (line: number, text: string) => Prisma.Decimal | string {
+  const { cost: column } = columnIndexes(records[0] ?? [], { cost: names });
+  const commaDecimals =
+    separatorOf(csv) === ";" ||
+    (column !== undefined && records.slice(1).some((record) => record[column]?.includes(",")));
+  return (line, text) => {
+    if (COST_OR_THOUSANDS.test(text) && (commaDecimals || text.includes(","))) {
+      const [whole, rest] = text.split(/[.,]/);
+      return `Row ${line}: the cost ${text} can be read as ${whole}.${rest} or as ${whole}${rest}. Write ${whole}.${rest}0 or ${whole}${rest}.`;
+    }
+    const cost = COST.test(text) ? new Prisma.Decimal(text.replace(",", ".")) : null;
+    return cost === null || cost.greaterThan(max) ? `Row ${line}: ${rule}` : cost;
+  };
 }
 
 type Cell<Column extends string> = (column: Column) => string | null;

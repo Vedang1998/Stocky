@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   columnIndexes,
+  costReader,
   parseCsvRecords,
-  parseUnitCost,
   PRODUCT_COLUMN_NAMES,
   readCsvRecords,
   readProductRef,
@@ -45,13 +45,31 @@ describe("purchasing CSV imports", () => {
     expect(header("Name,Notes;more\nA,x\n")).toEqual(["Name", "Notes;more"]);
   });
 
-  it("reads a cost with a decimal comma, and refuses one that could be thousands (R335-5)", () => {
-    const cost = (text: string) => parseUnitCost(text, 99_999)?.toString() ?? null;
-    expect(["12.50", "12,50", "12,5", "0,1234", "7"].map(cost)).toEqual(["12.5", "12.5", "12.5", "0.1234", "7"]);
-    for (const text of ["1,234", "1.234,50", "1,234.50", "1,2,3", ",50", "12,", "12,34567", "-1,50"]) {
-      expect(cost(text)).toBeNull();
+  /** Each cost in the file as it is read, or the problem with it. */
+  function costsOf(separator: string, texts: string[]) {
+    const csv = [["SKU", "Cost"], ...texts.map((text) => ["A", `"${text}"`])]
+      .map((record) => record.join(separator))
+      .join("\n");
+    const read = costReader(csv, readCsvRecords(csv), ["cost"], 99_999, "not a cost.");
+    return texts.map((text, index) => read(index + 2, text).toString());
+  }
+
+  it("reads costs with a decimal point or a decimal comma (R335-5, R407-3)", () => {
+    const texts = ["12.50", "12,50", "12,5", "0,1234", "0,125", "1234,567", "7", "0.125"];
+    expect(costsOf(",", texts)).toEqual(["12.5", "12.5", "12.5", "0.1234", "0.125", "1234.567", "7", "0.125"]);
+    for (const text of ["1.234,50", "1,234.50", "1,2,3", ",50", "12,", "12,34567", "-1,50", "100000"]) {
+      expect(costsOf(",", [text])).toEqual(["Row 2: not a cost."]);
     }
-    expect(cost("1.234")).toBe("1.234");
+  });
+
+  it("refuses a cost whose sign may separate thousands, and says how to write it (R407-1)", () => {
+    const refusal = "Row 2: the cost 1.500 can be read as 1.500 or as 1500. Write 1.5000 or 1500.";
+    expect(costsOf(",", ["1,500"])).toEqual([refusal.replace("cost 1.500", "cost 1,500")]);
+    // A point is the decimal sign, unless the file writes decimals with a comma.
+    expect(costsOf(",", ["1.500", "12.50"])).toEqual(["1.5", "12.5"]);
+    expect(costsOf("\t", ["1.500", "12,50"])).toEqual([refusal, "12.5"]);
+    expect(costsOf(";", ["1.500", "300"])).toEqual([refusal, "300"]);
+    expect(costsOf(";", ["1.5000", "1500", "12.50"])).toEqual(["1.5", "1500", "12.5"]);
   });
 
   it("refuses a file saved in an older encoding instead of importing broken letters", () => {
