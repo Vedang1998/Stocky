@@ -19,6 +19,7 @@ export function ScanResults({
   leftOver,
   onClearLeftOver,
   leaving = null,
+  refusedHeading = "Not counted",
 }: {
   pending: number;
   refused: ScanResult[];
@@ -28,6 +29,8 @@ export function ScanResults({
   onClearLeftOver: () => void;
   /** A link away from the page is waiting for the merchant's choice. */
   leaving?: { stay: () => void; leave: () => void } | null;
+  /** What the refused codes were not: counted by default, added on a draft. */
+  refusedHeading?: string;
 }) {
   // A held link must be seen: the choice sits where the merchant scans, which
   // may be below the visible part of the page.
@@ -94,7 +97,7 @@ export function ScanResults({
         </s-banner>
       )}
       {refused.length > 0 && (
-        <s-banner tone="critical" heading="Not counted">
+        <s-banner tone="critical" heading={refusedHeading}>
           <s-unordered-list>
             {refused.slice(0, MAX_LISTED_REFUSALS).map((entry, index) => (
               <s-list-item key={`${entry.code}-${index}`}>
@@ -105,7 +108,7 @@ export function ScanResults({
             ))}
             {refused.length > MAX_LISTED_REFUSALS && (
               <s-list-item>
-                …and {refused.length - MAX_LISTED_REFUSALS} more not counted:{" "}
+                …and {refused.length - MAX_LISTED_REFUSALS} more {refusedHeading.toLowerCase()}:{" "}
                 {refused
                   .slice(MAX_LISTED_REFUSALS)
                   .map((entry) => entry.code)
