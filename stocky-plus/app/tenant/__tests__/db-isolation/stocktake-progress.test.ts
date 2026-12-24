@@ -2,13 +2,12 @@
  * A count's progress on the real database under full enforcement: the figures
  * come from lines the database has grouped, and only from the shop's own.
  */
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import type { PrismaClient, StocktakeLineItem } from "@prisma/client";
+import { beforeAll, describe, expect, it } from "vitest";
+import type { StocktakeLineItem } from "@prisma/client";
 import { getStocktakeProgress } from "../../../services/stocktakes/stocktake-read.server";
 import { issueTenantAuthority } from "../../authority.server";
-import { createTenantDb } from "../../tenant-db.server";
+import { createTenantDb, type TenantDb } from "../../tenant-db.server";
 import {
-  requireRuntimeUrl,
   resetAndEnforce,
   seedTwoShops,
   SHOP_A_DOMAIN,
@@ -54,61 +53,54 @@ const LINES: Array<Partial<StocktakeLineItem> & { expectedQty: number }> = [
 ];
 
 describe("stocktake progress", () => {
-  let migrationPrisma: PrismaClient;
-  const shopIds: Record<string, string> = {};
+  let dbA: TenantDb;
+  let dbB: TenantDb;
 
-  function tenantDb(myshopifyDomain: string) {
-    requireRuntimeUrl();
-    return createTenantDb(
-      issueTenantAuthority({
-        shopId: shopIds[myshopifyDomain]!,
-        myshopifyDomain,
-        source: "verified_admin_request",
-      }),
-    );
-  }
-
-  async function count(shop: string, lines: typeof LINES): Promise<string> {
-    const shopId = shopIds[shop]!;
-    const stocktake = await migrationPrisma.stocktake.create({
+  async function count(db: TenantDb, lines: typeof LINES): Promise<string> {
+    const stocktake: { id: string } = await db.stocktake.create({
       data: {
-        shop,
-        shopId,
         locationId: "gid://shopify/Location/1",
         name: "Year end",
         status: "IN_PROGRESS",
       },
     });
-    await migrationPrisma.stocktakeLineItem.createMany({
-      data: lines.map((line, i) => ({
-        ...line,
-        shopId,
-        stocktakeId: stocktake.id,
-        shopifyVariantId: `gid://shopify/ProductVariant/${i}`,
-      })),
-    });
+    if (lines.length > 0) {
+      await db.stocktakeLineItem.createMany({
+        data: lines.map((line, i) => ({
+          ...line,
+          stocktakeId: stocktake.id,
+          shopifyVariantId: `gid://shopify/ProductVariant/${i}`,
+        })),
+      });
+    }
     return stocktake.id;
   }
 
   beforeAll(async () => {
-    const reset = await resetAndEnforce();
-    migrationPrisma = reset.migrationPrisma;
-    await reset.runtimePrisma.$disconnect();
+    const { migrationPrisma, runtimePrisma } = await resetAndEnforce();
     const { shopA, shopB } = await seedTwoShops(migrationPrisma);
-    shopIds[SHOP_A_DOMAIN] = shopA.id;
-    shopIds[SHOP_B_DOMAIN] = shopB.id;
+    await Promise.all([
+      migrationPrisma.$disconnect(),
+      runtimePrisma.$disconnect(),
+    ]);
+    const connect = (shopId: string, myshopifyDomain: string) =>
+      createTenantDb(
+        issueTenantAuthority({
+          shopId,
+          myshopifyDomain,
+          source: "verified_admin_request",
+        }),
+      );
+    dbA = connect(shopA.id, SHOP_A_DOMAIN);
+    dbB = connect(shopB.id, SHOP_B_DOMAIN);
   }, 180_000);
 
-  afterAll(async () => {
-    await migrationPrisma?.$disconnect();
-  });
-
   it("adds up counted, different, moved and asked-for-again lines", async () => {
-    const id = await count(SHOP_A_DOMAIN, LINES);
+    const id = await count(dbA, LINES);
     // The other shop's count must not add to this one's.
-    await count(SHOP_B_DOMAIN, LINES);
+    await count(dbB, LINES);
 
-    expect(await getStocktakeProgress(tenantDb(SHOP_A_DOMAIN), id)).toEqual({
+    expect(await getStocktakeProgress(dbA, id)).toEqual({
       lineCount: 18,
       countedCount: 15,
       countedAboveZeroCount: 12,
@@ -123,11 +115,11 @@ describe("stocktake progress", () => {
   });
 
   it("is all zero for a count without items, and for another shop's count", async () => {
-    const empty = await count(SHOP_A_DOMAIN, []);
-    const foreign = await count(SHOP_B_DOMAIN, LINES);
+    const empty = await count(dbA, []);
+    const foreign = await count(dbB, LINES);
 
     for (const id of [empty, foreign]) {
-      const progress = await getStocktakeProgress(tenantDb(SHOP_A_DOMAIN), id);
+      const progress = await getStocktakeProgress(dbA, id);
       expect(Object.values(progress).every((figure) => figure === 0)).toBe(true);
     }
   });
