@@ -103,6 +103,40 @@ describe("order jobs that meet another job's open read of the same order", () =>
     );
   }
 
+  /** The import as the worker starts it. */
+  function runImportJob(input: {
+    key: string;
+    admin: ReturnType<typeof createOrderFactsAdmin>;
+    gids: string[];
+    signal?: AbortSignal;
+  }) {
+    return withTxnHost(shopAId, (db) =>
+      runOrderFactsSyncJob({
+        authority: {
+          shopId: shopAId,
+          myshopifyDomain: SHOP_A_DOMAIN,
+          source: "verified_job",
+          correlationId: input.key,
+        },
+        admin: input.admin,
+        db,
+        durableJobId: input.key,
+        correlationId: input.key,
+        payload: {
+          pollBulkOperation: false,
+          expectedObjectCount: String(input.gids.length),
+          expectedRootObjectCount: String(input.gids.length),
+        },
+        jsonlSource: jsonlLines(
+          input.gids.map((gid) =>
+            bulkARoot(gid, { currentSubtotalLineItemsQuantity: 0 }),
+          ),
+        ),
+        signal: input.signal,
+      }),
+    );
+  }
+
   function latestIssue() {
     return getControlPlanePrisma().dataIssue.findFirst({
       where: { shopId: shopAId },
@@ -299,35 +333,46 @@ describe("order jobs that meet another job's open read of the same order", () =>
     await endWebhookObservation(webhook);
   });
 
+  it("leaves the rest of the file and the run to the worker that took the job over", async () => {
+    const key = "import-lost-job";
+    const gids = ["gid://shopify/Order/lost-1", "gid://shopify/Order/lost-2"];
+    const shopify = createOrderFactsAdmin({
+      stores: Object.fromEntries(gids.map((gid) => [gid, standardStore(gid)])),
+    });
+    // The job is lost while the first order is being read.
+    const lost = new AbortController();
+    const admin: typeof shopify = {
+      ...shopify,
+      graphql: async (query, options) => {
+        const answer = await shopify.graphql(query, options);
+        if (JSON.stringify(options?.variables ?? {}).includes(gids[0])) {
+          lost.abort(new Error("lost"));
+        }
+        return answer;
+      },
+    };
+    const issuesBefore = await issueCount();
+
+    await expect(
+      runImportJob({ key, admin, gids, signal: lost.signal }),
+    ).rejects.toThrow("lost");
+
+    expect(await factCount(gids[0])).toBe(1);
+    expect(await factCount(gids[1])).toBe(0);
+    expect(await issueCount()).toBe(issuesBefore);
+    const run = await latestRun(key);
+    expect(run?.status).not.toBe("PARTIAL_FAILURE");
+    expect(run?.errorCode).toBeNull();
+    expect(run?.completedAt).toBeNull();
+  });
+
   it("hands the wait to the worker as a continuation, not a partial failure", async () => {
     const key = "import-wait-worker";
     const gid = "gid://shopify/Order/wait-worker";
     const admin = createOrderFactsAdmin({
       stores: { [gid]: standardStore(gid) },
     });
-    const runJob = () =>
-      withTxnHost(shopAId, (db) =>
-        runOrderFactsSyncJob({
-          authority: {
-            shopId: shopAId,
-            myshopifyDomain: SHOP_A_DOMAIN,
-            source: "verified_job",
-            correlationId: key,
-          },
-          admin,
-          db,
-          durableJobId: key,
-          correlationId: key,
-          payload: {
-            pollBulkOperation: false,
-            expectedObjectCount: "1",
-            expectedRootObjectCount: "1",
-          },
-          jsonlSource: jsonlLines([
-            bulkARoot(gid, { currentSubtotalLineItemsQuantity: 0 }),
-          ]),
-        }),
-      );
+    const runJob = () => runImportJob({ key, admin, gids: [gid] });
     const webhook = await openWebhookObservation(gid);
 
     expect(await runJob()).toEqual({

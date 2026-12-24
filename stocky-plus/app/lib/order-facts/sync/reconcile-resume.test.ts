@@ -88,6 +88,7 @@ import {
 } from "./constants";
 import { applyNominatedOrderGid } from "./apply-nominated";
 import { runOrderFactsReconcileStep } from "./reconcile";
+import { runOrderFactsReconcileJob } from "../../../jobs/workers/order-facts/sync-jobs";
 
 const NOW = new Date("2026-12-16T09:00:00Z");
 const PER_ATTEMPT = ORDER_FACTS_MAX_WINDOW_PAGES * ORDER_FACTS_WINDOW_PAGE_SIZE;
@@ -182,6 +183,36 @@ describe("reconcile across attempts", () => {
     listing = orders(3);
     await step("job-1");
     expect(queries[0].query).toContain("updated_at:>='2026-12-15T08:30:00.000Z'");
+  });
+});
+
+describe("a worker that lost the job", () => {
+  it("applies no further order and leaves the position to the worker that has it", async () => {
+    listing = orders(3);
+    const lost = new AbortController();
+    vi.mocked(applyNominatedOrderGid).mockImplementationOnce(async () => {
+      lost.abort(new Error("lost"));
+      return { status: "applied" } as never;
+    });
+
+    await expect(
+      runOrderFactsReconcileJob({
+        authority: {
+          shopId: "shop-a",
+          myshopifyDomain: "a.myshopify.com",
+          source: "verified_job",
+          correlationId: "corr",
+        },
+        admin: {} as never,
+        db: {} as never,
+        durableJobId: "job-1",
+        correlationId: "corr",
+        signal: lost.signal,
+      }),
+    ).rejects.toThrow("lost");
+
+    expect(applyNominatedOrderGid).toHaveBeenCalledTimes(1);
+    expect(cursors.size).toBe(0);
   });
 });
 

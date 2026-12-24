@@ -590,6 +590,32 @@ describe("catalog sync of a store of any size", () => {
     }, 60_000);
   });
 
+  it("stores no location once another worker has the job", async () => {
+    const shopify = connect({
+      products: 1,
+      variantsPerProduct: 1,
+      locations: 2,
+    });
+    const lost = new AbortController();
+    const answer = shopify.graphql.bind(shopify);
+    vi.spyOn(shopify, "graphql").mockImplementation(async (query, options) => {
+      if (query.includes("query CatalogFactLocations")) {
+        lost.abort(new Error("lost"));
+      }
+      return answer(query, options);
+    });
+
+    await expect(
+      attempt(shopify, runCatalogFactsSyncStep, 30_000, lost.signal),
+    ).rejects.toThrow("lost");
+
+    expect(await prisma.shopifyLocationFact.count()).toBe(0);
+    expect(await latestRun("locations")).toMatchObject({
+      status: "RUNNING",
+      errorCode: null,
+    });
+  });
+
   it("lets webhooks go first, but not for ever", async () => {
     const shopify = connect({
       products: 1,

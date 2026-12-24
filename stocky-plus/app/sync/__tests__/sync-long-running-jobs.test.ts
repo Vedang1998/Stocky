@@ -12,6 +12,7 @@ import {
   expect,
   it,
   vi,
+  type Mock,
 } from "vitest";
 import type { Job } from "bullmq";
 import { PrismaClient, type DurableJob } from "@prisma/client";
@@ -21,10 +22,20 @@ import {
   getCronQueue,
   resetQueueClientsForTests,
 } from "../../jobs/queue.server";
-import { runCatalogFactsSyncStep } from "../../jobs/workers/catalog-facts/catalog-sync";
+import {
+  runCatalogFactsSyncStep,
+  runInventoryStateReconcileStep,
+} from "../../jobs/workers/catalog-facts/catalog-sync";
+import {
+  runOrderFactsReconcileJob,
+  runOrderFactsSyncJob,
+} from "../../jobs/workers/order-facts/sync-jobs";
 import { AttemptLeaseLostError } from "../../jobs/workers/attempt-lease";
 import { processCronJob } from "../../jobs/workers/webhook-processor";
-import { resetTenantJobEnvelopeSecretCache } from "../../tenant/job-envelope.server";
+import {
+  JOB_SOURCE_BY_NAME,
+  resetTenantJobEnvelopeSecretCache,
+} from "../../tenant/job-envelope.server";
 import { issueSyncDispatchAuthority } from "../../tenant/sync-dispatch-authority.server";
 import { resetControlPlanePrismaForTests } from "../control-plane-db.server";
 import { dispatchPendingJobs, formatQueueJobId } from "../dispatcher.server";
@@ -57,7 +68,22 @@ vi.mock("../../jobs/workers/catalog-facts/catalog-sync", async (original) => ({
     typeof import("../../jobs/workers/catalog-facts/catalog-sync")
   >()),
   runCatalogFactsSyncStep: vi.fn(),
+  runInventoryStateReconcileStep: vi.fn(),
 }));
+
+vi.mock("../../jobs/workers/order-facts/sync-jobs", () => ({
+  runOrderFactsSyncJob: vi.fn(),
+  runOrderFactsReconcileJob: vi.fn(),
+}));
+
+/** The jobs whose worker can lose them in the middle of a step. */
+const LONG_STEPS = {
+  "catalog-sync": runCatalogFactsSyncStep,
+  "inventory-state-reconcile": runInventoryStateReconcileStep,
+  "order-facts-sync": runOrderFactsSyncJob,
+  "order-facts-reconcile": runOrderFactsReconcileJob,
+};
+type LongJobType = keyof typeof LONG_STEPS;
 
 describe("jobs that take many attempts (#352)", () => {
   let prisma: PrismaClient;
@@ -99,13 +125,15 @@ describe("jobs that take many attempts (#352)", () => {
     maxAttempts?: number;
     correlationId?: string;
     ofShop?: string;
+    jobType?: LongJobType;
   }): Promise<DurableJob> {
     const correlationId = input?.correlationId ?? "sync";
     const ofShop = input?.ofShop ?? shopId;
+    const jobType = input?.jobType ?? "catalog-sync";
     return createDurableJob({
       shopId: ofShop,
-      jobType: "catalog-sync",
-      source: "catalog_sync",
+      jobType,
+      source: JOB_SOURCE_BY_NAME[jobType]!,
       queueName: "stocky-cron",
       payloadSchemaVersion: "catalog-facts-v1",
       sanitizedPayload: { shopId: ofShop },
@@ -425,7 +453,7 @@ describe("jobs that take many attempts (#352)", () => {
           source: "verified_scheduler",
           correlationId: job.correlationId,
         }),
-        source: "catalog_sync",
+        source: JOB_SOURCE_BY_NAME[job.jobType]!,
         durableJobId: job.id,
         dispatchId: dispatch.id,
         dispatchSequence: sequence,
@@ -434,7 +462,7 @@ describe("jobs that take many attempts (#352)", () => {
       });
       await processCronJob({
         id: dispatch.queueJobId,
-        name: "catalog-sync",
+        name: job.jobType,
         data: {
           tenant,
           durableJobId: job.id,
@@ -534,20 +562,23 @@ describe("jobs that take many attempts (#352)", () => {
         expect(await deliver(job)).toMatchObject({ state: "SUCCEEDED" });
       });
 
-      it("stops the step once the job was given to another worker", async () => {
-        const job = await syncJob();
+      it.each(
+        Object.keys(LONG_STEPS) as LongJobType[],
+      )("stops %s once the job was given to another worker", async (jobType) => {
+        const job = await syncJob({ jobType });
+        const step = LONG_STEPS[jobType] as unknown as Mock<
+          (input: { signal?: AbortSignal }) => Promise<never>
+        >;
         let stoppedBy: unknown;
-        vi.mocked(runCatalogFactsSyncStep).mockImplementation(
-          async ({ signal }) => {
-            await recoverExpiredRunningAttempts({
-              now: new Date(Date.now() + 120_000),
-            });
-            await vi.advanceTimersByTimeAsync(DEFAULT_HEARTBEAT_RENEW_MS);
-            await vi.waitFor(() => expect(signal?.aborted).toBe(true));
-            stoppedBy = signal!.reason;
-            throw stoppedBy;
-          },
-        );
+        step.mockImplementation(async ({ signal }) => {
+          await recoverExpiredRunningAttempts({
+            now: new Date(Date.now() + 120_000),
+          });
+          await vi.advanceTimersByTimeAsync(DEFAULT_HEARTBEAT_RENEW_MS);
+          await vi.waitFor(() => expect(signal?.aborted).toBe(true));
+          stoppedBy = signal!.reason;
+          throw stoppedBy;
+        });
 
         await expect(deliver(job)).rejects.toMatchObject({
           code: "attempt_conflict",
