@@ -3046,6 +3046,7 @@ model ReplenishmentWorksheetLine {
   @@unique([shopId, worksheetId, variantGid])
   @@index([shopId, worksheetId, orderQuantity])
   @@index([shopId, worksheetId, stockStatus])
+  @@index([shopId, purchaseOrderId])
 }
 
 // ─── Daily stock history ─────────────────────────────────────────────────────
