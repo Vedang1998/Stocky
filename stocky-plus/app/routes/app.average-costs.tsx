@@ -140,7 +140,7 @@ function IntentButton(props: { intent: string; busy: boolean; children: string }
   return (
     <Form method="post">
       <input type="hidden" name="intent" value={props.intent} />
-      <s-button type="submit" disabled={props.busy}>
+      <s-button type="submit" {...(props.busy ? { disabled: true } : {})}>
         {props.children}
       </s-button>
     </Form>
