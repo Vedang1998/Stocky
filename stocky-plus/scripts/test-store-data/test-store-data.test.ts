@@ -18,7 +18,7 @@ import {
   UncertainWriteError,
   type AdminClient,
 } from "./shopify";
-import { allocateOrder, openingStock, restockDeltas } from "./stock";
+import { allocateOrder, deliveryDue, openingStock, restockDeltas } from "./stock";
 
 const catalogue = buildCatalogue();
 
@@ -129,6 +129,14 @@ describe("stock", () => {
       expect(selfRestocked.has(d.sku)).toBe(true);
       expect(d.delta).toBeGreaterThan(0);
     }
+  });
+});
+
+describe("supplier deliveries", () => {
+  it("arrive on a Monday that has no sales yet, and only once", () => {
+    expect(deliveryDue("2026-12-28", 0)).toBe(true);
+    expect(deliveryDue("2026-12-28", 263)).toBe(false);
+    expect(deliveryDue("2026-12-29", 0)).toBe(false);
   });
 });
 

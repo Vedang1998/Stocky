@@ -30,7 +30,7 @@ import {
   startOfLocalDay,
 } from "../../app/lib/analytics/shop-calendar";
 import { assertAllCreated, existingOrderIndexes, placeOrder, SIM_TAG } from "./orders";
-import { planDay, weekdayOf } from "./sales-plan";
+import { planDay } from "./sales-plan";
 import {
   assertTestStore,
   collectAll,
@@ -41,7 +41,7 @@ import {
   type AdminClient,
   type ShopInfo,
 } from "./shopify";
-import { allocateOrder, MAIN_LOCATION_SHARE, openingStock, restockDeltas } from "./stock";
+import { allocateOrder, deliveryDue, MAIN_LOCATION_SHARE, openingStock, restockDeltas } from "./stock";
 import { createRandom } from "./random";
 import { acquireRunLock } from "./run-lock";
 
@@ -258,10 +258,10 @@ async function sellDays(requestedDays: string[] | null, baseOrders: number, maxM
   let failures = 0;
 
   for (const day of days) {
-    if (withRestock && weekdayOf(day) === 1) {
+    const done = await existingOrderIndexes(client, day);
+    if (withRestock && deliveryDue(day, done.size)) {
       await restock(client, catalogue, variants, stock, locations[0], day, baseOrders);
     }
-    const done = await existingOrderIndexes(client, day);
     const dayStart = startOfLocalDay(day, shop.ianaTimezone).getTime();
     const random = createRandom(`locations:${day}`);
     let created = 0;

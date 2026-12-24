@@ -1,6 +1,6 @@
 import type { CatalogueProduct } from "./catalogue";
 import { createRandom } from "./random";
-import { productWeights, type PlannedLine } from "./sales-plan";
+import { productWeights, weekdayOf, type PlannedLine } from "./sales-plan";
 
 /** Average units in one order, from the line-count and quantity weights in planDay. */
 const UNITS_PER_ORDER = 2.1;
@@ -82,6 +82,11 @@ export function allocateOrder(
     if (levels) levels[best.locationIndex] -= line.quantity;
   }
   return best;
+}
+
+/** Suppliers deliver on Mondays, before the day's first sale; a catch-up run must not repeat a past delivery. */
+export function deliveryDue(day: string, ordersAlreadyPlaced: number): boolean {
+  return weekdayOf(day) === 1 && ordersAlreadyPlaced === 0;
 }
 
 /** Monday delivery for self-restocked suppliers: top the main location back up to 30 days of cover. */
