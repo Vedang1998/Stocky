@@ -14,7 +14,7 @@ Shopify's own app review skill for Claude did not load in this workspace, so the
 |---|---|---|
 | 1.1.1 Works without cookies or browser storage | On `main`, the stock count and transfer pages crash when a browser blocks site data (`app/lib/use-scan-queue.ts`). Everything else already copes | #433 |
 | 2.1.2 No minor errors | The rehearsal found R1 to R5. R1 is the important one: a forecast run while the first orders are still arriving suggests too little and does not say so | R1: purchasing thread. R2 to R5: lists thread |
-| 2.1.4 Data matches Shopify | A product deleted in Shopify stays in ProPo's lists (#394). Stock read during a sync can be out of date (#374), and an order import can stop when a worker restarts (#421) | #373 and #422. For deleted products: #398, then #489 items 1 and 2, then the switch with the owner's yes. The switch stays off at the launch release, so this part stays open until it is on |
+| 2.1.4 Data matches Shopify | A product deleted in Shopify stays in ProPo's lists (#394). Stock read during a sync can be out of date (#374), and an order import can stop when a worker restarts (#421) | #373 and #422. For deleted products: #398, then #489 items 1 and 2, then the switch with the owner's yes. The switch stays off at the launch release, and is turned on before Submit, so this part stays open until then |
 | 3.1.3 IP allowlist | The allowlist is on, but with a temporary list. The live server's own addresses are not saved in it yet | Owner: save them with the passkey |
 | 4.5.3 Demo screencast | Not recorded | Testing thread, once #419 is on `main` |
 
