@@ -10,14 +10,14 @@
 |---|---|---|---|
 | Idempotency | Evidence complete | Evidence complete | Evidence complete |
 | Audit | Evidence complete | Evidence complete | Evidence complete |
-| Permission | Evidence complete, one decision (G2) | Same | Same |
+| Permission | Evidence complete; access for all staff accepted by the owner (G2) | Same | Same |
 | Partial failure | Tests complete; not seen on the store (G4) | Same | Same |
-| Reconciliation | Evidence complete per change; overview missing (G3) | Same, and #373 first (G5) | Same |
+| Reconciliation | Evidence complete per change; overview built, not merged (G3) | Same, and #373 first (G5) | Same |
 | Rollback or reversal | Evidence complete | Evidence complete | Evidence complete |
 | Staging tests | Local stack against the test store: done. Hosted app: **not done** (G1) | Same | Same |
 | Kill switch | Evidence complete locally; hosted **not tried** (G1) | Same | Same |
 
-**The gate is not passed yet for any of the three.** G1 blocks all of them. G5 blocks stock counts. G2 and G3 need a decision.
+**The gate is not passed yet for any of the three.** G1 and G7 block all of them. G5 blocks stock counts. G2 was decided on 2026-12-24. G3 is built and waits for its review.
 
 ## How a stock change works
 
@@ -84,9 +84,9 @@ All on `stocky-test-store.myshopify.com` with synthetic data, from the local app
 
 | # | Gap | Blocks | What closes it |
 |---|---|---|---|
-| G1 | **The hosted app has never made a stock change.** No signed-in session has run on it yet, all switches there are off, and turning one off again has not been tried. | All three | After the next release and with the owner's yes: switch one capability on, on the test store only, repeat the double-press, reversal and switch-off checks, then the next capability. |
-| G2 | **Any staff member who can open ProPo can receive, count and move stock.** ProPo checks the shop, the staff identity and the plan, and has no roles of its own; who can open the app is set in Shopify. | A decision | The owner accepts this for launch, or asks for roles first. Each change records who made it. |
-| G3 | **No single place lists changes that Shopify has not confirmed.** Each order, count or transfer shows its own and can finish it, but nobody is told if a merchant leaves one behind. | A decision | Recommended before launch: a small read-only check that logs operations left unfinished for more than 15 minutes, so support sees them. |
+| G1 | **The hosted app has never made a stock change.** No signed-in session has run on it yet, all switches there are off, and turning one off again has not been tried. | All three | After the next release and with the owner's yes: switch one capability on, on the test store only, repeat the double-press, reversal and switch-off checks, then the next capability. The steps are written in [`HOSTED_STOCK_TEST.md`](HOSTED_STOCK_TEST.md). |
+| G2 | **Any staff member who can open ProPo can receive, count and move stock.** ProPo checks the shop, the staff identity and the plan, and has no roles of its own; who can open the app is set in Shopify. Each change records who made it. | Nothing: decided | The owner accepted this for launch on 2026-12-24 ([`DECISIONS.md`](../../DECISIONS.md)). Roles are considered later. |
+| G3 | **No single place lists changes that Shopify has not confirmed.** Each order, count or transfer shows its own and can finish it, but nobody is told if a merchant leaves one behind. | Nothing, recommended before launch | [PR 431](https://github.com/Vedang1998/Stocky/pull/431): a read-only check in the worker that logs changes left unfinished for more than 15 minutes, so support sees them. |
 | G4 | **A refusal of part of a change, and a lost answer, were never seen with the real Shopify.** They cannot be caused on purpose on the test store. | Nothing | Covered by the database tests above. Stated here so nobody reads it as tested. |
 | G5 | **A long count can ask for a review although nothing moved,** because the synced on-hand number can be old ([issue 374](https://github.com/Vedang1998/Stocky/issues/374)). It sends nothing wrong. | Stock counts | PR 373, tested on the store and waiting for its last review. |
 | G6 | **Not run on a device or at full size:** Shopify POS on a real till or phone, a count of 2,500 or more items with the real limits, and two real staff accounts. | POS wording in the listing | A POS device signed in to the test store. The other two stay stated limits. |
@@ -94,9 +94,9 @@ All on `stocky-test-store.myshopify.com` with synthetic data, from the local app
 
 ## Order for switching on
 
-1. G7 read, G2 and G3 decided, PR 373 on `main`.
+1. G7 read, PR 373 on `main`.
 2. Release to the hosted app with every switch still `false`, then the signed-in check.
-3. The owner says yes. Receiving first, then stock counts, then transfers, each with the G1 checks before the next one. Only `web` reads these three switches, so a change needs a restart of `web` and not of `worker`. The variables are listed in [`RAILWAY_DEPLOYMENT.md`](../../operations/RAILWAY_DEPLOYMENT.md), which does not yet say how to change one on a running app; that step is written before the first switch goes on.
+3. The owner says yes. Receiving first, then stock counts, then transfers, each with the G1 checks before the next one. Only `web` reads these three switches, so a change needs a restart of `web` and not of `worker`. How a switch is changed on the running app, and changed back, is in [`HOSTED_STOCK_TEST.md`](HOSTED_STOCK_TEST.md).
 4. To stop: set the same variable to `false` and restart `web`. Work that is already recorded stays pending and can be finished later.
 
 `FEATURE_ADJUSTMENT_WRITES` and `FEATURE_COST_SYNC` are not in the launch listing and are not covered here.
