@@ -9,12 +9,14 @@ import type { TenantDb } from "../tenant/tenant-db.server";
  */
 export async function loadAppTour(
   db: TenantDb,
-): Promise<{ stops: TourStop[]; closed: boolean }> {
+): Promise<{ shop: string; stops: TourStop[]; closed: boolean }> {
+  const shop = db.authority.myshopifyDomain;
   const settings = await db.shopSettings.findUnique({
-    where: { shop: db.authority.myshopifyDomain },
+    where: { shop },
     select: { appTourClosedAt: true },
   });
   return {
+    shop,
     stops: buildAppTour({
       receipts: isInventoryWriteEnabled("receiptWrites"),
       stocktakes: isInventoryWriteEnabled("stocktakeInventoryWrites"),
