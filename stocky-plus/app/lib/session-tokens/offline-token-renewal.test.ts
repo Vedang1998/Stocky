@@ -832,14 +832,14 @@ describe("renewing a store's access token (#371)", () => {
 describe("asking Shopify for a renewal", () => {
   const SECRET = "fixture-client-secret_0123456789abcdef";
 
-  function ask(fetchFn: typeof fetch, shop = SHOP) {
+  function ask(fetchFn: typeof fetch, shop = SHOP, timeoutMs = 50) {
     return requestOfflineTokenRenewal({
       shop,
       refreshToken: OLD_REFRESH,
       clientId: "fixture-client-id",
       clientSecret: SECRET,
       fetchFn,
-      timeoutMs: 50,
+      timeoutMs,
     });
   }
 
@@ -1041,7 +1041,8 @@ describe("asking Shopify for a renewal", () => {
 
     try {
       for (status of [307, 308, 301, 302, 303]) {
-        expect(await ask(fetchFn)).toEqual({
+        // A real connection: 50 ms can pass on a busy machine.
+        expect(await ask(fetchFn, SHOP, 5_000)).toEqual({
           kind: "unavailable",
           status: null,
           detail: "network error",
