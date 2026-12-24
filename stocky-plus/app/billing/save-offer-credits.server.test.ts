@@ -4,6 +4,7 @@ import {
   partnerSaveOfferDeps,
   startSaveOfferLoop,
 } from "./save-offer-credits.server";
+import { saveOfferConfig } from "./save-offer.server";
 
 describe("creditAmount", () => {
   it("takes the percentage of the bill, rounded to the cent", () => {
@@ -66,6 +67,21 @@ describe("startSaveOfferLoop", () => {
     const { timer, errors } = start("false");
     expect(timer).toBeNull();
     expect(errors).not.toHaveBeenCalled();
+  });
+
+  it("stays off without its flag when the Partner settings are there (S354-2)", () => {
+    vi.stubEnv("SHOPIFY_PARTNER_ORG_ID", "4242");
+    vi.stubEnv(
+      "SHOPIFY_PARTNER_API_ACCESS_TOKEN",
+      "prtapi_fixture_token_value",
+    );
+    vi.stubEnv("SHOPIFY_APP_GID", "gid://shopify/App/1234");
+    vi.stubEnv("FEATURE_SAVE_OFFER", "false");
+    expect(saveOfferConfig()).toBeNull();
+    expect(startSaveOfferLoop()).toBeNull();
+
+    vi.stubEnv("FEATURE_SAVE_OFFER", "true");
+    expect(saveOfferConfig()).toMatchObject({ organizationId: "4242" });
   });
 
   it("reports missing settings without stopping the worker", () => {
