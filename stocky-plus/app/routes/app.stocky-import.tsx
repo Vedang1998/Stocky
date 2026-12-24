@@ -1,3 +1,4 @@
+import { useRef } from "react";
 import type {
   ActionFunctionArgs,
   HeadersFunction,
@@ -121,16 +122,6 @@ async function readAndImport(request: Request, shop: string): Promise<ActionResu
   }
 }
 
-/** Which button sent the form: set on click, before the form is read. */
-function sendAs(intent: "check" | "import") {
-  return (event: { currentTarget: EventTarget }) => {
-    const field = (event.currentTarget as Element)
-      .closest("form")
-      ?.querySelector<HTMLInputElement>('input[name="intent"]');
-    if (field) field.value = intent;
-  };
-}
-
 function plural(count: number, one: string, many: string): string {
   return `${count.toLocaleString("en-US")} ${count === 1 ? one : many}`;
 }
@@ -225,6 +216,21 @@ export default function StockyImport() {
   const fetcher = useFetcher<typeof action>();
   const busy = fetcher.state !== "idle";
   const result = fetcher.data;
+  const formRef = useRef<HTMLFormElement>(null);
+  // An s-button of type "submit" submits the form before its onClick runs, so
+  // the pressed button sends the form itself (issue 418).
+  const send = (intent: "check" | "import") => {
+    const form = formRef.current;
+    if (!form?.reportValidity()) return;
+    const data = new FormData(form);
+    data.set("intent", intent);
+    // At once, so the buttons are off before the second half of a double click.
+    void fetcher.submit(data, {
+      method: "post",
+      encType: "multipart/form-data",
+      flushSync: true,
+    });
+  };
 
   return (
     <s-page heading="Import from Stocky">
@@ -258,8 +264,7 @@ export default function StockyImport() {
             to Stocky&apos;s values each time, so a level changed in ProPo since then goes back to
             Stocky&apos;s; the level history keeps the earlier value.
           </s-paragraph>
-          <fetcher.Form method="post" encType="multipart/form-data">
-            <input type="hidden" name="intent" defaultValue="check" />
+          <form ref={formRef}>
             <s-stack direction="block" gap="base">
               <input
                 type="file"
@@ -269,12 +274,11 @@ export default function StockyImport() {
                 required
               />
               <s-stack direction="inline" gap="small-200">
-                <s-button type="submit" onClick={sendAs("check")} disabled={busy}>
+                <s-button onClick={() => send("check")} disabled={busy}>
                   Check file
                 </s-button>
                 <s-button
-                  type="submit"
-                  onClick={sendAs("import")}
+                  onClick={() => send("import")}
                   variant="primary"
                   disabled={busy || !planActive}
                 >
@@ -282,7 +286,7 @@ export default function StockyImport() {
                 </s-button>
               </s-stack>
             </s-stack>
-          </fetcher.Form>
+          </form>
         </s-stack>
       </s-section>
       {result && !result.ok && (
