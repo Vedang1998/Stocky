@@ -1,6 +1,8 @@
+import { useState } from "react";
 import { Form } from "react-router";
 import type { FieldErrors } from "../../lib/purchasing/form-input";
 import { submitOnEnter } from "../../lib/submit-on-enter";
+import type { PurchasingActionResult } from "../../services/purchasing/action-result.server";
 import type {
   PurchaseOrderLineView,
   PurchaseOrderView,
@@ -141,5 +143,52 @@ export function PurchaseOrderLineEditor({
         )}
       </s-stack>
     </s-section>
+  );
+}
+
+/**
+ * The editor of one line. After a refused save it stays on the order as it was
+ * then, so what was typed stays in the fields and saving again is refused until
+ * the merchant has seen the other change, as in PurchaseOrderDetailsPanel.
+ * "Done" or reloading the page starts from the current order.
+ */
+export function PurchaseOrderLinePanel({
+  order,
+  line,
+  result,
+}: {
+  order: PurchaseOrderView;
+  line: PurchaseOrderLineView;
+  /** The page's last action result. */
+  result: PurchasingActionResult | undefined;
+}) {
+  const answer =
+    result?.intent === "saveLine" || result?.intent === "cancelUnits"
+      ? result
+      : undefined;
+  // What the refused save was made on, and why it was refused.
+  const [refused, setRefused] = useState(
+    answer && !answer.ok ? { order, line, answer } : null,
+  );
+  const [seen, setSeen] = useState({ order, line, answer });
+  if (answer && answer !== seen.answer) {
+    // The answer arrives before the reloaded order does.
+    setRefused(
+      answer.ok
+        ? null
+        : { order: seen.order, line: seen.line, ...refused, answer },
+    );
+    setSeen({ order, line, answer });
+  } else if (order !== seen.order) {
+    setSeen({ ...seen, order, line });
+  }
+  const shown = refused ?? { order, line };
+  return (
+    <PurchaseOrderLineEditor
+      key={shown.order.version}
+      order={shown.order}
+      line={shown.line}
+      fieldErrors={refused?.answer.fieldErrors ?? {}}
+    />
   );
 }
