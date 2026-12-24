@@ -6,6 +6,9 @@
  * batch are locked and read together, the applicator decides on the copies in
  * memory, and `flush` writes what it decided: one INSERT for new facts and at
  * most two UPDATEs for known ones, for each table.
+ *
+ * A direct read that starts while a batch runs is not seen by it. It was asked
+ * for after the sync's fence and is stored after the batch, so it still wins.
  */
 import { Prisma } from "@prisma/client";
 import type { GenerationInterval } from "./clocks";
@@ -206,14 +209,9 @@ function identityOfRow(
     : { shopId, resourceKind, shopifyGid: String(row.shopifyGid) };
 }
 
-/** PostgreSQL has no character for half of a surrogate pair. */
 function toRecordset(rows: readonly FactRow[]): string {
   return JSON.stringify(rows, (_key, value: unknown) =>
-    typeof value === "bigint"
-      ? value.toString()
-      : typeof value === "string"
-        ? value.replace(/\p{Surrogate}/gu, "\uFFFD")
-        : value,
+    typeof value === "bigint" ? value.toString() : value,
   );
 }
 
@@ -322,6 +320,8 @@ export async function loadFullSyncBatch(
   const which = matchesIdentities(kind, identities);
 
   // Frozen order: the canonical rows are locked before the observation rows.
+  // The row locks hold back what works without the advisory locks: the copies
+  // for the rest of the app, and what ends expired reads.
   const facts = new Map<string, BatchFact>();
   for (const row of await queryRows(db)`SELECT * FROM ${table}
       WHERE "shopId" = ${shopId} AND ${which}

@@ -1994,7 +1994,9 @@ For product, variant, inventory item, location, and inventory-level
    keeps its old `updatedAt` for about a minute. When the display name is the
    only difference, and for every known quantity, the read with the higher
    request generation wins and no conflict is recorded. A full sync does not win
-   when a direct read of the same resource completed after its fence.
+   when a direct read of the same resource completed after its fence, unless it
+   brings a newer date for one of the level's quantities. It was then read after
+   that change, which the direct read did not have yet.
 5. If either side is missing `updatedAt`: **do not** use unrestricted
    last-writer-wins. Use the **nullable-version fallback** in §6.F.9.
 

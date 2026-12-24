@@ -1602,6 +1602,14 @@ describe("PR5-F2C compatibility projection TenantDb core", () => {
     expect(failed.canonicalFactsUnchanged).toBe(true);
     expect(await canonicalFingerprint(prisma, seeded)).toEqual(before);
     expect(await snapshotQuantities(prisma)).toEqual([]);
+
+    const rebuilt = await projectCompatibilityFromCanonicalFacts({
+      authority: authorityA(),
+      processingEnabled: true,
+      mode: "shop_rebuild",
+    });
+    expect(rebuilt.status).toBe("FAILED");
+    expect(rebuilt.failure?.code).toBe("canonical_available_quantity_missing");
   });
 
   it("projects the previously committed F2B title after a null-version diagnostic and does not poison", async () => {

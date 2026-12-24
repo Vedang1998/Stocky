@@ -57,6 +57,7 @@ import { createRowFactStore, type FactStore } from "./fact-store";
 import { loadFullSyncBatch } from "./full-sync-batch";
 import type { CanonicalApplyDb } from "./sql";
 import { queryRows } from "./sql";
+import { withStorableText } from "./storable-text";
 import {
   identityKey,
   observationLockIdentity,
@@ -416,6 +417,14 @@ async function applyQuantities(
   }
   const attrs = (observation.attributes ?? {}) as InventoryLevelAttributes;
   const incoming = attrs.quantities ?? [];
+  // A newer date on one number shows that the level was read after that change,
+  // so no read that the stored row comes from can have overtaken this one.
+  const hasNewerDate = incoming.some(({ name, shopifyUpdatedAt }) => {
+    const storedAt = fact.quantities[name]?.updatedAt;
+    return (
+      storedAt != null && shopifyUpdatedAt != null && shopifyUpdatedAt > storedAt
+    );
+  });
   let applied = false;
   let agrees = true;
   for (const spec of QUANTITY_COLUMN_SPECS) {
@@ -433,7 +442,7 @@ async function applyQuantities(
       storedInterval,
       storedValue: stored?.value ?? null,
       incomingValue: qty.quantity,
-      overtaken,
+      overtaken: overtaken && !hasNewerDate,
     });
     agrees &&= storedAgrees(decision);
     if (decision.apply) {
@@ -947,7 +956,8 @@ export async function applyCanonicalFacts(
   await acquireCanonicalIdentityAdvisoryLocks(db, identities);
 
   const byIdentity = new Map<string, CanonicalObservation[]>();
-  for (const observation of input.observations) {
+  const storable = input.observations.map(withStorableText);
+  for (const observation of storable) {
     const key = identityKey(observation.identity);
     const list = byIdentity.get(key) ?? [];
     list.push(observation);
@@ -967,7 +977,7 @@ export async function applyCanonicalFacts(
 
   // A full sync brings in every fact of the store, so its batch is read and
   // written as a whole. The decisions are the same either way.
-  const batch = await loadFullSyncBatch(db, input.shopId, input.observations);
+  const batch = await loadFullSyncBatch(db, input.shopId, storable);
   const store = batch?.store ?? createRowFactStore(db);
   const results: CanonicalApplyObservationResult[] = [];
   const abandonedBlockerTokens: string[] = [];
