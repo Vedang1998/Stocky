@@ -1341,6 +1341,19 @@ describe("purchase-order pages", () => {
       expect((await current(po.id)).version).toBe(String(Number(po.version) + 1));
     });
 
+    it("imports a semicolon file with decimal commas at the right cost (R335-5)", async () => {
+      const po = await purchaseOrder();
+      succeeded(
+        await importLines(po.id, po.version, "SKU;Quantity;Unit cost;Size (1,5 kg)\nW-RED;2;12,50;x\n"),
+      );
+      expect(await linesOf(po.id)).toContainEqual({ variant: RED, qty: 2, cost: "12.5000", manual: true });
+
+      const result = failed(
+        await importLines(po.id, (await current(po.id)).version, "SKU;Quantity;Unit cost\nW-RED;1;1,234\n"),
+      );
+      expect(result.error).toContain("the unit cost must be a number such as 12.50");
+    });
+
     it("imports a lines file exported from another purchase order", async () => {
       const source = await purchaseOrder();
       succeeded(

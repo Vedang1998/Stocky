@@ -81,11 +81,17 @@ export function readCsvRecords(csv: string): string[][] {
 /**
  * What separates the file's columns, judged by its header line: a comma, or
  * the semicolon or tab spreadsheets write where the comma is the decimal
- * sign. No header name this app reads contains one of them.
+ * sign. The one that sets a product column apart wins, since another
+ * column's name can hold one of the others, as in "Cost (1,5 kg)".
  */
 function separatorOf(csv: string): string {
-  const header = /^[^\r\n]*/.exec(csv)![0].replace(/"[^"]*"/g, "");
-  return [",", ";", "\t"].find((separator) => header.includes(separator)) ?? ",";
+  const header = /^[^\r\n]*/
+    .exec(csv)![0]
+    .replace(/"([^"]*)"/g, (_quoted, name: string) => name.replace(/[,;\t]/g, " "));
+  const present = [",", ";", "\t"].filter((separator) => header.includes(separator));
+  const namesProduct = (separator: string) =>
+    Object.keys(columnIndexes(header.split(separator), { ...PRODUCT_COLUMN_NAMES, ...BARE_VARIANT })).length > 0;
+  return present.find(namesProduct) ?? present[0] ?? ",";
 }
 
 /**
@@ -180,6 +186,12 @@ export const PRODUCT_COLUMN_NAMES = {
   sku: ["sku"],
 } as const;
 
+/** A column that holds variant IDs in some files and a size or color in others. */
+const BARE_VARIANT = { bareVariant: ["variant"] } as const;
+
+/** Shopify variant IDs are long; sizes such as 10 or 42 are not. */
+const LONG_ID = /^\d{8,20}$/;
+
 export type ProductRef = {
   /** The row's line number in the file, counting the header as 1. */
   line: number;
@@ -195,10 +207,16 @@ export function parseWholeNumber(text: string, min: number, max: number): number
   return value >= min && value <= max ? value : null;
 }
 
-/** A unit cost such as 12.50, with at most 4 decimals and up to `max`, else null. */
+/**
+ * A unit cost such as 12.50 or 12,50, with at most 4 decimals. A comma before
+ * exactly three digits is refused: 1,234 is 1.234 to some and 1234 to others.
+ */
+const UNIT_COST = /^\d{1,6}(?:\.\d{1,4}|,\d{1,2}|,\d{4})?$/;
+
+/** A cell's unit cost up to `max`, or null when it is not one. */
 export function parseUnitCost(text: string, max: Prisma.Decimal.Value): Prisma.Decimal | null {
-  if (!/^\d{1,6}(?:\.\d{1,4})?$/.test(text)) return null;
-  const value = new Prisma.Decimal(text);
+  if (!UNIT_COST.test(text)) return null;
+  const value = new Prisma.Decimal(text.replace(",", "."));
   return value.greaterThan(max) ? null : value;
 }
 
@@ -220,15 +238,15 @@ export function readProductRows<Column extends string, Rest>(
   const columns = columnIndexes(header, names) as Partial<
     Record<Column | keyof typeof PRODUCT_COLUMN_NAMES, number>
   >;
-  if (
-    columns.variant === undefined &&
-    columns.barcode === undefined &&
-    columns.sku === undefined
-  ) {
-    // A column named just "Variant" usually holds a size or color, so it is
-    // only read as an ID when nothing else says which product a row is for.
-    columns.variant = columnIndexes(header, { variant: ["variant"] }).variant;
-    if (columns.variant === undefined) {
+  if (columns.variant === undefined) {
+    // A column named just "Variant" usually holds a size or color. It is read
+    // as an ID when it holds nothing else, or when nothing else says which
+    // product a row is for.
+    const { bareVariant } = columnIndexes(header, BARE_VARIANT);
+    const otherwiseNamed = columns.barcode !== undefined || columns.sku !== undefined;
+    if (bareVariant !== undefined && (!otherwiseNamed || holdsVariantIds(body, bareVariant))) {
+      columns.variant = bareVariant;
+    } else if (!otherwiseNamed) {
       throw invalidInput("The file needs a SKU, Barcode or Variant ID column.");
     }
   }
@@ -256,6 +274,11 @@ export function readProductRows<Column extends string, Rest>(
     rows.push({ ...ref, ...rest });
   });
   return { rows, problems, columns };
+}
+
+function holdsVariantIds(body: readonly string[][], column: number): boolean {
+  const values = body.map((record) => (record[column] ?? "").trim()).filter((value) => value !== "");
+  return values.length > 0 && values.every((value) => LONG_ID.test(value) || isVariantGid(value));
 }
 
 function variantGidFrom(value: string): string | null {

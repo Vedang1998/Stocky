@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   columnIndexes,
   parseCsvRecords,
+  parseUnitCost,
   PRODUCT_COLUMN_NAMES,
   readCsvRecords,
   readProductRef,
@@ -33,6 +34,26 @@ describe("purchasing CSV imports", () => {
     expect(readCsvRecords("SKU\nA;1\n")).toEqual([["SKU"], ["A;1"]]);
   });
 
+  it("picks the separator that sets a product column apart, whatever another column is called (R335-2)", () => {
+    const header = (csv: string) => readCsvRecords(csv)[0];
+    expect(header("SKU;Quantity;Cost (1,5 kg)\nA;1;2\n")).toEqual(["SKU", "Quantity", "Cost (1,5 kg)"]);
+    expect(header("Notes, internal\tVariant\nx\t1\n")).toEqual(["Notes, internal", "Variant"]);
+    expect(header('"SKU";"Cost, net"\nA;1\n')).toEqual(["SKU", "Cost, net"]);
+    expect(header("SKU,Notes;more\nA,x\n")).toEqual(["SKU", "Notes;more"]);
+    expect(header("\uFEFFSKU;Size, EU\nA;1\n")).toEqual(["SKU", "Size, EU"]);
+    // Without a product column in sight, the comma comes first.
+    expect(header("Name,Notes;more\nA,x\n")).toEqual(["Name", "Notes;more"]);
+  });
+
+  it("reads a cost with a decimal comma, and refuses one that could be thousands (R335-5)", () => {
+    const cost = (text: string) => parseUnitCost(text, 99_999)?.toString() ?? null;
+    expect(["12.50", "12,50", "12,5", "0,1234", "7"].map(cost)).toEqual(["12.5", "12.5", "12.5", "0.1234", "7"]);
+    for (const text of ["1,234", "1.234,50", "1,234.50", "1,2,3", ",50", "12,", "12,34567", "-1,50"]) {
+      expect(cost(text)).toBeNull();
+    }
+    expect(cost("1.234")).toBe("1.234");
+  });
+
   it("refuses a file saved in an older encoding instead of importing broken letters", () => {
     // "Café" as Windows-1252 writes it.
     const bytes = new Uint8Array([...new TextEncoder().encode("SKU,Notes\nA,Caf"), 0xe9]);
@@ -58,6 +79,23 @@ describe("purchasing CSV imports", () => {
       { variantGid: gid },
     ]);
     expect(read("Variant\n201\n").rows).toMatchObject([{ variantGid: gid }]);
+  });
+
+  it("takes a Variant column of Shopify IDs for the product beside a SKU column (R335-3)", () => {
+    const read = (csv: string) =>
+      readProductRows(readCsvRecords(csv), PRODUCT_COLUMN_NAMES, () => ({})).rows;
+    const id = "44556677889900";
+    const gid = `gid://shopify/ProductVariant/${id}`;
+    expect(read(`SKU,Variant\nW-1,${id}\n,${gid}\n`)).toMatchObject([
+      { variantGid: gid },
+      { variantGid: gid },
+    ]);
+    // One size among them, or none filled in: the SKU says which product.
+    expect(read(`SKU,Variant\nW-1,${id}\nW-2,42\n`)).toMatchObject([
+      { variantGid: null, sku: "W-1" },
+      { variantGid: null, sku: "W-2" },
+    ]);
+    expect(read("SKU,Variant\nW-1,\n")).toMatchObject([{ variantGid: null, sku: "W-1" }]);
   });
 
   it("finds columns by any accepted header name, ignoring case and spacing", () => {

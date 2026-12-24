@@ -63,11 +63,10 @@ function parseRows(records: string[][]): {
     }
     const costText = cell("unitCost");
     if (costText === null) return { quantity, unitCost: null };
-    if (!/^\d{1,6}(?:\.\d{1,4})?$/.test(costText)) {
+    const unitCost = parseUnitCost(costText, MAX_LINE_UNIT_COST);
+    if (unitCost === null) {
       return `Row ${line}: the unit cost must be a number such as 12.50, with at most 4 decimals.`;
     }
-    const unitCost = parseUnitCost(costText, MAX_LINE_UNIT_COST);
-    if (unitCost === null) return `Row ${line}: the unit cost is too large.`;
     return { quantity, unitCost };
   });
 }
