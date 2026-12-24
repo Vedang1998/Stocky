@@ -185,7 +185,7 @@ Reports turn your sales, stock, purchasing and stocktake records into tables you
 
 ### Supplier performance
 
-**What it shows.** Per supplier: spend, fill rate, days to receive, on-time share and orders overdue now.
+**What it shows.** Per supplier: value ordered, fill rate, days to receive, on-time share and orders overdue now.
 **How it's worked out.** Fill rate = units received ÷ units ordered, so far. Days to receive averages the whole days from creating a fully received order to receiving it. On time = the share of fully received orders with an expected date that arrived on or before it.
 **When to use it.** To compare suppliers.
 

@@ -945,7 +945,7 @@ const REPORTS: readonly RegisteredReport[] = [
     id: "suppliers",
     title: "Supplier performance",
     description:
-      "For each supplier: spend, fill rate, days to receive, on-time deliveries and orders overdue now.",
+      "For each supplier: value ordered, fill rate, days to receive, on-time deliveries and orders overdue now.",
     group: "Purchasing and suppliers",
     usesDateRange: true,
     // Delivery performance needs more than a month of orders to mean much.
