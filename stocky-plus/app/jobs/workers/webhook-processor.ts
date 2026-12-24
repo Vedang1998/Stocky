@@ -1200,6 +1200,7 @@ export async function processCronJob(job: Job, token?: string) {
                       writerConfig.effectiveCanonicalIdentitiesPerTransaction,
                     configuredWorstCaseConcurrentCanonicalTransactions:
                       writerConfig.configuredWorstCaseConcurrentCanonicalTransactions,
+                    signal: lease.signal,
                   })
                 : await runOrderFactsReconcileJob({
                     authority: ctx.tenant,

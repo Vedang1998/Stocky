@@ -27,6 +27,7 @@ import {
   runInventoryStateReconcileStep,
 } from "../../jobs/workers/catalog-facts/catalog-sync";
 import {
+  runOrderFactsHistoryJob,
   runOrderFactsReconcileJob,
   runOrderFactsSyncJob,
 } from "../../jobs/workers/order-facts/sync-jobs";
@@ -74,6 +75,7 @@ vi.mock("../../jobs/workers/catalog-facts/catalog-sync", async (original) => ({
 vi.mock("../../jobs/workers/order-facts/sync-jobs", () => ({
   runOrderFactsSyncJob: vi.fn(),
   runOrderFactsReconcileJob: vi.fn(),
+  runOrderFactsHistoryJob: vi.fn(),
 }));
 
 /** The jobs whose worker can lose them in the middle of a step. */
@@ -82,6 +84,7 @@ const LONG_STEPS = {
   "inventory-state-reconcile": runInventoryStateReconcileStep,
   "order-facts-sync": runOrderFactsSyncJob,
   "order-facts-reconcile": runOrderFactsReconcileJob,
+  "order-facts-history": runOrderFactsHistoryJob,
 };
 type LongJobType = keyof typeof LONG_STEPS;
 

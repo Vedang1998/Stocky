@@ -131,6 +131,7 @@ export function runOrderFactsHistoryJob(input: {
   correlationId: string;
   requestedCanonicalIdentitiesPerTransaction?: number;
   configuredWorstCaseConcurrentCanonicalTransactions?: number;
+  signal?: AbortSignal;
 }): Promise<OrderFactsJobStepResult> {
   const { authority, ...job } = input;
   return runOrderHistoryStep({
