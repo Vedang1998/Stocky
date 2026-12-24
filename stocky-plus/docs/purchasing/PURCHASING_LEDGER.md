@@ -275,9 +275,11 @@ Lines can be imported into an order whose lines are editable from a CSV file
 Quantity column and a Variant ID, Barcode or SKU column (looked up in that
 order, exact match, live variants of this shop only), with an optional Unit
 cost. A column named only "Variant" counts as the ID when the file has no SKU
-or Barcode column. The file is at most 1 MB and 1,000 rows, saved as UTF-8,
+or Barcode column, or when it holds nothing but Shopify variant IDs. The file is at most 1 MB and 1,000 rows, saved as UTF-8,
 with columns separated by commas, semicolons or tabs (its header line decides).
-Costs use a decimal point. The supplier price list and purchase orders imports
+Costs use a decimal point or a decimal comma. `1,234` is refused, since it can
+mean 1.234 or 1234; so is `1.234` in a file with semicolons or with a decimal
+comma in another cost. The supplier price list and purchase orders imports
 read files the same way. Every row is checked first;
 if any row is malformed, unknown or matches several products, nothing is added
 and the first ten problems are listed by row. Rows go through
