@@ -38,6 +38,8 @@ export async function renderRoute(
   Component: ComponentType,
   loaderData: unknown,
   actionData?: unknown,
+  /** The page's query string, for a component that reads it. */
+  search = "",
 ): Promise<string> {
   const handler = createStaticHandler([
     {
@@ -48,10 +50,11 @@ export async function renderRoute(
       action: () => structuredClone(actionData),
     },
   ]);
+  const url = `https://app.example.test/${search}`;
   const request =
     actionData === undefined
-      ? new Request("https://app.example.test/")
-      : new Request("https://app.example.test/", {
+      ? new Request(url)
+      : new Request(url, {
           method: "POST",
           body: new URLSearchParams(),
         });

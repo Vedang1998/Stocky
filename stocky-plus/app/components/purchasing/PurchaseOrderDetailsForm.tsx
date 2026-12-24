@@ -1,8 +1,9 @@
 import { useState } from "react";
-import { formatDay } from "../../lib/purchasing/display";
+import { destinationName, formatDay } from "../../lib/purchasing/display";
 import type { FieldErrors } from "../../lib/purchasing/form-input";
 import { submitOnEnter } from "../../lib/submit-on-enter";
 import { SaveBarForm } from "../SaveBarForm";
+import type { PurchasingActionResult } from "../../services/purchasing/action-result.server";
 import type { PurchaseOrderView } from "../../services/purchasing/purchase-order-view.server";
 
 type HeaderKey = keyof PurchaseOrderView["header"];
@@ -53,13 +54,6 @@ const LONG_TEXT_FIELDS: Array<{
     details: "Never shown to the supplier.",
   },
 ];
-
-function destinationName(order: PurchaseOrderView): string {
-  if (!order.location) return "A location that is no longer in Shopify";
-  return order.location.isActive
-    ? order.location.name
-    : `${order.location.name} (inactive)`;
-}
 
 function ReadOnlyDetails({ order }: { order: PurchaseOrderView }) {
   const entries: Array<[string, string]> = [
@@ -225,6 +219,62 @@ export function PurchaseOrderDetailsForm({
           </s-stack>
         </s-stack>
       </SaveBarForm>
+    </s-section>
+  );
+}
+
+/**
+ * The details as a summary that opens into the form. The form works on the
+ * order as it was when opened, so a refused save keeps what was typed and the
+ * version it was typed on, whatever someone else changed meanwhile. A saved
+ * change closes it, and so does any other change to the order.
+ */
+export function PurchaseOrderDetailsPanel({
+  order,
+  result,
+  ...form
+}: {
+  order: PurchaseOrderView;
+  shopCurrency: string | null;
+  fieldErrors: FieldErrors;
+  /** The page's last action result. */
+  result: PurchasingActionResult | undefined;
+}) {
+  const { editHeader } = order.permissions;
+  const saved = result?.intent === "saveDetails" && result.ok;
+  const failed = result?.intent === "saveDetails" && !result.ok;
+  const [opened, setOpened] = useState(failed ? order : null);
+  // Some details are not part of the version, so a save is known by its result.
+  const [seenResult, setSeenResult] = useState(result);
+  if (result !== seenResult) {
+    setSeenResult(result);
+    if (saved) setOpened(null);
+  }
+  if (editHeader && opened && (failed || opened.version === order.version)) {
+    return (
+      <>
+        <PurchaseOrderDetailsForm
+          key={opened.version}
+          {...form}
+          order={opened}
+          failed={failed}
+          editedVersion={opened.version}
+          onDiscard={() => setOpened(order)}
+        />
+        <s-button variant="tertiary" onClick={() => setOpened(null)}>
+          Close without saving
+        </s-button>
+      </>
+    );
+  }
+  return (
+    <s-section heading="Details">
+      <s-stack direction="block" gap="base">
+        <ReadOnlyDetails order={order} />
+        {editHeader && (
+          <s-button onClick={() => setOpened(order)}>Edit details</s-button>
+        )}
+      </s-stack>
     </s-section>
   );
 }

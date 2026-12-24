@@ -35,6 +35,7 @@ export function ReceiptsSection({
   confirmReverseId,
   timeZone,
   receivingEnabled,
+  pageHref,
 }: {
   order: PurchaseOrderView;
   receipts: ReceiptView[];
@@ -42,6 +43,7 @@ export function ReceiptsSection({
   confirmReverseId: string | null;
   timeZone: string | null;
   receivingEnabled: boolean;
+  pageHref: string;
 }) {
   const { receivingDenial } = order.permissions;
   const lineNames = new Map(order.lines.map((line) => [line.id, line.name]));
@@ -179,7 +181,7 @@ export function ReceiptsSection({
                                 Reverse receipt
                               </s-button>
                               <s-button
-                                href={`/app/purchase-orders/${order.id}`}
+                                href={pageHref}
                                 variant="tertiary"
                               >
                                 Keep it
@@ -189,7 +191,7 @@ export function ReceiptsSection({
                         </Form>
                       ) : (
                         <s-button
-                          href={`/app/purchase-orders/${order.id}?confirm=${encodeURIComponent(`reverse:${receipt.id}`)}`}
+                          href={`${pageHref}?confirm=${encodeURIComponent(`reverse:${receipt.id}`)}`}
                           tone="critical"
                           variant="secondary"
                         >

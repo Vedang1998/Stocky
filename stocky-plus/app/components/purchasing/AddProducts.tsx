@@ -17,12 +17,13 @@ export type ProductSearch = {
 };
 
 export function AddProducts({
-  purchaseOrderId,
+  pageHref,
   version,
   currency,
   search,
 }: {
-  purchaseOrderId: string;
+  /** The page this section is on, without a search. */
+  pageHref: string;
   version: number;
   currency: string;
   search: ProductSearch;
@@ -120,7 +121,7 @@ export function AddProducts({
           </s-text>
         )}
         {search.query && (
-          <s-link href={`/app/purchase-orders/${purchaseOrderId}`}>
+          <s-link href={pageHref}>
             Clear search
           </s-link>
         )}

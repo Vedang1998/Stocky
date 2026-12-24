@@ -129,6 +129,18 @@ export async function loadStockLevels(
 }
 
 /**
+ * Adds one location's quantity to a running total. One unsynced location
+ * makes the total unknown: a partial sum would understate stock.
+ */
+export function addQuantity(
+  total: number | null | undefined,
+  value: number | null,
+): number | null {
+  if (total === null || value == null) return null;
+  return (total ?? 0) + value;
+}
+
+/**
  * Orders Shopify no longer reports. Their line facts stay LIVE, so anything
  * read from lines alone has to leave them out. Shopify only lets a merchant
  * delete cancelled, archived or test orders, which keeps this list short.
