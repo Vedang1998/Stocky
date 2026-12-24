@@ -50,6 +50,8 @@ import {
   completeVariantData,
 } from "../../../../scripts/tenant-enforcement/tests/pr5-f3-test-helpers";
 import {
+  DELETED_IN_SHOPIFY,
+  LIVE_IN_SHOPIFY,
   requireRuntimeUrl,
   resetAndEnforce,
   seedActivePlans,
@@ -993,14 +995,9 @@ describe("purchasing ledger", () => {
       const { id } = await draft(await acme(), [{ variantGid: GADGET, quantity: 5 }]);
       const line = (await loadPurchaseOrder(dbA, id)).lineItems[0]!;
       expect([line.unitCost.toFixed(2), line.manualCostOverride]).toEqual(["4.00", false]);
-      const setDeleted = (data: Record<string, unknown>) =>
+      const setProduct = (data: typeof DELETED_IN_SHOPIFY | typeof LIVE_IN_SHOPIFY) =>
         migrationPrisma.shopifyVariantFact.updateMany({ where: { shopifyGid: GADGET }, data });
-      await setDeleted({
-        existenceState: "ABSENT",
-        existenceKind: "ABSENT_CONFIRMED_QUERY",
-        deletedAt: new Date("2026-11-09T00:00:00.000Z"),
-        deletionSource: "CONFIRMED_QUERY",
-      });
+      await setProduct(DELETED_IN_SHOPIFY);
 
       try {
         await updatePurchaseOrderLine(dbA, STAFF, id, await versionOf(id), line.id, {
@@ -1011,12 +1008,7 @@ describe("purchasing ledger", () => {
           note: null,
         });
       } finally {
-        await setDeleted({
-          existenceState: "LIVE",
-          existenceKind: "LIVE_REFETCH",
-          deletedAt: null,
-          deletionSource: null,
-        });
+        await setProduct(LIVE_IN_SHOPIFY);
       }
 
       const after = (await loadPurchaseOrder(dbA, id)).lineItems[0]!;

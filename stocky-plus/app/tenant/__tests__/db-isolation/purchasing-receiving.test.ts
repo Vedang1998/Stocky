@@ -60,6 +60,8 @@ import {
 import { issueTenantAuthority } from "../../authority.server";
 import { createTenantDb, type TenantDb } from "../../tenant-db.server";
 import {
+  DELETED_IN_SHOPIFY,
+  LIVE_IN_SHOPIFY,
   requireRuntimeUrl,
   resetAndEnforce,
   seedTwoShops,
@@ -812,18 +814,6 @@ describe("purchase-order receiving", () => {
   });
 
   describe("after something changed in Shopify since the order was placed", () => {
-    const deleted = {
-      existenceState: "ABSENT",
-      existenceKind: "ABSENT_CONFIRMED_QUERY",
-      deletedAt: new Date("2026-11-09T00:00:00.000Z"),
-      deletionSource: "CONFIRMED_QUERY",
-    } as const;
-    const live = {
-      existenceState: "LIVE",
-      existenceKind: "LIVE_REFETCH",
-      deletedAt: null,
-      deletionSource: null,
-    } as const;
     const setCodes = (shopifyGid: string, sku: string | null, barcode: string | null) =>
       prisma.shopifyVariantFact.updateMany({ where: { shopifyGid }, data: { sku, barcode } });
     const scan = async (purchaseOrderId: string, code: string) =>
@@ -833,10 +823,10 @@ describe("purchase-order receiving", () => {
     afterEach(async () => {
       await setCodes(BLUE, null, null);
       await setCodes(RED, null, null);
-      await prisma.shopifyVariantFact.updateMany({ where: { shopifyGid: RED }, data: live });
+      await prisma.shopifyVariantFact.updateMany({ where: { shopifyGid: RED }, data: LIVE_IN_SHOPIFY });
       await prisma.shopifyLocationFact.updateMany({
         where: { shopifyGid: WAREHOUSE },
-        data: live,
+        data: LIVE_IN_SHOPIFY,
       });
     });
 
@@ -866,7 +856,7 @@ describe("purchase-order receiving", () => {
       await setCodes(RED, "RED-1", "5010002");
       const po = await orderedPo();
 
-      await prisma.shopifyVariantFact.updateMany({ where: { shopifyGid: RED }, data: deleted });
+      await prisma.shopifyVariantFact.updateMany({ where: { shopifyGid: RED }, data: DELETED_IN_SHOPIFY });
 
       const { lines } = await getReceivingWorksheet(dbA, po.id);
       expect(lines.find((line) => line.lineItemId === po.lineId(RED))).toMatchObject({
@@ -883,7 +873,7 @@ describe("purchase-order receiving", () => {
       ],
       [
         "deleted",
-        deleted,
+        DELETED_IN_SHOPIFY,
         "The destination of this purchase order is not among the locations ProPo has from Shopify, so nothing was received. If the location is new, sync the catalog and try again. If it was deleted,",
       ],
     ])("names a way out when the location was %s", async (_, change, reason) => {
@@ -897,7 +887,7 @@ describe("purchase-order receiving", () => {
         `${reason} change where this order is delivered.`,
       );
 
-      await setLocation({ ...live, isActive: true });
+      await setLocation({ ...LIVE_IN_SHOPIFY, isActive: true });
       await deliver();
       await setLocation(change);
       expect((await purchasingError(deliver())).message).toBe(

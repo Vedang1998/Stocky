@@ -1520,11 +1520,13 @@ export async function getReceivingWorksheet(
   purchaseOrderId: string,
 ): Promise<ReceivingWorksheet> {
   const po = await loadPurchaseOrder(db, purchaseOrderId);
-  const { pending, rejected } = await receiptQuantitiesByLine(db, po.id);
-  const currentCodes = await findCurrentCodes(
-    db,
-    po.lineItems.map((line) => line.shopifyVariantId),
-  );
+  const [{ pending, rejected }, currentCodes] = await Promise.all([
+    receiptQuantitiesByLine(db, po.id),
+    findCurrentCodes(
+      db,
+      po.lineItems.map((line) => line.shopifyVariantId),
+    ),
+  ]);
 
   return {
     purchaseOrderId: po.id,

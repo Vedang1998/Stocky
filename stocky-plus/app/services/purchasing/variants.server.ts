@@ -236,7 +236,11 @@ export async function resolveVariants(
   return resolved;
 }
 
-/** SKU and barcode as Shopify has them now, keyed by variant GID. Variants no longer in the catalog are absent. */
+/**
+ * SKU and barcode as Shopify has them now, keyed by variant GID. Variants no
+ * longer in the catalog are absent. Lighter than `resolveVariants`, which also
+ * loads each variant's product and inventory item.
+ */
 export async function findCurrentCodes(
   db: TenantDb,
   variantGids: readonly string[],
