@@ -16,6 +16,7 @@ import {
   resolveEntitlements,
   snapshotAllowsChanges,
   snapshotHasEnded,
+  snapshotPlanUnrecognized,
   type EntitlementSnapshot,
   type ShopEntitlements,
 } from "./entitlements";
@@ -24,7 +25,10 @@ import {
   findPlanLimitStatus,
 } from "./plan-limits.server";
 import { findSelfServePlan, type CapabilityKey } from "./plans";
-import { subscriptionSourceFor } from "./subscription-source.server";
+import {
+  noPlanAnswerIsTrusted,
+  subscriptionSourceFor,
+} from "./subscription-source.server";
 
 export {
   hasCapability,
@@ -213,6 +217,24 @@ export async function shopHadPlan(db: TenantDb): Promise<boolean> {
     select: { hadPlan: true },
   });
   return settings?.hadPlan ?? false;
+}
+
+/**
+ * Whether Home may say "Your ProPo plan has ended": the shop had a plan and
+ * Shopify's own record now shows none. An inactive snapshot alone does not say
+ * so (R219-6). It is also what an active subscription outside the catalog
+ * leaves, and a "no plan" answer from a source that may not list the
+ * subscription.
+ */
+export async function planHasLapsed(
+  db: TenantDb,
+  settings: EntitlementSnapshot | null,
+): Promise<boolean> {
+  if (!settings || settings.subscriptionActive) return false;
+  if (snapshotPlanUnrecognized(settings) || !noPlanAnswerIsTrusted()) {
+    return false;
+  }
+  return shopHadPlan(db);
 }
 
 async function readSnapshot(

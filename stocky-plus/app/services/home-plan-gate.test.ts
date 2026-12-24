@@ -158,6 +158,7 @@ describe("Home page plan gate (SEC-18)", () => {
 
   afterEach(() => {
     vi.useRealTimers();
+    vi.unstubAllEnvs();
   });
 
   it.each([
@@ -713,10 +714,17 @@ describe("Home page plan gate (SEC-18)", () => {
   });
 
   it("opens on Home with a plan-ended banner for a shop that had a plan (owner decision 2026-12-22)", async () => {
-    const render = async (hadPlan: boolean) => {
+    // Only Shopify's own record can say that a plan is over (R219-6).
+    vi.stubEnv("SHOPIFY_PARTNER_ORG_ID", "1234");
+    vi.stubEnv("SHOPIFY_PARTNER_API_ACCESS_TOKEN", "fixture");
+    vi.stubEnv("SHOPIFY_APP_GID", "gid://shopify/App/1");
+    const render = async (
+      hadPlan: boolean,
+      subscriptionPlan: string | null = null,
+    ) => {
       db.shopSettings.findUnique.mockResolvedValue({
         subscriptionActive: false,
-        subscriptionPlan: null,
+        subscriptionPlan,
         subscriptionEndsAt: null,
         trialEndsAt: null,
         hadPlan,
@@ -732,6 +740,22 @@ describe("Home page plan gate (SEC-18)", () => {
       "Your ProPo records can still be viewed and exported.",
     );
     expect(await render(false)).not.toContain("Your ProPo plan has ended");
+
+    // Still subscribed, to a plan the catalog does not know (R219-6).
+    const unknown = await render(true, "legacy-gold");
+    expect(unknown).not.toContain("has ended");
+    expect(unknown).toContain('heading="Subscription not recognized"');
+    expect(unknown).not.toContain("No active plan.");
+    expect(unknown).not.toContain("legacy-gold");
+
+    vi.stubEnv("SHOPIFY_PARTNER_API_ACCESS_TOKEN", "");
+    vi.stubEnv("SHOPIFY_PARTNER_ORG_ID", "");
+    vi.stubEnv("SHOPIFY_APP_GID", "");
+    const unsure = await render(true);
+    expect(unsure).not.toContain("has ended");
+    expect(unsure).toContain(
+      'heading="An active ProPo plan is needed to make changes"',
+    );
   });
 
   describe("trial-end reminder", () => {

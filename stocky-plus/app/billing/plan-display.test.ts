@@ -271,6 +271,16 @@ describe("planSummary", () => {
     expect(text).not.toMatch(/free/i);
   });
 
+  it("does not call a subscription the catalog does not know no plan (R219-6)", () => {
+    expect(
+      planSummary({
+        subscriptionActive: false,
+        subscriptionPlan: "legacy-gold",
+        subscriptionEndsAt: null,
+      }),
+    ).toBe("This store's subscription does not match a current ProPo plan.");
+  });
+
   it("says when a plan set to end with its billing period has passed that end", () => {
     const settings = {
       subscriptionActive: true,
