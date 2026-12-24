@@ -43,7 +43,9 @@ import {
 import { listLocations, type DestinationLocation } from "./locations.server";
 import {
   effectiveCharges,
+  internalHeaderToken,
   lifecycleStateOf,
+  lineNoteToken,
   loadPurchaseOrder,
   remainingQuantity,
   totalsFor,
@@ -83,6 +85,8 @@ export type PurchaseOrderLineView = {
   discountPercentInput: string;
   taxRatePercentInput: string;
   note: string | null;
+  /** Stands for the note; the line editor posts it back. */
+  shownNote: string;
   netAmount: string;
   taxAmount: string;
   landedUnitCost: string;
@@ -119,6 +123,8 @@ export type PurchaseOrderView = {
   status: PurchaseOrderStatus;
   archived: boolean;
   version: number;
+  /** Stands for the details no version covers; the details form posts it back. */
+  shownInternal: string;
   /** The document version the supplier was last sent; null when never sent. */
   sentVersion: number | null;
   sentAt: Date | null;
@@ -320,6 +326,7 @@ export async function getPurchaseOrderView(
       discountPercentInput: toInputString(line.discountPercent),
       taxRatePercentInput: toInputString(line.taxRatePercent),
       note: line.note,
+      shownNote: lineNoteToken(line),
       netAmount: toFixed(cost.netAmount),
       taxAmount: toFixed(cost.taxAmount),
       landedUnitCost: toFixed(cost.landedUnitCost, UNIT_COST_SCALE),
@@ -359,6 +366,7 @@ export async function getPurchaseOrderView(
     status: po.status,
     archived: state.archived,
     version: po.version,
+    shownInternal: internalHeaderToken(po),
     sentVersion: po.sentVersion,
     sentAt: po.sentAt,
     supplier: {

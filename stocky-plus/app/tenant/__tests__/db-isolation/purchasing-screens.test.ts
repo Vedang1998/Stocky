@@ -46,6 +46,7 @@ import {
   runPurchaseOrderIntent,
 } from "../../../services/purchasing/purchase-order-actions.server";
 import {
+  internalHeaderToken,
   loadPurchaseOrder,
   STALE_VERSION_MESSAGE,
 } from "../../../services/purchasing/purchase-order-records.server";
@@ -589,6 +590,105 @@ describe("purchase-order pages", () => {
       expect((await current(po.id)).status).toBe("DRAFT");
     });
 
+    describe("two people editing the same order (issue 417)", () => {
+      /** The details form as the page renders it now, with these fields typed over. */
+      const detailsForm = async (id: string) => {
+        const view = await getPurchaseOrderView(dbA, id);
+        const shown = {
+          intent: "saveDetails",
+          version: String(view.version),
+          shownInternal: view.shownInternal,
+          currency: view.currency,
+          exchangeRate: view.exchangeRateInput,
+          ...Object.fromEntries(Object.entries(view.header).map(([name, value]) => [name, value ?? ""])),
+        };
+        return (typed: Record<string, string>) => submit(id, { ...shown, ...typed });
+      };
+      const internalDetails = async (id: string) => {
+        const { header, exchangeRateInput } = await getPurchaseOrderView(dbA, id);
+        return { ...header, exchangeRate: exchangeRateInput };
+      };
+
+      it.each([
+        ["supplierOrderNumber", "SO-1"],
+        ["invoiceNumber", "INV-1"],
+        ["invoiceOn", "2026-11-12"],
+        ["paymentDueOn", "2026-12-12"],
+        ["exchangeRate", "1.25"],
+        ["notes", "Call before delivery"],
+      ])("refuses details from an older copy instead of wiping %s", async (field, value) => {
+        const { id } = await purchaseOrder();
+        const first = await detailsForm(id);
+        const second = await detailsForm(id);
+        const other: Record<string, string> = field === "notes" ? { invoiceNumber: "INV-2" } : { notes: "Second editor" };
+        succeeded(await first({ [field]: value }));
+
+        expect(failed(await second(other)).error).toBe(STALE_VERSION_MESSAGE);
+        // A detail that is printed on the order is no way around it.
+        expect(failed(await second({ paymentTerms: "Net 45" })).error).toBe(STALE_VERSION_MESSAGE);
+        expect(await internalDetails(id)).toMatchObject({ [field]: value, paymentTerms: null });
+
+        succeeded(await (await detailsForm(id))(other));
+        expect(await internalDetails(id)).toMatchObject({ [field]: value, ...other });
+      });
+
+      it("refuses two different values for the same detail, and clearing one from an older copy", async () => {
+        const { id } = await purchaseOrder();
+        succeeded(await (await detailsForm(id))({ invoiceNumber: "INV-1" }));
+        const first = await detailsForm(id);
+        const second = await detailsForm(id);
+        succeeded(await first({ invoiceNumber: "INV-2" }));
+
+        expect(failed(await second({ invoiceNumber: "INV-3" })).error).toBe(STALE_VERSION_MESSAGE);
+        expect(failed(await second({ invoiceNumber: "" })).error).toBe(STALE_VERSION_MESSAGE);
+        expect(await internalDetails(id)).toMatchObject({ invoiceNumber: "INV-2" });
+      });
+
+      it("refuses a page opened before the form posted what it showed, once there is something to lose", async () => {
+        const { id, version } = await purchaseOrder();
+        const oldPage = (typed: Record<string, string>) => submit(id, { intent: "saveDetails", version, ...typed });
+        succeeded(await oldPage({ invoiceNumber: "INV-1" }));
+
+        expect(failed(await oldPage({ notes: "Late" })).error).toBe(STALE_VERSION_MESSAGE);
+        expect(await internalDetails(id)).toMatchObject({ invoiceNumber: "INV-1", notes: null });
+      });
+
+      it("takes the same save twice, as from a double click", async () => {
+        const { id } = await purchaseOrder();
+        const save = await detailsForm(id);
+        succeeded(await save({ invoiceNumber: "INV-1" }));
+        succeeded(await save({ invoiceNumber: "INV-1" }));
+      });
+
+      it("refuses a line from an older copy instead of wiping its note", async () => {
+        const { id } = await purchaseOrder();
+        const lineForm = async () => {
+          const view = await getPurchaseOrderView(dbA, id);
+          const line = view.lines[0]!;
+          const shown = {
+            intent: "saveLine",
+            version: String(view.version),
+            lineId: line.id,
+            shownNote: line.shownNote,
+            quantity: String(line.orderedQty),
+            unitCost: line.unitCostInput,
+            note: line.note ?? "",
+          };
+          return (typed: Record<string, string>) => submit(id, { ...shown, ...typed });
+        };
+        const first = await lineForm();
+        const second = await lineForm();
+        succeeded(await first({ note: "Blue ones only" }));
+
+        expect(failed(await second({ quantity: "9" })).error).toBe(STALE_VERSION_MESSAGE);
+        succeeded(await (await lineForm())({ quantity: "9" }));
+        expect((await getPurchaseOrderView(dbA, id)).lines[0]).toMatchObject({
+          note: "Blue ones only",
+          orderedQty: 9,
+        });
+      });
+    });
+
     it("refuses an intent the page does not have", async () => {
       const po = await purchaseOrder();
 
@@ -800,6 +900,7 @@ describe("purchase-order pages", () => {
         buyerName: po.buyerName,
         notes: po.notes,
         supplierNotes: po.supplierNotes,
+        shownInternal: internalHeaderToken(po),
       };
       await updatePurchaseOrderHeader(dbA, actor, id, po.version, { ...header, ...changes });
     };

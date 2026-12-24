@@ -91,6 +91,7 @@ const line = (
   discountPercentInput: "",
   taxRatePercentInput: "",
   note: null,
+  shownNote: "",
   netAmount: "25.00",
   taxAmount: "0.00",
   landedUnitCost: "2.5000",
@@ -114,6 +115,7 @@ const order = (
   status: "ORDERED",
   archived: false,
   version: 2,
+  shownInternal: "",
   sentVersion: null,
   sentAt: null,
   supplier: {

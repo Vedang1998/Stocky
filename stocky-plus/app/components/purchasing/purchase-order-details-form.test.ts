@@ -8,7 +8,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import type { PurchaseOrderView } from "../../services/purchasing/purchase-order-view.server";
 import {
-  editedVersion,
+  editedOrder,
   PurchaseOrderDetailsForm,
 } from "./PurchaseOrderDetailsForm";
 
@@ -23,27 +23,31 @@ vi.mock("react-router", async () => {
   };
 });
 
-describe("editedVersion", () => {
+describe("editedOrder", () => {
+  const opened = { version: 3 };
+  const reloaded = { version: 4 };
+
   it("follows the order while saves succeed", () => {
-    expect(editedVersion(3, 4, false)).toBe(4);
+    expect(editedOrder(opened, reloaded, false)).toBe(reloaded);
   });
 
-  it("holds the version the edits started from while the save is refused", () => {
+  it("holds the order the edits started from while the save is refused", () => {
     // Another tab saved (3 -> 4); this form's save was refused as stale.
-    expect(editedVersion(3, 4, true)).toBe(3);
+    expect(editedOrder(opened, reloaded, true)).toBe(opened);
   });
 
   it("follows the reloaded order after Discard releases the hold (R258-2)", () => {
-    // Discard moved the held version up to the order (3 -> 4); the refusal
-    // still stands, so the next save posts 4 and is not refused again.
-    expect(editedVersion(4, 4, true)).toBe(4);
+    // Discard moved the held order up to the reloaded one; the refusal still
+    // stands, so the next save posts 4 and is not refused again.
+    expect(editedOrder(reloaded, reloaded, true)).toBe(reloaded);
   });
 });
 
 describe("PurchaseOrderDetailsForm", () => {
-  it("submits the version the edits started from, not the reloaded one", () => {
+  it("posts back the version and the internal details it shows (issue 417)", () => {
     const order = {
-      version: 4,
+      version: 3,
+      shownInternal: "token-of-the-internal-details",
       currency: "USD",
       exchangeRateInput: null,
       locationGid: "gid://shopify/Location/1",
@@ -59,11 +63,12 @@ describe("PurchaseOrderDetailsForm", () => {
         shopCurrency: "USD",
         fieldErrors: {},
         failed: true,
-        editedVersion: 3,
       }),
     );
 
     expect(html).toContain('<input type="hidden" name="version" value="3"/>');
-    expect(html).not.toContain('name="version" value="4"');
+    expect(html).toContain(
+      '<input type="hidden" name="shownInternal" value="token-of-the-internal-details"/>',
+    );
   });
 });

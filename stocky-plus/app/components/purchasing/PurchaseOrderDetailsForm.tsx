@@ -96,16 +96,14 @@ export function PurchaseOrderDetailsForm({
   shopCurrency,
   fieldErrors,
   failed,
-  editedVersion,
   onDiscard,
 }: {
+  /** The order these edits started from (`useEditedOrder`). */
   order: PurchaseOrderView;
   shopCurrency: string | null;
   fieldErrors: FieldErrors;
   /** The server refused the last save of these details. */
   failed: boolean;
-  /** The order version these edits started from (`useEditedVersion`). */
-  editedVersion: number;
   /** The save bar's Discard: start over from the order as loaded. */
   onDiscard?: () => void;
 }) {
@@ -131,7 +129,8 @@ export function PurchaseOrderDetailsForm({
         onKeyDown={submitOnEnter}
       >
         <input type="hidden" name="intent" value="saveDetails" />
-        <input type="hidden" name="version" value={editedVersion} />
+        <input type="hidden" name="version" value={order.version} />
+        <input type="hidden" name="shownInternal" value={order.shownInternal} />
         <s-stack direction="block" gap="base">
           {editTerms ? (
             <s-stack direction="inline" gap="base">
@@ -230,30 +229,26 @@ export function PurchaseOrderDetailsForm({
 }
 
 /**
- * The order version the details form was opened on. It follows the order,
- * except after a refused save: a refusal because someone else changed the
- * order reloads the page data at a newer version, and following it would
- * remount the form and lose the merchant's unsaved edits with the save bar
- * (PR 258 store test, item 8b). The form keeps them and its old version, so
- * saving again is refused again, never applied over the other change.
- * Discard starts over from the order as loaded, so `release` moves the held
- * version up to it (R258-2).
+ * The order the details form was opened on. It follows the order, except
+ * after a refused save: a refusal because someone else changed the order
+ * reloads the page data, and following it would remount the form and lose the
+ * merchant's unsaved edits with the save bar (PR 258 store test, item 8b).
+ * The form keeps them and the order they started from, so saving again is
+ * refused again, never applied over the other change. Discard starts over
+ * from the order as loaded, so `release` moves the held order up to it
+ * (R258-2).
  */
-export function useEditedVersion(
-  version: number,
+export function useEditedOrder(
+  order: PurchaseOrderView,
   failed: boolean,
-): { version: number; release: () => void } {
-  const [held, setHeld] = useState(version);
-  const next = editedVersion(held, version, failed);
+): { order: PurchaseOrderView; release: () => void } {
+  const [held, setHeld] = useState(order);
+  const next = editedOrder(held, order, failed);
   if (next !== held) setHeld(next);
-  return { version: next, release: () => setHeld(version) };
+  return { order: next, release: () => setHeld(order) };
 }
 
-/** `useEditedVersion`'s rule: hold the version while the save is refused. */
-export function editedVersion(
-  held: number,
-  version: number,
-  failed: boolean,
-): number {
-  return failed ? held : version;
+/** `useEditedOrder`'s rule: hold the order while the save is refused. */
+export function editedOrder<Order>(held: Order, order: Order, failed: boolean): Order {
+  return failed ? held : order;
 }

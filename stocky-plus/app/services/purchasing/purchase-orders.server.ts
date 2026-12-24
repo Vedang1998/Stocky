@@ -54,13 +54,16 @@ import {
   assertNoReceiptInFlight,
   claimPurchaseOrder,
   headerEditBumpsVersion,
+  internalHeaderToken,
   lineEditBumpsVersion,
+  lineNoteToken,
   effectiveCharges,
   lifecycleStateOf,
   loadPurchaseOrder,
   persistAllocation,
   PURCHASE_ORDER_TRANSACTION,
   remainingQuantity,
+  staleOrder,
   type PurchaseOrderLineRecord,
   type PurchaseOrderRecord,
 } from "./purchase-order-records.server";
@@ -139,6 +142,8 @@ export type HeaderInput = {
   buyerName: string | null;
   notes: string | null;
   supplierNotes: string | null;
+  /** `internalHeaderToken` of the order the values were edited on. */
+  shownInternal?: string;
 };
 
 export type LineUpdateInput = {
@@ -148,6 +153,8 @@ export type LineUpdateInput = {
   discountPercent: Prisma.Decimal | null;
   taxRatePercent: Prisma.Decimal | null;
   note: string | null;
+  /** `lineNoteToken` of the line the note was edited on. */
+  shownNote?: string;
   /**
    * The editor showed the cost read-only (stock had been received), so the
    * posted cost is the figure it displayed, not one the merchant typed.
@@ -181,6 +188,7 @@ export function parsePurchaseOrderHeaderForm(form: FormReader): HeaderInput | nu
     buyerName: form.text("buyerName", { maxLength: 255, label: "Buyer" }),
     notes: form.text("notes", { maxLength: 4000, label: "Internal notes" }),
     supplierNotes: form.text("supplierNotes", { maxLength: 4000, label: "Notes to supplier" }),
+    shownInternal: form.raw("shownInternal") ?? undefined,
   };
   if (form.has("locationGid")) {
     const locationGid = form.text("locationGid", { required: true, maxLength: 256, label: "Destination" });
@@ -219,6 +227,7 @@ export function parseLineUpdateForm(form: FormReader): LineUpdateInput | null {
     discountPercent: form.percent("discountPercent", { label: "Discount" }),
     taxRatePercent: form.percent("taxRatePercent", { label: "Tax rate" }),
     note: form.text("note", { maxLength: 1000, label: "Line note" }),
+    shownNote: form.raw("shownNote") ?? undefined,
     costShownReadOnly: form.checkbox("costShownReadOnly"),
   };
   if (!form.ok || quantity === null) return null;
@@ -684,7 +693,7 @@ export async function updatePurchaseOrderHeader(
   if (input.currency !== undefined) assertCurrency(input.currency);
   if (input.exchangeRate !== undefined) assertExchangeRate(input.exchangeRate);
 
-  const { locationGid, ...rest } = input;
+  const { locationGid, shownInternal = "", ...rest } = input;
   const proposed: Record<string, unknown> = { ...rest };
   if (locationGid !== undefined) proposed.locationId = locationGid;
   // Read before the transaction: a shop still on its first sync is answered by Shopify.
@@ -701,6 +710,7 @@ export async function updatePurchaseOrderHeader(
     }
     const fields = Object.keys(changes);
     if (fields.length === 0) return;
+    if (shownInternal !== internalHeaderToken(po)) throw staleOrder();
 
     assertEditable(
       canEditHeader(state),
@@ -883,7 +893,10 @@ export async function updatePurchaseOrderLine(
     if (input.quantity !== line.orderedQty) data.orderedQty = input.quantity;
     if (!sameValue(line.discountPercent, input.discountPercent)) data.discountPercent = input.discountPercent;
     if (!sameValue(line.taxRatePercent, input.taxRatePercent)) data.taxRatePercent = input.taxRatePercent;
-    if ((line.note ?? null) !== input.note) data.note = input.note;
+    if ((line.note ?? null) !== input.note) {
+      if ((input.shownNote ?? "") !== lineNoteToken(line)) throw staleOrder();
+      data.note = input.note;
+    }
 
     // A posted cost equal to the current automatic cost is not an override, so
     // a line the merchant never priced keeps following supplier pricing. The

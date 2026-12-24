@@ -11,7 +11,7 @@ import { AddProducts } from "../components/purchasing/AddProducts";
 import { ChargesEditor } from "../components/purchasing/ChargesEditor";
 import {
   PurchaseOrderDetailsForm,
-  useEditedVersion,
+  useEditedOrder,
 } from "../components/purchasing/PurchaseOrderDetailsForm";
 import {
   PurchaseOrderLineEditor,
@@ -214,7 +214,7 @@ export default function PurchaseOrderDetail() {
   const errorsFor = (intent: string) =>
     failure?.intent === intent ? failure.fieldErrors : {};
   const detailsFailed = failure?.intent === "saveDetails";
-  const details = useEditedVersion(order.version, detailsFailed);
+  const details = useEditedOrder(order, detailsFailed);
 
   const editedLine = order.permissions.editLines
     ? order.lines.find((line) => line.id === editLineId)
@@ -428,12 +428,11 @@ export default function PurchaseOrderDetail() {
       />
 
       <PurchaseOrderDetailsForm
-        key={`details-${details.version}`}
-        order={order}
+        key={`details-${details.order.version}-${details.order.shownInternal}`}
+        order={details.order}
         shopCurrency={shopCurrency}
         fieldErrors={errorsFor("saveDetails")}
         failed={detailsFailed}
-        editedVersion={details.version}
         onDiscard={details.release}
       />
 

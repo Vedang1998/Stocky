@@ -142,6 +142,7 @@ export function PurchaseOrderLineEditor({
           <input type="hidden" name="intent" value="saveLine" />
           <input type="hidden" name="version" value={order.version} />
           <input type="hidden" name="lineId" value={line.id} />
+          <input type="hidden" name="shownNote" value={line.shownNote} />
           <s-stack direction="block" gap="base">
             <s-stack direction="inline" gap="base">
               <s-number-field
