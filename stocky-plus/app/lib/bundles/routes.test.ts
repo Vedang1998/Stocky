@@ -106,6 +106,32 @@ describe("bundles loader", () => {
     ]);
   });
 
+  it("leaves 'Default Title' off a product's only variant", async () => {
+    db.bomComponent.findMany.mockResolvedValue([
+      {
+        id: "c1",
+        bundleVariantId: "v-box",
+        componentVariantId: "v-part",
+        quantity: new Prisma.Decimal("1"),
+      },
+    ]);
+    db.shopifyVariantCache.findMany.mockResolvedValue([
+      { shopifyVariantId: "v-box", title: "Gift box — Default Title" },
+      { shopifyVariantId: "v-part", title: "Default Title" },
+    ]);
+    db.shopifyVariantFact.findMany.mockResolvedValue([
+      { shopifyGid: "v-box", displayName: "Gift box - Default Title" },
+      { shopifyGid: "v-part", displayName: null },
+    ]);
+
+    const data = await load();
+
+    expect(data.variants).toEqual([
+      { shopifyVariantId: "v-box", title: "Gift box" },
+      { shopifyVariantId: "v-part", title: "Default Title" },
+    ]);
+  });
+
   it("asks for no names at all when nothing is mapped yet", async () => {
     const data = await load();
     expect(data.variants).toEqual([]);

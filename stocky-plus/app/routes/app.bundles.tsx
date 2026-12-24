@@ -12,6 +12,7 @@ import { serializeDecimals } from "../lib/decimal-wire.server";
 import { requireAdminTenant } from "../tenant/require-admin-tenant.server";
 import { PlanRequiredBanner } from "../components/PlanRequiredBanner";
 import { VariantSearchPicker } from "../components/bundles/VariantSearchPicker";
+import { withoutDefaultTitle } from "../lib/variant-name";
 import { readPlanAccess } from "../services/inventory-writes/plan-access.server";
 
 type Component = {
@@ -52,7 +53,9 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   const fullNames = new Map(facts.map((f) => [f.shopifyGid, f.displayName]));
   const variants: Variant[] = cached.map((variant) => ({
     shopifyVariantId: variant.shopifyVariantId,
-    title: fullNames.get(variant.shopifyVariantId) || variant.title,
+    title: withoutDefaultTitle(
+      fullNames.get(variant.shopifyVariantId) || variant.title,
+    ),
   }));
   return { ...serializeDecimals({ components, variants }), planActive, planEnded, overLimit };
 };

@@ -1005,6 +1005,7 @@ export default function TransferDetail() {
               </s-stack>
             </Form>
             <ScanResults
+              refusedHeading="Not added"
               pending={scan.pending}
               refused={scan.shown.refused}
               last={scan.shown.last}
@@ -1138,7 +1139,7 @@ export default function TransferDetail() {
               <s-table-header-row>
                 <s-table-header listSlot="primary">Item</s-table-header>
                 <s-table-header>SKU</s-table-header>
-                <s-table-header listSlot="secondary">Quantity</s-table-header>
+                <s-table-header>Quantity</s-table-header>
                 <s-table-header>
                   {inParts ? "Ship now" : "Picked to ship"}
                 </s-table-header>
