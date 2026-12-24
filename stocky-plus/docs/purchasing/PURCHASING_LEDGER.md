@@ -269,6 +269,12 @@ amounts as the order page.
 | `/app/purchase-orders/:id/receiver` | The receiving sheet: ordered, received and still-expected units per line, barcode or SKU, retail price and a box to write the count. No costs. |
 | `/app/purchase-orders/:id/csv` | The order's lines with every amount as an exact decimal. |
 | `/app/purchase-orders/export?view=&q=` | The orders of a list view and search, newest first, at most 5,000, read 250 at a time. |
+| `/app/suppliers/export` | Every supplier, active and archived, with their details and terms. |
+| `/app/suppliers/export?file=products&supplier=` | The products of one supplier, or of all, in the columns the catalog import reads. Price tiers are not in it. |
+
+The two supplier files (`app/services/purchasing/supplier-export.server.ts`)
+hold at most 50,000 rows; a cut file sets `X-Report-Truncated`, and the page
+says so. Like every download they need no plan.
 
 Lines can be imported into an order whose lines are editable from a CSV file
 (`app/services/purchasing/line-import.server.ts`, intent `importLines`): a
@@ -292,7 +298,11 @@ checked first;
 if any row is malformed, unknown or matches several products, nothing is added
 and the first ten problems are listed by row. Rows go through
 `addPurchaseOrderLines` at the version the page showed, so a product already
-on the order has its quantity raised. The lines CSV export imports as is.
+on the order has its quantity raised. The lines CSV export can be imported;
+its discount, tax and note columns are not read, and the result names the ones
+that had something in them. The imports take off the apostrophe that our
+exports put before text such as `-ABC`. The catalog import refuses a file whose
+Supplier column names more than one supplier.
 
 "Email to supplier" on the order page opens the merchant's own mail app with
 the order summarised (lines are cut short to keep the link under 1,800

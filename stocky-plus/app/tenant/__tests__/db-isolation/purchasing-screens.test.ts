@@ -1405,6 +1405,19 @@ describe("purchase-order pages", () => {
       expect(await linesOf(target.id)).toEqual(await linesOf(source.id));
     });
 
+    it("says which filled columns of a lines file were not read", async () => {
+      const po = await purchaseOrder();
+      const file = (values: string) => `SKU,Quantity,Unit cost,Discount %,Tax %,Tax amount,Note\nW-RED,1,2,${values}\n`;
+      const all = succeeded(await importLines(po.id, po.version, file('2.5,8.875,0.18,"fragile, top"')));
+      expect(all.notice).toBe(
+        "1 row imported: 1 product added. Discount %, Tax % and Note were in the file but not read. Enter them on the lines.",
+      );
+      const again = async (values: string) =>
+        succeeded(await importLines(po.id, (await current(po.id)).version, file(values))).notice;
+      expect(await again("0,0.00,0,")).not.toContain("not read");
+      expect(await again("0,0,0,fragile")).toContain("Note was in the file but not read. Enter it on the lines.");
+    });
+
     it("adds nothing when any row has a problem, and says which rows", async () => {
       const po = await purchaseOrder();
       const before = await linesOf(po.id);
