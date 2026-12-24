@@ -304,7 +304,8 @@ export async function executeInventoryOperation(
           ]),
         );
         await updateTogether(
-          tx.inventoryOperationLine,
+          tx,
+          "inventoryOperationLine",
           batch.lines.map((line) => ({
             id: line.id,
             data: {

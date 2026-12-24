@@ -400,7 +400,8 @@ async function countInOutstanding(
     return units > 0 ? [{ line, units }] : [];
   });
   await updateTogether(
-    tx.transferLineItem,
+    tx,
+    "transferLineItem",
     open.map(({ line, units }) => ({
       id: line.id,
       data: { pendingReceiveQty: line.pendingReceiveQty + units },
@@ -528,7 +529,8 @@ export async function postTransferReceipt(
       (line) => line.pendingReceiveQty !== 0,
     );
     await updateTogether(
-      tx.transferLineItem,
+      tx,
+      "transferLineItem",
       counted.map((line) => ({
         id: line.id,
         data: {
@@ -722,7 +724,8 @@ export async function closeTransfer(
       return "changed" as const;
     }
     await updateTogether(
-      tx.transferLineItem,
+      tx,
+      "transferLineItem",
       current.lineItems.flatMap((line) => {
         const back = returning ? returning(line) : 0;
         // Nothing more ships once the transfer is closed, so units picked for

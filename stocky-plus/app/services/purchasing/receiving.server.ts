@@ -995,7 +995,8 @@ async function settleReceipt(
     if (claimed.count === 0) return;
 
     await updateTogether(
-      tx.purchaseOrderReceiptLine,
+      tx,
+      "purchaseOrderReceiptLine",
       settled
         .filter((entry) => entry.line.acceptedQty > 0)
         .map((entry) => ({
@@ -1009,7 +1010,8 @@ async function settleReceipt(
     );
     // A receipt names an order line once, so no line is increased twice.
     await updateTogether(
-      tx.pOLineItem,
+      tx,
+      "pOLineItem",
       settled
         .filter((entry) => entry.postedQty > 0)
         .map((entry) => ({
@@ -1110,7 +1112,8 @@ async function settleReversal(
     if (claimed.count === 0) return;
 
     await updateTogether(
-      tx.purchaseOrderReceiptLine,
+      tx,
+      "purchaseOrderReceiptLine",
       settled.map((entry) => ({
         id: entry.line.id,
         data: {
@@ -1124,7 +1127,8 @@ async function settleReversal(
       po.lineItems.map((line) => [line.id, line.receivedQty]),
     );
     await updateTogether(
-      tx.pOLineItem,
+      tx,
+      "pOLineItem",
       settled.flatMap(({ line, reversedQty }) => {
         const before = received.get(line.lineItemId);
         return reversedQty > 0 && before !== undefined

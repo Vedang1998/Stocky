@@ -247,7 +247,7 @@ export async function persistAllocation(
       },
     });
   }
-  await updateTogether(tx.pOLineItem, changes);
+  await updateTogether(tx, "pOLineItem", changes);
   return { po: changes.length > 0 ? await loadPurchaseOrder(tx, purchaseOrderId) : po, totals };
 }
 

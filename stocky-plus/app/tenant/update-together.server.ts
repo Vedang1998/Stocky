@@ -1,13 +1,17 @@
 import { TenantAccessError } from "./errors";
-import type { TenantModelDelegate } from "./tenant-db.server";
+import type { TenantDb } from "./tenant-db.server";
 
 /** A value JSON tells apart: rows with the same text get the same statement. */
 type Value =
   | string
   | number
+  | boolean
   | null
   | { toJSON(): string }
   | { increment: number };
+
+/** The records of a tenant's database; a plain database client has no `authority` and is refused. */
+type TenantModel = Exclude<keyof TenantDb, "authority" | "$transaction">;
 
 /** Most rows one statement names. */
 const IDS_PER_STATEMENT = 2_000;
@@ -21,7 +25,8 @@ const IDS_PER_STATEMENT = 2_000;
  * it in a transaction. Name each row once.
  */
 export async function updateTogether(
-  delegate: TenantModelDelegate,
+  tx: TenantDb,
+  model: TenantModel,
   rows: ReadonlyArray<{ id: string; data: Record<string, Value> }>,
 ): Promise<void> {
   const sets = new Map<string, { data: Record<string, Value>; ids: string[] }>();
@@ -34,7 +39,7 @@ export async function updateTogether(
   for (const { data, ids } of sets.values()) {
     for (let start = 0; start < ids.length; start += IDS_PER_STATEMENT) {
       const part = ids.slice(start, start + IDS_PER_STATEMENT);
-      const updated: { count: number } = await delegate.updateMany({
+      const updated: { count: number } = await tx[model].updateMany({
         where: { id: { in: part } },
         data,
       });

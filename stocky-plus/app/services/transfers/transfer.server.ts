@@ -894,7 +894,8 @@ export async function shipTransfer(
       current.shipsInParts &&
       current.lineItems.some((line) => shippedOf(line) < line.quantity);
     await updateTogether(
-      tx.transferLineItem,
+      tx,
+      "transferLineItem",
       current.lineItems.map((line) => {
         const shipped = shippedOf(line);
         return {
@@ -1068,7 +1069,8 @@ export async function shipNextTransferShipment(
       return shipped;
     });
     await updateTogether(
-      tx.transferLineItem,
+      tx,
+      "transferLineItem",
       current.lineItems.flatMap((line, index) => {
         const shippedQty = shippedNow[index];
         // Once everything has shipped the transfer is written like one that
