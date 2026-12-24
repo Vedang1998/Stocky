@@ -64,4 +64,4 @@ fi
 
 echo "=== $(date -u +%FT%TZ) test-store sales run at $(git -C "$worktree" rev-parse --short HEAD)"
 cd "$worktree/stocky-plus"
-"$home_dir/node_modules/.bin/tsx" scripts/test-store-data/run.ts sell
+caffeinate -i "$home_dir/node_modules/.bin/tsx" scripts/test-store-data/run.ts sell
