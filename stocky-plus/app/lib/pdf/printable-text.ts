@@ -71,6 +71,15 @@ export function printableText(text: string): {
   for (const char of composed) {
     const codePoint = char.codePointAt(0)!;
     if (drawsNothing(codePoint)) continue;
+    // A tab, as pasted from a spreadsheet, is a gap; other control codes draw nothing.
+    if (codePoint < 0x20 && char !== "\n") {
+      if (char === "\t") {
+        out += " ";
+        inRun = false;
+      }
+      continue;
+    }
+    if (codePoint >= 0x7f && codePoint <= 0x9f) continue;
     if (char === "\n" || isCovered(codePoint)) {
       out += char;
       inRun = false;

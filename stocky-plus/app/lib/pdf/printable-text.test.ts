@@ -54,6 +54,13 @@ describe("printableText", () => {
     );
   });
 
+  it("prints a tab as a space and drops other control codes, with no mark and no notice", () => {
+    expect(printableText("Line one\tcolumn\r\nnext\u0007\u0085")).toEqual({
+      text: "Line one column\nnext",
+      replaced: false,
+    });
+  });
+
   it("drops characters that draw nothing without marking the paper", () => {
     expect(printableText("a\u200Bb\u200Dc\uFE0F\uFEFF")).toEqual({
       text: "abc",
@@ -80,6 +87,7 @@ describe("printableText", () => {
         if (codePoint >= 0xd800 && codePoint <= 0xdfff) continue;
         const char = String.fromCodePoint(codePoint);
         if (drawsNothing(codePoint)) continue;
+        if (codePoint >= 0x7f && codePoint <= 0x9f) continue;
         if (char.normalize("NFC") !== char) continue;
         expect(
           printableText(char).replaced,
