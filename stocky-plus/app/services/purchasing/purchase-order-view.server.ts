@@ -14,6 +14,7 @@ import {
   formatCalendarDate,
   parseCalendarDate,
 } from "../../lib/purchasing/form-input";
+import { awaitsApproval } from "../../lib/purchasing/order-page";
 import {
   canEditCommercialTerms,
   canEditHeader,
@@ -41,6 +42,7 @@ import {
   receivingBlockedReason,
 } from "./approvals.server";
 import { listLocations, type DestinationLocation } from "./locations.server";
+import { supplierLeadTime } from "./planning.server";
 import {
   effectiveCharges,
   internalHeaderToken,
@@ -133,6 +135,15 @@ export type PurchaseOrderView = {
     name: string;
     archived: boolean;
     contactEmail: string | null;
+    contactName: string | null;
+    contactPhone: string | null;
+    /** The merchant's lead time for the supplier, else the measured one. */
+    leadTimeDays: number | null;
+    leadTimeMeasured: boolean;
+    /** The supplier's minimum order value, in the supplier's own currency. */
+    minimumOrder: { amount: string; currency: string } | null;
+    /** The order's products come to less than that minimum. */
+    belowMinimum: boolean;
   };
   locationGid: string;
   /** Null when the destination is no longer a location of the shop. */
@@ -349,7 +360,7 @@ export async function getPurchaseOrderView(
           ),
         }
       : null;
-  const awaitingApproval = approval !== null && !approval.approved;
+  const awaitingApproval = awaitsApproval({ approval });
   const alsoOnOpenOrders =
     // Only until the order is placed: after that a warning cannot help.
     canPerform(state, "markOrdered")
@@ -359,6 +370,9 @@ export async function getPurchaseOrderView(
   const totalInShopCurrency = sameCurrency
     ? null
     : toShopCurrency(totals.totalAmount, po.exchangeRate, false);
+
+  const leadTime = supplierLeadTime(po.supplier);
+  const { minimumOrderValue } = po.supplier;
 
   return {
     id: po.id,
@@ -374,6 +388,20 @@ export async function getPurchaseOrderView(
       name: po.supplier.name,
       archived: po.supplier.status !== "ACTIVE",
       contactEmail: po.supplier.contactEmail,
+      contactName: po.supplier.contactName,
+      contactPhone: po.supplier.contactPhone,
+      leadTimeDays: leadTime.leadTimeDays,
+      leadTimeMeasured: leadTime.leadTimeSource === "measured",
+      minimumOrder: minimumOrderValue && {
+        amount: toFixed(minimumOrderValue),
+        currency: po.supplier.currency,
+      },
+      // Amounts in two currencies cannot be compared.
+      belowMinimum:
+        minimumOrderValue !== null &&
+        po.supplier.currency === po.currency &&
+        lines.length > 0 &&
+        totals.merchandiseAmount.lessThan(minimumOrderValue),
     },
     locationGid: po.locationId,
     location: locations.find((l) => l.gid === po.locationId) ?? null,
