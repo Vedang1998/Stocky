@@ -214,9 +214,9 @@ const COST_OR_THOUSANDS = /^[1-9]\d{0,2}[.,]\d{3}$/;
 
 /**
  * Reads the costs of one file: a cell's cost up to `max`, or the row's
- * problem. A sign that may separate thousands is refused: always a comma,
- * and a point too in a file that writes its decimals with a comma, as its
- * semicolons or another of its costs show.
+ * problem. A sign that may separate thousands is refused, unless it is a
+ * point in a file that shows no other use of it: no semicolons between its
+ * columns and no comma in any cost.
  */
 export function costReader(
   csv: string,
@@ -230,7 +230,7 @@ export function costReader(
     separatorOf(csv) === ";" ||
     (column !== undefined && records.slice(1).some((record) => record[column]?.includes(",")));
   return (line, text) => {
-    if (COST_OR_THOUSANDS.test(text) && (commaDecimals || text.includes(","))) {
+    if (commaDecimals && COST_OR_THOUSANDS.test(text)) {
       const [whole, rest] = text.split(/[.,]/);
       return `Row ${line}: the cost ${text} can be read as ${whole}.${rest} or as ${whole}${rest}. Write ${whole}.${rest}0 or ${whole}${rest}.`;
     }
