@@ -17,6 +17,7 @@ import type { WorksheetActionResult } from "../components/replenishment/types";
 import { ChangesLockedContext } from "../components/replenishment/changes-locked";
 import { ColumnsModal } from "../components/replenishment/ColumnsModal";
 import { LevelsBulkModal } from "../components/replenishment/LevelsBulkModal";
+import { SalesImportNotice } from "../components/replenishment/SalesImportNotice";
 import { WorksheetTable } from "../components/replenishment/WorksheetTable";
 import { SalesCounted, WorksheetNotices } from "../components/replenishment/WorksheetNotices";
 import {
@@ -122,6 +123,7 @@ function WorksheetPage() {
         <PlanRequiredBanner records="This worksheet" ended={planEnded} overLimit={overLimit} />
       )}
 
+      <SalesImportNotice state={data.salesImport} />
       <WorksheetNotices readable={worksheet.readable} summary={summary} />
 
       <s-section heading={`Generated ${worksheet.generatedAt}`}>
@@ -188,6 +190,7 @@ function WorksheetPage() {
         linesWithoutSupplier={data.orders.linesWithoutSupplier}
         destination={data.destination}
         locations={data.locations}
+        lowQuantities={data.lowQuantities}
       />
 
       <ColumnsModal key={columns.join(",")} id={COLUMNS_MODAL_ID} columns={columns} />

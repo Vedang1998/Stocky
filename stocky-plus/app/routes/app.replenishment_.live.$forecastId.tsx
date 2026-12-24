@@ -23,6 +23,7 @@ import { Metric } from "../components/replenishment/Metric";
 import { OrderPanel } from "../components/replenishment/OrderPanel";
 import { PhoneRows } from "../components/replenishment/PhoneRows";
 import type { WorksheetActionResult } from "../components/replenishment/types";
+import { SalesImportNotice } from "../components/replenishment/SalesImportNotice";
 import { WhyThisNumber } from "../components/replenishment/WhyThisNumber";
 import { SalesCounted, WorksheetNotices } from "../components/replenishment/WorksheetNotices";
 import { WorksheetTable } from "../components/replenishment/WorksheetTable";
@@ -246,6 +247,7 @@ function LiveReplenishmentPage() {
           </s-banner>
         )
       )}
+      <SalesImportNotice state={data.salesImport} />
       <WorksheetNotices readable={worksheet.readable} summary={summary} />
 
       <s-section>
@@ -294,6 +296,7 @@ function LiveReplenishmentPage() {
           linesWithoutSupplier={data.orders.linesWithoutSupplier}
           destination={data.destination}
           locations={data.locations}
+          lowQuantities={data.lowQuantities}
         />
       ) : (
         <s-section heading="Variants">
@@ -318,6 +321,7 @@ function LiveReplenishmentPage() {
                   ticks={ticks}
                   destination={data.destination}
                   locations={data.locations}
+                  lowQuantities={data.lowQuantities}
                   rowsKey={lines
                     .map((line) => `${line.id}:${line.purchaseOrderId ?? ""}:${line.orderQuantity}`)
                     .join(",")}

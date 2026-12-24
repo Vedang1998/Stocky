@@ -58,6 +58,12 @@ More history does not change a saved worksheet: it keeps the sales, period and
 coverage it was generated with. A new worksheet, a report or a Smart Forecast
 opened later uses the days that are covered by then.
 
+A worksheet run before the first order import has finished (the last 62 days)
+counts only the orders that were in by then. It records that status, and the
+worksheet, the replenishment table, Home and the Low stock report warn that its
+numbers can be too low until the forecast is run again, also after the import
+has finished.
+
 ## Without `read_all_orders`
 
 If the shop has not granted the scope, the state is `limited`, nothing older

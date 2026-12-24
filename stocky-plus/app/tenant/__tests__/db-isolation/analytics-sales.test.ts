@@ -814,7 +814,7 @@ describe("reports analytics over canonical facts (RLS enforced)", () => {
     const tiles = (result: Awaited<ReturnType<typeof page>>) =>
       Object.fromEntries(result.table.tiles.map((tile) => [tile.label, tile.value]));
 
-    it("warns on sales reports, and only on those, until the order history is in", async () => {
+    it("warns on sales reports and Low stock, and only on those, until the order history is in", async () => {
       const heading = (result: Awaited<ReturnType<typeof page>>) =>
         result.notices.map((notice) => notice.heading);
       try {
@@ -822,14 +822,19 @@ describe("reports analytics over canonical facts (RLS enforced)", () => {
         expect(heading(await page("best-sellers", RANGE))).toContain(
           "Your order history has not been imported",
         );
+        expect(heading(await page("low-stock"))).toContain(
+          "Your order history has not been imported",
+        );
         expect(heading(await page("stock-on-hand"))).not.toContain(
           "Your order history has not been imported",
         );
 
         await seedOrderSync("RUNNING");
-        expect(heading(await page("best-sellers", RANGE))).toContain(
-          "Your order history is still being imported",
-        );
+        for (const id of ["best-sellers", "low-stock"]) {
+          expect(heading(await page(id, id === "low-stock" ? "" : RANGE)), id).toContain(
+            "Your order history is still being imported",
+          );
+        }
       } finally {
         await migrationPrisma.durableJob.deleteMany({ where: { shopId: shopAId } });
         await seedOrderSync("SUCCEEDED");
