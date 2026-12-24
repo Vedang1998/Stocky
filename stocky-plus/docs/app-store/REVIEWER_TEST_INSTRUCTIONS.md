@@ -69,7 +69,7 @@ Expected: a draft purchase order for your supplier, with costs from the supplier
 
 6. PURCHASE ORDER WITH LANDED COST
 - Open Purchase orders and open the draft.
-- Under "Charges", add a Shipping charge and a "Duties and customs" charge with an amount each. Keep "Spread across lines" ticked, choose how to split them in "Spread charges by", and click "Save charges".
+- Under "Charges", click "Add charge", keep the type "Shipping" and enter an amount. Click "Add charge" again, choose the type "Duties and customs" and enter an amount. Keep "Spread across lines" ticked, choose how to split them in "Spread charges by", and click "Save charges".
 - Click "Mark as sent" at the top of the page.
 - Under "Documents", download "Receiving sheet (PDF, no costs)".
 Expected: each line shows a landed cost next to its unit cost, and the total includes the charges.
@@ -100,7 +100,7 @@ Expected: stock leaves the first location when the transfer ships and arrives at
 Expected: the file holds the rows the report shows.
 
 11. SHOPIFY POS (optional, Growth and Pro plans)
-- In Shopify POS, add the ProPo tile to the home screen and tap it.
+- In Shopify POS, open the smart grid, tap "Add tile", choose "App", then "ProPo inventory". Tap the "ProPo" tile.
 - Tap "Look up stock" and scan or type a SKU. Its stock at this location shows.
 - Tap "Receive a delivery" to receive an order whose delivery location is this POS location.
 - Open a product: the "ProPo stock" block shows its stock.

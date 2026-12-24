@@ -9,12 +9,12 @@ ProPo is billed through Shopify, so charges appear on your Shopify bill. ProPo n
 - A store's first ProPo subscription includes a 14-day free trial. If this store used part of that trial in the last 180 days, Shopify gives only the days that are left.
 - Plans are billed monthly, or yearly at a lower price. `OWNER TO CONFIRM: keep "yearly" only if yearly plans are set up in the Partner Dashboard.`
 - Every plan includes the complete purchasing, receiving, stocktake and transfer workflow. A transfer needs two locations, and the Essentials plan includes one.
-- ProPo in Shopify POS comes with the Growth and Pro plans. On Essentials, POS says so when staff open ProPo there; receiving, counting and transfers work in ProPo in the Shopify admin, on a computer or a phone. If you move down to Essentials, your records stay in ProPo and POS stops opening them. If POS still says the plan does not include it after you upgrade, open **Billing** in ProPo once.
+- ProPo in Shopify POS comes with the Growth and Pro plans. On Essentials, POS says so when staff open ProPo there; receiving, counting and transfers work in ProPo in the Shopify admin, on a computer or a phone. If you move down to Essentials, your records stay in ProPo and POS stops opening them. If POS still says the plan does not include it after you upgrade, open **Settings**, then **Plans and billing**, in ProPo once.
 - Plans differ in how many **active locations** and **active product variants** they cover. There is no limit on the number of purchase orders, on any plan.
 
 ## Choose or change a plan
 
-Open **Billing** in the ProPo menu. **Current plan** shows your plan, and **Compare plans** shows the others. You can upgrade or downgrade at any time: plan changes are reviewed and approved on Shopify's plan selection page.
+Open **Settings** in the ProPo menu and click **Plans and billing**. **Current plan** shows your plan, and **Compare plans** shows the others. You can upgrade or downgrade at any time: plan changes are reviewed and approved on Shopify's plan selection page.
 
 ## Cancelling
 
@@ -35,7 +35,7 @@ These have no download: suppliers and the products they sell you, planning level
 
 ## Over your plan's limits
 
-If your store has more active locations or active variants than your plan covers, ProPo shows **This store is over its ProPo plan's limits** with the numbers. Until you change plan in **Billing**, or bring the counts down in Shopify:
+If your store has more active locations or active variants than your plan covers, ProPo shows **This store is over its ProPo plan's limits** with the numbers. Until you change plan under **Plans and billing**, or bring the counts down in Shopify:
 
 - your records can still be viewed, and downloaded as listed above;
 - work already under way can be finished;
