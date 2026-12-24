@@ -60,7 +60,7 @@ export function ReportTable({
             (usesDateRange
               ? canWiden
                 ? "No records match these dates. Try a longer date range."
-                : "There is nothing to report yet. This fills in as your orders and stock are imported from Shopify."
+                : "There is nothing to report yet."
               : "No records match these settings. Change the options above, or check back after your next sync.")}
         </s-paragraph>
         {canWiden && (
