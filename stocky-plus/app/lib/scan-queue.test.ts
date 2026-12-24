@@ -114,14 +114,14 @@ describe("unfinished scans kept across a reload", () => {
   it("gives back what was saved for one page, and nothing for another page", () => {
     const storage = memory();
     const mine = scanStoreKey("/app/stocktakes/1");
-    writeUnfinished(storage, mine, [scan(1, true), scan(2, false)]);
-    expect(readUnfinished(storage, mine)).toEqual([
+    writeUnfinished(() => storage, mine, [scan(1, true), scan(2, false)]);
+    expect(readUnfinished(() => storage, mine)).toEqual([
       scan(1, true),
       scan(2, false),
     ]);
-    expect(readUnfinished(storage, scanStoreKey("/app/stocktakes/2"))).toEqual(
-      [],
-    );
+    expect(
+      readUnfinished(() => storage, scanStoreKey("/app/stocktakes/2")),
+    ).toEqual([]);
   });
 
   it("files a visit's list under one name whatever the address query is", () => {
@@ -134,17 +134,26 @@ describe("unfinished scans kept across a reload", () => {
   it("removes the entry once nothing is left", () => {
     const storage = memory();
     const key = scanStoreKey("/app/transfers/1");
-    writeUnfinished(storage, key, [scan(1, false)]);
-    writeUnfinished(storage, key, []);
+    writeUnfinished(() => storage, key, [scan(1, false)]);
+    writeUnfinished(() => storage, key, []);
     expect(storage.has(key)).toBe(false);
   });
 
   it("ignores damaged or foreign data", () => {
     const storage = memory();
     storage.setItem("k", "not json");
-    expect(readUnfinished(storage, "k")).toEqual([]);
+    expect(readUnfinished(() => storage, "k")).toEqual([]);
     storage.setItem("k", JSON.stringify([{ code: 5 }, scan(3, false)]));
-    expect(readUnfinished(storage, "k")).toEqual([scan(3, false)]);
+    expect(readUnfinished(() => storage, "k")).toEqual([scan(3, false)]);
+  });
+
+  it("goes on without storage when the browser refuses to open it", () => {
+    const refused = () => {
+      throw new DOMException("Access is denied", "SecurityError");
+    };
+    expect(readUnfinished(refused, "k")).toEqual([]);
+    expect(() => writeUnfinished(refused, "k", [scan(1, true)])).not.toThrow();
+    expect(() => writeUnfinished(refused, "k", [])).not.toThrow();
   });
 });
 

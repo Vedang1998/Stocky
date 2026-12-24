@@ -17,6 +17,8 @@ import {
 type Shown = { refused: ScanResult[]; last: ScanResult | null };
 type Queued = { scan: UnfinishedScan; data: FormData };
 
+const tabStorage = () => window.sessionStorage;
+
 /**
  * Sends the codes of a scan form one at a time, in the order they were
  * scanned, without rebuilding the field. The field is emptied and keeps its
@@ -47,20 +49,16 @@ export function useScanQueue() {
   const [sending, setSending] = useState(false);
   const [leftOver, setLeftOver] = useState<UnfinishedScan[]>([]);
 
-  const remember = () =>
-    writeUnfinished(window.sessionStorage, key, unanswered.current);
+  const remember = () => writeUnfinished(tabStorage, key, unanswered.current);
 
   // What earlier visits to this page left unanswered. It stays in this tab's
   // storage, past further reloads, until the merchant dismisses it.
   useEffect(() => {
-    const earlier = readUnfinished(window.sessionStorage, key);
-    const kept = [
-      ...readUnfinished(window.sessionStorage, leftKey),
-      ...earlier,
-    ];
+    const earlier = readUnfinished(tabStorage, key);
+    const kept = [...readUnfinished(tabStorage, leftKey), ...earlier];
     if (earlier.length > 0) {
-      writeUnfinished(window.sessionStorage, leftKey, kept);
-      writeUnfinished(window.sessionStorage, key, []);
+      writeUnfinished(tabStorage, leftKey, kept);
+      writeUnfinished(tabStorage, key, []);
     }
     // Browser storage cannot be read while rendering on the server, so it is
     // read once the page is on screen.
@@ -183,7 +181,7 @@ export function useScanQueue() {
     /** Codes the last visit to this page left unanswered. */
     leftOver,
     clearLeftOver: () => {
-      writeUnfinished(window.sessionStorage, leftKey, []);
+      writeUnfinished(tabStorage, leftKey, []);
       setLeftOver([]);
     },
     /** Set while a link away from the page waits for the merchant to choose. */
