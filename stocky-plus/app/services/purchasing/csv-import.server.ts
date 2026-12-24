@@ -276,9 +276,12 @@ export function readProductRows<Column extends string, Rest>(
   return { rows, problems, columns };
 }
 
+/** True for an empty column too, which then names no product. */
 function holdsVariantIds(body: readonly string[][], column: number): boolean {
-  const values = body.map((record) => (record[column] ?? "").trim()).filter((value) => value !== "");
-  return values.length > 0 && values.every((value) => LONG_ID.test(value) || isVariantGid(value));
+  return body.every((record) => {
+    const value = (record[column] ?? "").trim();
+    return value === "" || LONG_ID.test(value) || isVariantGid(value);
+  });
 }
 
 function variantGidFrom(value: string): string | null {
