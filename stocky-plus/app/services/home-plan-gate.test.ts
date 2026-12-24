@@ -91,6 +91,9 @@ vi.mock("../services/setup-guide.server", () => ({
 vi.mock("../sync/sync-status.server", () => ({
   readCatalogSyncStatus: vi.fn(async () => []),
 }));
+vi.mock("../lib/order-facts/sync/history-state", () => ({
+  readOrderHistoryState: vi.fn(async () => ({ state: null })),
+}));
 
 async function load() {
   const { loader } = await import("../routes/app._index");
@@ -707,6 +710,28 @@ describe("Home page plan gate (SEC-18)", () => {
     expect(renderToStaticMarkup(createElement(Dashboard))).not.toContain(
       "Your last 30 days",
     );
+  });
+
+  it("opens on Home with a plan-ended banner for a shop that had a plan (owner decision 2026-12-22)", async () => {
+    const render = async (hadPlan: boolean) => {
+      db.shopSettings.findUnique.mockResolvedValue({
+        subscriptionActive: false,
+        subscriptionPlan: null,
+        subscriptionEndsAt: null,
+        trialEndsAt: null,
+        hadPlan,
+      });
+      page.loaderData = await load();
+      const { default: Dashboard } = await import("../routes/app._index");
+      return renderToStaticMarkup(createElement(Dashboard));
+    };
+
+    const ended = await render(true);
+    expect(ended).toContain('heading="Your ProPo plan has ended"');
+    expect(ended).toContain(
+      "Your ProPo records can still be viewed and exported.",
+    );
+    expect(await render(false)).not.toContain("Your ProPo plan has ended");
   });
 
   describe("trial-end reminder", () => {

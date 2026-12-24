@@ -1,8 +1,9 @@
 import IORedis from "ioredis";
-import type {
-  RenewalPause,
-  RenewalPauseStore,
-  RenewalRefusal,
+import {
+  LONGEST_RENEWAL_PAUSE_MS,
+  type RenewalPause,
+  type RenewalPauseStore,
+  type RenewalRefusal,
 } from "./offline-token-renewal.server";
 
 const KEY_PREFIX = "propo:offline-token-renewal:pause:";
@@ -36,11 +37,24 @@ function isRefusal(value: unknown): value is RenewalRefusal {
   return kind === "throttled" || kind === "unavailable" || kind === "refused";
 }
 
-function parsePause(raw: string | null): RenewalPause | null {
+/** How far another process's clock may be ahead of this one. */
+const CLOCK_ALLOWANCE_MS = 5_000;
+
+/**
+ * A pause as another process wrote it down. Its end was set by that
+ * process's clock. One that ends later than any pause this code sets is
+ * not a pause: a wrong clock, or a wrong value in Redis, would otherwise
+ * stop a store's renewals for as long as the value says. Leaving it out
+ * costs one early request at most, which Shopify answers with a refusal
+ * that is then stored correctly.
+ */
+function parsePause(raw: string | null, now: number): RenewalPause | null {
   if (raw === null) return null;
   try {
     const parsed = JSON.parse(raw) as { until?: unknown; refusal?: unknown };
-    return typeof parsed.until === "number" && isRefusal(parsed.refusal)
+    return typeof parsed.until === "number" &&
+      parsed.until <= now + LONGEST_RENEWAL_PAUSE_MS + CLOCK_ALLOWANCE_MS &&
+      isRefusal(parsed.refusal)
       ? { until: parsed.until, refusal: parsed.refusal }
       : null;
   } catch {
@@ -75,6 +89,7 @@ export function createRenewalPauseStore(
               client.get(KEY_PREFIX + shop),
               COMMAND_TIMEOUT_MS,
             ),
+            now(),
           );
         }
       } catch {

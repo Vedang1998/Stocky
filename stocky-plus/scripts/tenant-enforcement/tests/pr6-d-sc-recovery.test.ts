@@ -55,7 +55,8 @@ import {
   ORDER_FACTS_SCRATCH_RESOURCE_REASON,
   ORDER_FACTS_SYNC_JOB_TYPE,
 } from "../../../app/lib/order-facts/sync/constants";
-import { ORDER_FACTS_D_BULK_A_ORDERS_LINES } from "../../../app/lib/order-facts/sync/bulk-a-query";
+import { recentOrdersBulkAQuery } from "../../../app/lib/order-facts/sync/bulk-a-query";
+import { createOrderFactsSyncRun } from "../../../app/lib/order-facts/sync/control-plane";
 import { fingerprintBulkQuery } from "../../../app/lib/catalog-facts/ingest/bulk-operation-recovery";
 import {
   createOwnedScratchDir,
@@ -1041,8 +1042,13 @@ describe("PR6-D SC-R control corrections", () => {
   it("detects a stored v1 digest and requires a fresh logical run", async () => {
     const gid = "gid://shopify/Order/scr04-v1";
     const parent = bulkARoot(gid, { currentSubtotalLineItemsQuantity: 0 });
+    const run = await createOrderFactsSyncRun({
+      shopId: shopAId,
+      source: ORDER_FACTS_SYNC_JOB_TYPE,
+      correlationId: "import-scr04-v1",
+    });
     const fingerprint = fingerprintBulkQuery({
-      query: ORDER_FACTS_D_BULK_A_ORDERS_LINES,
+      query: recentOrdersBulkAQuery(run.createdAt),
       shopId: shopAId,
     });
     await insertSyncApplicationReceipt({

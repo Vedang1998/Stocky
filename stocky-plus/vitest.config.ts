@@ -9,6 +9,7 @@ export default defineConfig({
       // The release step's own unit tests; its PostgreSQL test runs under
       // vitest.migrations.config.ts.
       "scripts/release/*.test.ts",
+      "scripts/browser-build/*.test.ts",
       "scripts/test-store-data/**/*.test.ts",
     ],
     // Tenant-access PostgreSQL integration tests run under vitest.tenant-access.config.ts

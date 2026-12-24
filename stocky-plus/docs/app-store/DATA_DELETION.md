@@ -28,7 +28,7 @@ Order facts for the orders named in a `customers/redact` request are kept. They 
 - The shop's jobs in the Redis queues, including finished ones.
 - The `Shop` row.
 
-What stays: the `PrivacyRequest` row itself, as evidence that the request was carried out. It holds the shop domain, Shopify's shop id, timestamps and the number of rows deleted.
+What stays: the `PrivacyRequest` row itself, as evidence that the request was carried out. It holds the shop domain, Shopify's shop id, timestamps and the number of rows deleted. If the store took a save offer, its `SaveOffer` row stays too, reduced to the shop domain, which offer it was and the dates, so that a reinstall is not offered the same again (`docs/SAVE_OFFER.md`; counsel to confirm).
 
 Not covered:
 
@@ -49,7 +49,7 @@ Not covered:
 ## Operating it
 
 - After each deploy that runs migrations, run `npm run sync:roles:provision -- --apply` (already required for the sync tables). Until it runs, erasure requests fail and wait.
-- Role provisioning has to run as a PostgreSQL superuser. A managed database whose admin user is not a superuser gives that user a membership in the erasure owner role, which verification reports as an error, and erasure then never runs. This has been exercised only with a superuser; confirm it on the production host before launch.
+- Role provisioning runs as the migration owner, which must not be a superuser in production. That owner is set up once, exactly as `../phases/phase-1/PR3_DATABASE_ENFORCEMENT_RUNBOOK.md` says ("Migration owner that is not a superuser"); the only membership in the erasure owner role that verification accepts is the one its creator holds. CI runs the whole release that way twice on every run (#318). No erasure has been run on the production database yet, because no store has installed the app there.
 - The worker process must be running; the web process only records requests.
 - Open requests: `SELECT "id", "topic", "shopDomain", "receivedAt", "attempts", "lastErrorCode" FROM "PrivacyRequest" WHERE "resolution" IS NULL;`
 - Requests waiting on an uninstall: the same query with `"lastErrorCode" = 'shop_not_uninstalled'`. If the merchant has in fact uninstalled (the app no longer appears in the shop's admin and Shopify sent `shop/redact`), `app/uninstalled` was missed: record the uninstall for that shop and the next check erases it. ProPo does not decide this by itself, because a failed call to Shopify does not distinguish a revoked token from an outage.

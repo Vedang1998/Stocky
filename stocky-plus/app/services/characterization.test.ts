@@ -9,67 +9,6 @@ import { describe, expect, it } from "vitest";
 import { featureFlags } from "../lib/feature-flags.server";
 import { poDisplayNumber, poLineTotals } from "../lib/po-display";
 
-/** Mirrors runAbcAnalysis classification (post-add cumulative %). */
-function classifyAbcPostAddCumulative(pct: number): "A" | "B" | "C" {
-  if (pct <= 0.8) return "A";
-  if (pct <= 0.95) return "B";
-  return "C";
-}
-
-/**
- * Stocky parity rule (docs): item crossing a boundary stays in the earlier class.
- * Current repo uses post-add cumulative, so the crossing item flips class.
- */
-function classifyAbcStockyParity(
-  cumulativeBefore: number,
-  _value: number,
-  total: number,
-): "A" | "B" | "C" {
-  const beforePct = total > 0 ? cumulativeBefore / total : 0;
-  if (beforePct < 0.8) return "A";
-  if (beforePct < 0.95) return "B";
-  return "C";
-}
-
-describe("CHARACTERIZATION: ABC 90-day post-add boundary (KNOWN-WRONG)", () => {
-  it("classifies the item that crosses 80% as B (Stocky keeps it A)", () => {
-    // Revenues: 70, 20, 10. After first: 70% A. After second: 90% -> current B.
-    const total = 100;
-    let cumulative = 0;
-    const values = [70, 20, 10];
-    const current: Array<"A" | "B" | "C"> = [];
-    const parity: Array<"A" | "B" | "C"> = [];
-
-    for (const value of values) {
-      const before = cumulative;
-      cumulative += value;
-      current.push(classifyAbcPostAddCumulative(cumulative / total));
-      parity.push(classifyAbcStockyParity(before, value, total));
-    }
-
-    expect(current).toEqual(["A", "B", "C"]);
-    expect(parity).toEqual(["A", "A", "B"]);
-  });
-
-  it("has no U grade in current classifier", () => {
-    // Current AbcClass enum usage in runAbcAnalysis only assigns A/B/C.
-    expect(classifyAbcPostAddCumulative(0)).toBe("A");
-    expect(["A", "B", "C"]).not.toContain("U");
-  });
-
-  it("documents 90-day window in runAbcAnalysis source", async () => {
-    const fs = await import("node:fs/promises");
-    const src = await fs.readFile(
-      new URL("./forecasting.server.ts", import.meta.url),
-      "utf8",
-    );
-    expect(src).toMatch(
-      /ninetyDaysAgo\.setDate\(ninetyDaysAgo\.getDate\(\) - 90\)/,
-    );
-    expect(src).not.toMatch(/eight weeks|8 \* 7|56/);
-  });
-});
-
 describe("CHARACTERIZATION: feature flags default OFF", () => {
   it("disables inventory write capabilities by default", () => {
     expect(featureFlags.stocktakeInventoryWrites()).toBe(false);

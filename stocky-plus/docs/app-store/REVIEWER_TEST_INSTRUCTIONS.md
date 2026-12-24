@@ -40,7 +40,7 @@ If your test store is empty:
 
 1. Create three products, each with a SKU and a barcode, tracked inventory and a quantity of 20 at your default location. Use the same vendor for all three.
 2. If you will test transfers, add a second location.
-3. In Shopify admin, create two or three draft orders for these products and mark them as paid. Orders can be placed before or after installing: ProPo imports the last 60 days of orders at install and picks up new ones as they are placed.
+3. In Shopify admin, create two or three draft orders for these products and mark them as paid. Orders can be placed before or after installing: ProPo imports the last 60 days of orders at install, then older ones up to two years back, and picks up new ones as they are placed.
 
 ### 2. Install
 
@@ -142,7 +142,7 @@ Uninstalling stops all ProPo processing for the store and deletes its access tok
 ### Known limitations
 
 - English only.
-- Sales history covers the last 60 days before install, imported in the background after install (a few minutes on most stores), and every order from then on.
+- Sales history covers the last 60 days before install, imported in the background after install (a few minutes on most stores), and every order from then on. Older orders, up to two years back, are filled in after that; **Home → Shopify sync** says how far back the history goes.
 - Catalog sync runs in the background and can take a few minutes on large catalogs.
 - Suggested quantities come from the method chosen for the worksheet (Last X days, Custom date range, Same period last year, or a shelf or target stock level). Same period last year needs a year of sales history, which a new install does not have.
 - Labels download as a ZPL file for Zebra label printers.
