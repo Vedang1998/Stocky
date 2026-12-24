@@ -2,7 +2,7 @@
 
 What stands between the current code and a ProPo listing Shopify would accept. One list, three states: done, in progress, blocked on the owner. Kept by the App Store readiness lane; update it in the same pull request that changes an item.
 
-Last updated: 2026-12-23.
+Last updated: 2026-12-24. Every numbered requirement on Shopify's page, with its verdict and proof, is in `APP_STORE_REQUIREMENTS_CHECK.md`.
 
 ## Done
 
@@ -40,9 +40,12 @@ Last updated: 2026-12-23.
 |---|---|
 | Database and Redis connections not required to use TLS (R-191) | On Railway the database URLs end in `?sslmode=require&uselibpqcompat=true` (plain `sslmode=require` fails in the `pg` driver against Railway's self-signed certificate). Redis is reached over Railway's private network without TLS. See `../operations/RAILWAY_DEPLOYMENT.md`. |
 | Subscription status has not been observed against a real subscription, from either source, and no `app_subscriptions/update` delivery has been observed | The app configuration is released. Still needs the plans below and a dev-store test of choosing one of them. |
-| Inventory write release gates for receiving, stocktakes and transfers | Owner decision 2026-12-11 puts all three in the launch, but each switch goes on only once its gate in `docs/product/06_ROADMAP_AND_RELEASE_GATES.md` has passed. The evidence for each gate has not been gathered in one place yet. |
+| Inventory write release gates for receiving, stocktakes and transfers | Owner decision 2026-12-11 puts all three in the launch, but each switch goes on only once its gate in `docs/product/06_ROADMAP_AND_RELEASE_GATES.md` has passed. The evidence for each gate is gathered in `docs/phases/phase-5/INVENTORY_WRITE_GATE_EVIDENCE.md` (#428). The gate has not passed: the hosted app has never made a stock change, and the test for that waits for the next release and the owner's yes. |
 | In-app links to the privacy policy and terms | Not started; needs the published URLs. |
-| Embedded-app checks on the dev store: load time, navigation, App Bridge behaviour, error pages | Not started. Needs the feature pull requests merged and the dev-store thread's time. |
+| Embedded-app checks on the dev store | Launch rehearsal on `main`, 2026-12-24 ([issue 74](https://github.com/Vedang1998/Stocky/issues/74#issuecomment-8046085760)): 53 pages at two screen sizes opened without a crash, and the reviewer steps work except choosing a plan, POS and uninstall, which were not run. Five faults (R1 to R5) are being fixed. The same steps have to run once on the live app after the launch release. |
+| Stock count and transfer pages crash when a browser blocks site data (1.1.1) | #433 |
+| Data that differs from Shopify (2.1.4) | Products deleted in Shopify stay listed (#394): #398, and its switch on the worker needs the owner's yes. Stock read during a sync: #373. An order import stopped by a worker restart: #422. |
+| Demo screencast (4.5.3) | Script in `LISTING_DRAFT.md` §14. The testing thread records it once #419 is on `main`. |
 | Decide whether a daily re-read of each paying shop's plan is needed | Covers an `app_subscriptions/update` delivery that never arrives (an upgrade or downgrade then shows only once Billing is opened). The end of a cancelled plan is already re-read by the plan gate (R180-5). Revisit if missed subscription webhooks are seen now that the subscription is released; building it means a new scheduled job and one Partner API call per paying shop per day. |
 
 ## Blocked on the owner
@@ -65,7 +68,7 @@ Still open:
 | Days an uninstalled shop's data is kept: confirm 28 days or shorter, with counsel | Shopify's API Terms (section 6.2.3) cap it below 30 days, and #154 makes 28 the default and the maximum. The value inside the cap and the privacy policy wording are the owner's and counsel's (`OPEN_QUESTIONS.md` Q-008). |
 | Whether order rows named in `customers/redact` are deleted | `DATA_DELETION.md`. Must match the privacy policy. |
 | How long backups are kept | Shopify's API Terms (section 6.2.3) cover all copies of merchant data, so backups should expire within 30 days of an uninstall unless the law requires otherwise. Depends on the host; the privacy policy draft leaves it `OWNER TO FILL`. |
-| Listing copy, screenshots, icon, support contact | `LISTING_DRAFT.md` is a draft. |
+| Listing copy, screenshots, icon, support contact | The texts are ready to paste (`LISTING_DRAFT.md`, #427), the icon and four of six pictures are ready. The owner approves them, and enters what each plan includes under Top features: Shopify's plan page shows only names and prices until then. |
 | Finishing after a plan lapses: should there be a time limit, and should closing short or cancelling a purchase order count as finishing (it does now, like transfers)? A receipt posted while lapsed cannot be reversed until a plan is active again | Today finishing stays open however long the plan has lapsed, and a shop over its limits can also finish (decisions 4 and 5 together). #232, #237 (R237-2). |
 | Whether locations owned by a fulfillment service app count toward the location limit | They are not counted now, because the merchant cannot deactivate them (#228, R228-12). |
 
@@ -81,6 +84,8 @@ Steps only the owner can take:
 | Finish the production host and give the app its domain | The app runs on Railway at `app.propohq.com` since 2026-12-23 (web, worker, PostgreSQL 18 and Redis; the second release of that day is `main` at `3e216f1`), with the inventory write switches off. The static outbound addresses are on since 2026-12-24; adding them to the IP allowlist below is still to do. The released app configuration points at this host since 2026-12-24, but a signed-in check of the hosted app has not been run yet. Shop data erasure failed on PostgreSQL 18; PR 302 fixed it (on `main` through #310). |
 | Deploy the app configuration (`shopify app deploy`) | Done on 2026-12-24 at about 14:03 UTC with the owner's approval, as version `propo-2` from `main` at `bd223a0`: the hosted address, the six scopes, the webhook subscriptions and the POS extension. `propo-1`, the version before it, is almost empty. The webhook subscriptions are declared in `shopify.app.toml`; if a later deploy uses another linked configuration file (for example `shopify.app.propo.toml` on the owner's computer, not in this repository), add the same subscriptions there first and remove `write_products` from its scopes. |
 | Turn on the IP allowlist for the public app (Dev Dashboard, the app's settings) | Required for public apps (shopify.dev, "Restrict API access with an IP allowlist"). Without it Shopify blocks bulk operations, which the catalog sync uses (since 2026-11-12), keeps the app out of the App Store and off new installs (since 2026-11-20), and on 2027-01-15 revokes its API access and uninstalls it from every store. List the production host's egress IP addresses, or its ASN if they change, and any development tunnel used for testing. Then confirm a request from another address gets a 403. Turned on 2026-12-20 with a temporary list (the host's ASN, limited to the US, plus the owner's development address); replace it with the production host's static egress addresses after the first deploy. |
+| Add an emergency developer contact in the Partner account (4.5.6) | An email and a phone number. Not checked by anyone yet. |
+| Allow one free test plan choice on the test store (1.2.2, 1.2.3) | Choosing, changing and cancelling a plan has never been seen. Shopify lets a development store of the same Partner organization pick any plan at no charge. |
 | Run `shopify app security check` before submitting | Shopify's CLI check of its security practices. Expiring offline access tokens, which public apps need by 2027-01-01, are already on (`future.expiringOfflineAccessTokens` in `app/shopify.server.ts`). |
 | Complete identity verification in the Partner account | Required for every developer who submits a new app, under Shopify's submission rules of 2026-11-10 ([changelog](https://shopify.dev/changelog/posts/shopify-app-store-submission-requirements-build-grow-then-expand)). Done from the Partner account before submitting. The owner reported on 2026-12-22 that both the business details and the identity verification are done; nobody has checked the dashboard yet. |
 | Submit the listing | After everything above. |
