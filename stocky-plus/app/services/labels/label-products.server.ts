@@ -1,3 +1,4 @@
+import { withoutDefaultTitle } from "../../lib/variant-name";
 import { formatLabelMoney } from "../../lib/labels/money";
 import { isProductVariantGid } from "../../lib/shopify-gid";
 import type { TenantDb } from "../../tenant/tenant-db.server";
@@ -45,6 +46,10 @@ type VariantRow = {
 };
 
 type ProductRow = { shopifyGid: string; title: string; vendor: string | null };
+
+function withoutDefaultTitleOrNull(name: string | null): string | null {
+  return name === null ? null : withoutDefaultTitle(name);
+}
 
 function clean(value: string | null): string | null {
   const trimmed = value?.trim() ?? "";
@@ -114,7 +119,7 @@ export async function loadLabelProducts(
     products.push({
       variantGid: gid,
       displayName:
-        clean(variant.displayName) ??
+        withoutDefaultTitleOrNull(clean(variant.displayName)) ??
         (variantTitle ? `${productTitle} - ${variantTitle}` : productTitle),
       productTitle,
       variantTitle,
