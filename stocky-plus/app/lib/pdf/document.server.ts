@@ -3,21 +3,84 @@
  * table styles, the labelled blocks at the top of a page, the page-number
  * footer, and the response that hands the PDF to the browser.
  */
-import { createElement as h, type ReactElement, type ReactNode } from "react";
+import path from "node:path";
+import {
+  Children,
+  cloneElement,
+  createElement as h,
+  isValidElement,
+  type ReactElement,
+  type ReactNode,
+} from "react";
 import type { DocumentProps, Styles } from "@react-pdf/renderer";
 import { downloadHeaders } from "../http/download.server";
+import { MISSING_LETTERS_NOTICE, printableText } from "./printable-text";
 
 export type ReactPdf = typeof import("@react-pdf/renderer");
 
+const REGULAR = "NotoSans";
+const BOLD = "NotoSans-Bold";
+
+/**
+ * The fonts ship with the app, under app/, which the deployed image copies
+ * whole. They are read from disk when the first document is laid out and are
+ * never fetched from anywhere.
+ */
+const FONT_DIRECTORY = path.join(process.cwd(), "app/assets/fonts/noto-sans");
+
+let fontsRegistered = false;
+
+function registerFonts({ Font }: ReactPdf) {
+  if (fontsRegistered) return;
+  Font.register({
+    family: REGULAR,
+    src: path.join(FONT_DIRECTORY, "NotoSans_400Regular.ttf"),
+  });
+  Font.register({
+    family: BOLD,
+    src: path.join(FONT_DIRECTORY, "NotoSans_700Bold.ttf"),
+  });
+  fontsRegistered = true;
+}
+
+/** Set while one document is being built, so a footer can report its text. */
+let building: { replaced: boolean } | null = null;
+
+function printable(text: string): string {
+  const result = printableText(text);
+  if (building && result.replaced) building.replaced = true;
+  return result.text;
+}
+
+/** The element with every string in it as the font can print it. */
+function makePrintable(node: ReactNode): ReactNode {
+  if (typeof node === "string") return printable(node);
+  if (Array.isArray(node)) return node.map(makePrintable);
+  if (!isValidElement<{ children?: ReactNode }>(node)) return node;
+  const { children } = node.props;
+  return children === undefined
+    ? node
+    : cloneElement(
+        node,
+        undefined,
+        ...Children.toArray(children).map(makePrintable),
+      );
+}
+
 export const PDF_STYLES = {
-  page: { padding: 36, fontSize: 9, fontFamily: "Helvetica", color: "#111" },
-  title: { fontSize: 18, fontFamily: "Helvetica-Bold", marginBottom: 2 },
+  page: {
+    padding: 36,
+    fontSize: 9,
+    fontFamily: REGULAR,
+    color: "#111",
+  },
+  title: { fontSize: 18, fontFamily: BOLD, marginBottom: 2 },
   subtitle: { fontSize: 10, color: "#444", marginBottom: 16 },
   blocks: { flexDirection: "row" as const, marginBottom: 14 },
   block: { flexGrow: 1, flexBasis: 0, paddingRight: 12 },
   label: {
     fontSize: 8,
-    fontFamily: "Helvetica-Bold",
+    fontFamily: BOLD,
     color: "#555",
     marginBottom: 2,
     textTransform: "uppercase" as const,
@@ -27,7 +90,7 @@ export const PDF_STYLES = {
     borderBottomWidth: 1.5,
     borderBottomColor: "#111",
     paddingVertical: 5,
-    fontFamily: "Helvetica-Bold",
+    fontFamily: BOLD,
   },
   row: {
     flexDirection: "row" as const,
@@ -50,7 +113,7 @@ export const PDF_STYLES = {
     borderTopColor: "#111",
     marginTop: 4,
     paddingTop: 4,
-    fontFamily: "Helvetica-Bold",
+    fontFamily: BOLD,
     fontSize: 11,
   },
   notes: { marginTop: 18 },
@@ -64,6 +127,47 @@ export const PDF_STYLES = {
     textAlign: "center" as const,
   },
 };
+
+/** Builds a document with every letter the font lacks replaced, and the notice when any were. */
+export function buildPrintable(
+  pdf: ReactPdf,
+  build: (pdf: ReactPdf) => ReactElement<DocumentProps>,
+): ReactElement<DocumentProps> {
+  const state = { replaced: false };
+  building = state;
+  try {
+    const document = makePrintable(build(pdf)) as ReactElement<DocumentProps>;
+    return state.replaced ? withNotice(pdf, document) : document;
+  } finally {
+    building = null;
+  }
+}
+
+/** The document with the missing-letters line at the end of its last page. */
+function withNotice(
+  { Page, Text }: ReactPdf,
+  document: ReactElement<DocumentProps>,
+): ReactElement<DocumentProps> {
+  const pages = Children.toArray(
+    (document.props as { children?: ReactNode }).children,
+  );
+  const last = pages
+    .map((page) => isValidElement(page) && page.type === Page)
+    .lastIndexOf(true);
+  if (last < 0) return document;
+  const page = pages[last] as ReactElement<{ children?: ReactNode }>;
+  pages[last] = cloneElement(
+    page,
+    undefined,
+    ...Children.toArray(page.props.children),
+    h(
+      Text,
+      { key: "missing-letters", style: PDF_STYLES.detail },
+      MISSING_LETTERS_NOTICE,
+    ),
+  );
+  return cloneElement(document, undefined, ...pages);
+}
 
 /** Settles when the document before this one is done, however it ended. */
 let layoutQueue: Promise<void> = Promise.resolve();
@@ -90,7 +194,8 @@ export function renderPdf(
 ): Promise<Uint8Array<ArrayBuffer>> {
   const document = layoutQueue.then(afterWaitingRequests).then(async () => {
     const pdf = await import("@react-pdf/renderer");
-    return new Uint8Array(await pdf.renderToBuffer(build(pdf)));
+    registerFonts(pdf);
+    return new Uint8Array(await pdf.renderToBuffer(buildPrintable(pdf, build)));
   });
   // A document that fails must not stop the ones behind it.
   layoutQueue = document.then(
@@ -196,6 +301,7 @@ export function signature({ Text, View }: ReactPdf, label: string): ReactNode {
 }
 
 export function pageFooter({ Text }: ReactPdf, text: string): ReactNode {
+  const shown = printable(text);
   return h(Text, {
     style: PDF_STYLES.footer,
     fixed: true,
@@ -205,7 +311,7 @@ export function pageFooter({ Text }: ReactPdf, text: string): ReactNode {
     }: {
       pageNumber: number;
       totalPages: number;
-    }) => `${text} · Page ${pageNumber} of ${totalPages}`,
+    }) => `${shown} · Page ${pageNumber} of ${totalPages}`,
   });
 }
 
