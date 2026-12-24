@@ -92,9 +92,14 @@ guard's 1 MiB body ceiling to its own limit for this multipart form only.
 Because one export is held in memory several times while its request runs,
 each server reads one export at a time: a second upload meanwhile is refused at
 once with "try again in a minute" and nothing is imported.
-The page signs the shop in before it takes that turn, and the file must
-arrive within 90 seconds of it; a shop whose upload ran out of time waits five
-minutes before its next one, so a stalled upload cannot keep other shops out.
+The page signs the shop in once, before it takes that turn, and hands that
+sign-in to the tenant guard, so a slow upload does not outlive Shopify's
+session token. The file must arrive within 90 seconds of taking the turn.
+After each turn the shop waits twice as long as ProPo spent on it (upload,
+unpacking and saving included) before its next one, and a shop whose upload
+ran out of time waits five minutes, so one shop alone holds the turn at most
+a third of the time. The page keeps its buttons off for that time and counts it down, after a check
+or a refused file too.
 
 Time: a 50,000-variant catalog with a few level values imports in under a
 minute locally, also on a database whose planner statistics say the levels

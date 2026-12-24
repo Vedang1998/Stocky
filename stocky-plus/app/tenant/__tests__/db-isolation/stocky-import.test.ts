@@ -445,6 +445,45 @@ describe("Stocky import", () => {
     expect(await prisma.averageCostEvent.findMany({ select: { variantGid: true } })).toEqual([{ variantGid: RED }]);
   });
 
+  it("looks again once it holds the row, for an average a delivery set after the first look (R260-7)", async () => {
+    const shopId = dbA.authority.shopId;
+    await prisma.variantAverageCost.create({ data: { shopId, variantGid: BLUE } });
+    let looks = 0;
+    const outcome = await dbA.$transaction((tx) => {
+      const averages = tx.variantAverageCost;
+      const lookThenDeliver = async (...args: Parameters<typeof averages.findMany>) => {
+        const rows = await averages.findMany(...args);
+        if (++looks === 1) {
+          await prisma.variantAverageCost.updateMany({
+            where: { shopId, variantGid: BLUE },
+            data: { averageCost: "3", currencyCode: "CAD", lastEventId: "delivery" },
+          });
+        }
+        return rows;
+      };
+      const importTx = new Proxy(tx, {
+        get: (target, key) =>
+          key === "variantAverageCost"
+            ? new Proxy(averages, {
+                get: (model, name) => (name === "findMany" ? lookThenDeliver : Reflect.get(model, name)),
+              })
+            : Reflect.get(target, key),
+      });
+      return setOpeningAverages(importTx, {
+        costs: [{ variantGid: BLUE, cost: new Prisma.Decimal("9.5") }],
+        currencyCode: "CAD",
+        source: "stocky_import",
+        actor: BUYER,
+      });
+    });
+
+    expect(looks).toBe(2);
+    expect(outcome).toEqual({ set: 0, kept: 1 });
+    const blue = await prisma.variantAverageCost.findFirstOrThrow({ where: { variantGid: BLUE } });
+    expect([blue.averageCost?.toFixed(), blue.lastEventId]).toEqual(["3", "delivery"]);
+    expect(await prisma.averageCostEvent.count()).toBe(0);
+  });
+
   it("changes nothing when the same export is imported again", async () => {
     await applyStockyImport(dbA, BUYER, stockyExport(), "CAD");
     // The merchant changed a cost in ProPo after the first import.

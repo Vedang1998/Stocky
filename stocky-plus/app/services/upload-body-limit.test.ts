@@ -23,6 +23,7 @@ const {
   resolveCanonicalShopByDomain,
   runPurchaseOrderIntent,
   runSupplierIntent,
+  importPurchaseOrders,
 } = vi.hoisted(() => ({
   prismaMock: {
     $executeRaw: vi.fn(),
@@ -34,6 +35,7 @@ const {
   resolveCanonicalShopByDomain: vi.fn(),
   runPurchaseOrderIntent: vi.fn(),
   runSupplierIntent: vi.fn(),
+  importPurchaseOrders: vi.fn(),
 }));
 
 vi.mock("../db.server", () => ({ default: prismaMock }));
@@ -76,6 +78,15 @@ vi.mock("./purchasing/supplier-actions.server", async (original) => ({
   runSupplierIntent,
 }));
 
+vi.mock("./purchasing/purchase-order-import.server", async (original) => ({
+  ...(await original<typeof import("./purchasing/purchase-order-import.server")>()),
+  importPurchaseOrders,
+}));
+
+vi.mock("./purchasing/shop-profile.server", () => ({
+  readShopProfile: vi.fn(async () => ({ today: "2026-12-22", currencyCode: "USD" })),
+}));
+
 const REACHED_THE_PAGE = { ok: true, reached: "page" };
 
 function upload(
@@ -111,6 +122,9 @@ const purchaseOrderAction = async (request: Request) =>
     actionArgs(request),
   );
 
+const purchaseOrderListAction = async (request: Request) =>
+  (await import("../routes/app.purchase-orders")).action(actionArgs(request));
+
 const supplierAction = async (request: Request) =>
   (await import("../routes/app.suppliers_.$id")).action(actionArgs(request));
 
@@ -129,6 +143,79 @@ beforeEach(() => {
   });
   runPurchaseOrderIntent.mockResolvedValue(REACHED_THE_PAGE);
   runSupplierIntent.mockResolvedValue(REACHED_THE_PAGE);
+  importPurchaseOrders.mockResolvedValue({
+    created: 0,
+    alreadyImported: 0,
+    missingCostLines: 0,
+    orders: [],
+    problems: [],
+  });
+});
+
+describe("a sign-in handed to the guard (S251-7)", () => {
+  const signIn = () => ({
+    session: { shop: SHOP_A },
+    sessionToken: { sub: "9001" },
+    admin: { graphql: vi.fn() },
+    redirect: vi.fn(),
+  });
+  const withSignIn = async (request: Request) => {
+    const { requireUploadContext } = await import("./purchasing/upload-context.server");
+    return requireUploadContext({
+      request,
+      maxFormBytes: 2_000_000,
+      authenticated: signIn() as never,
+    });
+  };
+
+  it("is used instead of signing in again, and the shop still comes from its session", async () => {
+    const context = await withSignIn(
+      upload("/app/stocky-import", "export", 1_500_000, { intent: "check" }),
+    );
+
+    expect(authenticateAdmin).not.toHaveBeenCalled();
+    expect(resolveCanonicalShopByDomain).toHaveBeenCalledWith(SHOP_A, expect.anything());
+    expect(context?.shop.myshopifyDomain).toBe(SHOP_A);
+    expect(context?.actor).toEqual({ type: "STAFF", id: "9001" });
+  });
+
+  it("still refuses a form that names another shop", async () => {
+    await expect(
+      withSignIn(
+        upload("/app/stocky-import", "export", 1_000, { intent: "check", shop: SHOP_B }),
+      ),
+    ).rejects.toMatchObject({ code: "client_shop_conflict" });
+  });
+});
+
+describe("the purchase order list's orders file", () => {
+  const path = "/app/purchase-orders";
+
+  it("lets a form larger than 1 MiB through to the page, up to the page's own limit", async () => {
+    const request = upload(path, "ordersFile", 900_000, {
+      intent: "importOrders",
+      pad: "x".repeat(MIB),
+    });
+
+    expect(await purchaseOrderListAction(request)).toMatchObject({ ok: true });
+    expect(importPurchaseOrders).toHaveBeenCalledTimes(1);
+  });
+
+  it("says the file is too large when the form is over the page's limit, without reading it", async () => {
+    const request = upload(path, "ordersFile", 3_000_000, {
+      intent: "importOrders",
+    });
+    const formData = vi.spyOn(request, "formData");
+
+    expect(await purchaseOrderListAction(request)).toEqual({
+      ok: false,
+      intent: "importOrders",
+      error: TOO_LARGE,
+      fieldErrors: {},
+    });
+    expect(formData).not.toHaveBeenCalled();
+    expect(importPurchaseOrders).not.toHaveBeenCalled();
+  });
 });
 
 describe("the purchase order page's lines file", () => {
@@ -294,6 +381,7 @@ describe("every other page", () => {
 
     expect(asking).toEqual([
       // The pages that take a file.
+      "routes/app.purchase-orders.tsx",
       "routes/app.purchase-orders_.$id.tsx",
       "routes/app.stocky-import.tsx",
       "routes/app.suppliers_.$id.tsx",
