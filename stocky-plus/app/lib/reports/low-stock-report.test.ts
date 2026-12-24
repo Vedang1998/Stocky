@@ -7,7 +7,7 @@ import type {
 } from "../analytics/low-stock.server";
 import type { ReportViewRequest } from "./params";
 import { exportTable, tablePage } from "./present";
-import { buildLowStockReport } from "./low-stock-report";
+import { buildLowStockReport, type LowStockInput } from "./low-stock-report";
 import { cellsByColumn } from "./test-fixtures";
 import type { ReportData } from "./types";
 
@@ -62,10 +62,12 @@ function build(
   lines: LowStockLine[],
   view = "variants",
   worksheet: LowStockWorksheet | null = WORKSHEET,
+  orderHistory: LowStockInput["orderHistory"] = "ready",
 ) {
   const lowStock: LowStock = { worksheet, lines };
   return buildLowStockReport({
     lowStock,
+    orderHistory,
     view,
     timeZone: "America/New_York",
     currencyCode: "USD",
@@ -246,6 +248,27 @@ describe("buildLowStockReport: tiles and notices", () => {
     expect(data.notices.map((n) => n.heading)).toEqual([
       "No replenishment worksheet yet",
     ]);
+  });
+
+  it("warns while the worksheet is missing orders, and until it is generated again", () => {
+    const first = (
+      worksheet: LowStockWorksheet | null,
+      now: LowStockInput["orderHistory"],
+    ) => build([], "variants", worksheet, now).notices[0]?.heading;
+    const partial: LowStockWorksheet = { ...WORKSHEET, orderHistory: "importing" };
+
+    expect(first(partial, "importing")).toBe(
+      "Your order history is still being imported",
+    );
+    expect(first(partial, "ready")).toBe(
+      "The forecast was run before your order history was in",
+    );
+    expect(first(null, "importing")).toBe(
+      "Your order history is still being imported",
+    );
+    expect(first({ ...WORKSHEET, orderHistory: "ready" }, "ready")).toMatch(
+      /^From the worksheet/,
+    );
   });
 
   it("names the worksheet the figures come from", () => {

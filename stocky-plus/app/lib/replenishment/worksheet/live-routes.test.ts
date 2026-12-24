@@ -4,9 +4,11 @@
  * forecast, and that the table's forms reach the worksheet's own handlers
  * under the same plan and permission checks.
  */
+import { createElement } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
 import { resolveEntitlements } from "../../../billing/entitlements";
+import { TickedOrderBar } from "../../../components/replenishment/LiveForecast";
 import type { WorksheetHeader } from "./store.server";
 
 const mocks = vi.hoisted(() => ({
@@ -22,6 +24,7 @@ const mocks = vi.hoisted(() => ({
   generateWorksheet: vi.fn(),
   getReplenishmentDefaults: vi.fn(),
   getWorksheetColumns: vi.fn(),
+  orderHistory: vi.fn(),
   profile: vi.fn(),
   requirePurchasingContext: vi.fn(),
   getOpenOrderNumbers: vi.fn(),
@@ -46,6 +49,9 @@ vi.mock("../../../services/purchasing/actor.server", () => ({
 vi.mock("../../../billing/entitlements.server", async (original) => ({
   ...(await original<typeof import("../../../billing/entitlements.server")>()),
   getShopEntitlements: mocks.entitlements,
+}));
+vi.mock("../../../sync/sync-status.server", () => ({
+  readOrderHistoryStatus: mocks.orderHistory,
 }));
 vi.mock("../../../tenant/bootstrap.server", () => ({
   readShopReportingProfile: mocks.profile,
@@ -82,14 +88,20 @@ vi.mock("./purchasing.server", () => ({
 }));
 
 import {
+  default as StartPage,
   action as startAction,
   loader as startLoader,
 } from "../../../routes/app.replenishment_.live._index";
 import {
+  default as TablePage,
   action as tableAction,
   loader as tableLoader,
 } from "../../../routes/app.replenishment_.live.$forecastId";
-import { WorksheetError } from "./generate.server";
+import WorksheetPage, {
+  loader as worksheetLoader,
+} from "../../../routes/app.replenishment_.$worksheetId";
+import { renderRoute } from "../../../test-utils/render-route";
+import { WorksheetError, type WorksheetSummary } from "./generate.server";
 import { INITIAL_DEFAULTS } from "../settings.server";
 
 const ACTIVE = resolveEntitlements([
@@ -180,6 +192,7 @@ beforeEach(() => {
   for (const mock of Object.values(mocks)) mock.mockReset();
   vi.useRealTimers();
   mocks.entitlements.mockResolvedValue(ACTIVE);
+  mocks.orderHistory.mockResolvedValue("ready");
   mocks.requirePurchasingContext.mockResolvedValue({
     ...context,
     actor: { type: "STAFF", id: "staff-1" },
@@ -440,5 +453,125 @@ describe("the forecast table", () => {
     const response = await thrown(() => tableAction(tablePost({ intent: "runForecast" })));
     expect(response.status).toBe(403);
     expect(mocks.generateWorksheet).not.toHaveBeenCalled();
+  });
+});
+
+describe("a new store whose first orders are still being imported (R1)", () => {
+  const IMPORTING = "Your order history is still being imported";
+  const NOT_STARTED = "Your order history has not been imported";
+  const ARRIVED = "The forecast was run before your order history was in";
+  const LOW = "These quantities can be too low";
+
+  /** Coverage says FULL during the import: it only looks at how far back the history starts. */
+  const summary = (orderHistory: WorksheetSummary["orderHistory"]): WorksheetSummary => ({
+    currencyCode: "USD",
+    salesWindow: { start: "2026-11-22", end: "2026-12-21", days: 30 },
+    coverage: { kind: "FULL" },
+    historyStartLocalDate: "2026-10-21",
+    orderHistory,
+    abcWindow: null,
+    notStockedAtLocation: 0,
+    excludedOrders: { test: 0, cancelled: 0, inconsistentUnits: 0, missingSalesRecords: 0 },
+  });
+
+  beforeEach(() => {
+    mocks.listWorksheets.mockResolvedValue([]);
+    mocks.getWorksheetTotals.mockResolvedValue({
+      variants: 1,
+      toOrder: 1,
+      unitsToOrder: 5,
+      lowStock: 1,
+      withWarnings: 0,
+      edited: 0,
+      ordered: 0,
+    });
+    mocks.getOrderGroups.mockResolvedValue({
+      groups: [
+        {
+          supplierId: "sup_1",
+          supplierName: "Acme Wines",
+          lines: 1,
+          units: 5,
+          costByCurrency: [],
+          linesWithoutCost: 1,
+        },
+      ],
+      linesWithoutSupplier: 0,
+    });
+  });
+
+  const start = async () => renderRoute(StartPage, await startLoader(startGet()));
+  const table = async (search = "") =>
+    renderRoute(TablePage, await tableLoader(tableGet("ws_1", search)));
+  const custom = async () =>
+    renderRoute(
+      WorksheetPage,
+      await worksheetLoader({
+        ...tableGet(),
+        params: { worksheetId: "ws_1" },
+      } as unknown as LoaderFunctionArgs),
+    );
+
+  it("warns before the first forecast is run", async () => {
+    mocks.orderHistory.mockResolvedValue("importing");
+    expect(await start()).toContain(IMPORTING);
+    mocks.orderHistory.mockResolvedValue("not_started");
+    expect(await start()).toContain(NOT_STARTED);
+    mocks.orderHistory.mockResolvedValue("ready");
+    expect(await start()).not.toContain("order history");
+  });
+
+  it.each([
+    ["the live table", table],
+    ["a custom worksheet", custom],
+  ])("warns on %s until a forecast is run with every order", async (_page, open) => {
+    mocks.getWorksheet.mockResolvedValue(forecast("ws_1", { summary: summary("importing") }));
+    mocks.orderHistory.mockResolvedValue("importing");
+    expect(await open()).toContain(IMPORTING);
+
+    // The import is done, but the saved numbers are still the low ones.
+    mocks.orderHistory.mockResolvedValue("ready");
+    expect(await open()).toContain(ARRIVED);
+
+    mocks.getWorksheet.mockResolvedValue(forecast("ws_1", { summary: summary("ready") }));
+    const complete = await open();
+    expect(complete).not.toContain(IMPORTING);
+    expect(complete).not.toContain(ARRIVED);
+  });
+
+  it.each([
+    ["the live table by supplier", () => table("?tab=supplier")],
+    ["a custom worksheet", custom],
+  ])("warns beside the purchase order buttons on %s", async (_page, open) => {
+    mocks.getWorksheet.mockResolvedValue(forecast("ws_1", { summary: summary("importing") }));
+    expect(await open()).toContain(LOW);
+
+    // Shelf limits do not come from sales, so these quantities are right.
+    mocks.getWorksheet.mockResolvedValue(
+      forecast("ws_1", { method: "FILL_SHELVES", summary: summary("importing") }),
+    );
+    const shelves = await open();
+    expect(shelves).toContain(ARRIVED);
+    expect(shelves).not.toContain(LOW);
+
+    mocks.getWorksheet.mockResolvedValue(forecast("ws_1", { summary: summary("ready") }));
+    expect(await open()).not.toContain(LOW);
+  });
+
+  it("warns beside the button that orders ticked rows", async () => {
+    const bar = (lowQuantities: boolean) =>
+      renderRoute(
+        () =>
+          createElement(TickedOrderBar, {
+            ticks: { current: null },
+            destination: null,
+            locations: [{ gid: MAIN, name: "Main street" }],
+            lowQuantities,
+            rowsKey: "",
+          }),
+        null,
+      );
+    expect(await bar(true)).toContain(LOW);
+    expect(await bar(false)).not.toContain(LOW);
   });
 });

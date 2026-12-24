@@ -357,14 +357,14 @@ export function ignoredFilterNotices(
 }
 
 /** A failed status lookup only costs the warning; the report itself still renders. */
-async function orderHistoryNoticesOrNone(
+async function orderHistoryOrReady(
   context: ReportContext,
-): Promise<ReportNotice[]> {
+): Promise<OrderHistoryStatus> {
   try {
-    return orderHistoryNotices(await context.orderHistory());
+    return await context.orderHistory();
   } catch (err) {
     console.warn("Order history status unavailable for report notice:", err);
-    return [];
+    return "ready";
   }
 }
 
@@ -421,7 +421,7 @@ function register<Row>(definition: ReportDefinition<Row>): RegisteredReport {
           .map((column) => column.label),
         notices: [
           ...(report.usesOrderHistory
-            ? await orderHistoryNoticesOrNone(context)
+            ? orderHistoryNotices(await orderHistoryOrReady(context))
             : []),
           ...ignoredFilterNotices(ignored),
           ...data.notices,
@@ -936,6 +936,7 @@ const REPORTS: readonly RegisteredReport[] = [
     load: async (context, request) =>
       buildLowStockReport({
         lowStock: await loadLowStock(context.db),
+        orderHistory: await orderHistoryOrReady(context),
         view: request.options[LOW_STOCK_VIEW_OPTION.key],
         timeZone: context.timeZone,
         currencyCode: context.currencyCode,

@@ -30,6 +30,7 @@ const mocks = vi.hoisted(() => ({
   loadSetupOptions: vi.fn(),
   getReplenishmentDefaults: vi.fn(),
   getWorksheetColumns: vi.fn(),
+  orderHistory: vi.fn(),
 }));
 
 const context = {
@@ -55,6 +56,9 @@ vi.mock("../../../services/purchasing/actor.server", () => ({
 vi.mock("../../../billing/entitlements.server", async (original) => ({
   ...(await original<typeof import("../../../billing/entitlements.server")>()),
   getShopEntitlements: mocks.entitlements,
+}));
+vi.mock("../../../sync/sync-status.server", () => ({
+  readOrderHistoryStatus: mocks.orderHistory,
 }));
 vi.mock("../../../tenant/bootstrap.server", () => ({
   readShopReportingProfile: vi.fn(async () => ({
@@ -174,6 +178,7 @@ async function thrown(run: () => Promise<unknown>): Promise<Response> {
 beforeEach(() => {
   for (const mock of Object.values(mocks)) mock.mockReset();
   mocks.entitlements.mockResolvedValue(ACTIVE);
+  mocks.orderHistory.mockResolvedValue("ready");
   mocks.getWorksheet.mockResolvedValue(WORKSHEET);
   mocks.draftOrderPort.mockReturnValue({ maxLinesPerOrder: 1000, create: vi.fn() });
 });

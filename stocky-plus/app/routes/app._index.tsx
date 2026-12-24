@@ -9,6 +9,7 @@ import { requireAdminTenant } from "../tenant/require-admin-tenant.server";
 import { AnalyticsPrerequisiteError } from "../lib/analytics/errors";
 import { loadLowStockPreview } from "../lib/analytics/low-stock.server";
 import { describeWorksheetLimits } from "../lib/analytics/worksheet-limits";
+import { salesImportOf } from "../lib/replenishment/sales-import";
 import { DEFAULT_OVERSTOCK_COVER_DAYS } from "../lib/reports/overstock-days";
 import { loadOverdueOrdersPreview } from "../lib/analytics/overdue-orders.server";
 import {
@@ -36,7 +37,7 @@ import { buildSyncStatusView } from "../lib/sync-status";
 import { useRevalidateWhile } from "../lib/use-revalidate-while";
 import { readOrderHistoryState } from "../lib/order-facts/sync/history-state";
 import { orderHistoryNote } from "../lib/order-history-note";
-import { readCatalogSyncStatus } from "../sync/sync-status.server";
+import { readCatalogSyncStatus, readOrderHistoryStatus } from "../sync/sync-status.server";
 import { planSummary } from "../billing/plan-display";
 import { storedPlanLacks } from "../billing/entitlements";
 import { planNamesWith } from "../billing/plans";
@@ -50,6 +51,10 @@ import {
   snapshotHasEnded,
 } from "../billing/entitlements.server";
 import { PlanRequiredBanner } from "../components/PlanRequiredBanner";
+import {
+  BeforeForecastNotice,
+  SalesImportNotice,
+} from "../components/replenishment/SalesImportNotice";
 import { StockHealth } from "../components/StockHealth";
 import { TrialEndBanner } from "../components/TrialEndBanner";
 import { trialEndNotice } from "../lib/trial-end-notice";
@@ -117,13 +122,14 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   // One clock for the plan card, the gate, the banner and "overdue".
   const now = new Date();
   const range = activityWindow(now);
-  const [setupGuide, syncDomains, history, today, activity, tour] = await Promise.all([
+  const [setupGuide, syncDomains, history, today, activity, tour, orderImport] = await Promise.all([
     loadSetupGuide(db),
     readCatalogSyncStatus(tenant),
     readOrderHistoryState(tenant.shopId),
     readShopToday(tenant, now),
     loadActivitySummary(db, range.since, range.until),
     loadAppTour(db),
+    readOrderHistoryStatus(tenant),
   ]);
   const [overdue, smallWins] = today
     ? await Promise.all([
@@ -159,6 +165,9 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
       lowCount: lowStock.lowCount,
       healthyCount: lowStock.healthyCount,
       notSellingCount: lowStock.notSellingCount,
+      salesImport: lowStock.worksheet
+        ? salesImportOf(lowStock.worksheet.orderHistory, orderImport)
+        : null,
       limits: lowStock.worksheet ? describeWorksheetLimits(lowStock.worksheet) : [],
       overstockedCount: lowStock.overstockedCount,
       lines: lowStock.lines.map((line) => ({
@@ -184,6 +193,8 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
         lastSucceededAt: domain.lastSucceededAt?.toISOString() ?? null,
       })),
     ),
+    // Without a forecast yet, a store that never synced has the setup guide.
+    importingOrders: orderImport === "importing",
     orderHistory: orderHistoryNote(history.state),
     // The stored end can pass between plan reads, so it is compared to now.
     // Never next to the plan-ended banner (a stale snapshot can show both).
@@ -245,6 +256,7 @@ export default function Dashboard() {
     setupGuide,
     tour,
     syncStatus,
+    importingOrders,
     orderHistory,
     trialNotice,
     now,
@@ -284,6 +296,10 @@ export default function Dashboard() {
         <SetupGuide guide={setupGuide} syncing={syncing} locked={!planActive} />
       )}
 
+      <SalesImportNotice state={lowStock.salesImport} />
+      {!lowStock.hasWorksheet && importingOrders && (
+        <BeforeForecastNotice orderHistory="importing" />
+      )}
       <StockHealth
         hasWorksheet={lowStock.hasWorksheet}
         outOfStock={lowStock.outOfStockCount}

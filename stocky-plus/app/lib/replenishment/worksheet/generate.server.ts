@@ -13,6 +13,10 @@ import { requireShopCurrency } from "../../analytics/errors";
 import { aggregateVariantWindow } from "../../analytics/net-units";
 import { loadSalesHistory } from "../../analytics/sales-history.server";
 import { localDateOf, requireShopTimeZone } from "../../analytics/shop-calendar";
+import {
+  readOrderHistoryStatus,
+  type OrderHistoryStatus,
+} from "../../../sync/sync-status.server";
 import type { TenantDb } from "../../../tenant/tenant-db.server";
 import { addDays, type LocalDate } from "../local-date";
 import { loadEffectiveRules } from "../rules.server";
@@ -59,6 +63,8 @@ export type WorksheetSummary = {
   coverage: HistoryCoverage;
   /** First day the stored order history can speak for. */
   historyStartLocalDate: LocalDate | null;
+  /** Whether the shop's orders were all in when the sales were read; absent on older worksheets. */
+  orderHistory?: OrderHistoryStatus;
   /**
    * The days the ABC/U classes were measured over: the shop's whole catalog,
    * not just this selection, ending on the last complete day.
@@ -357,6 +363,8 @@ export async function generateWorksheet(
     end: addDays(asOf, -1),
     days: defaults.sampleDays,
   };
+  // Read before the sales, so "ready" means the sales include every order.
+  const orderHistory = await readOrderHistoryStatus(db.authority);
   const history = await loadSalesHistory(db, {
     startLocalDate: salesWindow.start,
     endLocalDate: salesWindow.end,
@@ -432,6 +440,7 @@ export async function generateWorksheet(
     salesWindow,
     coverage,
     historyStartLocalDate: history.coverage.historyStartLocalDate,
+    orderHistory,
     abcWindow: { start: abc.windowStartLocalDate, end: abc.windowEndLocalDate },
     notStockedAtLocation: catalog.length - planned.length,
     excludedOrders: {
