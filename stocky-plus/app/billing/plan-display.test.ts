@@ -189,6 +189,20 @@ describe("describeBillingTerms", () => {
     });
   });
 
+  it("says that a plan cancelled during the trial ends with it", () => {
+    const cancelled = subscription({
+      trialEndsAt: "2026-11-19T00:00:00Z",
+      currentPeriodEnd: null,
+      endsAtPeriodEnd: true,
+    });
+    expect(describeBillingTerms(cancelled, "UTC", now)).toEqual({
+      charge: "$79.00 every 30 days",
+      trialEndsOn: "November 19, 2026",
+      renewsOn: null,
+      endsOn: "November 19, 2026",
+    });
+  });
+
   it("shows an end date instead of a renewal when the plan will not renew", () => {
     const ending = subscription({ endsAtPeriodEnd: true });
     expect(describeBillingTerms(ending, "UTC", now)).toEqual({

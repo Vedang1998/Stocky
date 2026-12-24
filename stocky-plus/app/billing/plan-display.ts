@@ -146,7 +146,10 @@ export interface BillingTerms {
   trialEndsOn: string | null;
   /** Set once the trial is over and Shopify reports a period end. */
   renewsOn: string | null;
-  /** Set instead of renewsOn when the subscription stops at the period end. */
+  /**
+   * Set instead of renewsOn when the subscription stops at the period end, or
+   * with the trial when it is cancelled during one.
+   */
   endsOn: string | null;
 }
 
@@ -197,7 +200,15 @@ export function describeBillingTerms(
   if (!formatter) return none;
 
   const trialEnd = trialEndsAt(subscription, now);
-  if (trialEnd) return { ...none, trialEndsOn: formatter.format(trialEnd) };
+  if (trialEnd) {
+    const trialEndsOn = formatter.format(trialEnd);
+    // Shopify reports no billing period yet: a plan cancelled now ends here.
+    return {
+      ...none,
+      trialEndsOn,
+      endsOn: subscription.endsAtPeriodEnd ? trialEndsOn : null,
+    };
+  }
 
   const periodEnd = subscription.currentPeriodEnd
     ? new Date(subscription.currentPeriodEnd)
