@@ -12,6 +12,7 @@ import { serializeDecimals } from "../lib/decimal-wire.server";
 import { requireAdminTenant } from "../tenant/require-admin-tenant.server";
 import { PlanRequiredBanner } from "../components/PlanRequiredBanner";
 import { VariantSearchPicker } from "../components/bundles/VariantSearchPicker";
+import { BUNDLE_FORM_NOT_RECOGNISED } from "../lib/merchant-messages";
 import { withoutDefaultTitle } from "../lib/variant-name";
 import { readPlanAccess } from "../services/inventory-writes/plan-access.server";
 
@@ -106,7 +107,7 @@ export const action = async ({ request }: ActionFunctionArgs): Promise<ActionRes
     return { ok: true };
   }
 
-  throw new Response("Unknown form", { status: 400 });
+  throw new Response(BUNDLE_FORM_NOT_RECOGNISED, { status: 400 });
 };
 
 export default function Bundles() {

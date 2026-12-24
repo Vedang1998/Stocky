@@ -1906,7 +1906,7 @@ describe("purchase-order receiving", () => {
         expect(result.complete).toBe(true);
         expect(await row()).toMatchObject({
           shopifyCostPending: true,
-          shopifyCostError: "Cost must be positive",
+          shopifyCostError: expect.stringContaining("Cost must be positive"),
         });
         expect(await costSyncBacklog(dbA)).toEqual({ pending: 1, failing: 1 });
 

@@ -9,6 +9,11 @@
  */
 import type { Prisma } from "@prisma/client";
 import { featureFlags } from "../../lib/feature-flags.server";
+import {
+  COST_NOT_CONFIRMED,
+  COST_UNREACHABLE,
+  costRefusedMessage,
+} from "../../lib/merchant-messages";
 import { roundTo } from "../../lib/purchasing/decimal";
 import { getCostSyncSetting } from "../../lib/replenishment/settings.server";
 import { readShopReportingProfile } from "../../tenant/bootstrap.server";
@@ -140,11 +145,13 @@ export async function pushAverageCosts(
         input: { cost: cost.toFixed(2) },
       });
       const payload = result.data?.inventoryItemUpdate;
-      error =
-        payload?.userErrors.map((e) => e.message).join("; ") ||
-        (payload?.inventoryItem ? null : "Shopify did not confirm the change.");
-    } catch (thrown) {
-      error = thrown instanceof Error ? thrown.message : "Shopify could not be reached.";
+      error = payload?.userErrors.length
+        ? costRefusedMessage(payload.userErrors.map((e) => e.message))
+        : payload?.inventoryItem
+          ? null
+          : COST_NOT_CONFIRMED;
+    } catch {
+      error = COST_UNREACHABLE;
     }
     if (error) {
       await settle({ shopifyCostError: clip(error) });
