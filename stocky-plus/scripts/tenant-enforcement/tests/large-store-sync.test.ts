@@ -159,6 +159,28 @@ class FakeShopify implements CatalogAdminReadClient {
         },
       };
     }
+    if (
+      query.includes("query CatalogFactExistence") ||
+      query.includes("query CatalogFactStockedItems")
+    ) {
+      const has = (id: unknown) =>
+        `${this.files.catalog.text}${this.files.inventory_levels.text}`.includes(
+          `"id":"${String(id)}"`,
+        );
+      return {
+        witness: has(variables.witnessId) ? { id: variables.witnessId } : null,
+        currentAppInstallation: {
+          accessScopes: [
+            { handle: "read_products" },
+            { handle: "read_inventory" },
+            { handle: "read_locations" },
+          ],
+        },
+        nodes: (variables.ids as string[]).map((id) =>
+          has(id) ? { id, inventoryLevel: null } : null,
+        ),
+      };
+    }
     if (query.includes("query CatalogFactUnitCostProbeIdentity")) {
       return { inventoryItems: { nodes: [] } };
     }
@@ -263,6 +285,7 @@ describe("catalog sync of a store of any size", () => {
   });
 
   afterEach(() => {
+    delete process.env.FEATURE_PR5_ABSENCE_TOMBSTONE;
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
@@ -398,6 +421,41 @@ describe("catalog sync of a store of any size", () => {
     expect(await prisma.shopifyInventoryLevelFact.count({ where: pending })).toBe(0);
     expect(await prisma.shopifyLocationFact.count({ where: pending })).toBe(0);
   }, 120_000);
+
+  it("removes what Shopify no longer has, in as many attempts as it takes", async () => {
+    process.env.FEATURE_PR5_ABSENCE_TOMBSTONE = "true";
+    await attemptsUntilDone(
+      connect({ products: 5, variantsPerProduct: 30, locations: 2 }),
+    );
+    await prisma.syncRun.updateMany({
+      data: { correlationId: "earlier-sync" },
+    });
+
+    const smaller = connect({
+      products: 1,
+      variantsPerProduct: 30,
+      locations: 2,
+    });
+    const reasons = await attemptsUntilDone(smaller);
+
+    expect(reasons).toContain("CONTINUE:deletions_continue");
+    const live = { where: { existenceState: "LIVE" as const } };
+    expect(await prisma.shopifyProductFact.count(live)).toBe(1);
+    expect(await prisma.shopifyVariantFact.count(live)).toBe(30);
+    expect(await prisma.shopifyInventoryItemFact.count(live)).toBe(30);
+    expect(await prisma.shopifyInventoryLevelFact.count(live)).toBe(60);
+    expect(await prisma.shopifyVariantCache.count()).toBe(30);
+    expect(
+      await prisma.syncHealth.findMany({
+        select: { syncDomain: true, state: true },
+        orderBy: { syncDomain: "asc" },
+      }),
+    ).toEqual([
+      { syncDomain: "catalog", state: "HEALTHY" },
+      { syncDomain: "inventory_levels", state: "HEALTHY" },
+      { syncDomain: "locations", state: "HEALTHY" },
+    ]);
+  });
 
   it("shows the products before the longer stock export is asked for", async () => {
     const shopify = connect({

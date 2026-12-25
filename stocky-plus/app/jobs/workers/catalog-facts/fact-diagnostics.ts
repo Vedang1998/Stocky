@@ -21,49 +21,18 @@ function lockIdentity(identity: CanonicalFactIdentity) {
       };
 }
 
-async function updateFactMetadata(
+async function updateDiagnostic(
   db: CanonicalApplyDb,
-  input: {
-    identity: CanonicalFactIdentity;
-    absenceState?: "NONE" | "CANDIDATE" | "CIRCUIT_BREAKER_HELD";
-    epochId?: string | null;
-    candidateGeneration?: bigint | null;
-    diagnostic?: string | null;
-    requireFenceEligibility?: boolean;
-  },
+  identity: CanonicalFactIdentity,
+  diagnostic: string,
 ): Promise<number> {
-  const { identity } = input;
-  const state = input.absenceState;
-  const generation = input.candidateGeneration ?? null;
-  const requireFence = input.requireFenceEligibility === true;
   if (identity.resourceKind === "Product") {
     const rows = await db.$queryRaw`
       UPDATE "ShopifyProductFact"
-      SET "absenceNominationState" = COALESCE(
-            ${state}::"CatalogAbsenceNominationState",
-            "absenceNominationState"
-          ),
-          "absenceCandidateEpochId" = CASE WHEN ${state}::text IS NULL
-            THEN "absenceCandidateEpochId" ELSE ${input.epochId ?? null} END,
-          "absenceCandidateGeneration" = CASE WHEN ${state}::text IS NULL
-            THEN "absenceCandidateGeneration" ELSE ${generation}::bigint END,
-          "existenceDiagnosticState" = COALESCE(
-            ${input.diagnostic ?? null},
-            "existenceDiagnosticState"
-          ),
+      SET "existenceDiagnosticState" = ${diagnostic},
           "updatedAt" = clock_timestamp()
       WHERE "shopId" = ${identity.shopId}
         AND "shopifyGid" = ${identity.shopifyGid}
-        AND (
-          NOT ${requireFence}
-          OR (
-            "existenceState" = 'LIVE'
-            AND (
-              "existenceRequestGen" IS NULL
-              OR "existenceRequestGen" <= ${generation}::bigint
-            )
-          )
-        )
       RETURNING id
     `;
     return (rows as unknown[]).length;
@@ -71,14 +40,10 @@ async function updateFactMetadata(
   if (identity.resourceKind === "ProductVariant") {
     const rows = await db.$queryRaw`
       UPDATE "ShopifyVariantFact"
-      SET "absenceNominationState" = COALESCE(${state}::"CatalogAbsenceNominationState", "absenceNominationState"),
-          "absenceCandidateEpochId" = CASE WHEN ${state}::text IS NULL THEN "absenceCandidateEpochId" ELSE ${input.epochId ?? null} END,
-          "absenceCandidateGeneration" = CASE WHEN ${state}::text IS NULL THEN "absenceCandidateGeneration" ELSE ${generation}::bigint END,
-          "existenceDiagnosticState" = COALESCE(${input.diagnostic ?? null}, "existenceDiagnosticState"),
+      SET "existenceDiagnosticState" = ${diagnostic},
           "updatedAt" = clock_timestamp()
       WHERE "shopId" = ${identity.shopId}
         AND "shopifyGid" = ${identity.shopifyGid}
-        AND (NOT ${requireFence} OR ("existenceState" = 'LIVE' AND ("existenceRequestGen" IS NULL OR "existenceRequestGen" <= ${generation}::bigint)))
       RETURNING id
     `;
     return (rows as unknown[]).length;
@@ -86,14 +51,10 @@ async function updateFactMetadata(
   if (identity.resourceKind === "InventoryItem") {
     const rows = await db.$queryRaw`
       UPDATE "ShopifyInventoryItemFact"
-      SET "absenceNominationState" = COALESCE(${state}::"CatalogAbsenceNominationState", "absenceNominationState"),
-          "absenceCandidateEpochId" = CASE WHEN ${state}::text IS NULL THEN "absenceCandidateEpochId" ELSE ${input.epochId ?? null} END,
-          "absenceCandidateGeneration" = CASE WHEN ${state}::text IS NULL THEN "absenceCandidateGeneration" ELSE ${generation}::bigint END,
-          "existenceDiagnosticState" = COALESCE(${input.diagnostic ?? null}, "existenceDiagnosticState"),
+      SET "existenceDiagnosticState" = ${diagnostic},
           "updatedAt" = clock_timestamp()
       WHERE "shopId" = ${identity.shopId}
         AND "shopifyGid" = ${identity.shopifyGid}
-        AND (NOT ${requireFence} OR ("existenceState" = 'LIVE' AND ("existenceRequestGen" IS NULL OR "existenceRequestGen" <= ${generation}::bigint)))
       RETURNING id
     `;
     return (rows as unknown[]).length;
@@ -101,14 +62,10 @@ async function updateFactMetadata(
   if (identity.resourceKind === "Location") {
     const rows = await db.$queryRaw`
       UPDATE "ShopifyLocationFact"
-      SET "absenceNominationState" = COALESCE(${state}::"CatalogAbsenceNominationState", "absenceNominationState"),
-          "absenceCandidateEpochId" = CASE WHEN ${state}::text IS NULL THEN "absenceCandidateEpochId" ELSE ${input.epochId ?? null} END,
-          "absenceCandidateGeneration" = CASE WHEN ${state}::text IS NULL THEN "absenceCandidateGeneration" ELSE ${generation}::bigint END,
-          "existenceDiagnosticState" = COALESCE(${input.diagnostic ?? null}, "existenceDiagnosticState"),
+      SET "existenceDiagnosticState" = ${diagnostic},
           "updatedAt" = clock_timestamp()
       WHERE "shopId" = ${identity.shopId}
         AND "shopifyGid" = ${identity.shopifyGid}
-        AND (NOT ${requireFence} OR ("existenceState" = 'LIVE' AND ("existenceRequestGen" IS NULL OR "existenceRequestGen" <= ${generation}::bigint)))
       RETURNING id
     `;
     return (rows as unknown[]).length;
@@ -119,30 +76,19 @@ async function updateFactMetadata(
   >;
   const rows = await db.$queryRaw`
     UPDATE "ShopifyInventoryLevelFact"
-    SET "absenceNominationState" = COALESCE(${state}::"CatalogAbsenceNominationState", "absenceNominationState"),
-        "absenceCandidateEpochId" = CASE WHEN ${state}::text IS NULL THEN "absenceCandidateEpochId" ELSE ${input.epochId ?? null} END,
-        "absenceCandidateGeneration" = CASE WHEN ${state}::text IS NULL THEN "absenceCandidateGeneration" ELSE ${generation}::bigint END,
-        "existenceDiagnosticState" = COALESCE(${input.diagnostic ?? null}, "existenceDiagnosticState"),
+    SET "existenceDiagnosticState" = ${diagnostic},
         "updatedAt" = clock_timestamp()
     WHERE "shopId" = ${identity.shopId}
       AND "inventoryItemGid" = ${levelIdentity.inventoryItemGid}
       AND "locationGid" = ${levelIdentity.locationGid}
-      AND (NOT ${requireFence} OR ("existenceState" = 'LIVE' AND ("existenceRequestGen" IS NULL OR "existenceRequestGen" <= ${generation}::bigint)))
     RETURNING id
   `;
   return (rows as unknown[]).length;
 }
 
-export async function writeCanonicalFactMetadata(
+export async function writeCanonicalFactDiagnostic(
   authority: TenantAuthority,
-  input: {
-    identity: CanonicalFactIdentity;
-    absenceState?: "NONE" | "CANDIDATE" | "CIRCUIT_BREAKER_HELD";
-    epochId?: string | null;
-    candidateGeneration?: bigint | null;
-    diagnostic?: string | null;
-    requireFenceEligibility?: boolean;
-  },
+  input: { identity: CanonicalFactIdentity; diagnostic: string },
 ): Promise<boolean> {
   if (input.identity.shopId !== authority.shopId) {
     throw new Error("canonical_metadata_shop_mismatch");
@@ -153,9 +99,10 @@ export async function writeCanonicalFactMetadata(
       tx as unknown as CanonicalApplyDb,
       lockIdentity(input.identity),
     );
-    const count = await updateFactMetadata(
+    const count = await updateDiagnostic(
       tx as unknown as CanonicalApplyDb,
-      input,
+      input.identity,
+      input.diagnostic,
     );
     if (count > 1) throw new Error("canonical_metadata_identity_not_unique");
     return count === 1;

@@ -51,9 +51,11 @@ const BADGES: Record<SyncHealthState, SyncStatusRow["badge"]> = {
  * Degraded reasons that describe the sync engine's own consistency checks.
  * The sync itself completed and its data is current. One of them
  * (absence_reconciliation_uncertain) is set after every successful sync
- * while removal of products missing from Shopify is held, so treating these
- * as a merchant problem would show a warning that syncing again cannot
- * clear. They stay visible to operators as open data issues.
+ * while removal of products missing from Shopify is switched off, also when
+ * there is nothing to remove, so treating these as a merchant problem would
+ * show a warning that syncing again cannot clear. They stay visible to
+ * operators as open data issues. When something deleted is still listed, the
+ * engine reports deletions_unsettled instead, which the merchant does see.
  */
 const INTERNAL_CHECK_CODES = new Set([
   "absence_reconciliation_uncertain",
@@ -91,6 +93,8 @@ function degradedMessage(detailCode: string | null): string {
       return "ProPo is retrying part of the last sync. You don't need to do anything unless this message is still here in an hour.";
     case "authoritative_quantity_unknown":
       return "Shopify has not reported a quantity for some inventory. Those quantities show as a dash until the next sync.";
+    case "deletions_unsettled":
+      return "Some items that were deleted in Shopify, or are no longer stocked at a location, may still be listed in ProPo, and count toward your plan's limits until then. The next sync checks them again. If this message stays after a sync, contact support.";
     default:
       return "Part of the last sync did not complete. Sync again to refresh your data.";
   }

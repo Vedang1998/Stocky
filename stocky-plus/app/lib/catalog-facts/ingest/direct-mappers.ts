@@ -61,12 +61,17 @@ function base(
   };
 }
 
+/** Shopify answered that the resource does not exist, whatever its kind is. */
+export function mapConfirmedAbsence(
+  input: DirectMapperBase,
+): DirectCanonicalObservation {
+  return base(input, "ABSENT_CONFIRMED_QUERY");
+}
+
 export function mapDirectProduct(
   input: DirectMapperBase & { value: ProductRead | null },
 ): DirectCanonicalObservation {
-  if (!input.value) {
-    return base(input, "ABSENT_CONFIRMED_QUERY");
-  }
+  if (!input.value) return mapConfirmedAbsence(input);
   return {
     ...base(input, "LIVE_REFETCH"),
     shopifyCreatedAt: new Date(input.value.shopifyCreatedAt),
@@ -91,9 +96,7 @@ export function mapDirectVariant(
     currencyCode: string;
   },
 ): DirectCanonicalObservation {
-  if (!input.value) {
-    return base(input, "ABSENT_CONFIRMED_QUERY");
-  }
+  if (!input.value) return mapConfirmedAbsence(input);
   return {
     ...base(input, "LIVE_REFETCH"),
     shopifyCreatedAt: new Date(input.value.shopifyCreatedAt),
@@ -120,9 +123,7 @@ export function mapDirectInventoryItem(
     unitCostAccess: UnitCostAccess;
   },
 ): DirectCanonicalObservation {
-  if (!input.value) {
-    return base(input, "ABSENT_CONFIRMED_QUERY");
-  }
+  if (!input.value) return mapConfirmedAbsence(input);
   return {
     ...base(input, "LIVE_REFETCH"),
     shopifyCreatedAt: new Date(input.value.shopifyCreatedAt),
@@ -152,9 +153,7 @@ export function mapDirectInventoryItem(
 export function mapDirectLocation(
   input: DirectMapperBase & { value: LocationRead | null },
 ): DirectCanonicalObservation {
-  if (!input.value) {
-    return base(input, "ABSENT_CONFIRMED_QUERY");
-  }
+  if (!input.value) return mapConfirmedAbsence(input);
   return {
     ...base(input, "LIVE_REFETCH"),
     shopifyCreatedAt: new Date(input.value.shopifyCreatedAt),
@@ -183,9 +182,7 @@ export function mapDirectLocation(
 export function mapDirectInventoryLevel(
   input: DirectMapperBase & { value: InventoryLevelRead | null },
 ): DirectCanonicalObservation {
-  if (!input.value) {
-    return base(input, "ABSENT_CONFIRMED_QUERY");
-  }
+  if (!input.value) return mapConfirmedAbsence(input);
   const quantities = input.value.quantities;
   if (
     quantities.malformedRows.length > 0 ||

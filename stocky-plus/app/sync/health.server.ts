@@ -54,6 +54,8 @@ export type CatalogHealthEvidence = {
   unknownAuthoritativeQuantityCount: number;
   projectionPendingCount: number;
   projectionFailedCount: number;
+  /** Listed in ProPo although Shopify may no longer have them. */
+  absenceCandidateCount: number;
   absenceUncertaintyCount: number;
   reconcileUncertaintyCount: number;
 };
@@ -82,6 +84,11 @@ function catalogEvidenceDetail(
       evidence.projectionPendingCount,
       "compatibility_projection_pending",
       "Compatibility projection has not completed",
+    ],
+    [
+      evidence.absenceCandidateCount,
+      "deletions_unsettled",
+      "Facts that Shopify may no longer have are still listed",
     ],
     [
       evidence.absenceUncertaintyCount,
