@@ -361,7 +361,8 @@ type OrderFactsRetryClassification =
 /**
  * How the worker retries an order webhook job that could not finish yet.
  * A job held back by another job's open read of the same order waits past
- * that read's lease, because a webhook job has only a few attempts.
+ * that read's lease. When Shopify did not give the order, the delay doubles as
+ * for any other error, so the attempts last for hours, not for minutes.
  */
 function orderFactsRetryPlan(retry: {
   reason: string;
@@ -371,9 +372,11 @@ function orderFactsRetryPlan(retry: {
   return {
     errorCode: `order_facts_${retry.classification}`,
     failureSummary: retry.reason,
-    backoffMs: waitingOnObservation
-      ? ORDER_FACTS_OBSERVATION_WAIT_WEBHOOK_RETRY_MS
-      : ORDER_FACTS_FIRST_CONFIRMATION_RETRY_MS,
+    backoffMs: {
+      observation_wait: ORDER_FACTS_OBSERVATION_WAIT_WEBHOOK_RETRY_MS,
+      first_confirmation_pending: ORDER_FACTS_FIRST_CONFIRMATION_RETRY_MS,
+      incomplete: undefined,
+    }[retry.classification],
     retryClassification: retry.classification,
     // Being held back is not a failure of this job, so it does not cost one
     // of its few attempts, up to a limit.

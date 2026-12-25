@@ -28,6 +28,14 @@ import {
 
 export const DURABLE_JOB_AUTHORITY_VERSION = "tenant-job-envelope-v3" as const;
 
+/**
+ * Shopify counts a webhook as delivered once it is stored here and does not send
+ * it again, so a job that gives up loses the change until the resource is next
+ * read. With at most 5 minutes between tries, 50 tries outlast about 3.5 hours
+ * in which Shopify answers with errors, refuses the shop or throttles it.
+ */
+export const WEBHOOK_JOB_MAX_ATTEMPTS = 50;
+
 export type IngestAuthenticatedWebhookInput = {
   verifiedShop: string;
   topic: string;
@@ -440,6 +448,7 @@ export async function ingestAuthenticatedWebhook(
         authorityVersion: DURABLE_JOB_AUTHORITY_VERSION,
         executionStrategy: strategy,
         state: "PENDING",
+        maxAttempts: WEBHOOK_JOB_MAX_ATTEMPTS,
         nextEligibleAt: now,
       },
     });

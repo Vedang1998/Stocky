@@ -70,6 +70,7 @@ const adminState = vi.hoisted(() => ({
   down: false,
   bulk: undefined as BulkMock | undefined,
   nullOrderGids: new Set<string>(),
+  failingOrderGid: null as string | null,
   blockedOrderReads: new Map<string, Promise<void>>(),
   orderReadWaiting: new Set<string>(),
 }));
@@ -100,6 +101,11 @@ vi.mock("../../../app/shopify.server", () => ({
                 data: { order: null },
                 extensions: { cost: { requestedQueryCost: 1 } },
               }),
+            };
+          }
+          if (requested && requested === adminState.failingOrderGid) {
+            return {
+              json: async () => ({ errors: [{ message: "Internal error" }] }),
             };
           }
           if (adminState.down) throw new Error("Shopify is down");
@@ -1174,6 +1180,37 @@ describe("PR6-D real processWebhookJob frozen topics", () => {
     expect(held.nextEligibleAt!.getTime()).toBeGreaterThan(
       blocker!.leaseExpiresAt.getTime(),
     );
+  });
+
+  it("tries an order for hours when Shopify answers everything but the order itself", async () => {
+    const key = "d-w-order-fails";
+    adminState.stores = {};
+    adminState.failingOrderGid = `gid://shopify/Order/${key}`;
+    try {
+      const job = await ingestAndRun({
+        topic: "orders/edited",
+        webhookId: `wh-${key}`,
+        payload: { order_edit: { id: 1, order_id: key } },
+      });
+      await prisma.durableJob.update({
+        where: { id: job.id },
+        data: { attemptCount: 20 },
+      });
+      await continueDurableJob(job.id, "orders/edited");
+
+      const waiting = await prisma.durableJob.findUniqueOrThrow({
+        where: { id: job.id },
+      });
+      expect(waiting.state).toBe("RETRY_WAIT");
+      expect(waiting.failureCode).toBe("order_facts_incomplete");
+      const attempt = await prisma.jobAttempt.findFirstOrThrow({
+        where: { durableJobId: job.id },
+        orderBy: { attemptNumber: "desc" },
+      });
+      expect(attempt.backoffMs).toBe(5 * 60_000);
+    } finally {
+      adminState.failingOrderGid = null;
+    }
   });
 
   it("applies a held-back order webhook once a dead reader's lease has run out, without dead-lettering it", async () => {

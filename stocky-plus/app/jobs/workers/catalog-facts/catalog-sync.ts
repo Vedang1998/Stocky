@@ -803,6 +803,7 @@ async function webhooksGoFirst(input: {
   return !since || Date.now() - since.getTime() < WEBHOOK_PREFERENCE_MS;
 }
 
+/** Jobs that could run now. One that waits for its next try holds nobody up. */
 export async function hasWebhookClassBacklog(shopId: string): Promise<boolean> {
   return (
     (await getControlPlanePrisma().durableJob.count({
@@ -810,6 +811,7 @@ export async function hasWebhookClassBacklog(shopId: string): Promise<boolean> {
         shopId,
         jobType: { startsWith: "webhook:" },
         state: { in: ["PENDING", "RETRY_WAIT", "DISPATCH_LEASED"] },
+        nextEligibleAt: { lte: new Date() },
         NOT: { jobType: "webhook:bulk_operations/finish" },
       },
     })) > 0
