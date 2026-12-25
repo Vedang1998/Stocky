@@ -100,7 +100,7 @@ A deploy is these steps in this order, at one commit. The order is the owner's d
 1. Check that no import from Stocky is running, then stop `web` and `worker` (see "Stopping web and worker"). Stopping `web` ends a running import partway; the merchant is told and can import the same file again.
 2. Deploy `release` at the commit and wait for it to finish. It must end with `{"event":"release_finished","steps":13}` and exit 0.
 3. Deploy `worker`, wait for `Workers running`, then deploy `web`, at the same commit.
-4. Check `https://app.propohq.com/` answers 200, the worker log shows `Workers running`, and neither log shows an error.
+4. Check `https://app.propohq.com/` answers 200, the worker log shows `Workers running`, and neither log shows an error. Once #505 is in the release, every store whose nightly slot (03:00 to 05:00 local time) has already passed that day starts its full read of products, places and stock as soon as the worker runs. Many syncs right after a daytime release are therefore expected; they wait behind other work.
 
 The app is down between steps 1 and 3; the release itself took about 40 seconds against an empty PostgreSQL 18. Shopify retries a webhook that is not answered with a 2xx status, up to 8 times over 4 hours, so webhooks that arrive meanwhile are not lost as long as nothing answers them with 200. That is a condition on how the app is stopped (next section).
 
