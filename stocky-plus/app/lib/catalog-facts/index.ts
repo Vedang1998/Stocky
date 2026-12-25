@@ -13,6 +13,7 @@ export {
 } from "./constants";
 export {
   acquireCanonicalIdentityAdvisoryLock,
+  acquireCanonicalIdentityAdvisoryLocks,
   CanonicalAdvisoryLockTenantError,
   CanonicalAdvisoryLockTimeoutError,
   type CanonicalLockQueryRaw,
