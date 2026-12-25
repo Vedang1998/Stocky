@@ -1,5 +1,6 @@
 import {
   createCronWorker,
+  createOrderWorker,
   createWebhookWorker,
   removeRetiredAbcSchedule,
 } from "../queue.server";
@@ -22,7 +23,10 @@ async function main() {
   );
 
   const webhookWorker = createWebhookWorker(processWebhookJob);
-  const cronWorker = createCronWorker(processCronJob);
+  const scheduledWorkers = [
+    createCronWorker(processCronJob),
+    createOrderWorker(processCronJob),
+  ];
 
   webhookWorker.on("completed", (job) => {
     console.log(`Webhook job ${job.id} (${job.data.topic}) completed`);
@@ -32,9 +36,11 @@ async function main() {
     console.error(`Webhook job ${job?.id} failed:`, err.message);
   });
 
-  cronWorker.on("completed", (job) => {
-    console.log(`Cron job ${job.id} (${job.name}) completed`);
-  });
+  for (const worker of scheduledWorkers) {
+    worker.on("completed", (job) => {
+      console.log(`Cron job ${job.id} (${job.name}) completed`);
+    });
+  }
 
   await removeRetiredAbcSchedule();
   const retired = await cancelRetiredAbcJobs();
