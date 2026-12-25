@@ -78,8 +78,9 @@ Two tenant-owned tables, both under row-level security:
 
 - `ReplenishmentSettings`: one row per shop with the method, periods, incoming
   source, default lead time and rounding switches a new worksheet opens with.
-  A shop with no row gets last 30 days, suggest 30 days, Shopify incoming, no
-  lead time, rounding off.
+  A shop with no row gets last 30 days, suggest 30 days, open ProPo purchase
+  orders as incoming stock, no lead time, rounding off. Another setting saved
+  first creates the row with the same incoming source.
 - `ReplenishmentVariantRule`: minimum, shelf limit, manual reorder point,
   safety stock and lead time for one variant in one stock scope. The scope is
   either the whole shop or one location. Quantities never carry from one scope
@@ -94,11 +95,26 @@ These were open in `OPEN_QUESTIONS.md` or unspecified in the PRD. Each is
 isolated so changing it is a small edit.
 
 1. **Incoming stock (Q-004).** The merchant chooses one source per run:
-   Shopify's incoming quantity (default), open purchase orders in this app, or
-   none. The two sources are never added together, because a purchase order
-   pushed to Shopify would be counted twice.
-2. **Demand is shop-wide (Q-014).** Sales are not attributed to a location.
-   The chosen location only decides whose stock is subtracted.
+   open purchase orders in this app (default), Shopify's incoming quantity, or
+   none. The default was Shopify's until 25 December 2026: orders made in ProPo
+   or imported from Stocky are not in that figure, so a forecast suggested
+   ordering them again. The two sources are never added together, because an
+   order imported from Stocky can be in both: Stocky wrote its ordered purchase
+   orders to Shopify's incoming, and Shopify tells shops that leave Stocky to
+   enter what is still to come again in Shopify. The worksheet names the source
+   it counted and, beside it, the units on their way that it did not count: the
+   other source, and ProPo transfers, which no source holds.
+2. **Whose sales one location counts (Q-014).** All locations together counts
+   every sale. For one location the merchant chooses: only sales made at that
+   location (the start), those and sales without a store location, or the whole
+   store's. A sale belongs to the order's `retailLocation`, where an in-person
+   order was made; returns follow the order. Online orders have none, nor do
+   draft orders marked as paid in the admin. Where an order was shipped from is
+   not stored, so it plays no part. Units left out are always named: on the
+   forecast in total, in "Why this number?" for the variant. A run without the
+   choice, made before it existed, counted the whole store. A shop with one
+   active location counts every sale. ABC/U classes, Smart Forecast and the
+   sales reports stay shop-wide.
 3. **Last X days excludes today.**
 4. **Reorder point and low-stock rule** as written above. Shopify's help page
    for Stocky's low-stock report could not be retrieved, so this follows the

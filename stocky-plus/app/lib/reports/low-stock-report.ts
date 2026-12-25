@@ -8,6 +8,7 @@
  */
 import { Decimal, ZERO } from "../analytics/money";
 import type { LowStock, LowStockLine } from "../analytics/low-stock.server";
+import type { SalesFrom } from "../replenishment/types";
 import { countOf, formatCell, formatShopInstant } from "./present";
 import type {
   CellValue,
@@ -338,6 +339,14 @@ function facetsFor(view: LowStockView): ReportFacet<LowStockRow>[] {
   return view === "products" ? [vendor] : [];
 }
 
+const SALES_COUNTED: Record<SalesFrom, string> = {
+  LOCATION:
+    "and only the sales made there. Online orders have no store location and are not in units per day.",
+  LOCATION_AND_ONLINE: "with the sales made there and all online sales.",
+  WHOLE_STORE:
+    "but the sales of the whole store. If other locations sell too, units per day are too high for this one and days of stock too low.",
+};
+
 function noticesFor(input: LowStockInput): ReportNotice[] {
   const { worksheet } = input.lowStock;
   if (!worksheet) {
@@ -360,7 +369,7 @@ function noticesFor(input: LowStockInput): ReportNotice[] {
     notices.push({
       tone: "warning",
       heading: "Counted at one location",
-      body: `That worksheet counted stock at ${worksheet.locationName ?? "a single location"} only.`,
+      body: `That worksheet counted stock at ${worksheet.locationName ?? "a single location"} only, ${SALES_COUNTED[worksheet.salesFrom]}`,
     });
   }
   const selection = worksheet.selection;

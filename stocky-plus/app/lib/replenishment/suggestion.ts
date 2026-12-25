@@ -30,6 +30,7 @@ import {
   SALES_BASED_METHODS,
   type MethodParameters,
   type RoundingOptions,
+  type SalesFrom,
   type SampleWindow,
   type SuggestionResult,
   type TraceStep,
@@ -39,6 +40,12 @@ import {
 
 const DISPLAY_PLACES = 2;
 const RESULT_PLACES = 4;
+
+const SOLD_WHERE: Record<SalesFrom, string> = {
+  LOCATION: "at this location",
+  LOCATION_AND_ONLINE: "at this location, online or without a store location",
+  WHOLE_STORE: "in the whole store",
+};
 
 function units(n: number): string {
   return `${n} ${Math.abs(n) === 1 ? "unit" : "units"}`;
@@ -230,9 +237,13 @@ export function computeSuggestion(
           message: `Net sales in the window are ${netUnits} (more returned than sold).`,
         });
       }
+      const leftOut =
+        (input.unitsWithoutLocation ?? 0) > 0
+          ? ` Not counted: ${units(input.unitsWithoutLocation!)} sold online or without a store location.`
+          : "";
       trace.push({
         key: "sales.net",
-        text: `Net ${units(netUnits)} sold in the window.`,
+        text: `Net ${units(netUnits)} sold in the window${input.salesFrom ? `, ${SOLD_WHERE[input.salesFrom]}` : ""}.${leftOut}`,
       });
 
       velocity = rational(netUnits, sample.days);

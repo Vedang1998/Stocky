@@ -91,6 +91,33 @@ export const INCOMING_SOURCE_LABELS: Record<IncomingSource, string> = {
   NONE: "Not counted",
 };
 
+export const INCOMING_SOURCE_HELP =
+  "Shopify incoming holds transfers and purchase orders made in Shopify. It does not hold orders made in ProPo.";
+
+/** Whose sales a forecast for one location counts. */
+export const SALES_FROM = ["LOCATION", "LOCATION_AND_ONLINE", "WHOLE_STORE"] as const;
+
+export type SalesFrom = (typeof SALES_FROM)[number];
+
+export const SALES_FROM_LABELS: Record<SalesFrom, string> = {
+  LOCATION: "Only sales made at this location",
+  LOCATION_AND_ONLINE: "Sales at this location and online",
+  WHOLE_STORE: "All sales of the store",
+};
+
+export const SALES_FROM_HELP =
+  "Online orders have no store location in Shopify. Count them for the location that ships them.";
+
+/** What a rate from past sales does not correct for, said where a merchant checks a suggestion. */
+export const EVERY_DAY_COUNTS_HELP =
+  "Units per day is a plain average: every day of the sales period counts, also days without stock, days before a product went on sale and a day with one very large order. If that does not fit a product, try another sales period for it.";
+
+/** Units on their way that a forecast left out, and where they are recorded. */
+export type IncomingNotCounted = {
+  source: "SHOPIFY_INCOMING" | "APP_PURCHASE_ORDERS" | "APP_TRANSFERS";
+  units: number;
+};
+
 export const LEAD_TIME_SOURCES = [
   "VARIANT_RULE",
   "SUPPLIER_VARIANT",
@@ -144,6 +171,10 @@ export type VariantPlanningInput = {
   incomingSource: IncomingSource;
   /** Net units sold in the method's sample window; null when not loaded. */
   netUnitsInWindow: number | null;
+  /** Whose sales were counted, when the stock is one location's. */
+  salesFrom?: SalesFrom;
+  /** Units sold without a store location, and left out of `netUnitsInWindow`. */
+  unitsWithoutLocation?: number;
   coverage: HistoryCoverage;
   /** True when some sales in the window came from facts flagged inconsistent. */
   salesEvidenceUntrusted?: boolean;

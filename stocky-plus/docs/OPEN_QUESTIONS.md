@@ -67,6 +67,8 @@ PR 5 planning records only this boundary:
 
 Do **not** treat PR 5 planning or a later PR 5 implementation as Q-004 closure.
 
+**Standing rule since 25 December 2026, not owner approval.** The project coordinator (Claude) chose the starting source for a shop that never saved one: open ProPo purchase orders, instead of Shopify's incoming. Orders made in ProPo or imported from Stocky are not in Shopify's figure, so forecasts suggested ordering them again. A saved choice is kept, the two sources are never added together, and the worksheet says what it did not count. The owner can change this; Q-004 stays open until then. Reasons: `docs/replenishment/PARITY_ENGINE.md`, decision 1.
+
 ## Q-006 — recommended decision (not implemented)
 
 Recommended commercial hypothesis:

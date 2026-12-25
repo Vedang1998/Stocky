@@ -6,6 +6,7 @@ import { MAX_LEAD_TIME_DAYS } from "../../lib/replenishment/form";
 import type { VariantRuleValues } from "../../lib/replenishment/rules.server";
 import { SHOP_SCOPE } from "../../lib/replenishment/scope";
 import {
+  EVERY_DAY_COUNTS_HELP,
   LEAD_TIME_SOURCE_LABELS,
   MAX_QUANTITY,
   PARITY_METHODS,
@@ -182,6 +183,7 @@ function Preview({ line, defaults }: { line: WorksheetLine; defaults: PreviewFor
         This recalculates this variant only, using the stock and supplier terms saved on the
         worksheet. Nothing changes unless you choose to use the result.
       </s-text>
+      <s-text color="subdued">{EVERY_DAY_COUNTS_HELP}</s-text>
       <preview.Form method="post">
         <input type="hidden" name="intent" value="preview" />
         <input type="hidden" name="lineId" value={line.id} />

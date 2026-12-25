@@ -21,8 +21,10 @@ The setup page chooses:
 
 - the forecast method and its periods;
 - the stock scope: all locations together, or one location;
-- which incoming stock counts (Shopify's, this app's open purchase orders, or
-  none);
+- for one location, which sales count: only those made there, those and online
+  sales, or the whole store's. "Run forecast" keeps a location's last choice;
+- which incoming stock counts (this app's open purchase orders unless the shop
+  chose Shopify's, or none);
 - the products: all of them, or one vendor, product type or supplier;
 - the two supplier rules, minimum order quantity and pack rounding. Both are
   off unless ticked for that run. When a rule changes a quantity the row keeps

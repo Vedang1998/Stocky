@@ -125,6 +125,21 @@ describe("Last X days", () => {
     );
     expect(result.parityQuantity).toBe(20);
   });
+
+  it("says whose sales a location's suggestion uses, and what it left out", () => {
+    const sold = (facts: Partial<VariantPlanningInput>) =>
+      run(
+        { method: "LAST_X_DAYS", sampleDays: 30, suggestDays: 30 },
+        { netUnitsInWindow: 24, available: 2, ...facts },
+      ).trace.find((step) => step.key === "sales.net")?.text;
+    expect(sold({})).toBe("Net 24 units sold in the window.");
+    expect(sold({ salesFrom: "WHOLE_STORE" })).toBe(
+      "Net 24 units sold in the window, in the whole store.",
+    );
+    expect(sold({ salesFrom: "LOCATION", unitsWithoutLocation: 21 })).toBe(
+      "Net 24 units sold in the window, at this location. Not counted: 21 units sold online or without a store location.",
+    );
+  });
 });
 
 describe("Custom date range", () => {

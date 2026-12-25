@@ -25,6 +25,7 @@ const mocks = vi.hoisted(() => ({
   profile: vi.fn(),
   requirePurchasingContext: vi.fn(),
   getOpenOrderNumbers: vi.fn(),
+  locations: vi.fn(),
 }));
 
 const context = {
@@ -58,7 +59,7 @@ vi.mock("./store.server", async (original) => ({
   getWorksheetTotals: mocks.getWorksheetTotals,
 }));
 vi.mock("./options.server", () => ({
-  loadSetupOptions: vi.fn(async () => ({ locations: [], vendors: ["Acme"], productTypes: [] })),
+  loadSetupOptions: vi.fn(async () => ({ locations: mocks.locations(), vendors: ["Acme"], productTypes: [] })),
 }));
 vi.mock("./orders.server", async (original) => ({
   ...(await original<typeof import("./orders.server")>()),
@@ -194,6 +195,7 @@ beforeEach(() => {
   mocks.loadWorksheetPage.mockResolvedValue({ lines: [], page: 1, pageCount: 1, matching: 0 });
   mocks.getWorksheetTotals.mockResolvedValue(null);
   mocks.getOpenOrderNumbers.mockResolvedValue({});
+  mocks.locations.mockReturnValue([]);
   mocks.getOrderGroups.mockResolvedValue({ groups: [], linesWithoutSupplier: 0 });
   mocks.draftOrderPort.mockReturnValue({ maxLinesPerOrder: 1000, create: vi.fn() });
 });
@@ -324,6 +326,28 @@ describe("the forecast table", () => {
 
     mocks.getWorksheet.mockResolvedValue(forecast("ws_1"));
     await expect(tableLoader(tableGet())).resolves.toMatchObject({ picker: { ownProducts: false } });
+  });
+
+  it("tells whose sales a location's forecast counted", async () => {
+    const locations = [
+      { gid: MAIN, name: "Main Street" },
+      { gid: "gid://shopify/Location/2", name: "Harbor East" },
+    ];
+    mocks.locations.mockReturnValue(locations);
+    mocks.listWorksheets.mockResolvedValue([]);
+    const counted = async (overrides: Partial<WorksheetHeader>) => {
+      mocks.getWorksheet.mockResolvedValue(forecast("ws_1", overrides));
+      return ((await tableLoader(tableGet())) as { worksheet: { salesFrom: string | null } })
+        .worksheet.salesFrom;
+    };
+    expect(await counted({ scopeKey: MAIN, scopeName: "Main Street" })).toBe("WHOLE_STORE");
+    const own = { ...forecast("ws_1").settings!, scopeKey: MAIN, salesFrom: "LOCATION" as const };
+    expect(await counted({ scopeKey: MAIN, settings: own })).toBe("LOCATION");
+    expect(await counted({})).toBeNull();
+
+    // With a single location, its sales are the whole store's.
+    mocks.locations.mockReturnValue(locations.slice(0, 1));
+    expect(await counted({ scopeKey: MAIN })).toBeNull();
   });
 
   it("sends an old link for a replaced forecast to the newest one", async () => {

@@ -20,10 +20,16 @@ import { MethodPeriodFields } from "../components/replenishment/MethodPeriodFiel
 import { AnalyticsPrerequisiteError, requireShopCurrency } from "../lib/analytics/errors";
 import { localDateOf, requireShopTimeZone } from "../lib/analytics/shop-calendar";
 import type { FieldErrors } from "../lib/replenishment/form";
+import { SHOP_SCOPE } from "../lib/replenishment/scope";
 import { getReplenishmentDefaults } from "../lib/replenishment/settings.server";
 import {
   INCOMING_SOURCES,
+  INCOMING_SOURCE_HELP,
   INCOMING_SOURCE_LABELS,
+  EVERY_DAY_COUNTS_HELP,
+  SALES_FROM,
+  SALES_FROM_HELP,
+  SALES_FROM_LABELS,
   PARITY_METHODS,
   PARITY_METHOD_LABELS,
   type ParityMethod,
@@ -178,6 +184,7 @@ export default function Replenishment() {
   const navigation = useNavigation();
   const submit = useSubmit();
   const [method, setMethod] = useState<ParityMethod>(form.method);
+  const [scopeKey, setScopeKey] = useState(form.scopeKey);
   const [pendingDelete, setPendingDelete] = useState<(typeof worksheets)[number] | null>(null);
 
   const errors = result?.errors ?? {};
@@ -230,19 +237,40 @@ export default function Replenishment() {
               <s-select
                 label="Plan stock for"
                 name="scopeKey"
-                value={form.scopeKey}
+                value={scopeKey}
                 error={errors.scopeKey}
+                onChange={(event) => setScopeKey(event.currentTarget.value)}
               >
-                <s-option value="SHOP">All locations together</s-option>
+                <s-option value={SHOP_SCOPE}>All locations together</s-option>
                 {options.locations.map((location) => (
                   <s-option key={location.gid} value={location.gid}>
                     {location.name}
                   </s-option>
                 ))}
               </s-select>
+              {scopeKey !== SHOP_SCOPE &&
+                (options.locations.length > 1 ? (
+                  <s-select
+                    label="Sales to count"
+                    name="salesFrom"
+                    details={SALES_FROM_HELP}
+                    value={form.salesFrom}
+                    error={errors.salesFrom}
+                  >
+                    {SALES_FROM.map((value) => (
+                      <s-option key={value} value={value}>
+                        {SALES_FROM_LABELS[value]}
+                      </s-option>
+                    ))}
+                  </s-select>
+                ) : (
+                  // The only location's sales are the whole store's.
+                  <input type="hidden" name="salesFrom" value="WHOLE_STORE" />
+                ))}
               <s-select
                 label="Incoming stock"
                 name="incomingSource"
+                details={INCOMING_SOURCE_HELP}
                 value={form.incomingSource}
                 error={errors.incomingSource}
               >
@@ -420,6 +448,7 @@ export default function Replenishment() {
             Every suggested quantity can be opened to see the numbers behind it, and you can
             replace any of them with your own before creating purchase orders.
           </s-paragraph>
+          <s-paragraph>{EVERY_DAY_COUNTS_HELP}</s-paragraph>
           <s-paragraph>
             Levels set for many products at once from a worksheet are kept in the{" "}
             <s-link href="/app/replenishment/level-history">level history</s-link>, with the levels

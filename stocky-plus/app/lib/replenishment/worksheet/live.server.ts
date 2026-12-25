@@ -40,9 +40,10 @@ export async function runLiveForecast(
   }
   const choice = parseLiveChoice(fields);
 
-  const [defaults, profile] = await Promise.all([
+  const [defaults, profile, activeLocations] = await Promise.all([
     getReplenishmentDefaults(db),
     readShopReportingProfile(tenant),
+    db.shopifyLocationFact.count({ where: { existenceState: "LIVE", isActive: true } }),
   ]);
   const settings =
     !choice && base
@@ -51,6 +52,8 @@ export async function runLiveForecast(
           base,
           defaults,
           choice ?? { scopeKey: SHOP_SCOPE, supplierId: null, vendor: null },
+          // The only location ships the online orders too.
+          activeLocations > 1 ? "LOCATION" : "WHOLE_STORE",
         );
   if (!settings) return { ok: false, message: DEFAULTS_INCOMPLETE };
 

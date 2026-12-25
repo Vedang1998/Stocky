@@ -10,6 +10,8 @@
 import { aggregateVariantWindow } from "../../analytics/net-units";
 import { loadSalesHistory } from "../../analytics/sales-history.server";
 import type { TenantDb } from "../../../tenant/tenant-db.server";
+import { salesInPlan } from "../location-sales";
+import { SHOP_SCOPE } from "../scope";
 import { computeSuggestion } from "../suggestion";
 import type { HistoryCoverage, MethodParameters, SuggestionResult } from "../types";
 import { coverageForWindow, sampleWindowFor } from "../windows";
@@ -33,9 +35,11 @@ export async function previewLineSuggestion(
   input: PreviewInput,
 ): Promise<SuggestionResult> {
   const { worksheet, line, params } = input;
+  const { scopeKey, salesFrom = "WHOLE_STORE" } = worksheet.settings;
   const window = sampleWindowFor(params, worksheet.asOfLocalDate);
 
   let netUnits: number | null = null;
+  let unitsWithoutLocation: number | undefined;
   let coverage: HistoryCoverage = { kind: "NONE" };
   if (window) {
     const history = await loadSalesHistory(db, {
@@ -48,7 +52,9 @@ export async function previewLineSuggestion(
     });
     coverage = coverageForWindow(window, history.coverage.historyStartLocalDate);
     if (coverage.kind !== "NONE") {
-      netUnits = aggregateVariantWindow(history.events)[0]?.netUnits ?? 0;
+      const counted = salesInPlan(history, scopeKey, salesFrom);
+      netUnits = aggregateVariantWindow(counted.events)[0]?.netUnits ?? 0;
+      unitsWithoutLocation = counted.withoutLocation.get(line.variantGid);
     }
   }
 
@@ -61,6 +67,8 @@ export async function previewLineSuggestion(
       incoming: line.incomingQuantity,
       incomingSource: worksheet.settings.incomingSource,
       netUnitsInWindow: netUnits,
+      salesFrom: scopeKey === SHOP_SCOPE ? undefined : salesFrom,
+      unitsWithoutLocation,
       coverage,
       minimumQuantity: line.detail.levels.minimumQuantity,
       shelfLimitQuantity: line.detail.levels.shelfLimitQuantity,

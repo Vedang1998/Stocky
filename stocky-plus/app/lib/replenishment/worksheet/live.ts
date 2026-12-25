@@ -6,7 +6,7 @@
  */
 import { daysBetween, type LocalDate } from "../local-date";
 import { isScopeKey, SHOP_SCOPE } from "../scope";
-import type { MethodParameters } from "../types";
+import type { MethodParameters, SalesFrom } from "../types";
 import type { SetupDefaults, WorksheetSettings } from "./settings";
 
 export const STORE_DETAILS_MISSING =
@@ -127,18 +127,28 @@ export function forecastSettings(
   base: WorksheetSettings | null,
   defaults: SetupDefaults,
   choice: LiveChoice,
+  /** What a first forecast for a location counts. */
+  firstSalesFrom: SalesFrom = "LOCATION",
 ): WorksheetSettings | null {
   const selection = {
     vendor: choice.supplierId ? null : choice.vendor,
     productType: null,
     supplierId: choice.supplierId,
   };
-  if (base) return { ...base, scopeKey: choice.scopeKey, selection };
+  // A location's own choice of sales stays with it; another location starts anew.
+  const salesFrom =
+    choice.scopeKey === SHOP_SCOPE
+      ? undefined
+      : base?.scopeKey === choice.scopeKey
+        ? base.salesFrom
+        : firstSalesFrom;
+  if (base) return { ...base, scopeKey: choice.scopeKey, salesFrom, selection };
   const params = paramsFromDefaults(defaults);
   if (!params) return null;
   return {
     params,
     scopeKey: choice.scopeKey,
+    salesFrom,
     incomingSource: defaults.incomingSource,
     rounding: {
       applyMinimumOrderQuantity: defaults.applyMinimumOrderQuantity,

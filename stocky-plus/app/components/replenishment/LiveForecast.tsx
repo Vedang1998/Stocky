@@ -60,6 +60,11 @@ export function ForecastPicker({
     <s-grid gridTemplateColumns="repeat(auto-fit, minmax(140px, 1fr))" gap="base">
       <s-select
         label="Stock at"
+        details={
+          locations.length > 1
+            ? "For one location, ProPo starts with the sales made there. A custom worksheet can count others."
+            : undefined
+        }
         value={choice.scopeKey}
         onChange={(event) =>
           navigate(liveChoiceHref({ ...choice, scopeKey: event.currentTarget.value }))

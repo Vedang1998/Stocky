@@ -1,7 +1,11 @@
+import type { SalesNotCounted } from "../../lib/replenishment/location-sales";
+import { SALES_FROM_LABELS, type SalesFrom } from "../../lib/replenishment/types";
 import { plural } from "./format";
 
 type NoticeSummary = {
   salesPeriod: string;
+  netUnits: number | null;
+  salesNotCounted: SalesNotCounted | null;
   coverage: "FULL" | "PARTIAL" | "NONE";
   historyStart: string | null;
   notStockedAtLocation: number;
@@ -70,12 +74,85 @@ export function WorksheetNotices({
   );
 }
 
+/** Beside the quantities of a forecast for one location that come from sales. */
+export function WholeStoreSalesWarning({ location }: { location: string }) {
+  return (
+    <s-banner tone="warning" heading={`These quantities cover the whole store's sales, not only ${location}'s`}>
+      <s-paragraph>
+        Each suggestion takes the stock at {location} and the sales of the whole store, so ordering
+        like this for more than one location orders the same sales more than once.
+      </s-paragraph>
+      <s-paragraph>
+        To order for the store, choose <s-text type="strong">All locations together</s-text>. To
+        order for {location} alone, make a <s-text type="strong">Custom worksheet</s-text> and set{" "}
+        <s-text type="strong">Sales to count</s-text> to{" "}
+        <s-text type="strong">{SALES_FROM_LABELS.LOCATION}</s-text>.
+      </s-paragraph>
+    </s-banner>
+  );
+}
+
+/**
+ * Why a location's own forecast can be low: most of what sold was sold online
+ * or without a store location, and is not in it.
+ */
+export function MostlyOnlineWarning({
+  location,
+  summary,
+}: {
+  location: string;
+  summary: NoticeSummary | null;
+}) {
+  const left = summary?.salesNotCounted?.withoutLocation ?? 0;
+  const counted = summary?.netUnits ?? 0;
+  if (left <= 0 || left < counted) return null;
+  return (
+    <s-banner tone="warning" heading={`Most of these products sell online, not at ${location}`}>
+      <s-paragraph>
+        This forecast counts {plural(counted, "unit", "units")} sold at {location}. Another{" "}
+        {plural(left, "unit was", "units were")} sold online or without a store location and{" "}
+        {left === 1 ? "is" : "are"} not in these quantities, so they can be too low if {location}{" "}
+        ships online orders.
+      </s-paragraph>
+      <s-paragraph>
+        To count them, make a <s-text type="strong">Custom worksheet</s-text> for {location} and set{" "}
+        <s-text type="strong">Sales to count</s-text> to{" "}
+        <s-text type="strong">{SALES_FROM_LABELS.LOCATION_AND_ONLINE}</s-text>.
+      </s-paragraph>
+    </s-banner>
+  );
+}
+
+const SALES_COUNTED: Record<SalesFrom, string> = {
+  LOCATION: "this location only",
+  LOCATION_AND_ONLINE: "this location and online",
+  WHOLE_STORE: "the whole store",
+};
+
+function unitsOf(netUnits: number | null): string {
+  return netUnits == null ? "" : `, ${plural(netUnits, "unit", "units")}`;
+}
+
 /** The sales period behind the numbers, and the orders and variants left out of it. */
-export function SalesCounted({ summary }: { summary: NoticeSummary | null }) {
+export function SalesCounted({
+  summary,
+  salesFrom,
+}: {
+  summary: NoticeSummary | null;
+  /** Whose sales were counted, for one of several locations. */
+  salesFrom: SalesFrom | null;
+}) {
   if (!summary) return null;
-  const { excludedOrders: excluded, notStockedAtLocation } = summary;
+  const { excludedOrders: excluded, notStockedAtLocation, salesNotCounted: left } = summary;
   const parts = [
     `Sales period: ${summary.salesPeriod}`,
+    salesFrom && `Sales counted: ${SALES_COUNTED[salesFrom]}${unitsOf(summary.netUnits)}`,
+    left &&
+      left.withoutLocation !== 0 &&
+      `Not counted: ${plural(left.withoutLocation, "unit", "units")} sold online or without a store location`,
+    left &&
+      left.atOtherLocations !== 0 &&
+      `Not counted: ${plural(left.atOtherLocations, "unit", "units")} sold at other locations`,
     excluded.test > 0 && `${plural(excluded.test, "test order", "test orders")} left out`,
     excluded.cancelled > 0 &&
       `${plural(excluded.cancelled, "cancelled order", "cancelled orders")} left out`,

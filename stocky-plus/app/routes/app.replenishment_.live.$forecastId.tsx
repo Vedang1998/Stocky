@@ -24,7 +24,12 @@ import { OrderPanel } from "../components/replenishment/OrderPanel";
 import { PhoneRows } from "../components/replenishment/PhoneRows";
 import type { WorksheetActionResult } from "../components/replenishment/types";
 import { WhyThisNumber } from "../components/replenishment/WhyThisNumber";
-import { SalesCounted, WorksheetNotices } from "../components/replenishment/WorksheetNotices";
+import {
+  MostlyOnlineWarning,
+  SalesCounted,
+  WholeStoreSalesWarning,
+  WorksheetNotices,
+} from "../components/replenishment/WorksheetNotices";
 import { WorksheetTable } from "../components/replenishment/WorksheetTable";
 import {
   NoMatchingRows,
@@ -247,6 +252,12 @@ function LiveReplenishmentPage() {
         )
       )}
       <WorksheetNotices readable={worksheet.readable} summary={summary} />
+      {worksheet.usesSales && worksheet.salesFrom === "WHOLE_STORE" && (
+        <WholeStoreSalesWarning location={worksheet.scope} />
+      )}
+      {worksheet.usesSales && worksheet.salesFrom === "LOCATION" && (
+        <MostlyOnlineWarning location={worksheet.scope} summary={summary} />
+      )}
 
       <s-section>
         <s-stack direction="block" gap="base">
@@ -272,7 +283,7 @@ function LiveReplenishmentPage() {
                 .filter(Boolean)
                 .join(" · ")}
             </s-text>
-            <SalesCounted summary={summary} />
+            <SalesCounted summary={summary} salesFrom={worksheet.salesFrom} />
           </s-stack>
           {totals && (
             <s-grid gridTemplateColumns="repeat(auto-fit, minmax(120px, 1fr))" gap="base">

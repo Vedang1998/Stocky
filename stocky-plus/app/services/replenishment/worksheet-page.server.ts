@@ -23,11 +23,12 @@ import {
   saveWorksheetColumns,
 } from "../../lib/replenishment/settings.server";
 import {
-  INCOMING_SOURCE_LABELS,
   MAX_QUANTITY,
   PARITY_METHOD_LABELS,
+  SALES_BASED_METHODS,
 } from "../../lib/replenishment/types";
 import {
+  describeIncoming,
   describeMethod,
   describeSelection,
   formatInstant,
@@ -164,6 +165,12 @@ export async function loadWorksheetScreen({
       method: settings ? describeMethod(settings.params) : PARITY_METHOD_LABELS[worksheet.method],
       scope: worksheet.scopeName ?? "All locations together",
       scopeKey: worksheet.scopeKey,
+      usesSales: SALES_BASED_METHODS.has(worksheet.method),
+      /** Whose sales were counted, for one of several locations. */
+      salesFrom:
+        worksheet.scopeKey !== SHOP_SCOPE && options.locations.length > 1
+          ? (settings?.salesFrom ?? "WHOLE_STORE")
+          : null,
       selection: selection
         ? describeSelection(
             selection,
@@ -173,7 +180,7 @@ export async function loadWorksheetScreen({
               : null,
           )
         : "",
-      incoming: settings ? INCOMING_SOURCE_LABELS[settings.incomingSource] : "",
+      incoming: settings ? describeIncoming(settings.incomingSource, summary?.incomingNotCounted) : "",
       rounding: describeRounding(worksheet),
       readable: settings != null,
     },
@@ -188,6 +195,8 @@ export async function loadWorksheetScreen({
       historyStart: summary.historyStartLocalDate
         ? formatLocalDate(summary.historyStartLocalDate)
         : null,
+      netUnits: summary.netUnits ?? null,
+      salesNotCounted: summary.salesNotCounted ?? null,
       notStockedAtLocation: summary.notStockedAtLocation,
       excludedOrders: summary.excludedOrders,
     },

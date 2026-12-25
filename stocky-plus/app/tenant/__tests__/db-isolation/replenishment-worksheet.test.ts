@@ -9,6 +9,7 @@ import { issueTenantAuthority } from "../../authority.server";
 import { TENANT_DB_CONTEXT_VERSION } from "../../db-context.server";
 import { createTenantDb, type TenantDb } from "../../tenant-db.server";
 import { saveVariantRule } from "../../../lib/replenishment/rules.server";
+import { INITIAL_DEFAULTS } from "../../../lib/replenishment/settings.server";
 import {
   generateWorksheet,
   WorksheetError,
@@ -54,6 +55,7 @@ import type { WorksheetView } from "../../../lib/replenishment/worksheet/view";
 import type { PurchasingActor } from "../../../services/purchasing/actor.server";
 import { loadPurchaseOrder } from "../../../services/purchasing/purchase-order-records.server";
 import {
+  createPurchaseOrderDraft,
   deletePurchaseOrderDraft,
   duplicatePurchaseOrder,
   transitionPurchaseOrder,
@@ -569,6 +571,8 @@ describe("replenishment worksheets", () => {
         incomingQuantity: 8,
         parityQuantity: 18,
       });
+      expect(bySku(lines, "MER-750").detail.trace.find((step) => step.key === "sales.net")?.text)
+        .toBe("Net 30 units sold in the window, in the whole store.");
       expect(bySku(lines, "MER-1500")).toMatchObject({
         availableQuantity: 0,
         incomingQuantity: 0,
@@ -1220,6 +1224,69 @@ describe("replenishment worksheets", () => {
     });
   });
 
+  describe("a location's own sales", () => {
+    const atTill = (retailLocationGid: string | null) =>
+      migrationPrisma.shopifyOrderFact.updateMany({
+        where: { shopId: shopAId, shopifyGid: "gid://shopify/Order/1" },
+        data: { retailLocationGid },
+      });
+    // Order 1, 18 Merlot, was sold at the main store; everything else online.
+    beforeAll(() => atTill(MAIN));
+    afterAll(() => atTill(null));
+
+    async function merlotAt(scopeKey: string, salesFrom: WorksheetSettings["salesFrom"]) {
+      const { id } = await generateWorksheet(
+        dbA(),
+        fakeSources(),
+        input({ scopeKey, salesFrom, incomingSource: "NONE" }),
+      );
+      const worksheet = (await getWorksheet(dbA(), id))!;
+      return { worksheet, line: bySku(await linesOf(dbA(), id), "MER-750") };
+    }
+
+    it("suggests from them, and says how many units it left out", async () => {
+      const { worksheet, line } = await merlotAt(MAIN, "LOCATION");
+      expect(line).toMatchObject({ availableQuantity: 4, netUnits: 18, parityQuantity: 14 });
+      expect(line.detail.trace.find((step) => step.key === "sales.net")?.text).toBe(
+        "Net 18 units sold in the window, at this location. Not counted: 12 units sold online or without a store location.",
+      );
+      expect(worksheet.settings?.salesFrom).toBe("LOCATION");
+      expect(worksheet.summary).toMatchObject({
+        netUnits: 18,
+        salesNotCounted: { withoutLocation: 12, atOtherLocations: 0 },
+      });
+
+      // Trying another period on the row counts the same sales.
+      const preview = await previewLineSuggestion(dbA(), {
+        worksheet: {
+          asOfLocalDate: worksheet.asOfLocalDate,
+          timeZone: worksheet.timeZone,
+          settings: worksheet.settings!,
+          currencyCode: "USD",
+        },
+        line,
+        params: { method: "LAST_X_DAYS", sampleDays: 30, suggestDays: 60 },
+        installedAt: new Date("2026-08-01T00:00:00Z"),
+      });
+      expect(preview.parityQuantity).toBe(32);
+    });
+
+    it("adds online sales for the location that ships them", async () => {
+      const { worksheet, line } = await merlotAt(MAIN, "LOCATION_AND_ONLINE");
+      expect(line).toMatchObject({ netUnits: 30, parityQuantity: 26 });
+      expect(worksheet.summary?.salesNotCounted).toEqual({
+        withoutLocation: 0,
+        atOtherLocations: 0,
+      });
+    });
+
+    it("names units sold at another location, and suggests nothing from them", async () => {
+      const { worksheet, line } = await merlotAt(WAREHOUSE, "LOCATION");
+      expect(line).toMatchObject({ netUnits: 0, parityQuantity: 0 });
+      expect(worksheet.summary?.salesNotCounted?.atOtherLocations).toBe(18);
+    });
+  });
+
   describe("trying another period on a row", () => {
     it("recalculates one variant from the row's saved stock without changing the worksheet", async () => {
       const { id } = await generateWorksheet(dbA(), fakeSources(), input());
@@ -1773,6 +1840,117 @@ describe("replenishment worksheets", () => {
           migrationPrisma.purchaseOrder.deleteMany(),
           migrationPrisma.supplier.deleteMany(),
         ]);
+      }
+    });
+  });
+
+  describe("incoming stock", () => {
+    const suggest = async (settings: Partial<WorksheetSettings>) => {
+      const { id } = await generateWorksheet(dbA(), purchasingSources, input(settings));
+      const { incomingQuantity, suggestedQuantity } = bySku(await linesOf(dbA(), id), "MER-750");
+      const notCounted = (await getWorksheet(dbA(), id))?.summary?.incomingNotCounted;
+      return { incomingQuantity, suggestedQuantity, notCounted };
+    };
+
+    it("does not suggest again what the shop ordered in ProPo, for a shop that never chose what to count", async () => {
+      const { incomingSource } = INITIAL_DEFAULTS;
+      const inShopify = { source: "SHOPIFY_INCOMING", units: 3 };
+      try {
+        // 30 sold less 10 available.
+        expect(await suggest({ incomingSource })).toEqual({
+          incomingQuantity: 0,
+          suggestedQuantity: 20,
+          notCounted: [inShopify],
+        });
+
+        const supplier = await migrationPrisma.supplier.create({
+          data: { shopId: shopAId, shop: SHOP_A_DOMAIN, name: "Vintage Imports" },
+        });
+        const order = await createPurchaseOrderDraft(dbA(), STAFF, {
+          supplierId: supplier.id,
+          locationGid: WAREHOUSE,
+          lines: [{ variantGid: MERLOT_750, quantity: 20 }],
+        });
+        const { version } = await loadPurchaseOrder(dbA(), order.id);
+        await transitionPurchaseOrder(dbA(), STAFF, order.id, version, "markOrdered", {
+          today: "2026-11-10",
+        });
+        expect(await suggest({ incomingSource })).toEqual({
+          incomingQuantity: 20,
+          suggestedQuantity: 0,
+          notCounted: [inShopify],
+        });
+
+        // Eight units arrive: they are available now, and no longer to come.
+        const atWarehouse = { inventoryItemGid: itemGid(MERLOT_750), locationGid: WAREHOUSE };
+        await migrationPrisma.pOLineItem.updateMany({
+          where: { purchaseOrderId: order.id },
+          data: { receivedQty: 8 },
+        });
+        await migrationPrisma.purchaseOrder.update({
+          where: { id: order.id },
+          data: { status: "PARTIAL" },
+        });
+        await migrationPrisma.shopifyInventoryLevelFact.updateMany({
+          where: { shopId: shopAId, ...atWarehouse },
+          data: { availableQuantity: { increment: 8 } },
+        });
+        expect(await suggest({ incomingSource })).toMatchObject({
+          incomingQuantity: 12,
+          suggestedQuantity: 0,
+        });
+
+        // A shop that chose Shopify's figure keeps it, and is told what it leaves out.
+        expect(await suggest({ incomingSource: "SHOPIFY_INCOMING" })).toEqual({
+          incomingQuantity: 3,
+          suggestedQuantity: 9,
+          notCounted: [{ source: "APP_PURCHASE_ORDERS", units: 12 }],
+        });
+        expect(await suggest({ incomingSource: "NONE" })).toMatchObject({ notCounted: [] });
+
+        await migrationPrisma.shopifyInventoryLevelFact.updateMany({
+          where: { shopId: shopAId, ...atWarehouse },
+          data: { availableQuantity: { decrement: 8 } },
+        });
+      } finally {
+        await migrationPrisma.$transaction([
+          migrationPrisma.purchasingEvent.deleteMany(),
+          migrationPrisma.purchaseOrder.deleteMany(),
+          migrationPrisma.supplier.deleteMany(),
+        ]);
+      }
+    });
+
+    it("names the units on a ProPo transfer to the location it plans", async () => {
+      const transfer = (shopId: string, status: "DRAFT" | "IN_TRANSIT", shopifyTransferId?: string) =>
+        migrationPrisma.transferOrder.create({
+          data: {
+            shop: SHOP_A_DOMAIN,
+            shopId,
+            sourceLocationId: WAREHOUSE,
+            destinationLocationId: MAIN,
+            status,
+            shopifyTransferId,
+            lineItems: {
+              create: { shopId, shopifyVariantId: MERLOT_750, quantity: 6, shippedQty: 5, receivedQty: 2 },
+            },
+          },
+        });
+      try {
+        await transfer(shopAId, "IN_TRANSIT");
+        await transfer(shopAId, "DRAFT");
+        await transfer(shopAId, "IN_TRANSIT", "gid://shopify/InventoryTransfer/1");
+        await transfer(shopBId, "IN_TRANSIT");
+
+        const onTransfers = { source: "APP_TRANSFERS", units: 3 };
+        const incomingSource = "APP_PURCHASE_ORDERS";
+        expect((await suggest({ incomingSource })).notCounted).toContainEqual(onTransfers);
+        expect((await suggest({ incomingSource, scopeKey: MAIN })).notCounted).toContainEqual(onTransfers);
+        expect((await suggest({ incomingSource, scopeKey: WAREHOUSE })).notCounted).not.toContainEqual(
+          onTransfers,
+        );
+      } finally {
+        await migrationPrisma.transferOrder.deleteMany();
       }
     });
   });

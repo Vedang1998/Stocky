@@ -135,6 +135,8 @@ export type SalesOrderSummary = {
   name: string;
   processedAt: Date;
   localDate: LocalDate;
+  /** Where an in-person sale was made; null for online and other orders. */
+  retailLocationGid: string | null;
 };
 
 /** What a line was sold as, which can differ from today's catalog. */
@@ -258,6 +260,7 @@ type OrderRow = {
   test: boolean;
   cancelledAt: Date | null;
   unitDiagnosticState: string | null;
+  retailLocationGid: string | null;
 };
 
 const ORDER_SELECT = {
@@ -268,6 +271,7 @@ const ORDER_SELECT = {
   test: true,
   cancelledAt: true,
   unitDiagnosticState: true,
+  retailLocationGid: true,
 } as const;
 
 function chunk<T>(items: readonly T[], size: number): T[][] {
@@ -514,6 +518,7 @@ export async function loadSalesHistory(
           name: order.name,
           processedAt: order.processedAt,
           localDate: localDateOf(order.processedAt, timeZone),
+          retailLocationGid: order.retailLocationGid,
         });
       }
       const descriptor = descriptorByGid.get(event.lineGid);
