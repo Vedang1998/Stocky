@@ -113,4 +113,39 @@ describe("describeRouteError", () => {
     expect(view.title).toBe("Something went wrong");
     expect(view.message).not.toMatch(/Redis/);
   });
+
+  it.each([
+    "Failed to fetch",
+    "Load failed",
+    "NetworkError when attempting to fetch resource.",
+  ])("says the connection was lost when the browser reports %j", (message) => {
+    const view = describeRouteError(new TypeError(message));
+    expect(view.title).toBe("Connection lost");
+    expect(view.status).toBe(503);
+    expect(view.message).not.toContain("saving");
+  });
+
+  it("does not call a program fault a lost connection", () => {
+    const view = describeRouteError(
+      new TypeError("Cannot read properties of undefined (reading 'id')"),
+    );
+    expect(view.title).toBe("Something went wrong");
+    expect(view.message).not.toMatch(/properties|undefined/);
+  });
+
+  it("worries nobody about a save when a page simply failed to load", () => {
+    for (const error of [new TypeError("Failed to fetch"), response(500, "")]) {
+      expect(describeRouteError(error).message).not.toMatch(/saving|typed/);
+    }
+  });
+
+  it("tells a merchant who was saving to check first, without saying it failed or went through", () => {
+    for (const error of [new TypeError("Failed to fetch"), response(500, ""), response(502, "")]) {
+      const { message } = describeRouteError(error, true);
+      expect(message).toContain("You were saving. Check the page before you save again");
+      expect(message).toContain("may or may not have gone through");
+      expect(message).toContain("what you typed was not kept");
+      expect(message).not.toMatch(/was not saved|did not save|was saved|has been saved/i);
+    }
+  });
 });

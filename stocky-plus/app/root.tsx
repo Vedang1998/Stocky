@@ -9,6 +9,7 @@ import {
 } from "react-router";
 
 import { RouteErrorPage } from "./components/RouteErrorPage";
+import { wasSaving } from "./lib/save-in-flight";
 import { describeRouteError } from "./lib/route-error";
 
 export function Layout({ children }: { children: ReactNode }) {
@@ -39,5 +40,5 @@ export default function App() {
 }
 
 export function ErrorBoundary() {
-  return <RouteErrorPage view={describeRouteError(useRouteError())} />;
+  return <RouteErrorPage view={describeRouteError(useRouteError(), wasSaving())} />;
 }
