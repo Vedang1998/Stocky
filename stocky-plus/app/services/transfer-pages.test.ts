@@ -609,11 +609,11 @@ describe("Transfers list", () => {
     expect(html).not.toContain("<s-banner");
   });
 
-  it("does not offer a button called New transfer three times on an empty list", () => {
+  it("does not offer a third button called New transfer on an empty list", () => {
     const html = renderList({});
 
     expect(html).toContain("No transfers in progress");
-    expect(html).toContain("Create the first transfer");
+    expect(html).toContain("Create a transfer");
     // The page's own button and the heading of the form under it.
     expect(html.match(/New transfer/g)).toHaveLength(2);
   });

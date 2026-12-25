@@ -234,7 +234,7 @@ export default function Transfers() {
               <EmptyState
                 heading="No transfers in progress"
                 primary={{
-                  label: "Create the first transfer",
+                  label: "Create a transfer",
                   href: "#new-transfer",
                 }}
               >
