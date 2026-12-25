@@ -571,6 +571,8 @@ describe("replenishment worksheets", () => {
         incomingQuantity: 8,
         parityQuantity: 18,
       });
+      expect(bySku(lines, "MER-750").detail.trace.find((step) => step.key === "sales.net")?.text)
+        .toBe("Net 30 units sold in the window, in the whole store.");
       expect(bySku(lines, "MER-1500")).toMatchObject({
         availableQuantity: 0,
         incomingQuantity: 0,

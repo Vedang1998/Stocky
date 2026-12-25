@@ -41,6 +41,8 @@ const SUPPLIER_LEAD_TIME_SOURCES: Record<SupplierLeadTimeSource, LeadTimeSource>
 /** Everything about the run that is the same for every row. */
 export type LineContext = {
   params: MethodParameters;
+  /** The stock is one location's, while the sales are always the whole store's. */
+  oneLocation?: boolean;
   /**
    * The days whose sales the row reports. For a sales method this is the
    * method's own window; for a stock-level method it is the shop's default
@@ -234,6 +236,7 @@ export function buildWorksheetLine(
       incoming,
       incomingSource: context.incomingSource,
       netUnitsInWindow: netUnits,
+      oneLocation: context.oneLocation,
       coverage,
       minimumQuantity: rule?.minimumQuantity ?? null,
       shelfLimitQuantity: rule?.shelfLimitQuantity ?? null,
