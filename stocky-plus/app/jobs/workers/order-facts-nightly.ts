@@ -1,4 +1,5 @@
 import {
+  enqueueNightlyCatalogSync,
   enqueueOrderFactsHistory,
   enqueueOrderFactsReconcile,
   orderFactsImportSettled,
@@ -10,8 +11,10 @@ import {
   runNightlyOrderFactsReconcile,
   type NightlyReconcileSummary,
 } from "../../lib/order-facts/sync/nightly.server";
+import type { TenantAuthority } from "../../tenant/authority.server";
 import { readShopReportingProfile } from "../../tenant/bootstrap.server";
 import { planPerShopSchedulerJobs } from "../../tenant/scheduler.server";
+import { scheduleNightlyCatalogSyncs } from "./catalog-sync-nightly";
 
 export const DEFAULT_ORDER_RECONCILE_CHECK_INTERVAL_MS = 10 * 60_000;
 
@@ -29,12 +32,14 @@ export function resolveOrderReconcileCheckIntervalMs(
   return value;
 }
 
+const readTimeZone = async (tenant: TenantAuthority): Promise<string | null> =>
+  (await readShopReportingProfile(tenant)).ianaTimezone ?? null;
+
 export const runNightlyOrderReconcilePass =
   async (): Promise<NightlyReconcileSummary> => {
     const summary = await runNightlyOrderFactsReconcile({
       planShops: planPerShopSchedulerJobs,
-      readTimeZone: async (tenant) =>
-        (await readShopReportingProfile(tenant)).ianaTimezone ?? null,
+      readTimeZone,
       importSettled: orderFactsImportSettled,
       enqueue: enqueueOrderFactsReconcile,
     });
@@ -46,14 +51,21 @@ export const runNightlyOrderReconcilePass =
       enqueue: enqueueOrderFactsHistory,
     });
     if (imports > 0) console.log(`Order history import: ${imports} shop(s) queued`);
+    const syncs = await scheduleNightlyCatalogSyncs({
+      planShops: planPerShopSchedulerJobs,
+      readTimeZone,
+      enqueue: enqueueNightlyCatalogSync,
+    });
+    if (syncs > 0) console.log(`Nightly catalog sync: ${syncs} shop(s) queued`);
     return summary;
   };
 
 /**
  * Looks at every shop on each pass and creates the nightly order-history
- * reconcile for the shops whose slot has come (see nightly.server.ts). Passes
- * never overlap within one process; across processes the per-day key lets
- * only one reconcile a night through.
+ * reconcile and catalog sync for the shops whose slot has come (see
+ * nightly.server.ts and catalog-sync-nightly.ts). Passes never overlap within
+ * one process; across processes the per-day keys let only one of each a night
+ * through.
  */
 export function startNightlyOrderReconcileLoop(
   env: NodeJS.ProcessEnv = process.env,
@@ -62,7 +74,7 @@ export function startNightlyOrderReconcileLoop(
   const intervalMs = resolveOrderReconcileCheckIntervalMs(env);
   if (intervalMs === 0) {
     console.warn(
-      "Nightly order reconcile is off (STOCKY_ORDER_RECONCILE_CHECK_INTERVAL_MS=0): webhooks Shopify did not deliver are not healed, and orders older than the import at install are not filled in",
+      "Nightly order reconcile is off (STOCKY_ORDER_RECONCILE_CHECK_INTERVAL_MS=0): webhooks Shopify did not deliver are not healed, products and stock are not read again at night, and orders older than the import at install are not filled in",
     );
     return null;
   }

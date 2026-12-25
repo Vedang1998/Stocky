@@ -63,10 +63,27 @@ const INTERNAL_CHECK_CODES = new Set([
 /** The last sync's data is in, but pages built on it are still being updated. */
 const FINISHING_CODE = "compatibility_projection_pending";
 
-type MerchantState = SyncHealthState | "FINISHING";
+/**
+ * Products, locations and stock are read in full every night. Webhooks keep
+ * them right in between, but Shopify does not promise to deliver every one, so
+ * a shop whose last full read is older than this has missed a night and may be
+ * showing old stock.
+ */
+export const FULL_READ_MAX_AGE_MS = 48 * 60 * 60 * 1000;
+
+type MerchantState = SyncHealthState | "FINISHING" | "OLD";
 
 /** The state a merchant should see, which is not always the engine's own. */
-function merchantState(input: SyncStatusInput): MerchantState {
+function merchantState(input: SyncStatusInput, now: Date): MerchantState {
+  const state = lastResult(input);
+  const isOld =
+    state === "HEALTHY" &&
+    input.lastSucceededAt !== null &&
+    now.getTime() - Date.parse(input.lastSucceededAt) > FULL_READ_MAX_AGE_MS;
+  return isOld ? "OLD" : state;
+}
+
+function lastResult(input: SyncStatusInput): MerchantState {
   if (input.state === "DISABLED") return "DISABLED";
   if (input.syncing) return "RUNNING";
   if (input.state !== "DEGRADED") return input.state;
@@ -82,7 +99,9 @@ function merchantState(input: SyncStatusInput): MerchantState {
 }
 
 function badgeFor(state: MerchantState): SyncStatusRow["badge"] {
-  return state === "FINISHING" ? { tone: "info", text: "Finishing up" } : BADGES[state];
+  if (state === "FINISHING") return { tone: "info", text: "Finishing up" };
+  if (state === "OLD") return { tone: "warning", text: "May be out of date" };
+  return BADGES[state];
 }
 
 function degradedMessage(detailCode: string | null): string {
@@ -115,12 +134,23 @@ function attentionFor(statuses: MerchantStatus[]): SyncAttention | null {
       message: degradedMessage(degraded.input.detailCode),
     };
   }
+  if (statuses.some(({ state }) => state === "OLD")) {
+    return {
+      tone: "warning",
+      heading: "Some data may be out of date",
+      message:
+        "ProPo has not read all your products and stock from Shopify for more than two days. Sync again; if this message stays after a sync, contact support.",
+    };
+  }
   return null;
 }
 
 /** Merchant wording for the control plane's per-domain sync health. */
-export function buildSyncStatusView(inputs: SyncStatusInput[]): SyncStatusView {
-  const statuses = inputs.map((input) => ({ input, state: merchantState(input) }));
+export function buildSyncStatusView(
+  inputs: SyncStatusInput[],
+  now: Date = new Date(),
+): SyncStatusView {
+  const statuses = inputs.map((input) => ({ input, state: merchantState(input, now) }));
   return {
     rows: statuses.map(({ input, state }) => ({
       domain: input.domain,

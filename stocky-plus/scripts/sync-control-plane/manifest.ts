@@ -63,6 +63,13 @@ export const SYNC_SURFACES: readonly SyncSurface[] = [
   },
   {
     kind: "producer",
+    id: "producer:nightly-catalog-sync",
+    path: "app/jobs/queue.server.ts",
+    symbol: "enqueueNightlyCatalogSync",
+    notes: "One full catalog sync per shop and local night",
+  },
+  {
+    kind: "producer",
     id: "producer:inventory-state-reconcile",
     path: "app/jobs/queue.server.ts",
     symbol: "enqueueInventoryStateReconcile",

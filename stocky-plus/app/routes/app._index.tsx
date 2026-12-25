@@ -183,6 +183,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
         ...domain,
         lastSucceededAt: domain.lastSucceededAt?.toISOString() ?? null,
       })),
+      now,
     ),
     orderHistory: orderHistoryNote(history.state),
     // The stored end can pass between plan reads, so it is compared to now.

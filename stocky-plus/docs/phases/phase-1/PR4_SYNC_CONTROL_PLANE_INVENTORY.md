@@ -5,8 +5,8 @@
 **Branch:** `phase-1/sync-control-plane`
 **Generator:** `scripts/sync-control-plane/inventory.ts` (deterministic)
 **Inventory version:** `phase1-pr4-sync-inventory-v3-d048-pr6d`
-**Content digest:** `ada947f330780e03cfc3df8a69192ac9a433a0fc12ead8ff695035895e76531f`
-**Surfaces:** 69
+**Content digest:** `eecf0af8161c6fdc7b76485225806cfee33f1686bf67e37c4213e11bf9fc544b`
+**Surfaces:** 70
 
 > This file is mechanically generated. Do not edit by hand.
 > Regenerate with `npm run sync:inventory`.
@@ -19,7 +19,7 @@
 | control_plane_table | 15 |
 | dispatcher | 2 |
 | merchant_table | 1 |
-| producer | 9 |
+| producer | 10 |
 | queue | 2 |
 | replay_path | 1 |
 | sanitizer | 9 |
@@ -35,6 +35,7 @@
 | producer | `producer:webhook-intake` | `app/sync/intake.server.ts` | `ingestAuthenticatedWebhook` | Durable DB-first webhook intake |
 | producer | `producer:catalog-sync` | `app/jobs/queue.server.ts` | `enqueueCatalogSync` | Creates durable job then relies on dispatcher |
 | producer | `producer:after-auth-catalog-sync` | `app/jobs/queue.server.ts` | `enqueueAfterAuthCatalogSync` | AfterAuth durable catalog sync producer |
+| producer | `producer:nightly-catalog-sync` | `app/jobs/queue.server.ts` | `enqueueNightlyCatalogSync` | One full catalog sync per shop and local night |
 | producer | `producer:inventory-state-reconcile` | `app/jobs/queue.server.ts` | `enqueueInventoryStateReconcile` | Coalesced, webhook-deferred canonical inventory-state reconcile |
 | producer | `producer:order-facts-sync` | `app/jobs/queue.server.ts` | `enqueueOrderFactsSync` | Durable order-facts historical/incremental import producer |
 | producer | `producer:order-facts-reconcile` | `app/jobs/queue.server.ts` | `enqueueOrderFactsReconcile` | Coalesced order-facts window sweep / quarantine recovery producer |

@@ -53,8 +53,8 @@ export function SyncStatus({
           {status.inProgress
             ? "ProPo is copying your catalog from Shopify. This updates on its own; a large catalog can take several minutes."
             : locked
-              ? "Changes in Shopify arrive on their own. Starting a sync from here needs an active plan."
-              : "Changes in Shopify arrive on their own. Sync again if something looks out of date."}
+              ? "Changes in Shopify arrive on their own, and everything is read again each night. Starting a sync from here needs an active plan."
+              : "Changes in Shopify arrive on their own, and everything is read again each night. Sync again if something looks out of date."}
         </s-text>
         <Form method="post">
           <input type="hidden" name="intent" value="syncCatalog" />
