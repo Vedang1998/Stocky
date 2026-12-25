@@ -232,7 +232,7 @@ export function computeSuggestion(
       }
       trace.push({
         key: "sales.net",
-        text: `Net ${units(netUnits)} sold in the window.`,
+        text: `Net ${units(netUnits)} sold in the window${input.oneLocation ? ", in the whole store" : ""}.`,
       });
 
       velocity = rational(netUnits, sample.days);

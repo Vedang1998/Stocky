@@ -24,6 +24,13 @@ A worksheet lists a supplier's products with ProPo's suggested order quantity fo
 
 "Stock" is available units plus units already incoming. Incoming means what is still to come on your open ProPo purchase orders, including open orders imported from Stocky, unless you choose **Shopify incoming** or **Not counted** under **Incoming stock**. **Shopify incoming** holds transfers and purchase orders made in Shopify, not orders made in ProPo. The worksheet names what it counted and says how many other units on their way it left out, ProPo transfers included. Suggestions are rounded up to a whole unit and are never below zero. Sales are net of refunds and returns.
 
+## More than one location
+
+ProPo does not split sales by location. When you choose one location, the three sales methods take the stock there and the sales of the **whole store**, so ordering this way for each location orders the same sales more than once. Units per day and days of stock use the sales of the whole store too.
+
+- **To order for the store**, choose **All locations together**. One order covers all sales, and **Transfers** moves the stock to where it is needed.
+- **To fill one location**, choose it and use **Target stock level**, or **Fill shelves** after setting shelf limits for that location with **Set levels**. These methods look only at the stock and levels there.
+
 You can choose a sales period of up to two years. ProPo imports the last 60 days of orders first when you install it, then older ones up to two years back, so a longer period fills up over the first hours or days. A worksheet you already generated keeps its numbers; generate a new one to use the longer history. When part of the period has no history, the suggestion carries a warning.
 
 ## Reading a worksheet

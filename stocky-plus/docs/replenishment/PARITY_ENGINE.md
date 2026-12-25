@@ -105,7 +105,10 @@ isolated so changing it is a small edit.
    it counted and, beside it, the units on their way that it did not count: the
    other source, and ProPo transfers, which no source holds.
 2. **Demand is shop-wide (Q-014).** Sales are not attributed to a location.
-   The chosen location only decides whose stock is subtracted.
+   The chosen location only decides whose stock is subtracted, so sales
+   suggestions made for several locations add up to more than the store needs.
+   The setup page, the forecast, "Why this number?" and the low-stock report
+   say so wherever one location is chosen.
 3. **Last X days excludes today.**
 4. **Reorder point and low-stock rule** as written above. Shopify's help page
    for Stocky's low-stock report could not be retrieved, so this follows the

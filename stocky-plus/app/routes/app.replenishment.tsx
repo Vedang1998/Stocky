@@ -25,6 +25,7 @@ import {
   INCOMING_SOURCES,
   INCOMING_SOURCE_HELP,
   INCOMING_SOURCE_LABELS,
+  LOCATION_SALES_HELP,
   PARITY_METHODS,
   PARITY_METHOD_LABELS,
   type ParityMethod,
@@ -231,6 +232,7 @@ export default function Replenishment() {
               <s-select
                 label="Plan stock for"
                 name="scopeKey"
+                details={options.locations.length > 1 ? LOCATION_SALES_HELP : undefined}
                 value={form.scopeKey}
                 error={errors.scopeKey}
               >
