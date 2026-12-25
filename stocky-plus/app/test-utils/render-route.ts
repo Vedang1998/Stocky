@@ -20,6 +20,11 @@ export function unsafeWirePaths(value: unknown, path = "$"): string[] {
       unsafeWirePaths(entry, `${path}[${index}]`),
     );
   }
+  if (value instanceof Map) {
+    return [...value].flatMap(([key, entry]) =>
+      unsafeWirePaths(entry, `${path}.get(${key})`),
+    );
+  }
   const prototype = Object.getPrototypeOf(value);
   if (prototype !== Object.prototype && prototype !== null) return [path];
   return Object.entries(value).flatMap(([key, entry]) =>
@@ -38,6 +43,8 @@ export async function renderRoute(
   Component: ComponentType,
   loaderData: unknown,
   actionData?: unknown,
+  /** The page's query string, for a component that reads it. */
+  search = "",
 ): Promise<string> {
   const handler = createStaticHandler([
     {
@@ -48,10 +55,11 @@ export async function renderRoute(
       action: () => structuredClone(actionData),
     },
   ]);
+  const url = `https://app.example.test/${search}`;
   const request =
     actionData === undefined
-      ? new Request("https://app.example.test/")
-      : new Request("https://app.example.test/", {
+      ? new Request(url)
+      : new Request(url, {
           method: "POST",
           body: new URLSearchParams(),
         });

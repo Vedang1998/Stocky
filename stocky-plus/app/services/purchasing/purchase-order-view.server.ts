@@ -14,6 +14,7 @@ import {
   formatCalendarDate,
   parseCalendarDate,
 } from "../../lib/purchasing/form-input";
+import { awaitsApproval } from "../../lib/purchasing/order-page";
 import {
   canEditCommercialTerms,
   canEditHeader,
@@ -41,9 +42,12 @@ import {
   receivingBlockedReason,
 } from "./approvals.server";
 import { listLocations, type DestinationLocation } from "./locations.server";
+import { supplierLeadTime } from "./planning.server";
 import {
   effectiveCharges,
+  internalHeaderToken,
   lifecycleStateOf,
+  lineNoteToken,
   loadPurchaseOrder,
   remainingQuantity,
   totalsFor,
@@ -83,6 +87,8 @@ export type PurchaseOrderLineView = {
   discountPercentInput: string;
   taxRatePercentInput: string;
   note: string | null;
+  /** Stands for the note; the line editor posts it back. */
+  shownNote: string;
   netAmount: string;
   taxAmount: string;
   landedUnitCost: string;
@@ -119,6 +125,8 @@ export type PurchaseOrderView = {
   status: PurchaseOrderStatus;
   archived: boolean;
   version: number;
+  /** Stands for the details no version covers; the details form posts it back. */
+  shownInternal: string;
   /** The document version the supplier was last sent; null when never sent. */
   sentVersion: number | null;
   sentAt: Date | null;
@@ -127,6 +135,15 @@ export type PurchaseOrderView = {
     name: string;
     archived: boolean;
     contactEmail: string | null;
+    contactName: string | null;
+    contactPhone: string | null;
+    /** The merchant's lead time for the supplier, else the measured one. */
+    leadTimeDays: number | null;
+    leadTimeMeasured: boolean;
+    /** The supplier's minimum order value, in the supplier's own currency. */
+    minimumOrder: { amount: string; currency: string } | null;
+    /** The order's products come to less than that minimum. */
+    belowMinimum: boolean;
   };
   locationGid: string;
   /** Null when the destination is no longer a location of the shop. */
@@ -320,6 +337,7 @@ export async function getPurchaseOrderView(
       discountPercentInput: toInputString(line.discountPercent),
       taxRatePercentInput: toInputString(line.taxRatePercent),
       note: line.note,
+      shownNote: lineNoteToken(line),
       netAmount: toFixed(cost.netAmount),
       taxAmount: toFixed(cost.taxAmount),
       landedUnitCost: toFixed(cost.landedUnitCost, UNIT_COST_SCALE),
@@ -342,7 +360,7 @@ export async function getPurchaseOrderView(
           ),
         }
       : null;
-  const awaitingApproval = approval !== null && !approval.approved;
+  const awaitingApproval = awaitsApproval({ approval });
   const alsoOnOpenOrders =
     // Only until the order is placed: after that a warning cannot help.
     canPerform(state, "markOrdered")
@@ -353,12 +371,16 @@ export async function getPurchaseOrderView(
     ? null
     : toShopCurrency(totals.totalAmount, po.exchangeRate, false);
 
+  const leadTime = supplierLeadTime(po.supplier);
+  const { minimumOrderValue } = po.supplier;
+
   return {
     id: po.id,
     poNumber: po.poNumber ?? po.id,
     status: po.status,
     archived: state.archived,
     version: po.version,
+    shownInternal: internalHeaderToken(po),
     sentVersion: po.sentVersion,
     sentAt: po.sentAt,
     supplier: {
@@ -366,6 +388,20 @@ export async function getPurchaseOrderView(
       name: po.supplier.name,
       archived: po.supplier.status !== "ACTIVE",
       contactEmail: po.supplier.contactEmail,
+      contactName: po.supplier.contactName,
+      contactPhone: po.supplier.contactPhone,
+      leadTimeDays: leadTime.leadTimeDays,
+      leadTimeMeasured: leadTime.leadTimeSource === "measured",
+      minimumOrder: minimumOrderValue && {
+        amount: toFixed(minimumOrderValue),
+        currency: po.supplier.currency,
+      },
+      // Amounts in two currencies cannot be compared.
+      belowMinimum:
+        minimumOrderValue !== null &&
+        po.supplier.currency === po.currency &&
+        lines.length > 0 &&
+        totals.merchandiseAmount.lessThan(minimumOrderValue),
     },
     locationGid: po.locationId,
     location: locations.find((l) => l.gid === po.locationId) ?? null,

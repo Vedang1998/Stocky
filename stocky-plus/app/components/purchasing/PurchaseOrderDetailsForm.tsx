@@ -1,8 +1,9 @@
 import { useState } from "react";
-import { formatDay } from "../../lib/purchasing/display";
+import { destinationName, formatDay } from "../../lib/purchasing/display";
 import type { FieldErrors } from "../../lib/purchasing/form-input";
 import { submitOnEnter } from "../../lib/submit-on-enter";
 import { SaveBarForm } from "../SaveBarForm";
+import type { PurchasingActionResult } from "../../services/purchasing/action-result.server";
 import type { PurchaseOrderView } from "../../services/purchasing/purchase-order-view.server";
 
 type HeaderKey = keyof PurchaseOrderView["header"];
@@ -54,13 +55,6 @@ const LONG_TEXT_FIELDS: Array<{
   },
 ];
 
-function destinationName(order: PurchaseOrderView): string {
-  if (!order.location) return "A location that is no longer in Shopify";
-  return order.location.isActive
-    ? order.location.name
-    : `${order.location.name} (inactive)`;
-}
-
 function ReadOnlyDetails({ order }: { order: PurchaseOrderView }) {
   const entries: Array<[string, string]> = [
     ["Deliver to", destinationName(order)],
@@ -91,33 +85,22 @@ function ReadOnlyDetails({ order }: { order: PurchaseOrderView }) {
   );
 }
 
+/** The details as a form, on the order it is given and that order's version. */
 export function PurchaseOrderDetailsForm({
   order,
   shopCurrency,
-  fieldErrors,
-  failed,
-  editedVersion,
+  refusal,
   onDiscard,
 }: {
   order: PurchaseOrderView;
   shopCurrency: string | null;
-  fieldErrors: FieldErrors;
-  /** The server refused the last save of these details. */
-  failed: boolean;
-  /** The order version these edits started from (`useEditedVersion`). */
-  editedVersion: number;
+  /** Why the server refused the last save of these details. */
+  refusal?: { fieldErrors: FieldErrors };
   /** The save bar's Discard: start over from the order as loaded. */
-  onDiscard?: () => void;
+  onDiscard: () => void;
 }) {
-  if (!order.permissions.editHeader) {
-    return (
-      <s-section heading="Details">
-        <ReadOnlyDetails order={order} />
-      </s-section>
-    );
-  }
-
   const { editTerms } = order.permissions;
+  const fieldErrors = refusal?.fieldErrors ?? {};
   const destinationListed = order.locationOptions.some(
     (location) => location.gid === order.locationGid,
   );
@@ -126,12 +109,13 @@ export function PurchaseOrderDetailsForm({
     <s-section heading="Details">
       <SaveBarForm
         id="purchase-order-details-save-bar"
-        failed={failed}
+        failed={refusal !== undefined}
         onDiscard={onDiscard}
         onKeyDown={submitOnEnter}
       >
         <input type="hidden" name="intent" value="saveDetails" />
-        <input type="hidden" name="version" value={editedVersion} />
+        <input type="hidden" name="version" value={order.version} />
+        <input type="hidden" name="shownInternal" value={order.shownInternal} />
         <s-stack direction="block" gap="base">
           {editTerms ? (
             <s-stack direction="inline" gap="base">
@@ -230,30 +214,62 @@ export function PurchaseOrderDetailsForm({
 }
 
 /**
- * The order version the details form was opened on. It follows the order,
- * except after a refused save: a refusal because someone else changed the
- * order reloads the page data at a newer version, and following it would
- * remount the form and lose the merchant's unsaved edits with the save bar
- * (PR 258 store test, item 8b). The form keeps them and its old version, so
- * saving again is refused again, never applied over the other change.
- * Discard starts over from the order as loaded, so `release` moves the held
- * version up to it (R258-2).
+ * The details as a summary that opens into the form. The form works on the
+ * order as it was when opened, so a refused save keeps what was typed and the
+ * version it was typed on, whatever someone else changed meanwhile (PR 258
+ * store test, item 8b). A saved change closes it, and so does any other change
+ * to the order.
  */
-export function useEditedVersion(
-  version: number,
-  failed: boolean,
-): { version: number; release: () => void } {
-  const [held, setHeld] = useState(version);
-  const next = editedVersion(held, version, failed);
-  if (next !== held) setHeld(next);
-  return { version: next, release: () => setHeld(version) };
-}
-
-/** `useEditedVersion`'s rule: hold the version while the save is refused. */
-export function editedVersion(
-  held: number,
-  version: number,
-  failed: boolean,
-): number {
-  return failed ? held : version;
+export function PurchaseOrderDetailsPanel({
+  order,
+  shopCurrency,
+  result,
+}: {
+  order: PurchaseOrderView;
+  shopCurrency: string | null;
+  /** The page's last action result. */
+  result: PurchasingActionResult | undefined;
+}) {
+  const { editHeader } = order.permissions;
+  const answer = result?.intent === "saveDetails" ? result : undefined;
+  // The order the form was opened on, and why its last save was refused.
+  const [opened, setOpened] = useState<{
+    order: PurchaseOrderView;
+    refusal?: Extract<PurchasingActionResult, { ok: false }>;
+  } | null>(answer && !answer.ok ? { order, refusal: answer } : null);
+  const open = () => setOpened({ order });
+  // Some details are not part of the version, so a save is known by its result.
+  const [seenAnswer, setSeenAnswer] = useState(answer);
+  if (answer && answer !== seenAnswer) {
+    setSeenAnswer(answer);
+    setOpened(opened && (answer.ok ? null : { ...opened, refusal: answer }));
+  }
+  if (
+    editHeader &&
+    opened &&
+    (opened.refusal || opened.order.version === order.version)
+  ) {
+    return (
+      <>
+        <PurchaseOrderDetailsForm
+          key={opened.order.version}
+          order={opened.order}
+          shopCurrency={shopCurrency}
+          refusal={opened.refusal}
+          onDiscard={open}
+        />
+        <s-button variant="tertiary" onClick={() => setOpened(null)}>
+          Close without saving
+        </s-button>
+      </>
+    );
+  }
+  return (
+    <s-section heading="Details">
+      <s-stack direction="block" gap="base">
+        <ReadOnlyDetails order={order} />
+        {editHeader && <s-button onClick={open}>Edit details</s-button>}
+      </s-stack>
+    </s-section>
+  );
 }
