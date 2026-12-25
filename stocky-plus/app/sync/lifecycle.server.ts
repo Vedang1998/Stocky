@@ -10,6 +10,7 @@ import {
   executionStrategyForJobType,
   tryResolveApplicationKey,
 } from "./execution-strategy.server";
+import { logGivenUpJob } from "./given-up-log";
 import { assertTransition } from "./state-machine.server";
 
 const DEFAULT_BACKOFF_MS = 1000;
@@ -623,6 +624,11 @@ async function completeAttemptDeadLetterInTx(
     });
   }
 
+  logGivenUpJob(
+    updatedRows[0],
+    updatedRows[0].attemptCount,
+    input.errorCode ?? input.terminalReason,
+  );
   return updatedRows[0];
 }
 

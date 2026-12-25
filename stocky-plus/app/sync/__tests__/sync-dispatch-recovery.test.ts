@@ -1251,10 +1251,19 @@ describe("test:sync-dispatch-recovery", () => {
     if (qj) await qj.remove();
     await q.close();
 
+    const errors = vi.spyOn(console, "error");
     const result = await recoverStrandedEnqueuedJobs({
       olderThanMs: 60_000,
       limit: 10,
     });
+    expect(errors).toHaveBeenCalledWith(
+      expect.stringMatching(
+        new RegExp(
+          `^Job given up after 3 tries: .+ \\(max_attempts_exceeded\\), store .+, job ${jobId}$`,
+        ),
+      ),
+    );
+    errors.mockRestore();
     expect(result.deadLettered).toBe(1);
     expect(result.recovered).toBe(0);
 
