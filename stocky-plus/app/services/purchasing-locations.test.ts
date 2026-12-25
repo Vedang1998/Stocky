@@ -146,15 +146,26 @@ describe("The ship-to address a new order gets", () => {
     );
   });
 
-  it("is the synced address when Shopify does not answer", async () => {
+  it.each([
+    ["does not answer", new Error("socket hang up")],
+    ["is out of order", new Response(null, { status: 503 })],
+    ["is too busy", new Response(null, { status: 429 })],
+  ])("is the synced address when Shopify %s", async (_why, failure) => {
     const log = vi.spyOn(console, "error").mockImplementation(() => {});
-    const shopify = { graphql: vi.fn().mockRejectedValue(new Error("503")) };
+    const shopify = { graphql: vi.fn().mockRejectedValue(failure) };
 
     expect(await shipToAddressOf(warehouse, shopify)).toBe(
       "Warehouse\n1 Dock Road, Hamburg, 20457, DE",
     );
     expect(log).toHaveBeenCalledOnce();
     log.mockRestore();
+  });
+
+  it("lets Shopify ask for a new sign-in", async () => {
+    const signIn = new Response(null, { status: 401 });
+    const shopify = { graphql: vi.fn().mockRejectedValue(signIn) };
+
+    await expect(shipToAddressOf(warehouse, shopify)).rejects.toBe(signIn);
   });
 
   it("is read once for all the orders of one request", async () => {

@@ -172,7 +172,9 @@ async function readWholeAddress(
     );
     return joinAddress(result.data?.location?.address?.formatted ?? []);
   } catch (error) {
-    if (error instanceof Response) throw error;
+    // A sign-in page goes to the browser. Too busy and out of order also arrive
+    // as a response, and are no reason to refuse the order.
+    if (error instanceof Response && error.status < 429) throw error;
     console.error("Purchase order: ship-to address not read", error);
     return null;
   }
