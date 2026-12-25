@@ -1,7 +1,7 @@
 # ProPo — protected customer data request and read_all_orders justification
 
-**Status:** Draft answers for the owner to review and enter in the Partner Dashboard. Nothing has been submitted.
-**Prepared:** 2026-11-10, against `main` at `2685081`.
+**Status:** Draft answers for the owner to review and enter. The owner answers the form personally. Nothing has been submitted.
+**Prepared:** 2026-11-10. **Rechecked:** 2026-12-24, against `main` at `bd223a0` and the official pages of that day.
 **Dashboard state reported by the owner:** Protected customer data access is "Draft", with the reason "Store management" selected. `read_all_orders` has been approved for the public app.
 **Sources:** [Work with protected customer data](https://shopify.dev/docs/apps/launch/protected-customer-data), [Privacy law compliance](https://shopify.dev/docs/apps/build/compliance/privacy-law-compliance), [App Store requirements](https://shopify.dev/docs/apps/launch/shopify-app-store/app-store-requirements) 3.2 and 3.2.1, [Submit your app for review](https://shopify.dev/docs/apps/launch/app-store-review/submit-app-for-review).
 
@@ -37,7 +37,7 @@ Webhook payloads are reduced before storage (`app/sync/sanitize.server.ts`, call
 
 ## 2. Request form: what to enter
 
-Steps from the official page (Partner Dashboard → Apps → ProPo → API access requests → Protected customer data access → Request access).
+Where it is now (official page, read 2026-12-24): [Dev Dashboard](https://dev.shopify.com/dashboard/) → **Apps** → ProPo → **Settings** → **Access requests** → **Protected customer data** → **Manage**. It cannot be changed while the app is in review, so save it first.
 
 **Step 4 — Protected customer data, reasons.** Keep "Store management". Add another reason only if the form lists one that matches a real ProPo use. Proposed explanation:
 
@@ -51,7 +51,7 @@ ProPo reads orders, refunds and order transactions to count units sold and reven
 
 ## 3. Data protection questions
 
-The list below is the current requirements list from the official page (checked 2026-11-10), in the same order. The dashboard asks about each requirement; its wording may differ slightly, but the substance is the same. Level 1 requirements apply to ProPo. Level 2 requirements apply only to apps that use name, address, phone or email; answers are proposed in case the dashboard shows them.
+The list below is the current requirements list from the official page (checked 2026-12-24), in the same order. The dashboard asks about each requirement; its wording may differ slightly, but the substance is the same. Level 1 requirements apply to ProPo. Level 2 requirements apply only to apps that use name, address, phone or email; answers are proposed in case the dashboard shows them.
 
 Status key: **Ready** — can be answered truthfully today. **Blocked** — the honest answer today is No or Partly; fix before submitting. **Owner** — depends on facts outside the repository.
 
@@ -66,7 +66,7 @@ Status key: **Ready** — can be answered truthfully today. **Blocked** — the 
 | L1.5 | Where applicable, respect and apply customer decisions to opt out of any data sharing such as a "data sale" or similar concept under applicable laws or regulations. | Not applicable. ProPo does not sell or share personal data. | As L1.3. | Ready (same note as L1.4) |
 | L1.6 | If you use personal data for automated decision-making and those decisions might have legal or significant effects, then you must allow customers to opt out. | Not applicable. ProPo's calculations are about products and stock, not about people. | Forecasting and ABC code in `app/services/forecasting.server.ts` operates on variant-level aggregates. | Ready |
 | L1.7 | Make privacy and data protection agreements with your merchants. | Yes, through the published privacy policy and `OWNER TO FILL: terms of service / data processing agreement`. | — | Blocked / Owner |
-| L1.8 | Apply retention periods to make sure that personal data isn't kept for longer than needed. | Yes. Access tokens are deleted at uninstall. All store data is deleted when Shopify's `shop/redact` request arrives, or `PRIVACY_UNINSTALLED_RETENTION_DAYS` (default and maximum 28) days after uninstall if it never does. | `app/sync/uninstall.server.ts`, `app/privacy/`, `docs/app-store/DATA_DELETION.md`. Tests: `app/sync/__tests__/privacy-compliance.test.ts`, `app/privacy/config.server.test.ts`. | Ready once the owner confirms the retention window (now capped at 28 days, below Shopify's 30-day limit). |
+| L1.8 | Apply retention periods to make sure that personal data isn't kept for longer than needed. | Yes. Access tokens are deleted at uninstall. All store data is deleted when Shopify's `shop/redact` request arrives, or `PRIVACY_UNINSTALLED_RETENTION_DAYS` (default and maximum 28) days after uninstall if it never does. | `app/sync/uninstall.server.ts`, `app/privacy/`, `docs/app-store/DATA_DELETION.md`. Tests: `app/sync/__tests__/privacy-compliance.test.ts`, `app/privacy/config.server.test.ts`. | Before sending: "all store data" is true only once #503 is live: order files left by a stopped worker (`docs/app-store/DATA_DELETION.md`, "Not covered"). Then ready once the owner confirms the retention window (now capped at 28 days, below Shopify's 30-day limit). |
 | L1.9 | Encrypt data at rest and in transit. | Yes. In transit: all app traffic is HTTPS, Shopify API calls use TLS, the database connection uses TLS, and services reach the database and Redis over Railway's private network, which Railway encrypts with WireGuard. At rest: Railway encrypts volumes, volume backups and recovery archives with AES-256, and the app also encrypts the stored Shopify access tokens (AES-256-GCM, R-191). | [Railway security](https://docs.railway.com/enterprise/security), read 2026-12-23: "All data stored on Railway is encrypted at rest with AES-256 in every region." Database URLs end in `?sslmode=require&uselibpqcompat=true` (`docs/operations/RAILWAY_DEPLOYMENT.md`); Redis has no TLS of its own and relies on the private network. | Ready. The app has run on Railway since 2026-12-23. Check again if the host changes or either service gets a public endpoint. |
 
 ### Level 2 (not required for ProPo's request; proposed in case the dashboard asks)
@@ -100,7 +100,7 @@ Requirement 3.2.1: "If your app is accessing the `read_all_orders` scope, it mus
 ### Proposed text
 
 ```
-ProPo suggests how much stock to reorder from each supplier, based on how fast each product variant sells at each location. Merchants choose the sales period behind those suggestions on each replenishment worksheet, up to two years, and slow-selling or seasonal products need periods longer than 60 days to give a usable sales rate. ProPo's dead-stock report lists products with stock and no sales for a period the merchant picks, up to 365 days. With read_orders alone ProPo sees only the last 60 days of orders, so these figures would be wrong for any period longer than that. ProPo reads only sales facts from those orders: products, quantities, prices, discounts, refunds, dates and location. It does not read the customer or any customer name, email, phone number or address.
+ProPo suggests how much stock to reorder from each supplier, based on how fast each product variant sells at each location. Merchants choose the sales period behind those suggestions, up to two years, and slow-selling or seasonal products need periods longer than 60 days to give a usable sales rate. ProPo also offers a "same period last year" method, which needs order history from a year earlier, and a dead-stock report that lists products with stock and no sales for up to 365 days. With read_orders alone ProPo sees only the last 60 days of orders, so these figures would be wrong for any longer period. ProPo reads only sales facts from those orders: products, quantities, prices, discounts, refunds, dates and location. It does not read the customer or any customer name, email, phone number or address.
 ```
 
 Each claim maps to code on `main`:
@@ -109,13 +109,11 @@ Each claim maps to code on `main`:
 |---|---|
 | Merchant chooses the sales period, up to two years | Replenishment worksheet methods **Last X days** (up to `MAX_SAMPLE_DAYS` = 730, `app/lib/replenishment/types.ts`) and **Custom range** (`validateMethodParameters`, `sampleWindowFor` in `app/lib/replenishment/windows.ts`) |
 | Dead stock: no sales for a chosen period, up to 365 days | **Reports → Dead stock**, periods `DEAD_STOCK_WINDOWS` = 30, 60, 90, 180, 365 days (`app/lib/reports/stock-reports.ts`) |
+| Same period last year | Replenishment method **Same period last year** (`PARITY_METHOD_LABELS`, `app/lib/replenishment/types.ts`) |
 | Sales facts only | Forbidden field list and webhook allowlist (section 1) |
 
-Add this sentence only once the method exists: `It also offers a "same period last year" reorder method, which needs order history from a year earlier.`
+### Notes on this text
 
-### Problems to fix before relying on this text
-
-1. **The two-year import has not run on a store yet.** After install the app imports the last 60 days of orders and then fills in older ones, up to two years back (`app/lib/order-facts/sync/history.ts`, `docs/reports/ORDER_HISTORY_IMPORT.md`). Run it on the test store and keep the evidence before submitting, in case a reviewer asks for proof.
-2. **ABC is not part of the justification.** **Reports → ABC analysis** grades on the last 56 days (`ABC_WINDOW_DAYS`, `app/lib/analytics/abc-parity.ts`), which fits inside 60 days, so it is left out of the text above.
-3. **`write_products` has no code path.** No mutation in the app uses it (`docs/CODE_TO_REQUIREMENT_GAP_MAP.md` notes "write_products present … P0 scope without workflow"). Requirement 3.2 allows Shopify to ask about every scope. Remove it or be ready to explain it.
-4. **Transfers need no extra scope.** The app manages transfers itself: "Ship transfer" and receiving move stock with `inventoryAdjustQuantities` under `write_inventory`, not with `inventoryTransferCreate`, so `write_inventory_transfers` is not requested and not needed.
+1. **The two-year import has run on the test store:** 4,322 sample orders in 35 minutes (issue #74). After install the app imports the last 60 days of orders and then fills in older ones, up to two years back (`app/lib/order-facts/sync/history.ts`, `docs/reports/ORDER_HISTORY_IMPORT.md`).
+2. **ABC is not part of the justification.** **Reports → ABC analysis** grades on the last 56 days (`ABC_WINDOW_DAYS`, `app/lib/analytics/abc-parity.ts`), which fits inside 60 days.
+3. **Every other scope has a use.** `write_products` was removed on 2026-12-16 (#218). Transfers need no scope of their own: shipping and receiving one moves stock with `inventoryAdjustQuantities` under `write_inventory`.

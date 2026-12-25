@@ -34,6 +34,7 @@ Not covered:
 
 - A job that is running at the moment of erasure cannot be removed from Redis. It fails on the disabled shop and its record is cleared by the queue's own limits (last 1,000 completed and 5,000 failed jobs).
 - `TenantBackfillRun`, `TenantOwnershipIssue` and their detail tables have no `shopId` column. They are written only by the one-time ownership backfill tooling, not by the running app.
+- An order import that was cut off because the worker stopped can leave the order file it had downloaded in the worker's temporary folder: order numbers, dates, amounts, products and SKUs, no customer name, email, phone or address. The erasure does not remove it. Checked on 2026-12-25 on a local build. With #422 the next order import of any store in the same container removes it, and a new deployment starts with an empty disk; whether Railway keeps the disk when it restarts a crashed container was not checked. Until the worker clears such files itself, "all store data is deleted" is not fully true (open, #503, corrected before the app is submitted).
 - Application logs and database backups follow the hosting provider's retention.
 
 ## Safety rules
