@@ -36,8 +36,8 @@ describe("lineSalesNumbers", () => {
   it("names the days covered when the order history is short", () => {
     const read = sales("2026-12-12", [["2026-12-13", 5]]);
     const numbers = lineSalesNumbers(read, SHOE, 10);
-    expect(numbers?.sold[30]).toBe("5 in 10 days");
-    expect(numbers?.sold[90]).toBe("5 in 10 days");
+    expect(numbers?.sold[30]).toBe("5 in 10\u00a0days");
+    expect(numbers?.sold[90]).toBe("5 in 10\u00a0days");
     expect(numbers?.unitsPerDay).toBe("0.50");
   });
 

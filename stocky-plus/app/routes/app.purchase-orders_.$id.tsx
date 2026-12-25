@@ -11,7 +11,12 @@ import { PlanRequiredBanner } from "../components/PlanRequiredBanner";
 import { AddProducts } from "../components/purchasing/AddProducts";
 import { ChargesEditor } from "../components/purchasing/ChargesEditor";
 import { OrderHeader } from "../components/purchasing/OrderHeader";
-import { OrderLines, useLineSales } from "../components/purchasing/OrderLines";
+import { OpenedPanel } from "../components/OpenedPanel";
+import {
+  editButtonId,
+  OrderLines,
+  useLineSales,
+} from "../components/purchasing/OrderLines";
 import {
   OrderActionButtons,
   OrderDocuments,
@@ -118,12 +123,18 @@ export default function PurchaseOrderDetail() {
       </OrderHeader>
 
       {editedLine && (
-        <PurchaseOrderLinePanel
-          key={editedLine.id}
-          order={order}
-          line={editedLine}
-          result={actionData}
-        />
+        <s-box paddingBlockEnd="base">
+          <OpenedPanel
+            key={editedLine.id}
+            openerId={editButtonId(editedLine.id)}
+          >
+            <PurchaseOrderLinePanel
+              order={order}
+              line={editedLine}
+              result={actionData}
+            />
+          </OpenedPanel>
+        </s-box>
       )}
 
       <s-section heading="Products">

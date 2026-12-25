@@ -27,8 +27,12 @@ export function AddProducts({
   return (
     <s-section heading="Add products">
       <s-stack direction="block" gap="base">
-        <Form method="get" onKeyDown={submitOnEnter}>
-          <s-stack direction="inline" gap="small-200" alignItems="end">
+        <Form method="get" preventScrollReset onKeyDown={submitOnEnter}>
+          <s-grid
+            gridTemplateColumns="1fr auto"
+            gap="small-200"
+            alignItems="end"
+          >
             <s-search-field
               label="Find a product"
               name="find"
@@ -36,7 +40,7 @@ export function AddProducts({
               placeholder="Product name, SKU or barcode"
             />
             <s-button type="submit">Search</s-button>
-          </s-stack>
+          </s-grid>
         </Form>
 
         {search.query && search.results.length === 0 && (

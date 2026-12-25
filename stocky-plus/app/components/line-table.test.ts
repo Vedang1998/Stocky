@@ -130,6 +130,21 @@ describe("LineTable", () => {
     expect(html).not.toContain("More details");
   });
 
+  it("puts what can be done with a row beside the product, where a wide table never hides it, and last on a phone", () => {
+    const html = render({
+      actions: (row) => createElement("s-button", null, `Edit ${row.id}`),
+    });
+    const [table, phone] = html.split("none, auto");
+    expect(table).toMatch(
+      />Product<\/s-table-header><s-table-header>Actions<\/s-table-header><s-table-header[^>]*>Ordered</,
+    );
+    expect(table).toContain("<s-table-cell><s-button>Edit a</s-button>");
+    expect(phone.indexOf("Edit a")).toBeGreaterThan(
+      phone.indexOf("More details"),
+    );
+    expect(phone.indexOf("Edit a")).toBeLessThan(phone.indexOf("Wool Sock"));
+  });
+
   it("adds a tick box per row that submits the row key", () => {
     const html = render({
       selection: {
