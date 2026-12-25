@@ -1,4 +1,5 @@
 import { isRouteErrorResponse } from "react-router";
+import { SUPPORT_EMAIL } from "./help-links";
 
 export type RouteErrorView = {
   status: number;
@@ -97,7 +98,6 @@ function serverError(status: number): RouteErrorView {
   return {
     status,
     title: "Something went wrong",
-    message:
-      "ProPo couldn't load this page. Reload to try again. If the problem continues, contact ProPo support.",
+    message: `ProPo couldn't load this page. Reload to try again. If the problem continues, write to ${SUPPORT_EMAIL}.`,
   };
 }
