@@ -26,6 +26,7 @@ import type { TenantAuthority } from "../tenant/authority.server";
 import {
   CATALOG_SYNC_MIN_ENQUEUE_INTERVAL_MS,
   enqueueCatalogSync,
+  KICK_DISPATCHER_TIMEOUT_MS,
 } from "./queue.server";
 
 const NOW = Date.parse("2026-11-11T10:00:30.000Z");
@@ -133,5 +134,29 @@ describe("enqueueCatalogSync", () => {
       ([input]) => (input as { idempotencyKey: string }).idempotencyKey,
     );
     expect(first).not.toBe(second);
+  });
+
+  it("answers the merchant when the queue does not, because the job is stored", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    dispatchPendingJobs.mockReturnValue(new Promise(() => {}));
+    const answered = vi.fn();
+    const request = enqueueCatalogSync(authority("request-1")).then(answered);
+    await vi.waitFor(() => expect(vi.getTimerCount()).toBe(1));
+
+    await vi.advanceTimersByTimeAsync(KICK_DISPATCHER_TIMEOUT_MS - 1_000);
+    expect(answered).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1_000);
+    await request;
+    expect(answered).toHaveBeenCalledWith({ enqueued: true });
+    expect(createDurableJob).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining("The queue does not answer"),
+    );
+    warn.mockRestore();
+  });
+
+  it("leaves no timer behind when the queue answers", async () => {
+    await enqueueCatalogSync(authority("request-1"));
+    expect(vi.getTimerCount()).toBe(0);
   });
 });

@@ -26,6 +26,7 @@ import {
   CANCELLABLE_DURABLE_JOB_STATES,
 } from "./state-machine.server";
 import { SyncControlPlaneError } from "./errors";
+import { logGivenUpJob } from "./given-up-log";
 import {
   classifyAfterQueueAdd,
   inspectQueueDispatchPresence,
@@ -1050,6 +1051,7 @@ async function terminalizeStrandedEnqueuedJob(
     },
   });
 
+  logGivenUpJob(live, input.nextAttemptCount, input.terminalReason);
   return "dead_lettered";
 }
 

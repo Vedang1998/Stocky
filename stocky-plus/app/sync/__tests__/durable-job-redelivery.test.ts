@@ -175,7 +175,15 @@ describe("re-delivery of durable webhook jobs (#94)", () => {
       CATALOG_REFETCH_LEASE_MS,
     );
 
+    const errors = vi.spyOn(console, "error");
+    const givenUp = () =>
+      errors.mock.calls.filter(([line]) =>
+        String(line).startsWith(
+          `Job given up after 3 tries: webhook:${TOPIC} (`,
+        ),
+      );
     await failOnce(delivery);
+    expect(givenUp()).toHaveLength(1);
     const dead = await prisma.durableJob.findUniqueOrThrow({
       where: { id: job.id },
     });
@@ -190,6 +198,8 @@ describe("re-delivery of durable webhook jobs (#94)", () => {
     ).toBe(0);
 
     await expect(processWebhookJob(delivery)).resolves.toBeUndefined();
+    expect(givenUp()).toHaveLength(1);
+    errors.mockRestore();
     expect(
       (await prisma.durableJob.findUniqueOrThrow({ where: { id: job.id } }))
         .state,

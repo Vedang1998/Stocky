@@ -19,10 +19,30 @@ import {
   WEBHOOK_WORKER_CONCURRENCY,
 } from "./worker-concurrency";
 
+/** Longest that a page waits for the queue after its job was stored. */
+export const KICK_DISPATCHER_TIMEOUT_MS = 3_000;
+
+/**
+ * Hands a stored job to the queue at once. While Redis is away that never
+ * answers, so the caller goes on after a few seconds: the worker's own loop
+ * picks the job up from the database.
+ */
 async function kickDispatcher(batchSize = 5): Promise<void> {
   // Dynamic import avoids circular dependency with dispatcher → queue.
   const { dispatchPendingJobs } = await import("../sync/dispatcher.server");
-  await dispatchPendingJobs({ batchSize }).catch(() => undefined);
+  let timer: NodeJS.Timeout | undefined;
+  await Promise.race([
+    dispatchPendingJobs({ batchSize }).catch(() => undefined),
+    new Promise<void>((resolve) => {
+      timer = setTimeout(() => {
+        console.warn(
+          "The queue does not answer: the job is stored and waits for the worker",
+        );
+        resolve();
+      }, KICK_DISPATCHER_TIMEOUT_MS);
+    }),
+  ]);
+  clearTimeout(timer);
 }
 
 /**
