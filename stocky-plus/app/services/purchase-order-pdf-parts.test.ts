@@ -684,7 +684,7 @@ describe("What did not arrive on an order that is over", () => {
 
   it("the list gives the last change in the store's time", async () => {
     expect(await firstRow(list("ORDERED"))).toMatchObject({
-      Updated: "2026-12-24 19:43",
+      "Updated (America/New_York)": "2026-12-24 19:43",
     });
   });
 });

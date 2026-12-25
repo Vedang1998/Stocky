@@ -26,7 +26,6 @@ import {
 import { paperSizeForCountry, type PaperSize } from "../../lib/pdf/paper-size";
 import { toFixed, UNIT_COST_SCALE } from "../../lib/purchasing/decimal";
 import { formatDay } from "../../lib/purchasing/display";
-import { minuteInTimeZone } from "../../lib/purchasing/form-input";
 import { isEnded } from "../../lib/purchasing/order-page";
 import {
   STATUS_LABELS,
@@ -36,6 +35,7 @@ import {
   CHARGE_KIND_LABELS,
   signedChargeAmount,
 } from "../../lib/purchasing/totals";
+import { shopTimeCell, timeColumn } from "../inventory-writes/shop-time";
 import type { PurchaseOrderExport } from "./purchase-order-list.server";
 import type {
   PurchaseOrderLineView,
@@ -529,7 +529,6 @@ const LIST_COLUMNS = [
   "Not delivered",
   "Currency",
   "Total",
-  "Updated",
 ] as const;
 
 export function purchaseOrderListCsv(
@@ -539,7 +538,7 @@ export function purchaseOrderListCsv(
   timeZone: string | null,
 ): Response {
   const csv = toCsv(
-    LIST_COLUMNS,
+    [...LIST_COLUMNS, timeColumn("Updated", timeZone)],
     list.items.map((po) => [
       po.poNumber,
       STATUS_LABELS[po.status],
@@ -553,7 +552,7 @@ export function purchaseOrderListCsv(
       ...unitsLeft(po.status, po.remainingUnits),
       po.currency,
       po.total,
-      minuteInTimeZone(timeZone, new Date(po.updatedAt)) ?? po.updatedAt,
+      shopTimeCell(new Date(po.updatedAt), timeZone),
     ]),
   );
   return csvDownloadResponse(csv, filename);
