@@ -2030,6 +2030,22 @@ describe("purchase-order receiving", () => {
         expect(calls.map((call) => call.cost)).toEqual(["8.00", "9.00"]);
       });
 
+      it("sends whole amounts for a shop whose currency has no cents (R255-9)", async () => {
+        process.env.FEATURE_COST_SYNC = "true";
+        const po = await orderedAt("8", 5);
+        await receive(po.id, [{ lineItemId: po.lineId, acceptedQty: 5 }]);
+        await saveCostSyncSetting(dbA, true);
+        await prisma.shop.update({ where: { id: shopAId }, data: { currencyCode: "JPY" } });
+        await prisma.variantAverageCost.updateMany({
+          where: { variantGid: BLUE },
+          data: { averageCost: "1250.5", currencyCode: "JPY" },
+        });
+
+        expect(await pushAverageCosts(dbA, admin)).toEqual({ sent: 1, failed: 0, left: 0 });
+        expect(calls.map((call) => call.cost)).toEqual(["1251"]);
+        expect((await row())!.shopifyCost!.toString()).toBe("1251");
+      });
+
       it("does not send another shop's averages", async () => {
         process.env.FEATURE_COST_SYNC = "true";
         await saveCostSyncSetting(dbA, true);
