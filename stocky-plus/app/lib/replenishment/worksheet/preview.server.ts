@@ -61,6 +61,7 @@ export async function previewLineSuggestion(
       available: line.availableQuantity,
       incoming: line.incomingQuantity,
       incomingSource: worksheet.settings.incomingSource,
+      incomingOnTransfers: line.detail.incomingOnTransfers,
       netUnitsInWindow: netUnits,
       oneLocation: worksheet.settings.scopeKey !== SHOP_SCOPE,
       coverage,

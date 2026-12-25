@@ -91,8 +91,14 @@ export const INCOMING_SOURCE_LABELS: Record<IncomingSource, string> = {
   NONE: "Not counted",
 };
 
+/** The choices as a form offers them; a forecast then names what it found. */
+export const INCOMING_SOURCE_OPTIONS: Record<IncomingSource, string> = {
+  ...INCOMING_SOURCE_LABELS,
+  APP_PURCHASE_ORDERS: "ProPo purchase orders and transfers",
+};
+
 export const INCOMING_SOURCE_HELP =
-  "Shopify incoming holds transfers and purchase orders made in Shopify. It does not hold orders made in ProPo.";
+  "Shopify incoming holds transfers and purchase orders made in Shopify. It does not hold purchase orders or transfers made in ProPo.";
 
 /** Said wherever a merchant chooses whose stock to plan: sales are never split by location. */
 export const LOCATION_SALES_HELP =
@@ -155,6 +161,8 @@ export type VariantPlanningInput = {
   /** Incoming quantity from the run's chosen source; null when unknown. */
   incoming: number | null;
   incomingSource: IncomingSource;
+  /** The part of `incoming` that is on ProPo transfers. */
+  incomingOnTransfers?: number;
   /** Net units sold in the method's sample window; null when not loaded. */
   netUnitsInWindow: number | null;
   /** The stock is one location's, while the sales are always the whole store's. */

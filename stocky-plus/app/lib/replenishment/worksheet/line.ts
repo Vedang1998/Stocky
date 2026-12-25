@@ -91,8 +91,10 @@ export type LineFacts = {
   variant: LineVariant;
   imageUrl: string | null;
   stock: StockPosition;
-  /** Units on open purchase orders in this app; null when none are open. */
+  /** Units on open purchase orders and transfers in this app; null when there are none. */
   appIncoming: number | null;
+  /** The part of `appIncoming` that is on transfers. */
+  onTransfers?: number;
   /** Null when the variant has no sales in the window. */
   sales: LineSales | null;
   /** The shop's ABC/U class for the variant; null when it is not in the run. */
@@ -110,6 +112,8 @@ export type WorksheetLineDetail = {
   adjustments: RuleAdjustment[];
   lowStockReasons: string[];
   baseNeed: string | null;
+  /** The part of the row's incoming units that is on ProPo transfers. */
+  incomingOnTransfers?: number;
   levels: {
     minimumQuantity: number | null;
     shelfLimitQuantity: number | null;
@@ -204,8 +208,8 @@ function incomingFor(facts: LineFacts, source: IncomingSource): number | null {
     case "SHOPIFY_INCOMING":
       return facts.stock.incoming;
     case "APP_PURCHASE_ORDERS":
-      // A variant on no open purchase order has nothing incoming, which is
-      // a known zero rather than a missing number.
+      // A variant on no open purchase order or transfer has nothing incoming,
+      // which is a known zero rather than a missing number.
       return facts.appIncoming ?? 0;
     case "NONE":
       return null;
@@ -222,6 +226,8 @@ export function buildWorksheetLine(
   const hasHistory = coverage.kind !== "NONE";
   const netUnits = hasHistory ? (facts.sales?.netUnits ?? 0) : null;
   const incoming = incomingFor(facts, context.incomingSource);
+  const incomingOnTransfers =
+    context.incomingSource === "APP_PURCHASE_ORDERS" ? facts.onTransfers : undefined;
   const minimumOrderQuantity = positiveOrNull(supplier?.moq ?? null);
   const packSize = positiveOrNull(supplier?.packSize ?? null);
   // No inventory item yet means stock is unknown, not that it is untracked.
@@ -235,6 +241,7 @@ export function buildWorksheetLine(
       available: stock.available,
       incoming,
       incomingSource: context.incomingSource,
+      incomingOnTransfers,
       netUnitsInWindow: netUnits,
       oneLocation: context.oneLocation,
       coverage,
@@ -326,6 +333,7 @@ export function buildWorksheetLine(
       adjustments: suggestion.adjustments,
       lowStockReasons: health.lowStockReasons,
       baseNeed: suggestion.baseNeed,
+      ...(incomingOnTransfers ? { incomingOnTransfers } : {}),
       levels: {
         minimumQuantity: rule?.minimumQuantity ?? null,
         shelfLimitQuantity: rule?.shelfLimitQuantity ?? null,

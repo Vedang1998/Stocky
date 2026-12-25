@@ -179,7 +179,13 @@ export async function loadWorksheetScreen({
               : null,
           )
         : "",
-      incoming: settings ? describeIncoming(settings.incomingSource, summary?.incomingNotCounted) : "",
+      incoming: settings
+        ? describeIncoming(
+            settings.incomingSource,
+            summary?.incomingNotCounted,
+            summary?.incomingOnTransfers,
+          )
+        : "",
       rounding: describeRounding(worksheet),
       readable: settings != null,
     },

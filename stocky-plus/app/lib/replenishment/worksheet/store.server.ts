@@ -267,6 +267,9 @@ function readDetail(stored: unknown): WorksheetLineDetail {
     adjustments: list<RuleAdjustment>(detail.adjustments),
     lowStockReasons: list<string>(detail.lowStockReasons),
     baseNeed: typeof detail.baseNeed === "string" ? detail.baseNeed : null,
+    ...(typeof detail.incomingOnTransfers === "number"
+      ? { incomingOnTransfers: detail.incomingOnTransfers }
+      : {}),
     levels: {
       minimumQuantity: level("minimumQuantity"),
       shelfLimitQuantity: level("shelfLimitQuantity"),

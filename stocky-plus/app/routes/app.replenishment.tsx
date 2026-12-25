@@ -24,7 +24,7 @@ import { getReplenishmentDefaults } from "../lib/replenishment/settings.server";
 import {
   INCOMING_SOURCES,
   INCOMING_SOURCE_HELP,
-  INCOMING_SOURCE_LABELS,
+  INCOMING_SOURCE_OPTIONS,
   LOCATION_SALES_HELP,
   PARITY_METHODS,
   PARITY_METHOD_LABELS,
@@ -252,7 +252,7 @@ export default function Replenishment() {
               >
                 {INCOMING_SOURCES.map((value) => (
                   <s-option key={value} value={value}>
-                    {INCOMING_SOURCE_LABELS[value]}
+                    {INCOMING_SOURCE_OPTIONS[value]}
                   </s-option>
                 ))}
               </s-select>

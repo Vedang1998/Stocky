@@ -126,6 +126,7 @@ export function rowWithChosenSupplier(
       // The stored incoming figure is already the one the run's source gave;
       // offering it to every source gives the same figure back.
       appIncoming: line.incomingQuantity,
+      onTransfers: line.detail.incomingOnTransfers,
       sales:
         line.netUnits == null
           ? null

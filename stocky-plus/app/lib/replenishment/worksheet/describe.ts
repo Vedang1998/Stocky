@@ -59,16 +59,23 @@ const NOT_COUNTED_LABELS: Record<IncomingNotCounted["source"], string> = {
   APP_TRANSFERS: "on ProPo transfers",
 };
 
+function units(count: number): string {
+  return `${count.toLocaleString("en-US")} ${count === 1 ? "unit" : "units"}`;
+}
+
 /** The incoming stock a worksheet counted, and what else is on its way. */
 export function describeIncoming(
   source: IncomingSource,
   notCounted: readonly IncomingNotCounted[] = [],
+  onTransfers = 0,
 ): string {
-  const label = INCOMING_SOURCE_LABELS[source];
+  const label =
+    onTransfers > 0
+      ? `${INCOMING_SOURCE_LABELS[source]} and ${units(onTransfers)} on ProPo transfers`
+      : INCOMING_SOURCE_LABELS[source];
   if (notCounted.length === 0) return label;
   const parts = notCounted.map(
-    ({ source: other, units }) =>
-      `${units.toLocaleString("en-US")} ${units === 1 ? "unit" : "units"} ${NOT_COUNTED_LABELS[other]}`,
+    ({ source: other, units: left }) => `${units(left)} ${NOT_COUNTED_LABELS[other]}`,
   );
   return `${label} (not counted: ${parts.join(", ")})`;
 }

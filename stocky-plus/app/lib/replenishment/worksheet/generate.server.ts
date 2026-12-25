@@ -17,8 +17,8 @@ import type { TenantDb } from "../../../tenant/tenant-db.server";
 import { addDays, type LocalDate } from "../local-date";
 import { loadEffectiveRules } from "../rules.server";
 import { isVariantGid, SHOP_SCOPE } from "../scope";
-import type { HistoryCoverage, IncomingNotCounted, SampleWindow } from "../types";
-import { countTransferUnitsOnTheWay } from "../../../services/transfers/units-on-the-way.server";
+import type { HistoryCoverage, IncomingNotCounted, IncomingSource, SampleWindow } from "../types";
+import { transferUnitsOnTheWay } from "../../../services/transfers/units-on-the-way.server";
 import { coverageForWindow, sampleWindowFor, validateMethodParameters } from "../windows";
 import {
   buildWorksheetLine,
@@ -67,6 +67,8 @@ export type WorksheetSummary = {
   abcWindow: { start: LocalDate; end: LocalDate } | null;
   /** Units on their way that no row counts; absent on older worksheets. */
   incomingNotCounted?: IncomingNotCounted[];
+  /** Units on ProPo transfers that the rows count as incoming; absent when none. */
+  incomingOnTransfers?: number;
   /** Variants left out because the chosen location does not stock them. */
   notStockedAtLocation: number;
   excludedOrders: {
@@ -391,13 +393,15 @@ export async function generateWorksheet(
 
   const scopeLocation = settings.scopeKey === SHOP_SCOPE ? {} : { locationGid: settings.scopeKey };
   const countsIncoming = settings.incomingSource !== "NONE";
-  const [rules, supplierTerms, appIncoming, transferUnits, images] = await Promise.all([
+  const [rules, supplierTerms, appIncoming, onTransfers, images] = await Promise.all([
     loadEffectiveRules(db, variantGids, settings.scopeKey),
     sources.getSupplierTerms(db, { variantGids }),
     countsIncoming
       ? sources.getIncomingQuantities(db, { variantGids, ...scopeLocation })
       : new Map<string, number>(),
-    countsIncoming ? countTransferUnitsOnTheWay(db, { variantGids, ...scopeLocation }) : 0,
+    countsIncoming
+      ? transferUnitsOnTheWay(db, { variantGids, ...scopeLocation })
+      : new Map<string, number>(),
     loadProductImages(
       db,
       planned.map((variant) => variant.productGid),
@@ -417,12 +421,15 @@ export async function generateWorksheet(
   const lines: WorksheetLineRecord[] = planned.map((variant) => {
     const suppliers = supplierTerms.get(variant.variantGid);
     const variantSales = sales.get(variant.variantGid);
+    const onOrders = appIncoming.get(variant.variantGid) ?? 0;
+    const inTransit = onTransfers.get(variant.variantGid) ?? 0;
     return buildWorksheetLine(context, {
       variant,
       imageUrl: images.get(variant.productGid) ?? null,
       stock:
         (variant.inventoryItemGid && stock.get(variant.inventoryItemGid)) || UNKNOWN_STOCK,
-      appIncoming: appIncoming.get(variant.variantGid) ?? null,
+      appIncoming: onOrders + inTransit,
+      onTransfers: inTransit,
       sales: variantSales
         ? {
             netUnits: variantSales.netUnits,
@@ -437,16 +444,20 @@ export async function generateWorksheet(
     });
   });
 
-  const otherSource: IncomingNotCounted =
-    settings.incomingSource === "SHOPIFY_INCOMING"
-      ? { source: "APP_PURCHASE_ORDERS", units: sumUnits(appIncoming.values()) }
-      : {
-          source: "SHOPIFY_INCOMING",
-          units: sumUnits([...stock.values()].map((position) => position.incoming)),
-        };
-  const incomingNotCounted = countsIncoming
-    ? [otherSource, { source: "APP_TRANSFERS" as const, units: transferUnits }]
-    : [];
+  const transferUnits = sumUnits(onTransfers.values());
+  const incomingNotCounted: Record<IncomingSource, IncomingNotCounted[]> = {
+    SHOPIFY_INCOMING: [
+      { source: "APP_PURCHASE_ORDERS", units: sumUnits(appIncoming.values()) },
+      { source: "APP_TRANSFERS", units: transferUnits },
+    ],
+    APP_PURCHASE_ORDERS: [
+      {
+        source: "SHOPIFY_INCOMING",
+        units: sumUnits([...stock.values()].map((position) => position.incoming)),
+      },
+    ],
+    NONE: [],
+  };
 
   const summary: WorksheetSummary = {
     currencyCode,
@@ -454,7 +465,12 @@ export async function generateWorksheet(
     coverage,
     historyStartLocalDate: history.coverage.historyStartLocalDate,
     abcWindow: { start: abc.windowStartLocalDate, end: abc.windowEndLocalDate },
-    incomingNotCounted: incomingNotCounted.filter(({ units }) => units > 0),
+    incomingNotCounted: incomingNotCounted[settings.incomingSource].filter(
+      ({ units }) => units > 0,
+    ),
+    ...(settings.incomingSource === "APP_PURCHASE_ORDERS" && transferUnits > 0
+      ? { incomingOnTransfers: transferUnits }
+      : {}),
     notStockedAtLocation: catalog.length - planned.length,
     excludedOrders: {
       test: history.diagnostics.ordersExcludedTest,

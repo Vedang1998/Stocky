@@ -164,5 +164,10 @@ describe("describeIncoming", () => {
     expect(
       describeIncoming("SHOPIFY_INCOMING", [{ source: "APP_PURCHASE_ORDERS", units: 24 }]),
     ).toBe("Shopify incoming (not counted: 24 units on open ProPo purchase orders)");
+    expect(
+      describeIncoming("APP_PURCHASE_ORDERS", [{ source: "SHOPIFY_INCOMING", units: 3 }], 1200),
+    ).toBe(
+      "Open ProPo purchase orders and 1,200 units on ProPo transfers (not counted: 3 units in Shopify incoming)",
+    );
   });
 });

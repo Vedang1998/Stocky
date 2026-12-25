@@ -1858,8 +1858,13 @@ describe("replenishment worksheets", () => {
       }
     });
 
-    it("names the units on a ProPo transfer to the location it plans", async () => {
-      const transfer = (shopId: string, status: "DRAFT" | "IN_TRANSIT", shopifyTransferId?: string) =>
+    it("counts the units on a ProPo transfer once: where they go, never where they left", async () => {
+      const transfer = (
+        shopId: string,
+        status: "DRAFT" | "IN_TRANSIT",
+        line: { quantity: number; shippedQty?: number; receivedQty?: number; pendingReceiveQty?: number; rejectedQty?: number },
+        shopifyTransferId?: string,
+      ) =>
         migrationPrisma.transferOrder.create({
           data: {
             shop: SHOP_A_DOMAIN,
@@ -1868,24 +1873,64 @@ describe("replenishment worksheets", () => {
             destinationLocationId: MAIN,
             status,
             shopifyTransferId,
-            lineItems: {
-              create: { shopId, shopifyVariantId: MERLOT_750, quantity: 6, shippedQty: 5, receivedQty: 2 },
-            },
+            lineItems: { create: { shopId, shopifyVariantId: MERLOT_750, ...line } },
           },
         });
+      const incomingSource = "APP_PURCHASE_ORDERS";
+      const read = async (settings: Partial<WorksheetSettings>) => {
+        const { id } = await generateWorksheet(dbA(), purchasingSources, input(settings));
+        const { summary, settings: stored, ...worksheet } = (await getWorksheet(dbA(), id))!;
+        const line = bySku(await linesOf(dbA(), id), "MER-750");
+        return { worksheet: { ...worksheet, settings: stored!, currencyCode: "USD" }, summary, line };
+      };
       try {
-        await transfer(shopAId, "IN_TRANSIT");
-        await transfer(shopAId, "DRAFT");
-        await transfer(shopAId, "IN_TRANSIT", "gid://shopify/InventoryTransfer/1");
-        await transfer(shopBId, "IN_TRANSIT");
+        const without = await read({ incomingSource });
+        // Six shipped: two in stock at the main store, one refused there. The
+        // one counted in but not posted is still on its way.
+        await transfer(shopAId, "IN_TRANSIT", {
+          quantity: 8,
+          shippedQty: 6,
+          receivedQty: 2,
+          pendingReceiveQty: 1,
+          rejectedQty: 1,
+        });
+        // A second one on its way, a draft, one Shopify moves, another shop's.
+        const four = { quantity: 4, shippedQty: 4 };
+        await transfer(shopAId, "IN_TRANSIT", four);
+        await transfer(shopAId, "DRAFT", { quantity: 50 });
+        await transfer(shopAId, "IN_TRANSIT", four, "gid://shopify/InventoryTransfer/1");
+        await transfer(shopBId, "IN_TRANSIT", four);
 
-        const onTransfers = { source: "APP_TRANSFERS", units: 3 };
-        const incomingSource = "APP_PURCHASE_ORDERS";
-        expect((await suggest({ incomingSource })).notCounted).toContainEqual(onTransfers);
-        expect((await suggest({ incomingSource, scopeKey: MAIN })).notCounted).toContainEqual(onTransfers);
-        expect((await suggest({ incomingSource, scopeKey: WAREHOUSE })).notCounted).not.toContainEqual(
-          onTransfers,
-        );
+        const shop = await read({ incomingSource });
+        expect(shop.summary?.incomingOnTransfers).toBe(7);
+        expect(shop.line.incomingQuantity).toBe(7);
+        expect(shop.line.suggestedQuantity).toBe(without.line.suggestedQuantity! - 7);
+        expect(shop.line.detail.trace[0].text).toContain("7 incoming (ProPo transfers)");
+        // Trying another period, the row keeps the same incoming units.
+        const preview = await previewLineSuggestion(dbA(), {
+          worksheet: shop.worksheet,
+          line: shop.line,
+          params: { method: "TARGET_STOCK_LEVEL", targetQuantity: 100 },
+          installedAt: new Date("2026-08-01T00:00:00Z"),
+        });
+        expect(preview.parityQuantity).toBe(100 - shop.line.availableQuantity! - 7);
+        expect(preview.trace[0].text).toBe(shop.line.detail.trace[0].text);
+
+        const main = await read({ incomingSource, scopeKey: MAIN });
+        expect(main.line.incomingQuantity).toBe(7);
+        const warehouse = await read({ incomingSource, scopeKey: WAREHOUSE });
+        expect(warehouse.line.incomingQuantity).toBe(0);
+        expect(warehouse.summary?.incomingOnTransfers).toBeUndefined();
+
+        // Shopify's own figure does not hold them, so they are named beside it.
+        const shopify = await read({ incomingSource: "SHOPIFY_INCOMING" });
+        expect(shopify.line.incomingQuantity).toBe(3);
+        expect(shopify.summary?.incomingNotCounted).toContainEqual({
+          source: "APP_TRANSFERS",
+          units: 7,
+        });
+        const none = await read({ incomingSource: "NONE" });
+        expect(none.line.incomingQuantity).toBeNull();
       } finally {
         await migrationPrisma.transferOrder.deleteMany();
       }

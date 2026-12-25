@@ -203,11 +203,14 @@ describe("rowWithChosenSupplier", () => {
 
   it("uses the worksheet's own incoming source", () => {
     const settings = { ...SETTINGS, incomingSource: "APP_PURCHASE_ORDERS" as const };
-    const none = buildWorksheetLine(context(null, settings), facts({ appIncoming: 9 }));
+    const incoming = { appIncoming: 9, onTransfers: 4 };
+    const none = buildWorksheetLine(context(null, settings), facts(incoming));
     const expected = buildWorksheetLine(
       context(null, settings),
-      facts({ appIncoming: 9, supplier: ACME }),
+      facts({ ...incoming, supplier: ACME }),
     );
+    expect(expected.incomingQuantity).toBe(9);
+    expect(expected.detail.trace[0].text).toContain("5 on open ProPo purchase orders, 4 on ProPo transfers");
     const result = rowWithChosenSupplier({ ...WORKSHEET, settings }, stored(none), ACME.supplierId);
     expect(result.ok && supplierPart(result.fields)).toEqual(supplierPart(expected));
   });

@@ -19,7 +19,7 @@ import {
 import {
   INCOMING_SOURCES,
   INCOMING_SOURCE_HELP,
-  INCOMING_SOURCE_LABELS,
+  INCOMING_SOURCE_OPTIONS,
   MAX_QUANTITY,
   MAX_SAMPLE_DAYS,
   MAX_SUGGEST_DAYS,
@@ -132,7 +132,7 @@ export default function ReplenishmentSettings() {
                 >
                   {INCOMING_SOURCES.map((value) => (
                     <s-option key={value} value={value}>
-                      {INCOMING_SOURCE_LABELS[value]}
+                      {INCOMING_SOURCE_OPTIONS[value]}
                     </s-option>
                   ))}
                 </s-select>
