@@ -112,7 +112,7 @@ Imports your Stocky export: suppliers, levels, costs and purchase orders
 
 Pricing appears here only [4.2.3]. It must list every option, including trial length and how charges work [4.2.1]. Billing is Shopify App Pricing [1.2.1]: plans are set up in the Partner Dashboard and Shopify hosts the plan selection page. Plan prices are set in USD; Shopify converts for merchants billed in a local currency.
 
-The prices and limits below are the ones the app shows and enforces (`app/billing/plans.ts`). `OWNER TO CONFIRM:` the three plans in the Partner Dashboard match them, and each is marked free for partners and developers.
+The prices and limits below are the ones the app shows and enforces (`app/billing/plans.ts`). `OWNER TO CONFIRM:` the three plans in the Partner Dashboard match them. Marking them "Free for partners and developers" is optional and not needed for the review (`REVIEWER_TEST_INSTRUCTIONS.md`, Part A, item 3).
 
 Billing method: Recurring charge. Free trial: 14 days. Shopify gives the trial on a store's first plan and counts trial days already used in the last 180 days, including on another ProPo plan or before a reinstall, so say "14-day free trial" and never "on every plan change".
 
