@@ -11,13 +11,16 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 vi.mock("../../shopify.server", () => ({
   authenticate: { admin: vi.fn(async () => ({})) },
 }));
+vi.mock("../../tenant/require-admin-tenant.server", () => ({
+  requireAdminTenant: vi.fn(async () => ({})),
+}));
 vi.mock("@shopify/shopify-app-react-router/react", () => ({
   AppProvider: ({ children }: { children: ReactNode }) =>
     createElement(Fragment, null, children),
 }));
 
-import App, { loader } from "../../routes/app";
-import Settings from "../../routes/app.settings";
+import App, { loader as appLoader } from "../../routes/app";
+import Settings, { loader as settingsLoader } from "../../routes/app.settings";
 
 /** The menu and the Settings page as the browser receives them. */
 async function menuAndSettings(): Promise<string> {
@@ -26,13 +29,14 @@ async function menuAndSettings(): Promise<string> {
       id: "routes/app",
       path: "/app",
       Component: App,
-      loader: (args) => loader(args as unknown as LoaderFunctionArgs),
+      loader: (args) => appLoader(args as unknown as LoaderFunctionArgs),
       children: [
         {
           id: "routes/app.settings",
           path: "settings",
           Component: Settings,
-          loader: () => ({ legal: [] }),
+          loader: (args) =>
+            settingsLoader(args as unknown as LoaderFunctionArgs),
         },
       ],
     },
