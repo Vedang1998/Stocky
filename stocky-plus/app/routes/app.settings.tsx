@@ -1,12 +1,19 @@
 import type { HeadersFunction } from "react-router";
+import { useRouteLoaderData } from "react-router";
 import { boundary } from "@shopify/shopify-app-react-router/server";
-import { SETTINGS_SECTIONS } from "../lib/navigation";
+import { SETTINGS_SECTIONS, isLinked } from "../lib/navigation";
+import type { loader as appLoader } from "./app";
 
 export default function Settings() {
+  const adjustmentsOn =
+    useRouteLoaderData<typeof appLoader>("routes/app")?.adjustmentsOn ?? false;
+  const sections = SETTINGS_SECTIONS.filter((section) =>
+    section.links.every((link) => isLinked(link, adjustmentsOn)),
+  );
   return (
     <s-page heading="Settings">
       <s-stack direction="block" gap="base">
-        {SETTINGS_SECTIONS.map((section) => (
+        {sections.map((section) => (
           <s-section key={section.heading} heading={section.heading}>
             <s-stack direction="block" gap="small-200">
               <s-text color="subdued">{section.description}</s-text>

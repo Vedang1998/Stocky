@@ -28,6 +28,18 @@ export const APP_NAV_ITEMS: readonly AppNavItem[] = [
   { label: "Settings", href: "/app/settings" },
 ];
 
+/**
+ * While adjustments are switched off for the app, their pages are in neither
+ * the menu nor Settings, because nothing can be done there. The report
+ * "Inventory adjustments" still lists the ones already made.
+ */
+export function isLinked(
+  { href }: { href: string },
+  adjustmentsOn: boolean,
+): boolean {
+  return adjustmentsOn || !href.startsWith("/app/adjustments");
+}
+
 export type SettingsLink = {
   heading: string;
   description: string;

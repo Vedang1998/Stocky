@@ -4,18 +4,23 @@ import { boundary } from "@shopify/shopify-app-react-router/server";
 import { AppProvider } from "@shopify/shopify-app-react-router/react";
 
 import { RouteErrorPage } from "../components/RouteErrorPage";
-import { APP_HOME, APP_NAV_ITEMS } from "../lib/navigation";
+import { isInventoryWriteEnabled } from "../lib/feature-flags.server";
+import { APP_HOME, APP_NAV_ITEMS, isLinked } from "../lib/navigation";
 import { POLARIS_URL } from "../lib/polaris";
 import { describeRouteError, isShopifyAuthFlowResponse } from "../lib/route-error";
 import { authenticate } from "../shopify.server";
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   await authenticate.admin(request);
-  return { apiKey: process.env.SHOPIFY_API_KEY || "" };
+  return {
+    apiKey: process.env.SHOPIFY_API_KEY || "",
+    adjustmentsOn: isInventoryWriteEnabled("adjustmentWrites"),
+  };
 };
 
 export default function App() {
-  const { apiKey } = useLoaderData<typeof loader>();
+  const { apiKey, adjustmentsOn } = useLoaderData<typeof loader>();
+  const menu = APP_NAV_ITEMS.filter((item) => isLinked(item, adjustmentsOn));
 
   return (
     <AppProvider apiKey={apiKey} polarisUrl={POLARIS_URL}>
@@ -25,7 +30,7 @@ export default function App() {
         <s-link href={APP_HOME.href} {...{ rel: "home" }}>
           {APP_HOME.label}
         </s-link>
-        {APP_NAV_ITEMS.map((item) => (
+        {menu.map((item) => (
           <s-link key={item.href} href={item.href}>
             {item.label}
           </s-link>
