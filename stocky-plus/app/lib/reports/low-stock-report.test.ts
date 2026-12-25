@@ -248,6 +248,18 @@ describe("buildLowStockReport: tiles and notices", () => {
     ]);
   });
 
+  it("shows dashes, not zeros, in the tiles when no worksheet was generated", () => {
+    const t = tiles(build([], "variants", null));
+    expect(Object.values(t).map((tile) => tile.value)).toEqual([
+      "—",
+      "—",
+      "—",
+      "—",
+    ]);
+    expect(Object.keys(t)).toContain("Suggested order units");
+    expect(tiles(build([], "variants"))["Out of stock"]?.value).toBe("0");
+  });
+
   it("names the worksheet the figures come from", () => {
     const [first, ...rest] = build([line("v1")]).notices;
     expect(first?.heading).toMatch(
