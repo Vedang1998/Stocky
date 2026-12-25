@@ -6,7 +6,7 @@ If you used Stocky, you can bring your suppliers, the products they sell you and
 
 ## What you need
 
-The data export Stocky emailed you: a ZIP file. Upload the ZIP as it is; do not unzip it.
+The data export Stocky emailed you: a ZIP file. Upload the ZIP as it is. If your computer unpacked it by itself, zip the folder again without changing the files.
 
 ## Import
 
@@ -38,4 +38,4 @@ Free migration help is available. Just reach out: `OWNER TO CONFIRM: support@pro
 
 ## Limits
 
-The ZIP can be up to 50 MB, with up to 1,000 suppliers and 100,000 supplier products.
+The ZIP can be up to 25 MB, with up to 1,000 suppliers and 100,000 supplier products.
