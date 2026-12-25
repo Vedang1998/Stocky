@@ -2,6 +2,7 @@
 import type { LoaderFunctionArgs } from "react-router";
 import { requireAdminTenant } from "../tenant/require-admin-tenant.server";
 import { downloadHeaders } from "../lib/http/download.server";
+import { withoutDefaultTitle } from "../lib/variant-name";
 import { parseLabelItems, zplLabel } from "../lib/warehouse-labels.server";
 
 /**
@@ -46,7 +47,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     const variant = variantsById.get(item.variantId)!;
 
     const label = zplLabel({
-      title: variant.title,
+      title: withoutDefaultTitle(variant.title),
       barcode: variant.barcode ?? variant.sku ?? "",
     });
     // One label per unit received.
