@@ -1,3 +1,4 @@
+import { withoutDefaultTitle } from "../lib/variant-name";
 import type { TenantDb } from "../tenant/tenant-db.server";
 import {
   barcodeLookupKeys,
@@ -68,7 +69,7 @@ const VARIANT_SELECT = {
 const LIVE = { existenceState: "LIVE", deletedAt: null } as const;
 
 function composeDisplayName(variant: VariantRow, product: ProductRow | undefined) {
-  if (variant.displayName) return variant.displayName;
+  if (variant.displayName) return withoutDefaultTitle(variant.displayName);
   if (!product) return variant.title;
   return variant.title === "Default Title"
     ? product.title

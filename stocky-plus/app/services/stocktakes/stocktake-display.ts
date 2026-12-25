@@ -71,3 +71,7 @@ export function recountEventText(event: {
 export function itemCount(count: number): string {
   return `${count.toLocaleString("en-US")} ${count === 1 ? "item" : "items"}`;
 }
+
+export function unitCount(count: number): string {
+  return `${count.toLocaleString("en-US")} ${count === 1 ? "unit" : "units"}`;
+}

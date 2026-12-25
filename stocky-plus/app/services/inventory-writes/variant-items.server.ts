@@ -1,3 +1,4 @@
+import { withoutDefaultTitle } from "../../lib/variant-name";
 import type { TenantDb } from "../../tenant/tenant-db.server";
 
 export interface VariantInventoryItem {
@@ -5,6 +6,11 @@ export interface VariantInventoryItem {
   title: string;
   /** null until a catalog sync has recorded the variant's inventory item. */
   inventoryItemId: string | null;
+}
+
+/** The row with its name as a merchant reads it: no "Default Title" on a product's only variant. */
+function readable<T extends { title: string }>(row: T): T {
+  return { ...row, title: withoutDefaultTitle(row.title) };
 }
 
 const VARIANT_GID_PREFIX = "gid://shopify/ProductVariant/";
@@ -30,7 +36,9 @@ export async function findVariantInventoryItems(
     where: { shopifyVariantId: { in: ids } },
     select: { shopifyVariantId: true, title: true, inventoryItemId: true },
   })) as VariantInventoryItem[];
-  return new Map(rows.map((row) => [row.shopifyVariantId, row]));
+  return new Map(
+    rows.map((row) => [row.shopifyVariantId, readable(row)]),
+  );
 }
 
 /** A variant as the merchant identifies it on a count sheet or a pasted list. */
@@ -80,7 +88,7 @@ export async function findVariantsByCode(
       },
       select: CATALOG_SELECT,
     })) as CatalogVariant[];
-    for (const row of rows) found.set(row.shopifyVariantId, row);
+    for (const row of rows) found.set(row.shopifyVariantId, readable(row));
   }
   return [...found.values()];
 }
@@ -118,7 +126,7 @@ export async function findVariantsById(
       where: { shopifyVariantId: { in: part } },
       select: CATALOG_SELECT,
     })) as CatalogVariant[];
-    for (const row of rows) found.set(row.shopifyVariantId, row);
+    for (const row of rows) found.set(row.shopifyVariantId, readable(row));
   }
   return found;
 }
@@ -134,7 +142,7 @@ export async function findVariantsByInventoryItem(
       where: { inventoryItemId: { in: part } },
       select: CATALOG_SELECT,
     })) as CatalogVariant[];
-    for (const row of rows) found.set(row.inventoryItemId!, row);
+    for (const row of rows) found.set(row.inventoryItemId!, readable(row));
   }
   return found;
 }
