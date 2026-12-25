@@ -728,9 +728,10 @@ purchase order reports. Read live from this app's records.
   orders created in the range. It counts receipts made after the range too, so
   it is the share of those orders that has arrived so far, not a measure of the
   period. Blank when nothing was ordered.
-- **Spend** is the sum of order totals (9.9) in the shop currency. It is blank
+- **Value ordered** is the sum of order totals (9.9) in the shop currency,
+  delivered or not, so it is not what was paid. It is blank
   for a supplier with any order in another currency and no exchange rate, and
-  such suppliers are named in a notice and left out of the Spend tile.
+  such suppliers are named in a notice and left out of the tile.
 - **Days to receive** is the average of whole shop-local calendar days from the
   creation day to the day the order was fully received, over fully received
   orders, rounded half up to a whole number.
