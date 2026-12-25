@@ -504,6 +504,81 @@ describe("PR6-D import completeness, poll, checkpoint, and Bulk A mapping", () =
     ).toHaveLength(1);
   });
 
+  describe("an order that was deleted in Shopify after the export", () => {
+    /** The file names both orders; Shopify only still knows the kept one. */
+    async function importWithDeletedOrder(
+      key: string,
+      scopes?: readonly string[],
+    ) {
+      const deleted = `gid://shopify/Order/${key}-deleted`;
+      const kept = `gid://shopify/Order/${key}-kept`;
+      const inner = createOrderFactsAdmin({
+        stores: { [kept]: standardStore(kept) },
+        scopes,
+      });
+      const admin: typeof inner = {
+        ...inner,
+        graphql: async (query, options) =>
+          Object.values(options?.variables ?? {}).includes(deleted)
+            ? { json: async () => ({ data: { order: null } }) }
+            : inner.graphql(query, options),
+      };
+      const result = await withTxnHost(shopAId, (db) =>
+        runOrderFactsImportStep({
+          db,
+          admin,
+          shop: { id: shopAId, myshopifyDomain: SHOP_A_DOMAIN },
+          shopId: shopAId,
+          durableJobId: key,
+          correlationId: key,
+          jsonlSource: jsonlLines([
+            bulkALine(deleted),
+            bulkARoot(deleted),
+            bulkALine(kept),
+            bulkARoot(kept),
+          ]),
+          pollBulkOperation: false,
+          expectedObjectCount: "4",
+          expectedRootObjectCount: "2",
+        }),
+      );
+      return { result, deleted, kept };
+    }
+
+    it.each([
+      ["d-gone", ["read_orders"]],
+      ["d-gone-all", ["read_orders", "read_all_orders"]],
+    ])("does not keep the import from finishing (%s)", async (key, scopes) => {
+      const issuesOf = (gid: string) =>
+        getControlPlanePrisma().dataIssue.count({
+          where: {
+            shopId: shopAId,
+            redactedEvidence: { path: ["shopifyGid"], equals: gid },
+          },
+        });
+
+      const { result, deleted, kept } = await importWithDeletedOrder(
+        key,
+        scopes,
+      );
+
+      expect(result.status, JSON.stringify(result)).toBe("SUCCEEDED");
+      expect(await factCount(kept)).toBe(1);
+      expect(await factCount(deleted)).toBe(0);
+      expect(await issuesOf(deleted)).toBe(0);
+    });
+
+    it("is not taken for deleted while ProPo may not read orders", async () => {
+      const { result, deleted } = await importWithDeletedOrder(
+        "d-gone-denied",
+        ["read_products"],
+      );
+
+      expect(result.status).toBe("PARTIAL_FAILURE");
+      expect(await factCount(deleted)).toBe(0);
+    });
+  });
+
   it("reads zero-money refund facts from the LIST identity path", async () => {
     const gid = "gid://shopify/Order/d-zero-refund";
     const lineId = String(bulkALine(gid).id);

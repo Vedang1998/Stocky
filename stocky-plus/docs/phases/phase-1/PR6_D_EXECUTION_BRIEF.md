@@ -130,3 +130,20 @@ The C3 source-contract independent review artifact (`PR6_D_SOURCE_CONTRACT_INDEP
 | Out of scope | D-055; B/C internals; full agreement re-pagination (SC-R-05 retained); production reclaim |
 
 The SC recovery independent review (`PR6_D_SC_RECOVERY_FINAL_INDEPENDENT_REVIEW.md`, commit `ec61089dcfc0530b81c64bc09fcea7f3b70b7aa5`, blob `e8525c2fd2778c8baf118d0008a9213b7af4eca8`) is preserved unedited.
+
+## 9. Space of a stopped process (issue 421; proposed change to D-054, not D-055)
+
+**Status:** proposed with the pull request for issue [#421](https://github.com/Vedang1998/Stocky/issues/421). It takes effect when that pull request is merged.
+
+| Field | Value |
+|---|---|
+| Prior | A reservation is released by its own process or by an operator. After a crash or an ordinary stop during the first order import, that import fails until it has no attempts left, and so does the first import of every other store on that disk |
+| New | A process that reserves space listens on a socket file in the scratch root, and the reservation names it. The next admission frees a reservation, its marked `att-*` directory and the socket file when a connection to that socket is **refused** |
+| Why a refused connection is proof | The operating system closes a process's sockets when it ends, whatever ended it. A process that is busy or paused is still connected to. A process number is not used: a restarted container hands out the same numbers again |
+| What stays forbidden | Freeing by age, process number or TTL; stealing `quota.lock`; deleting unmarked, foreign or linked paths. Any answer other than "refused" leaves the space reserved |
+| Also new | An import that finds the space in use by an import that still runs waits 30 seconds and tries again, at no cost to its attempts, instead of failing. After 24 hours the running import counts as stuck and the wait is reported as before |
+| Merchant impact | A first import goes on by itself after a worker restart. A store that installs while another store's import runs gets its orders after that import, instead of a failed import |
+| Technical impact | `scratch-owner.ts`; optional `owner` on a reservation. An earlier release ignores the field |
+| Migration impact | None (no schema) |
+| Tradeoffs | A crash in the few milliseconds that write the reservation still needs an operator. The scratch root must be on the machine's own disk |
+| Out of scope | Imports of two stores at the same time; raising the 2 GiB cap |

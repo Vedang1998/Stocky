@@ -48,8 +48,11 @@ import {
   ORDER_FACTS_OBSERVATION_WAIT_REASON,
   ORDER_FACTS_OBSERVATION_WAIT_RETRY_MS,
   ORDER_FACTS_SCRATCH_RESOURCE_REASON,
+  ORDER_FACTS_SCRATCH_WAIT_REASON,
+  ORDER_FACTS_SCRATCH_WAIT_RETRY_MS,
   ORDER_FACTS_SYNC_DOMAIN,
   ORDER_FACTS_SYNC_JOB_TYPE,
+  ORDER_FACTS_GONE_BEFORE_STORED_REASON,
 } from "./constants";
 import { DiskOrdinalAck } from "./ordinal-ack";
 import {
@@ -110,7 +113,10 @@ export type OrderFactsImportStepResult =
       status: "CONTINUE";
       backoffMs: number;
       reason: string;
-      /** Shopify is still writing the export, so the wait costs no attempt. */
+      /**
+       * The export is not ready to be read: Shopify is still writing it, or
+       * another store's import has the disk space. The wait costs no attempt.
+       */
       waitsForExport?: true;
     }
   | { status: "PARTIAL_FAILURE"; reason: string; backoffMs?: number };
@@ -644,6 +650,13 @@ export async function runOrderFactsImportStep(input: {
         await noteCommitted(assembly.lineOrdinals);
         return;
       }
+      if (
+        result.status === "blocked" &&
+        result.reason === ORDER_FACTS_GONE_BEFORE_STORED_REASON
+      ) {
+        await noteCommitted(assembly.lineOrdinals);
+        return;
+      }
       if (result.status === "first_confirmation_pending") {
         incomplete += 1;
         return;
@@ -747,6 +760,19 @@ export async function runOrderFactsImportStep(input: {
   }
 
   input.signal?.throwIfAborted();
+
+  if (assembled.status !== "COMPLETE" && assembled.waitsForScratch) {
+    if (input.jsonlSource instanceof ReadableStream) {
+      await input.jsonlSource.cancel().catch(() => undefined);
+    }
+    return {
+      status: "CONTINUE",
+      backoffMs: ORDER_FACTS_SCRATCH_WAIT_RETRY_MS,
+      reason: ORDER_FACTS_SCRATCH_WAIT_REASON,
+      waitsForExport: true,
+    };
+  }
+
   if (assembled.status !== "COMPLETE") {
     return failImport({
       shopId: input.shopId,
