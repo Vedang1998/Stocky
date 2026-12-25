@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import type { TenantAuthority } from "../../../tenant/authority.server";
 import { createTenantDb, type TenantDb } from "../../../tenant/tenant-db.server";
 import { getControlPlanePrisma } from "../../../sync/control-plane-db.server";
@@ -66,6 +67,12 @@ async function requireLiveProcessing(
 const PROJECTION_PAGE_ROWS = 500;
 
 /**
+ * Rows the database may refuse one after another. More than that is not about
+ * the rows, for example a column that the copy does not fill.
+ */
+const MAX_REFUSED_IN_A_ROW = 100;
+
+/**
  * Parents handed over per transaction. A location is taken alone, because
  * every item stocked there hangs off it.
  */
@@ -120,7 +127,8 @@ function isPast(deadline: number | undefined): boolean {
  *
  * The database refuses a page as a whole, without naming the row. So a refused
  * page is halved until one row is left: that one becomes DEGRADED, and the
- * pages grow again behind it.
+ * pages grow again behind it. A row that comes to stand before it meanwhile is
+ * copied first.
  */
 async function drain<Key>(input: {
   authority: TenantAuthority;
@@ -136,16 +144,22 @@ async function drain<Key>(input: {
     state: "HEALTHY" | "DEGRADED",
   ) => Promise<void>;
 }): Promise<boolean> {
-  const copyPage = (
-    after: Key,
-    limit: number,
-    project: (tx: ProjectionTx, keys: Key[]) => Promise<ProjectedPage<Key>>,
-  ) =>
+  let after = input.first;
+  let limit = PROJECTION_PAGE_ROWS;
+  let taken: Key[] = [];
+  let refused: { key: Key; failure: CompatibilityProjectionFailure } | null =
+    null;
+  let refusedInARow = 0;
+
+  const copyPage = () =>
     inProjectionTransaction(input.authority, async (tx) => {
       await lockProjectionPage(tx, input.authority.shopId);
-      const keys = await input.take(tx, after, limit);
+      const keys = (taken = await input.take(tx, after, limit));
       if (keys.length === 0) return null;
-      const outcome = await project(tx, keys);
+      const outcome =
+        refused && isDeepStrictEqual(keys, [refused.key])
+          ? { projected: [], failed: [refused] }
+          : await input.project(tx, keys);
       await input.settle(tx, outcome.projected, "HEALTHY");
       await input.settle(
         tx,
@@ -155,28 +169,28 @@ async function drain<Key>(input: {
       return { outcome, last: keys[keys.length - 1]! };
     });
 
-  let after = input.first;
-  let limit = PROJECTION_PAGE_ROWS;
   for (;;) {
     input.signal?.throwIfAborted();
     let page: Awaited<ReturnType<typeof copyPage>>;
     try {
-      page = await copyPage(after, limit, input.project);
-      limit = Math.min(limit * 2, PROJECTION_PAGE_ROWS);
+      page = await copyPage();
     } catch (error) {
       if (!isRowRefusedByDatabase(error)) throw error;
       if (limit > 1) {
         limit = Math.floor(limit / 2);
         continue;
       }
-      const failure = classifyProjectionFailure(error);
-      page = await copyPage(after, 1, async (_tx, keys) => ({
-        projected: [],
-        failed: keys.map((key) => ({ key, failure })),
-      }));
+      refusedInARow += 1;
+      if (refusedInARow > MAX_REFUSED_IN_A_ROW) throw error;
+      refused = { key: taken[0]!, failure: classifyProjectionFailure(error) };
+      continue;
     }
     if (!page) return true;
     count(input.tally, page.outcome);
+    if (page.outcome.projected.length > 0) {
+      refusedInARow = 0;
+      limit = Math.min(limit * 2, PROJECTION_PAGE_ROWS);
+    }
     after = page.last;
     if (isPast(input.deadline)) return false;
   }
