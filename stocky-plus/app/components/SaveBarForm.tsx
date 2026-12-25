@@ -53,13 +53,23 @@ export function SaveBarForm({
     const form = formRef.current;
     if (!form) return;
     // Capture: Polaris fields raise these on the field element itself.
-    const edited = () => dispatch({ type: "edited" });
+    // After Enter the merchant is still in the field, and leaving it reports
+    // the value that was just saved once more. That is no new edit.
+    let sent: { field: Element | null; value?: string } = { field: null };
+    const edited = (event: Event) => {
+      const field = event.target as HTMLInputElement;
+      const reported = field === sent.field && field.value === sent.value;
+      if (event.type === "change" && reported) return;
+      dispatch({ type: "edited" });
+    };
     const submitted = (event: Event) => {
       if (!guard.current.allow()) {
         event.preventDefault();
         event.stopPropagation();
         return;
       }
+      const field = document.activeElement as HTMLInputElement | null;
+      sent = { field, value: field?.value };
       dispatch({ type: "submitted", busy: busyRef.current });
     };
     form.addEventListener("input", edited, true);
