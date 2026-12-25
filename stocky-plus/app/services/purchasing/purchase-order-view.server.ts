@@ -14,6 +14,7 @@ import {
   formatCalendarDate,
   parseCalendarDate,
 } from "../../lib/purchasing/form-input";
+import { awaitsApproval } from "../../lib/purchasing/order-page";
 import {
   canEditCommercialTerms,
   canEditHeader,
@@ -41,9 +42,12 @@ import {
   receivingBlockedReason,
 } from "./approvals.server";
 import { listLocations, type DestinationLocation } from "./locations.server";
+import { supplierLeadTime } from "./planning.server";
 import {
   effectiveCharges,
+  internalHeaderToken,
   lifecycleStateOf,
+  lineNoteToken,
   loadPurchaseOrder,
   remainingQuantity,
   totalsFor,
@@ -83,6 +87,8 @@ export type PurchaseOrderLineView = {
   discountPercentInput: string;
   taxRatePercentInput: string;
   note: string | null;
+  /** Stands for the note; the line editor posts it back. */
+  shownNote: string;
   netAmount: string;
   taxAmount: string;
   landedUnitCost: string;
@@ -119,6 +125,8 @@ export type PurchaseOrderView = {
   status: PurchaseOrderStatus;
   archived: boolean;
   version: number;
+  /** Stands for the details no version covers; the details form posts it back. */
+  shownInternal: string;
   /** The document version the supplier was last sent; null when never sent. */
   sentVersion: number | null;
   sentAt: Date | null;
@@ -127,6 +135,15 @@ export type PurchaseOrderView = {
     name: string;
     archived: boolean;
     contactEmail: string | null;
+    contactName: string | null;
+    contactPhone: string | null;
+    /** The merchant's lead time for the supplier, else the measured one. */
+    leadTimeDays: number | null;
+    leadTimeMeasured: boolean;
+    /** The supplier's minimum order value, in the supplier's own currency. */
+    minimumOrder: { amount: string; currency: string } | null;
+    /** The order's products come to less than that minimum. */
+    belowMinimum: boolean;
   };
   locationGid: string;
   /** Null when the destination is no longer a location of the shop. */
@@ -200,69 +217,75 @@ async function findAlsoOnOpenOrders(
   purchaseOrderId: string,
   lines: readonly PurchaseOrderLineView[],
 ): Promise<AlsoOnOrderView[]> {
-  const names = new Map(lines.map((line) => [line.variantGid, line.name]));
-  const found = new Map<string, AlsoOnOrderView>();
   // At most MAX_LINES_PER_ORDER (1,000) variants, well within one query.
+  const variants = { in: lines.map((line) => line.variantGid) };
+  // Read from the orders, and the supplier names apart: the tenant client
+  // checks every row's own order or supplier with a query each, which took
+  // seconds for a long order.
   const others: Array<{
-    shopifyVariantId: string;
-    orderedQty: number;
-    receivedQty: number;
-    cancelledQty: number;
-    purchaseOrder: {
-      id: string;
-      poNumber: string | null;
-      status: PurchaseOrderStatus;
-      createdAt: Date;
-      supplier: { name: string };
-    };
-  }> = await db.pOLineItem.findMany({
+    id: string;
+    poNumber: string | null;
+    status: PurchaseOrderStatus;
+    supplierId: string;
+    lineItems: Array<{
+      shopifyVariantId: string;
+      orderedQty: number;
+      receivedQty: number;
+      cancelledQty: number;
+    }>;
+  }> = await db.purchaseOrder.findMany({
     where: {
-      shopifyVariantId: { in: [...names.keys()] },
-      purchaseOrder: {
-        id: { not: purchaseOrderId },
-        archivedAt: null,
-        status: { in: [...OPEN_STATUSES] },
-      },
+      id: { not: purchaseOrderId },
+      archivedAt: null,
+      status: { in: [...OPEN_STATUSES] },
+      lineItems: { some: { shopifyVariantId: variants } },
     },
-    // The tenant client refuses ordering by a relation; the oldest order is
-    // listed first below.
-    orderBy: { id: "asc" },
+    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
     select: {
-      shopifyVariantId: true,
-      orderedQty: true,
-      receivedQty: true,
-      cancelledQty: true,
-      purchaseOrder: {
+      id: true,
+      poNumber: true,
+      status: true,
+      supplierId: true,
+      lineItems: {
+        where: { shopifyVariantId: variants },
         select: {
-          id: true,
-          poNumber: true,
-          status: true,
-          createdAt: true,
-          supplier: { select: { name: true } },
+          shopifyVariantId: true,
+          orderedQty: true,
+          receivedQty: true,
+          cancelledQty: true,
         },
       },
     },
   });
-  others.sort((a, b) => a.purchaseOrder.createdAt.getTime() - b.purchaseOrder.createdAt.getTime());
-  for (const other of others) {
-    const remainingQty = remainingQuantity(other);
-    if (remainingQty <= 0) continue;
-    const entry = found.get(other.shopifyVariantId) ?? {
-      variantGid: other.shopifyVariantId,
-      name: names.get(other.shopifyVariantId)!,
-      orders: [],
-    };
-    entry.orders.push({
-      id: other.purchaseOrder.id,
-      poNumber: other.purchaseOrder.poNumber ?? other.purchaseOrder.id,
-      status: other.purchaseOrder.status,
-      supplierName: other.purchaseOrder.supplier.name,
-      remainingQty,
+  if (others.length === 0) return [];
+  const suppliers: Array<{ id: string; name: string }> =
+    await db.supplier.findMany({
+      where: { id: { in: others.map((other) => other.supplierId) } },
+      select: { id: true, name: true },
     });
-    found.set(other.shopifyVariantId, entry);
+  const supplierNames = new Map(suppliers.map(({ id, name }) => [id, name]));
+
+  const found = new Map<string, AlsoOnOrderView["orders"]>();
+  for (const other of others) {
+    for (const line of other.lineItems) {
+      const remainingQty = remainingQuantity(line);
+      if (remainingQty <= 0) continue;
+      const orders = found.get(line.shopifyVariantId) ?? [];
+      orders.push({
+        id: other.id,
+        poNumber: other.poNumber ?? other.id,
+        status: other.status,
+        supplierName: supplierNames.get(other.supplierId)!,
+        remainingQty,
+      });
+      found.set(line.shopifyVariantId, orders);
+    }
   }
   // In the order the lines appear on this purchase order.
-  return lines.flatMap((line) => found.get(line.variantGid) ?? []);
+  return lines.flatMap(({ variantGid, name }) => {
+    const orders = found.get(variantGid);
+    return orders ? [{ variantGid, name, orders }] : [];
+  });
 }
 
 export async function getPurchaseOrderView(
@@ -320,6 +343,7 @@ export async function getPurchaseOrderView(
       discountPercentInput: toInputString(line.discountPercent),
       taxRatePercentInput: toInputString(line.taxRatePercent),
       note: line.note,
+      shownNote: lineNoteToken(line),
       netAmount: toFixed(cost.netAmount),
       taxAmount: toFixed(cost.taxAmount),
       landedUnitCost: toFixed(cost.landedUnitCost, UNIT_COST_SCALE),
@@ -342,7 +366,7 @@ export async function getPurchaseOrderView(
           ),
         }
       : null;
-  const awaitingApproval = approval !== null && !approval.approved;
+  const awaitingApproval = awaitsApproval({ approval });
   const alsoOnOpenOrders =
     // Only until the order is placed: after that a warning cannot help.
     canPerform(state, "markOrdered")
@@ -353,12 +377,16 @@ export async function getPurchaseOrderView(
     ? null
     : toShopCurrency(totals.totalAmount, po.exchangeRate, false);
 
+  const leadTime = supplierLeadTime(po.supplier);
+  const { minimumOrderValue } = po.supplier;
+
   return {
     id: po.id,
     poNumber: po.poNumber ?? po.id,
     status: po.status,
     archived: state.archived,
     version: po.version,
+    shownInternal: internalHeaderToken(po),
     sentVersion: po.sentVersion,
     sentAt: po.sentAt,
     supplier: {
@@ -366,6 +394,20 @@ export async function getPurchaseOrderView(
       name: po.supplier.name,
       archived: po.supplier.status !== "ACTIVE",
       contactEmail: po.supplier.contactEmail,
+      contactName: po.supplier.contactName,
+      contactPhone: po.supplier.contactPhone,
+      leadTimeDays: leadTime.leadTimeDays,
+      leadTimeMeasured: leadTime.leadTimeSource === "measured",
+      minimumOrder: minimumOrderValue && {
+        amount: toFixed(minimumOrderValue),
+        currency: po.supplier.currency,
+      },
+      // Amounts in two currencies cannot be compared.
+      belowMinimum:
+        minimumOrderValue !== null &&
+        po.supplier.currency === po.currency &&
+        lines.length > 0 &&
+        totals.merchandiseAmount.lessThan(minimumOrderValue),
     },
     locationGid: po.locationId,
     location: locations.find((l) => l.gid === po.locationId) ?? null,

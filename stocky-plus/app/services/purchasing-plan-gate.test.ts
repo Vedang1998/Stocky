@@ -110,7 +110,7 @@ const WRITES: Write[] = [
     // Not a step of the page: a misspelt or missing step is not finishing.
     "Close",
     "",
-  ].map((intent) => purchaseOrderStep(intent)),
+  ].map(purchaseOrderStep),
   {
     name: "add a bundle component",
     route: () => import("../routes/app.bundles"),
@@ -130,6 +130,7 @@ const WRITES: Write[] = [
   },
 ];
 
+/** The step on the purchase order page. */
 function purchaseOrderStep(intent: string): Write {
   return {
     name: `change a purchase order (${JSON.stringify(intent)})`,
@@ -152,9 +153,7 @@ const FINISHING: Write[] = [
     params: { id: "po-1" },
     fields: { idempotencyKey: "key-2" },
   },
-  ...["resumeReceipt", "approve", "close", "cancel"].map((intent) =>
-    purchaseOrderStep(intent),
-  ),
+  ...["resumeReceipt", "approve", "close", "cancel"].map(purchaseOrderStep),
 ];
 
 async function post(write: Write): Promise<unknown> {
@@ -172,6 +171,12 @@ async function post(write: Write): Promise<unknown> {
     return thrown;
   }
 }
+
+/** A 403, or the answer that keeps the merchant on the purchase order page. */
+const refused = (result: unknown) =>
+  result instanceof Response
+    ? result.status === 403
+    : (result as { needsPlan?: unknown } | null)?.needsPlan === true;
 
 const reached = () =>
   [
@@ -193,14 +198,13 @@ describe("purchasing and bundle plan gate", () => {
 
   for (const snapshot of [{ subscriptionActive: false }, null]) {
     it.each(WRITES)(
-      `refuses to $name with 403 when the plan snapshot is ${JSON.stringify(snapshot)}`,
+      `refuses to $name when the plan snapshot is ${JSON.stringify(snapshot)}`,
       async (write) => {
         db.shopSettings.findUnique.mockResolvedValue(snapshot);
 
         const result = await post(write);
 
-        expect(result).toBeInstanceOf(Response);
-        expect((result as Response).status).toBe(403);
+        expect(refused(result)).toBe(true);
         expect(reached()).toBe(0);
       },
     );
@@ -215,10 +219,7 @@ describe("purchasing and bundle plan gate", () => {
 
         const result = await post(write);
 
-        expect(
-          result instanceof Response && result.status === 403,
-          "refused with 403",
-        ).toBe(false);
+        expect(refused(result)).toBe(false);
         expect(reached()).toBe(1);
         expect(info).toHaveBeenCalledWith(
           "[billing] finishing a document without an active plan",
@@ -240,11 +241,21 @@ describe("purchasing and bundle plan gate", () => {
 
       const result = await post(write);
 
-      expect(
-        result instanceof Response && result.status === 403,
-        "refused with 403",
-      ).toBe(false);
+      expect(refused(result)).toBe(false);
       expect(reached()).toBeGreaterThan(0);
     },
   );
+
+  it("keeps a merchant without a plan on the purchase order, with the reason", async () => {
+    db.shopSettings.findUnique.mockResolvedValue({ subscriptionActive: false });
+
+    expect(await post(purchaseOrderStep("saveDetails"))).toEqual({
+      ok: false,
+      intent: "saveDetails",
+      error:
+        "An active ProPo plan is required for this feature. You can choose a plan from Billing.",
+      fieldErrors: {},
+      needsPlan: true,
+    });
+  });
 });
