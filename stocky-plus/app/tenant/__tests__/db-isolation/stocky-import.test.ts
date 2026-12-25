@@ -14,6 +14,7 @@ import { createSupplier, setSupplierArchived } from "../../../services/purchasin
 import { readStockyExport, type StockyExport } from "../../../services/stocky-import/stocky-export.server";
 import {
   applyStockyImport,
+  continueStockyImport,
   previewStockyImport,
 } from "../../../services/stocky-import/stocky-import.server";
 import {
@@ -670,7 +671,7 @@ describe("Stocky import", () => {
   it("previews purchase orders without adding any", async () => {
     const counts = await previewStockyImport(dbA, stockyExport({ orders: orderRows() }), "CAD");
 
-    expect(counts.purchaseOrders).toEqual({ added: 4, alreadyImported: 0, open: 2, deleted: 1 });
+    expect(counts.purchaseOrders).toMatchObject({ added: 4, alreadyImported: 0, open: 2, deleted: 1 });
     expect(counts.suppliers.fromVendors).toBe(1);
     expect(await prisma.purchaseOrder.count()).toBe(0);
   });
@@ -678,11 +679,9 @@ describe("Stocky import", () => {
   it("imports purchase orders as a record, keeping open ones receivable, without touching stock", async () => {
     const counts = await applyStockyImport(dbA, BUYER, stockyExport({ orders: orderRows() }), "CAD");
 
-    expect(counts.purchaseOrders).toEqual({ added: 4, alreadyImported: 0, open: 2, deleted: 1 });
+    expect(counts.purchaseOrders).toMatchObject({ added: 4, alreadyImported: 0, open: 2, deleted: 1 });
     expect(counts.suppliers.fromVendors).toBe(1);
-    expect(counts.problems.map((p) => p.message)).toContain(
-      "3 purchase orders had no receive location in this store and were set to Location 501.",
-    );
+    expect(counts.purchaseOrders).toMatchObject({ relocated: 3, relocatedTo: "Location 501" });
     const suppliers = await suppliersOf(dbA);
     const byName = new Map(suppliers.map((s) => [s.name, s]));
     expect(byName.get("Shoreline Goods")).toMatchObject({ status: "ACTIVE", currency: "CAD" });
@@ -752,7 +751,7 @@ describe("Stocky import", () => {
 
     const again = await applyStockyImport(dbA, BUYER, stockyExport({ orders: orderRows() }), "CAD");
 
-    expect(again.purchaseOrders).toEqual({ added: 0, alreadyImported: 4, open: 0, deleted: 1 });
+    expect(again.purchaseOrders).toMatchObject({ added: 0, alreadyImported: 4, open: 0, deleted: 1 });
     expect(again.suppliers.fromVendors).toBe(0);
     expect(await prisma.purchaseOrder.count()).toBe(4);
     expect(await prisma.supplier.count({ where: { name: "Shoreline Goods" } })).toBe(1);
@@ -850,9 +849,7 @@ describe("Stocky import", () => {
       ] }),
       "CAD",
     );
-    expect(counts.problems.map((p) => p.message)).toContain(
-      "2 open purchase orders are in another currency and came in without an exchange rate. The notes on each order say what to do.",
-    );
+    expect(counts.purchaseOrders.withoutRate).toBe(2);
     const orders = await prisma.purchaseOrder.findMany({
       orderBy: { poNumber: "asc" },
       include: { lineItems: true },
@@ -867,7 +864,7 @@ describe("Stocky import", () => {
     expect(orders[3]!.lineItems.map((l) => [l.unitCost.toFixed(), l.manualCostOverride])).toEqual([["4", true]]);
   });
 
-  it("adds up to 1,000 orders in one import and the rest in the next (R264-8)", async () => {
+  it("adds a long history in parts of 1,000 orders, and later parts touch nothing else (R264-8)", async () => {
     // Eight lines an order, as in a real export; the last order is a new vendor's.
     const rows = Array.from({ length: 1_001 }, (_, i) =>
       Array.from({ length: 8 }, () =>
@@ -881,23 +878,32 @@ describe("Stocky import", () => {
       ),
     ).flat();
     const data = stockyExport({ orders: rows });
-    const rest = "One import adds up to 1,000 purchase orders. Import the file again to add the other 1.";
 
     const preview = await previewStockyImport(dbA, data, "CAD");
-    expect(preview.purchaseOrders.added).toBe(1_000);
-    expect(preview.suppliers.fromVendors).toBe(0);
-    expect(preview.problems.map((p) => p.message)).toContain(rest);
+    expect(preview.purchaseOrders).toMatchObject({ added: 1_001, left: 0 });
+    expect(preview.suppliers.fromVendors).toBe(1);
 
     const started = Date.now();
     const first = await applyStockyImport(dbA, BUYER, data, "CAD");
     const seconds = (Date.now() - started) / 1000;
     console.info(`1,000 Stocky orders of 8 lines imported in ${seconds.toFixed(1)} s`);
-    expect(first.purchaseOrders).toMatchObject({ added: 1_000, alreadyImported: 0 });
-    expect(first.problems.map((p) => p.message)).toContain(rest);
+    expect(first.purchaseOrders).toMatchObject({ added: 1_000, alreadyImported: 0, left: 1 });
 
-    const second = await applyStockyImport(dbA, BUYER, stockyExport({ orders: rows }), "CAD");
-    expect(second.purchaseOrders).toMatchObject({ added: 1, alreadyImported: 1_000 });
-    expect(second.suppliers.fromVendors).toBe(1);
+    // A level changed between two parts stays as the merchant set it.
+    await prisma.replenishmentVariantRule.updateMany({
+      where: { scopeKey: "SHOP", variantGid: BLUE },
+      data: { minimumQuantity: 77 },
+    });
+    const second = await continueStockyImport(dbA, BUYER, data, "CAD");
+    expect(second.purchaseOrders).toMatchObject({ added: 1, alreadyImported: 1_000, left: 0 });
+    expect(second.suppliers).toMatchObject({ created: 0, fromVendors: 1 });
+    expect(await dbA.purchaseOrder.count()).toBe(1_001);
+    expect(
+      await prisma.replenishmentVariantRule.findFirst({ where: { scopeKey: "SHOP", variantGid: BLUE } }),
+    ).toMatchObject({ minimumQuantity: 77 });
+
+    const third = await continueStockyImport(dbA, BUYER, data, "CAD");
+    expect(third.purchaseOrders).toMatchObject({ added: 0, alreadyImported: 1_001, left: 0 });
   }, 600_000);
 
   function exportWith(files: Record<string, string>): StockyExport {
