@@ -45,6 +45,14 @@ vi.mock("./window-read", () => ({
   ),
 }));
 
+vi.mock("./refetch", () => ({
+  readGrantedAccessScopes: vi.fn(async () => ["read_orders"]),
+  readShopTimezoneCurrencyOrThrow: vi.fn(async () => ({
+    ianaTimezone: "America/New_York",
+    currencyCode: "USD",
+  })),
+}));
+
 vi.mock("./apply-composition", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./apply-composition")>()),
   probeReceiptBeforeShopifyIo: vi.fn(
@@ -88,6 +96,7 @@ import {
 } from "./constants";
 import { applyNominatedOrderGid } from "./apply-nominated";
 import { runOrderFactsReconcileStep } from "./reconcile";
+import { readGrantedAccessScopes, readShopTimezoneCurrencyOrThrow } from "./refetch";
 
 const NOW = new Date("2026-12-16T09:00:00Z");
 const PER_ATTEMPT = ORDER_FACTS_MAX_WINDOW_PAGES * ORDER_FACTS_WINDOW_PAGE_SIZE;
@@ -121,9 +130,21 @@ beforeEach(() => {
   busy = new Set();
   written = new Set();
   vi.mocked(applyNominatedOrderGid).mockClear();
+  vi.mocked(readGrantedAccessScopes).mockClear();
+  vi.mocked(readShopTimezoneCurrencyOrThrow).mockClear();
 });
 
 describe("reconcile across attempts", () => {
+  it("reads the granted scopes and the shop's currency once per page, not once per order", async () => {
+    listing = orders(ORDER_FACTS_WINDOW_PAGE_SIZE + 20);
+    expect((await step("job-1")).status).toBe("SUCCEEDED");
+    expect(readGrantedAccessScopes).toHaveBeenCalledTimes(2);
+    expect(readShopTimezoneCurrencyOrThrow).toHaveBeenCalledTimes(2);
+    const applied = vi.mocked(applyNominatedOrderGid).mock.calls.map(([input]) => input.shopReads);
+    expect(applied).toHaveLength(ORDER_FACTS_WINDOW_PAGE_SIZE + 20);
+    expect(applied).not.toContain(undefined);
+  });
+
   it("continues a listing longer than one attempt where the last attempt stopped, and finishes", async () => {
     listing = orders(PER_ATTEMPT + 120);
     const first = await step("job-1");

@@ -29,6 +29,11 @@ same applicator as webhooks. The first run for a shop has no watermark and
 reads the whole window. A complete run moves the watermark to the newest
 order it read. Orders outside the window are not touched.
 
+In the worker's queue a reconcile waits behind first imports, so a new store
+is not kept waiting while other stores' stored orders are checked. The
+granted scopes and the shop's currency are read once for every page of 50
+orders, not for every order: an order costs one request to Shopify.
+
 - **Long listings.** One attempt reads at most 200 pages of 50 orders. When
   more remain, the attempt saves where it stopped (sync cursor
   `order_facts_reconcile_resume`: the job id, the listing query, the page
