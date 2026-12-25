@@ -18,7 +18,7 @@ import {
 } from "../../test-utils/stocky-export";
 import type { StockyExport, StockyProblem } from "./stocky-export.server";
 
-const mocks = vi.hoisted(() => ({ apply: vi.fn(), proceed: vi.fn(), preview: vi.fn(), routeError: vi.fn(), shop: 0 }));
+const mocks = vi.hoisted(() => ({ apply: vi.fn(), proceed: vi.fn(), preview: vi.fn(), profile: vi.fn(), routeError: vi.fn(), shop: 0 }));
 
 vi.mock("../../shopify.server", () => ({
   // A shop of its own for each upload, so that none waits for its next turn.
@@ -28,7 +28,7 @@ vi.mock("../purchasing/upload-context.server", () => ({
   requireUploadContext: async () => ({ db: { purchasingEvent: { create: async () => ({}) } }, admin: {}, actor: { type: "STAFF", id: "1" } }),
 }));
 vi.mock("../purchasing/shop-profile.server", () => ({
-  readShopProfile: async () => ({ currencyCode: "CAD" }),
+  readShopProfile: mocks.profile,
 }));
 vi.mock("../../billing/entitlements.server", async (original) => ({
   ...(await original<object>()),
@@ -74,6 +74,7 @@ beforeEach(() => {
   mocks.apply.mockReset();
   mocks.proceed.mockReset();
   mocks.preview.mockReset();
+  mocks.profile.mockReset().mockResolvedValue({ currencyCode: "CAD" });
 });
 
 it("hands over the whole list of notes when the page shows only some", async () => {
@@ -118,6 +119,12 @@ it("goes on with the next part without starting the import again", async () => {
   expect(mocks.proceed).toHaveBeenCalledOnce();
 });
 
+it("lets an import go on when Shopify does not answer for a moment", async () => {
+  mocks.profile.mockRejectedValue(new Error("Throttled"));
+  expect(await send("continue")).toMatchObject({ ok: false, retry: true });
+  expect(mocks.proceed).not.toHaveBeenCalled();
+});
+
 it("lets an import go on after a dropped connection, and leaves other failures to the page", async () => {
   const failing = (error: unknown) =>
     clientAction({ serverAction: () => Promise.reject(error) } as unknown as ClientActionFunctionArgs);
@@ -127,7 +134,9 @@ it("lets an import go on after a dropped connection, and leaves other failures t
     retry: true,
   });
   const proxyPage = (status: number) => ({ status, statusText: "", internal: false, data: "<html>" });
-  expect(await failing(proxyPage(524))).toMatchObject({ stopped: true, retry: true });
+  for (const status of [503, 524]) {
+    expect(await failing(proxyPage(status))).toMatchObject({ stopped: true, retry: true });
+  }
   await expect(failing(proxyPage(500))).rejects.toMatchObject({ status: 500 });
   const refusal = new Response("Your plan has ended.", { status: 403 });
   await expect(failing(refusal)).rejects.toBe(refusal);

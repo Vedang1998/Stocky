@@ -311,6 +311,35 @@ const OFFLINE = PARTS + `
   return { shown, sent, added: text().includes("1,500 purchase orders added") };
 }`;
 
+const ANSWER_LOST = PARTS + `
+  const lost = { ok: false, stopped: true, retry: true, message: "The connection broke." };
+  answers.push(
+    lost,
+    { ok: false, retry: true, message: "This store's import is still running." },
+    // The orders of this turn are in, but its answer never came.
+    lost,
+    part(2_000, 500, 0),
+  );
+  press("Import");
+  await until(() => button("Go on"));
+  state = { run: { id: "first", outcome: null } };
+  press("Go on");
+  await until(() => banner() === "The import is running" && sent.length === 2);
+  await askedAgain(2);
+  state = { run: { id: "first", outcome: { ok: true, intent: "import", problems: [], problemCount: 0, problemList: null, ...part(0, 1_000, 1_500) } } };
+  await until(() => sent.length === 3 && text().includes("follow in 15 seconds"));
+  skipped += 15_000;
+  await until(() => banner() === "Import finished");
+  return { intents: sent.map(({ intents }) => intents[0]), added: text().match(/[0-9,]+ purchase orders added/)[0] };
+}`;
+
+it("keeps the file and counts every order when answers are lost on the way", async () => {
+  expect(await runInBrowser(page() + ANSWER_LOST, __dirname)).toEqual({
+    intents: ["import", "import", "continue", "continue"],
+    added: "2,500 purchase orders added",
+  });
+}, 90_000);
+
 it("stays on the page while there is no connection, and goes on by itself when it is back", async () => {
   const file = { file: "stocky.zip", text: "made-up export" };
   const running = "The import is running: 1,000 of 1,500 purchase orders are in ProPo";
