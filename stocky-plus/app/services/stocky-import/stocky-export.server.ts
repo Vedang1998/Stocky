@@ -9,6 +9,11 @@
  * is reported with its file and line and left out; the rest of the file is
  * still read, so the merchant sees everything that would be skipped before
  * anything is imported.
+ *
+ * Merchants open the export in a spreadsheet and save it again, so columns
+ * may be in any order, set apart by semicolons or tabs, with prices written
+ * the local way. What such a file no longer says for sure (a shortened
+ * Shopify ID, letters of another encoding) is refused rather than guessed.
  */
 import { Prisma } from "@prisma/client";
 import { AVERAGE_COST_SCALE } from "../../lib/purchasing/average-cost";
@@ -177,42 +182,91 @@ export type StockyExport = {
   problems: StockyProblem[];
 };
 
-type Row = { line: number; get(column: string): string };
+type Row = {
+  line: number;
+  /** The file's columns are set apart by semicolons, so its decimals use commas. */
+  decimalComma: boolean;
+  get(column: string): string;
+};
 
-/** Rows of a file by column name. A column of `optional` that is missing reads as blank. */
+/** A header cell without what a spreadsheet or a typist may change about it. */
+function heading(cell: string): string {
+  return cell.trim().toLowerCase().replace(/\s+/g, " ");
+}
+
+/** What sets the file's columns apart: the separator that brings out a known one. */
+function separatorOf(text: string, column: string): string {
+  const header = /^[^\r\n]*/.exec(text)![0].replace(/"/g, "");
+  const names = (separator: string) => header.split(separator).map(heading);
+  return [",", ";", "\t"].find((separator) => names(separator).includes(heading(column))) ?? ",";
+}
+
+/**
+ * Rows of a file by column name. Blank rows are passed over. A row with more
+ * values than there are columns has its values under the wrong names, so it is
+ * listed and left out. A column of `optional` that is missing reads as blank.
+ */
 function rowsOf(
   file: string,
   text: string,
+  problems: StockyProblem[],
   columns: readonly string[],
   optional: readonly string[] = [],
 ): Row[] {
+  const separator = separatorOf(text, columns[0]!);
   let records: string[][];
   try {
-    records = parseCsvRecords(text, MAX_ROWS[file]);
+    records = parseCsvRecords(text, MAX_ROWS[file], separator);
   } catch (error) {
     if (error instanceof PurchasingError) throw new StockyExportError(`${file}: ${error.message}`);
     throw error;
   }
-  const header = (records[0] ?? []).map((cell) => cell.trim());
-  const indexes = new Map<string, number>();
-  for (const column of columns) {
-    const index = header.indexOf(column);
-    if (index === -1) {
-      throw new StockyExportError(`${file} has no "${column}" column. Upload the export as Stocky sent it.`);
-    }
-    indexes.set(column, index);
+  const header = (records[0] ?? []).map(heading);
+  const indexes = new Map(
+    [...columns, ...optional].map((column) => [column, header.indexOf(heading(column))]),
+  );
+  const missing = columns.filter((column) => indexes.get(column) === -1);
+  if (missing.length > 0) {
+    const named = missing.slice(0, 3).map((column) => `"${column}"`).join(", ");
+    const more = missing.length > 3 ? ` and ${missing.length - 3} more` : "";
+    throw new StockyExportError(
+      `${file} has no ${named}${more} column${missing.length === 1 ? "" : "s"}. Upload the export as Stocky sent it.`,
+    );
   }
-  for (const column of optional) indexes.set(column, header.indexOf(column));
   const rows: Row[] = [];
   for (let i = 1; i < records.length; i++) {
     const record = records[i]!;
-    if (record.length === 1 && record[0]!.trim() === "") continue;
+    if (record.every((cell) => cell.trim() === "")) continue;
+    if (record.slice(header.length).some((cell) => cell.trim() !== "")) {
+      problems.push({
+        file,
+        line: i + 1,
+        message: "This line has more values than the file has columns, so it was left out.",
+      });
+      continue;
+    }
     rows.push({
       line: i + 1,
+      decimalComma: separator === ";",
       get: (column) => (record[indexes.get(column)!] ?? "").trim(),
     });
   }
   return rows;
+}
+
+/**
+ * A price the way a spreadsheet may write it ("$1,234.50", "1.234,50",
+ * "4,50") as plain digits and a point; null when it can be read two ways, as
+ * "1,234" can. Text that is no price is returned as it is.
+ */
+function plainPrice(value: string, decimalComma: boolean): string | null {
+  const text = value.replace(/^[$€£]\s?|\s?[$€£]$/g, "");
+  if (/^\d{1,3}(?:,\d{3})+\.\d+$/.test(text)) return text.replace(/,/g, "");
+  if (/^\d{1,3}(?:\.\d{3})+,\d+$/.test(text)) return text.replace(/\./g, "").replace(",", ".");
+  if (/^\d+,(?:\d{1,2}|\d{4,})$/.test(text)) return text.replace(",", ".");
+  // A point is Stocky's own decimal sign, unless the file has decimal commas.
+  const ambiguous = decimalComma ? /^\d{1,3}[.,]\d{3}$/ : /^\d{1,3},\d{3}$/;
+  return ambiguous.test(text) ? null : text;
 }
 
 class Reader {
@@ -231,11 +285,22 @@ class Reader {
     return value === "" ? null : value;
   }
 
-  /** Whole numbers; Stocky writes some as "12.0". */
+  /** Stocky writes "true" and "false"; spreadsheets put them in capitals. */
+  flag(row: Row, column: string): boolean {
+    const value = row.get(column).toLowerCase();
+    if (value !== "" && value !== "true" && value !== "false") {
+      this.problem(row.line, `${column} "${row.get(column)}" is neither true nor false. It was read as false.`);
+    }
+    return value === "true";
+  }
+
+  /** Whole numbers; Stocky writes some as "12.0", spreadsheets some as "1,000". */
   quantity(row: Row, column: string, min: number, max: number): number | null {
     const value = row.get(column);
     if (value === "") return null;
-    const match = /^(\d{1,9})(?:\.0+)?$/.exec(value);
+    const thousands = row.decimalComma ? /^\d{1,3}(?:\.\d{3})+$/ : /^\d{1,3}(?:,\d{3})+$/;
+    const plain = thousands.test(value) ? value.replace(/[.,]/g, "") : value;
+    const match = /^(\d{1,9})(?:[.,]0+)?$/.exec(plain);
     const number = match ? Number(match[1]) : NaN;
     if (!Number.isSafeInteger(number) || number < min || number > max) {
       return this.problem(row.line, `${column} "${value}" is not a whole number from ${min} to ${max}.`);
@@ -246,17 +311,19 @@ class Reader {
   cost(row: Row, column: string): Prisma.Decimal | null {
     const value = row.get(column);
     if (value === "") return null;
-    if (!/^\d{1,9}(?:\.\d{1,4})?$/.test(value) || new Prisma.Decimal(value).gte(UNIT_COST_CEILING)) {
+    const plain = plainPrice(value, row.decimalComma);
+    if (plain === null || !/^\d{1,9}(?:\.\d{1,4})?$/.test(plain) || new Prisma.Decimal(plain).gte(UNIT_COST_CEILING)) {
       return this.problem(row.line, `${column} "${value}" is not a cost this app can store.`);
     }
-    return new Prisma.Decimal(value);
+    return new Prisma.Decimal(plain);
   }
 
   /** A calculated cost, which can have any number of decimals; six are kept. */
   averageCost(row: Row, column: string): Prisma.Decimal | null {
-    const match = /^(\d{1,9}\.\d{4})\d{1,26}$/.exec(row.get(column));
+    const plain = plainPrice(row.get(column), row.decimalComma);
+    const match = /^(\d{1,9}\.\d{4})\d{1,26}$/.exec(plain ?? "");
     if (!match) return this.cost(row, column);
-    const fourDecimals = this.cost({ line: row.line, get: () => match[1]! }, column);
+    const fourDecimals = this.cost({ ...row, get: () => match[1]! }, column);
     return fourDecimals && roundTo(new Prisma.Decimal(match[0]), AVERAGE_COST_SCALE);
   }
 
@@ -264,17 +331,20 @@ class Reader {
   signedCost(row: Row, column: string): Prisma.Decimal | null {
     const value = row.get(column);
     if (!value.startsWith("-")) return this.cost(row, column);
-    const amount = this.cost({ line: row.line, get: () => value.slice(1) }, column);
+    const amount = this.cost({ ...row, get: () => value.slice(1) }, column);
     return amount?.negated() ?? null;
   }
 
-  /** A calendar date, written YYYY-MM-DD. */
+  /**
+   * A calendar date, written YYYY-MM-DD. Any other way round is left out:
+   * 5/1/2026 is a day in May to some and in January to others.
+   */
   date(row: Row, column: string): string | null {
     const value = row.get(column);
     if (value === "") return null;
     const date = /^\d{4}-\d{2}-\d{2}$/.test(value) ? new Date(`${value}T00:00:00Z`) : null;
     if (!date || Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== value) {
-      return this.problem(row.line, `${column} "${value}" is not a date.`);
+      return this.problem(row.line, `${column} "${value}" is not a date written like 2026-05-31, so it was left empty.`);
     }
     return value;
   }
@@ -287,7 +357,7 @@ class Reader {
       ? new Date(value)
       : null;
     if (!moment || Number.isNaN(moment.getTime())) {
-      return this.problem(row.line, `${column} "${value}" is not a date and time.`);
+      return this.problem(row.line, `${column} "${value}" is not a date and time as Stocky writes them, so it was left empty.`);
     }
     return moment;
   }
@@ -299,6 +369,11 @@ class Reader {
 
   gid(row: Row, column: string, type: "ProductVariant" | "Location"): string | null {
     const value = row.get(column);
+    if (/^\d(?:[.,]\d+)?E\+?\d+$/i.test(value)) {
+      throw new StockyExportError(
+        `${this.file} was saved from a spreadsheet that shortened its Shopify IDs (line ${row.line} says ${value}), so ProPo can't tell what they stand for. Upload the export as Stocky sent it.`,
+      );
+    }
     if (!/^\d{1,20}$/.test(value)) {
       return this.problem(row.line, `${column} "${value}" is not a Shopify ID.`);
     }
@@ -309,7 +384,8 @@ class Reader {
 function readSuppliers(text: string, problems: StockyProblem[]): StockySupplier[] {
   const reader = new Reader(SUPPLIERS, problems);
   const suppliers: StockySupplier[] = [];
-  for (const row of rowsOf(SUPPLIERS, text, [
+  const seen = new Set<string>();
+  for (const row of rowsOf(SUPPLIERS, text, problems, [
     "Supplier ID", "Name", "Hidden", "Currency", "Contact name", "Contact email", "Phone",
     "Website", "Address 1", "Address 2", "City", "Province", "Zip", "Country",
     "Payment terms", "Account number", "Notes", "Order for days",
@@ -320,12 +396,25 @@ function readSuppliers(text: string, problems: StockyProblem[]): StockySupplier[
       reader.problem(row.line, "The supplier has no ID or no name.");
       continue;
     }
+    if (/[\r\n]/.test(name)) {
+      // A quote mark too many or too few runs this line into the next ones.
+      reader.problem(
+        row.line,
+        "The supplier's name runs over several lines, so this supplier was left out, and any supplier on those lines too. Look for a stray quote mark (\") in the file.",
+      );
+      continue;
+    }
+    if (seen.has(stockyId)) {
+      reader.problem(row.line, `${name}: supplier ID ${stockyId} is already on a line above, so this line was left out.`);
+      continue;
+    }
+    seen.add(stockyId);
     const currency = row.get("Currency").toUpperCase();
     suppliers.push({
       stockyId,
       line: row.line,
       name,
-      hidden: row.get("Hidden") === "true",
+      hidden: reader.flag(row, "Hidden"),
       currency: currency === "" || currency === "BASE" ? null : currency,
       contactName: reader.text(row, "Contact name"),
       contactEmail: reader.text(row, "Contact email"),
@@ -357,7 +446,8 @@ function readSupplierProducts(
   const reader = new Reader(SUPPLIER_PRODUCTS, problems);
   const currencyOf = new Map(suppliers.map((supplier) => [supplier.stockyId, supplier.currency]));
   const products: StockySupplierProduct[] = [];
-  for (const row of rowsOf(SUPPLIER_PRODUCTS, text, [
+  const seen = new Set<string>();
+  for (const row of rowsOf(SUPPLIER_PRODUCTS, text, problems, [
     "Supplier ID", "Variant Shopify ID", "Supplier code", "Base cost price",
     "Local cost price", "Minimum order", "Pack size",
   ])) {
@@ -368,6 +458,11 @@ function readSupplierProducts(
     }
     const variantGid = reader.gid(row, "Variant Shopify ID", "ProductVariant");
     if (!variantGid) continue;
+    const key = `${supplierStockyId} ${variantGid}`;
+    if (seen.has(key)) {
+      reader.problem(row.line, `Supplier ${supplierStockyId} has this product on a line above too. This line's terms are used.`);
+    }
+    seen.add(key);
     const supplierCode = reader.text(row, "Supplier code");
     if (supplierCode !== null && supplierCode.length > MAX_SUPPLIER_CODE) {
       reader.problem(row.line, `Supplier code is longer than ${MAX_SUPPLIER_CODE} characters.`);
@@ -416,7 +511,7 @@ function readVariants(
   const reader = new Reader(VARIANTS, problems);
   const levels: StockyLevels[] = [];
   const averageCosts: StockyAverageCost[] = [];
-  for (const row of rowsOf(VARIANTS, text, [
+  for (const row of rowsOf(VARIANTS, text, problems, [
     "Variant Shopify ID", "Minimum stock", "Shelf limit", "Manual reorder point", "Lead time",
   ], ["Average cost"])) {
     const changes = levelsSet({
@@ -439,7 +534,7 @@ function readVariants(
 function readLocationLevels(text: string, problems: StockyProblem[]): StockyLocationLevels[] {
   const reader = new Reader(LOCATION_LEVELS, problems);
   const levels: StockyLocationLevels[] = [];
-  for (const row of rowsOf(LOCATION_LEVELS, text, [
+  for (const row of rowsOf(LOCATION_LEVELS, text, problems, [
     "Location Shopify ID", "Variant Shopify ID", "Minimum stock", "Maximum stock",
   ])) {
     const changes = levelsSet({
@@ -459,9 +554,12 @@ function readLocationLevels(text: string, problems: StockyProblem[]): StockyLoca
 const LINE_STATUSES: readonly StockyLineStatus[] = ["delivered", "not delivered", "rejected"];
 
 function readPurchaseOrderLine(reader: Reader, row: Row): StockyPurchaseOrderLine | null {
-  const status = row.get("Status") as StockyLineStatus;
+  const status = row.get("Status").toLowerCase() as StockyLineStatus;
   if (!LINE_STATUSES.includes(status)) {
-    return reader.problem(row.line, `Status "${row.get("Status")}" is not one this app knows.`);
+    return reader.problem(
+      row.line,
+      `Purchase order ${purchaseOrderNumber(row)}: a line was left out because this app does not know its status "${row.get("Status")}".`,
+    );
   }
   const orderedQty = reader.quantity(row, "Quantity ordered", 0, MAX_QUANTITY);
   if (orderedQty && row.get("Variant Shopify ID") === "") {
@@ -477,6 +575,14 @@ function readPurchaseOrderLine(reader: Reader, row: Row): StockyPurchaseOrderLin
     orderedQty,
     reader.quantity(row, "Expected quantity", 0, MAX_QUANTITY) ?? orderedQty,
   );
+  // Stocky's own exports leave this empty or 0 on a line still to come.
+  const delivered = Number(row.get("Quantity delivered"));
+  if (status === "not delivered" && delivered > 0) {
+    reader.problem(
+      row.line,
+      `Purchase order ${purchaseOrderNumber(row)}: Stocky says ${delivered} of ${orderedQty} units arrived on a line it calls not delivered. All ${expected} came in as still to come, so check this order.`,
+    );
+  }
   const unitCost = reader.cost(row, "Cost price locked");
   const taxRate = reader.cost(row, "Item tax rate");
   return {
@@ -505,7 +611,7 @@ function purchaseOrderNumber(row: Row): string {
 /**
  * One purchase order per Stocky order ID, from its line rows. An order
  * deleted in Stocky is counted and left out; one with more lines than a ProPo
- * order can have is listed and left out.
+ * order can have, or with none to bring over, is listed and left out.
  */
 function readPurchaseOrders(
   text: string,
@@ -517,7 +623,7 @@ function readPurchaseOrders(
   const orders = new Map<string, StockyPurchaseOrder>();
   const refused = new Set<string>();
   const deleted = new Set<string>();
-  for (const row of rowsOf(PURCHASE_ORDER_ITEMS, text, [
+  for (const row of rowsOf(PURCHASE_ORDER_ITEMS, text, problems, [
     "Purchase order ID", "Purchase order number", "Purchase order override number",
     "Purchase order deleted at", "Purchase order archived", "Purchase order created at",
     "Supplier ID", "Supplier name", "Vendor name",
@@ -527,7 +633,7 @@ function readPurchaseOrders(
     "Purchase order comment", "Variant Shopify ID", "Product title", "Variant title",
     "Variant SKU", "Variant barcode", "Variant supplier code", "Quantity ordered",
     "Expected quantity", "Status", "Received at", "Cost price locked", "Item tax rate", "Notes",
-  ])) {
+  ], ["Quantity delivered"])) {
     const stockyId = row.get("Purchase order ID");
     if (!/^[A-Za-z0-9._-]{1,64}$/.test(stockyId)) {
       reader.problem(row.line, `Purchase order ID "${stockyId.slice(0, 64)}" is not one this app can read.`);
@@ -558,7 +664,14 @@ function readPurchaseOrders(
       );
       return false;
     }
-    return order.lines.length > 0;
+    if (order.lines.length === 0) {
+      reader.problem(
+        order.line,
+        `Purchase order ${order.number} was left out because it has no line with units ordered that this app can read.`,
+      );
+      return false;
+    }
+    return true;
   });
   return { orders: readable, deleted: deleted.size };
 }
@@ -591,6 +704,12 @@ function readPurchaseOrderHeader(
   }
   const local = ownCurrency !== null;
   const orderedAt = reader.moment(row, "Ordered at");
+  if (!orderedAt && row.get("Ordered at") !== "") {
+    reader.problem(
+      row.line,
+      `Purchase order ${number} lost its order date. If none of it has arrived it is added as a draft, which does not count as incoming stock.`,
+    );
+  }
   const issuedOn = reader.date(row, "Purchase order date");
   return {
     stockyId,
@@ -598,7 +717,7 @@ function readPurchaseOrderHeader(
     number,
     supplierStockyId,
     vendorName,
-    archived: row.get("Purchase order archived").toLowerCase() === "true",
+    archived: reader.flag(row, "Purchase order archived"),
     createdAt:
       reader.moment(row, "Purchase order created at") ??
       orderedAt ??
@@ -642,6 +761,25 @@ function readManifest(text: string | undefined): string | null {
 }
 
 /**
+ * A file's text. Spreadsheets save CSV files in older encodings too, whose
+ * accented letters would end up as question marks in names and notes.
+ */
+function decoded(file: string, bytes: Buffer): string {
+  let text: string | null;
+  try {
+    text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  } catch {
+    text = null;
+  }
+  if (text === null || text.includes("\u0000")) {
+    throw new StockyExportError(
+      `Some letters in ${file} can't be read. Upload the export as Stocky sent it, or save the file as CSV UTF-8.`,
+    );
+  }
+  return text;
+}
+
+/**
  * The purchase orders, when the export has them. They are history, so a file
  * this app cannot take (too large, say) is listed and the rest of the export
  * is still imported.
@@ -655,8 +793,8 @@ function readPurchaseOrdersFile(
     const file = readZipEntries(zip, new Set([PURCHASE_ORDER_ITEMS]), {
       maxEntries: MAX_ENTRIES,
       maxEntryBytes: MAX_PURCHASE_ORDER_BYTES,
-    }).get(PURCHASE_ORDER_ITEMS);
-    if (file) return readPurchaseOrders(file.toString("utf8"), suppliers, problems);
+    }, MANIFEST).get(PURCHASE_ORDER_ITEMS);
+    if (file) return readPurchaseOrders(decoded(PURCHASE_ORDER_ITEMS, file), suppliers, problems);
   } catch (error) {
     if (!(error instanceof ZipReadError) && !(error instanceof StockyExportError)) throw error;
     problems.push({
@@ -676,12 +814,16 @@ export function readStockyExport(zip: Buffer): StockyExport {
       zip,
       new Set([MANIFEST, SUPPLIERS, SUPPLIER_PRODUCTS, VARIANTS, LOCATION_LEVELS]),
       { maxEntries: MAX_ENTRIES, maxEntryBytes: MAX_ENTRY_BYTES },
+      MANIFEST,
     );
   } catch (error) {
     if (error instanceof ZipReadError) throw new StockyExportError(error.message);
     throw error;
   }
-  const text = (name: string): string | undefined => files.get(name)?.toString("utf8");
+  const text = (name: string): string | undefined => {
+    const file = files.get(name);
+    return file && decoded(name, file);
+  };
   const generatedAt = readManifest(text(MANIFEST));
   for (const name of [SUPPLIERS, SUPPLIER_PRODUCTS, VARIANTS]) {
     if (!files.has(name)) {

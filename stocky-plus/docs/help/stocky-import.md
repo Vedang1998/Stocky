@@ -6,13 +6,17 @@ If you used Stocky, you can bring your suppliers, the products they sell you and
 
 ## What you need
 
-The data export Stocky emailed you: a ZIP file. Upload the ZIP as it is; do not unzip it.
+The data export Stocky emailed you: a ZIP file. Upload the ZIP as it is. If your computer unpacked it by itself, zip the folder again without changing the files.
 
 ## Import
 
 1. Open **Suppliers** and click **Import from Stocky**.
 2. Choose the ZIP file and click **Check file**. This reads the file and shows what would be imported. It changes nothing.
 3. Check the summary under **What the import will do**, then click **Import**.
+
+Just installed ProPo? **Import** is available once ProPo has read your products and locations from Shopify, so that nothing in your file is left out. The page says when it is still waiting. If that sync stopped, choose **Sync catalog** on Home.
+
+If ProPo asks **This export may be from another store**, it knows none of the products in the file. Choose this store's export, or wait until ProPo has read your products from Shopify.
 
 Nothing is written to Shopify. Importing the same file again adds nothing new.
 
@@ -38,4 +42,8 @@ Free migration help is available. Just reach out: `OWNER TO CONFIRM: support@pro
 
 ## Limits
 
-The ZIP can be up to 50 MB, with up to 1,000 suppliers and 100,000 supplier products.
+The ZIP can be up to 25 MB, with up to 1,000 suppliers, 100,000 supplier products and 60,000 purchase order lines.
+
+Press **Import** once. A long purchase order history is added in parts of up to 1,000 orders, with a short wait in between. ProPo goes on by itself and shows how many orders are in. Keep the page open until it says **Import finished**. A large export can take several minutes.
+
+If you close the page, open **Import from Stocky** again to see where the import stands: still running, finished, or stopped, with how many purchase orders are missing. If it stopped, press **Go on**, or choose the same file and press **Import**: only what is missing is added, and nothing twice.
