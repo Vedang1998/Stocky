@@ -42,6 +42,7 @@ import {
   type FairClaimJobClass,
   type FairClaimSchedulerShop,
 } from "./fair-claim-query.server";
+import { WEBHOOK_WORKER_CONCURRENCY } from "../jobs/worker-concurrency";
 import type { Queue } from "bullmq";
 
 export const DEFAULT_DISPATCH_BATCH_SIZE = 50;
@@ -58,6 +59,16 @@ export const DEFAULT_MAX_PER_SHOP = 2;
  * turn. The queue holds just enough to keep the workers busy between passes.
  */
 export const WEBHOOK_QUEUE_WINDOW = DEFAULT_DISPATCH_BATCH_SIZE;
+/**
+ * Webhooks that shops in trouble may have in the queue and in work, each shop
+ * and all of them together. When Shopify does not answer for a shop, each of
+ * its webhooks holds a worker until the request ends. Two workers stay free
+ * for the other shops.
+ */
+export const MAX_ACTIVE_PER_SHOP_IN_TROUBLE = 2;
+export const MAX_ACTIVE_IN_TROUBLE = WEBHOOK_WORKER_CONCURRENCY - 2;
+/** A webhook takes well under a second, unless it is waiting for Shopify. */
+export const SLOW_WEBHOOK_MS = 5_000;
 /** Age after which ENQUEUED without unfinished attempt is considered stranded. */
 export const DEFAULT_STRANDED_ENQUEUED_MS = 5 * 60_000;
 
@@ -182,6 +193,52 @@ type ClaimLimits = {
 };
 
 /**
+ * The shops in trouble, among these and those with a webhook in the queue or in
+ * work: a webhook of theirs failed and waits for its next try, or has been in
+ * work for long. With each comes how many it has in the queue and in work.
+ */
+async function findShopsInTrouble(
+  tx: Prisma.TransactionClient,
+  shopIds: string[],
+  now: Date,
+): Promise<Map<string, number>> {
+  const rows = await tx.$queryRaw<Array<{ shopId: string; active: number }>>`
+    WITH active AS (
+      SELECT "shopId", COUNT(*)::int AS count
+      FROM "DurableJob"
+      WHERE state IN ('DISPATCH_LEASED', 'ENQUEUED', 'RUNNING')
+        AND "jobType" LIKE 'webhook:%'
+      GROUP BY "shopId"
+    )
+    SELECT s.id AS "shopId", COALESCE(active.count, 0) AS active
+    FROM (
+      SELECT unnest(${shopIds}::text[]) AS id
+      UNION
+      SELECT "shopId" FROM active
+    ) s
+    LEFT JOIN active ON active."shopId" = s.id
+    WHERE EXISTS (
+      SELECT 1
+      FROM "DurableJob" j
+      WHERE j."shopId" = s.id
+        AND j.state = 'RETRY_WAIT'
+        AND j."jobType" LIKE 'webhook:%'
+        AND j."failureCode" = 'processor_error'
+    ) OR EXISTS (
+      SELECT 1
+      FROM "DurableJob" j
+      INNER JOIN "JobAttempt" a
+        ON a."durableJobId" = j.id AND a."finishedAt" IS NULL
+      WHERE j."shopId" = s.id
+        AND j.state = 'RUNNING'
+        AND j."jobType" LIKE 'webhook:%'
+        AND a."startedAt" < ${new Date(now.getTime() - SLOW_WEBHOOK_MS)}
+    )
+  `;
+  return new Map(rows.map(({ shopId, active }) => [shopId, active]));
+}
+
+/**
  * Fair claim (D-050 split protocol, READ COMMITTED):
  *   A. Lock due DispatchReadyShop rows (scheduler) — no reconcile.
  *   B. Lock PENDING/RETRY_WAIT candidates for those shops. Webhooks and the
@@ -204,10 +261,11 @@ async function claimBatchFair(
   workerId: string,
   now: Date,
   limits: ClaimLimits,
-): Promise<ClaimedJobRow[]> {
+): Promise<{ claimed: ClaimedJobRow[]; webhooksHeldBack: boolean }> {
   const leaseExpiresAt = new Date(now.getTime() + leaseMs);
 
   let { webhookRoom } = limits;
+  let webhooksHeldBack = false;
 
   return prisma.$transaction(async (tx) => {
     const claimed: ClaimedJobRow[] = [];
@@ -235,15 +293,16 @@ async function claimBatchFair(
         jobClass: FairClaimJobClass,
         limit: number,
         maxPerShop: number,
+        fromShops = shops,
       ) =>
-        limit <= 0
-          ? Promise.resolve([])
+        limit <= 0 || fromShops.length === 0
+          ? Promise.resolve<ClaimedJobRow[]>([])
           : tx.$queryRaw<ClaimedJobRow[]>(
               buildFairClaimJobCandidateSql({
                 now,
                 batchSize: limit,
                 maxPerShop,
-                shops,
+                shops: fromShops,
                 jobClass,
               }),
             );
@@ -252,15 +311,32 @@ async function claimBatchFair(
         remaining,
         limits.maxOthersPerShop,
       );
+      const shopIds = shops.map((shop) => shop.shopId);
+      const inTrouble = await findShopsInTrouble(tx, shopIds, now);
+      if (shopIds.some((id) => inTrouble.has(id))) webhooksHeldBack = true;
+      let troubleRoom = MAX_ACTIVE_IN_TROUBLE;
+      for (const active of inTrouble.values()) troubleRoom -= active;
+      const webhookLimit = Math.min(remaining - others.length, webhookRoom);
       const webhooks = await claimCandidates(
         "webhook",
-        Math.min(remaining - others.length, webhookRoom),
-        limits.maxWebhooksPerShop,
+        Math.min(webhookLimit, troubleRoom),
+        1,
+        shops.filter(({ shopId }) => {
+          const active = inTrouble.get(shopId);
+          return active !== undefined && active < MAX_ACTIVE_PER_SHOP_IN_TROUBLE;
+        }),
+      );
+      webhooks.push(
+        ...(await claimCandidates(
+          "webhook",
+          webhookLimit - webhooks.length,
+          limits.maxWebhooksPerShop,
+          shops.filter(({ shopId }) => !inTrouble.has(shopId)),
+        )),
       );
       webhookRoom -= webhooks.length;
       const rows = [...others, ...webhooks];
 
-      const shopIds = shops.map((shop) => shop.shopId);
       const servedShopIds = new Set<string>();
       for (const row of rows) {
         if (claimedIds.has(row.id)) continue;
@@ -294,7 +370,7 @@ async function claimBatchFair(
       passedOverShopIds.push(...shopIds.filter((id) => !servedShopIds.has(id)));
     }
 
-    return claimed;
+    return { claimed, webhooksHeldBack };
   });
 }
 
@@ -1412,6 +1488,8 @@ export type DispatchPendingJobsResult = {
   workerId: string;
   /** The queue had no room for webhooks, so some may still be waiting. */
   webhookQueueFull: boolean;
+  /** A shop in trouble gets only a few places, so some may still be waiting. */
+  webhooksHeldBack: boolean;
 };
 
 /**
@@ -1433,7 +1511,7 @@ export async function dispatchPendingJobs(options?: {
 
   const recoveredLeases = await recoverExpiredDispatchLeases(prisma, now);
   const webhookRoom = await readWebhookQueueRoom();
-  const claimed = await claimBatchFair(
+  const { claimed, webhooksHeldBack } = await claimBatchFair(
     prisma,
     batchSize,
     leaseMs,
@@ -1557,6 +1635,7 @@ export async function dispatchPendingJobs(options?: {
     shopDisabled,
     workerId,
     webhookQueueFull: webhookRoom === 0,
+    webhooksHeldBack,
   };
 }
 

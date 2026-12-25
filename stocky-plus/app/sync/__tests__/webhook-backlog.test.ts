@@ -3,7 +3,7 @@
  * minutes, must not hold up other stores, and must still get its sync.
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { PrismaClient } from "@prisma/client";
+import { PrismaClient, type Prisma } from "@prisma/client";
 import {
   CRON_QUEUE,
   getCronQueue,
@@ -12,6 +12,9 @@ import {
 import { resetTenantJobEnvelopeSecretCache } from "../../tenant/job-envelope.server";
 import { resetControlPlanePrismaForTests } from "../control-plane-db.server";
 import {
+  MAX_ACTIVE_IN_TROUBLE,
+  MAX_ACTIVE_PER_SHOP_IN_TROUBLE,
+  SLOW_WEBHOOK_MS,
   WEBHOOK_QUEUE_WINDOW,
   dispatchPendingJobs,
 } from "../dispatcher.server";
@@ -70,6 +73,7 @@ describe("a backlog of webhooks (issue 363)", () => {
     jobType: string,
     count: number,
     ageMs = 60_000,
+    fields: Partial<Prisma.DurableJobCreateManyInput> = {},
   ) {
     const start = Date.now() - ageMs;
     await prisma.durableJob.createMany({
@@ -93,6 +97,7 @@ describe("a backlog of webhooks (issue 363)", () => {
           executionStrategy: "ATOMIC_APPLICATION_RECEIPT" as const,
           nextEligibleAt: at,
           createdAt: at,
+          ...fields,
         };
       }),
     });
@@ -221,6 +226,145 @@ describe("a backlog of webhooks (issue 363)", () => {
     await dispatchPendingJobs();
 
     expect(await enqueued(shopId, "webhook:bulk_operations/finish")).toBe(1);
+  });
+
+  describe("a store that Shopify does not answer (issue 545)", () => {
+    const TOPIC = "webhook:products/update";
+
+    const FAILED = {
+      state: "RETRY_WAIT",
+      attemptCount: 1,
+      failureCode: "processor_error",
+    } as const;
+
+    /** Workers have had these webhooks of the store in work since `ageMs` ago. */
+    async function addInWork(shopId: string, count: number, ageMs: number) {
+      const work = {
+        startedAt: new Date(Date.now() - ageMs),
+        leaseExpiresAt: new Date(Date.now() + 60_000),
+      };
+      await addJobs(shopId, "webhook:orders/create", count, ageMs, {
+        state: "RUNNING",
+        attemptCount: 1,
+        ...work,
+      });
+      const jobs = await prisma.durableJob.findMany({
+        where: { shopId, state: "RUNNING" },
+        select: { id: true },
+      });
+      await prisma.jobAttempt.createMany({
+        data: jobs.map(({ id }) => ({
+          shopId,
+          durableJobId: id,
+          attemptNumber: 1,
+          workerId: "test",
+          ...work,
+        })),
+      });
+    }
+
+    async function finishWork(shopId: string) {
+      await prisma.jobAttempt.updateMany({
+        where: { shopId },
+        data: { finishedAt: new Date(), outcome: "SUCCEEDED" },
+      });
+      await prisma.durableJob.updateMany({
+        where: { shopId, state: "ENQUEUED" },
+        data: { state: "RUNNING" },
+      });
+      await prisma.durableJob.updateMany({
+        where: { shopId, state: "RUNNING" },
+        data: { state: "SUCCEEDED", completedAt: new Date() },
+      });
+    }
+
+    it("gives the store nothing more, and the other stores everything", async () => {
+      const silent = await createShop("silent");
+      await addInWork(silent, MAX_ACTIVE_PER_SHOP_IN_TROUBLE, 2 * SLOW_WEBHOOK_MS);
+      await addJobs(silent, TOPIC, 20);
+      await addJobs(silent, "catalog-sync", 1);
+      const healthy = await createShop("healthy");
+      await addJobs(healthy, TOPIC, 20, 1_000);
+
+      const pass = await dispatchPendingJobs();
+
+      expect(await enqueued(silent, TOPIC)).toBe(0);
+      expect(await enqueued(silent, "catalog-sync")).toBe(1);
+      expect(await enqueued(healthy, TOPIC)).toBe(20);
+      expect(pass.webhooksHeldBack).toBe(true);
+    });
+
+    it("gives the store all places again once its webhooks are done", async () => {
+      const silent = await createShop("silent");
+      await addInWork(silent, MAX_ACTIVE_PER_SHOP_IN_TROUBLE, 2 * SLOW_WEBHOOK_MS);
+      await addJobs(silent, TOPIC, 20);
+      await dispatchPendingJobs();
+      expect(await enqueued(silent, TOPIC)).toBe(0);
+
+      await finishWork(silent);
+
+      expect(await dispatchPendingJobs()).toMatchObject({
+        enqueued: 20,
+        webhooksHeldBack: false,
+      });
+    });
+
+    it("does not hold back a store whose webhooks have only just started", async () => {
+      const busy = await createShop("busy");
+      await addInWork(busy, 5, 0);
+      await addJobs(busy, TOPIC, 20);
+
+      expect((await dispatchPendingJobs()).enqueued).toBe(20);
+    });
+
+    it("tries a store with a failed webhook two at a time until none is left", async () => {
+      const failing = await createShop("failing");
+      await addJobs(failing, TOPIC, 6, 60_000, FAILED);
+
+      for (let pass = 0; pass < 4; pass++) await dispatchPendingJobs();
+      expect(await enqueued(failing, TOPIC)).toBe(
+        MAX_ACTIVE_PER_SHOP_IN_TROUBLE,
+      );
+
+      for (let pass = 0; pass < 4; pass++) {
+        await finishWork(failing);
+        await dispatchPendingJobs();
+      }
+      expect(
+        await prisma.durableJob.count({
+          where: { shopId: failing, state: "RETRY_WAIT" },
+        }),
+      ).toBe(0);
+    });
+
+    it("keeps places free for the others when many stores are in trouble, and lets those take turns", async () => {
+      const silent: string[] = [];
+      for (const name of ["a", "b", "c", "d"]) {
+        const shopId = await createShop(name);
+        await addJobs(shopId, TOPIC, 10, 60_000, FAILED);
+        silent.push(shopId);
+      }
+      const healthy = await createShop("healthy");
+      await addJobs(healthy, TOPIC, 5, 1_000);
+      const inQueue = () =>
+        prisma.durableJob.count({
+          where: { shopId: { in: silent }, state: "ENQUEUED" },
+        });
+
+      for (let pass = 0; pass < 3; pass++) await dispatchPendingJobs();
+      expect(await inQueue()).toBe(MAX_ACTIVE_IN_TROUBLE);
+      expect(await enqueued(healthy, TOPIC)).toBe(5);
+
+      const served = new Set<string>();
+      for (let pass = 0; pass < 4; pass++) {
+        for (const shopId of silent) {
+          if (await enqueued(shopId, TOPIC)) served.add(shopId);
+          await finishWork(shopId);
+        }
+        await dispatchPendingJobs();
+      }
+      expect(served.size).toBe(silent.length);
+    });
   });
 
   it("finds the next jobs of a store without reading its whole backlog", async () => {

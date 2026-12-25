@@ -5,6 +5,7 @@
  * reach the Shopify Admin client from this module.
  */
 
+import { withReadTimeout } from "../../admin-read-timeout";
 import { assertCanonicalReadDocument } from "./safety/graphql-ast";
 import { OrderFactReadWalkError } from "./errors";
 import type {
@@ -60,6 +61,7 @@ export async function executeAdminReadQuery<T>(
   options?: { allowFieldErrors?: boolean },
 ): Promise<AdminGraphQLResponse<T>> {
   assertCanonicalReadDocument(document);
+  admin = withReadTimeout(admin);
 
   for (let attempt = 0; attempt < MAX_RETRIES; attempt++) {
     const response = await admin.graphql(document, { variables });
