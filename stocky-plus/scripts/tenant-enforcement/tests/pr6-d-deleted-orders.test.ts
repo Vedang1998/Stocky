@@ -41,9 +41,11 @@ beforeEach(async () => {
     data: { createdAt: INSTALLED, reinstalledAt: null },
   });
   await prisma.syncCursor.deleteMany({ where: { shopId } });
-  await prisma.$executeRawUnsafe(
-    `UPDATE "ShopifyOrderFact" SET "processedAt" = '2001-01-01' WHERE "shopId" = $1`,
+  // Orders of the test before are out of every stretch that is checked.
+  await queryForShop(
     shopId,
+    `UPDATE "ShopifyOrderFact" SET "processedAt" = '2001-01-01T00:00:00Z' RETURNING "id"`,
+    [],
   );
 });
 

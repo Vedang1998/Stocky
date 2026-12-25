@@ -34,7 +34,7 @@ const STRETCH_MS = 30 * DAY_MS;
 /** A stretch with this many stored orders is listed, a larger one is halved. */
 const LIST_AT_MOST = 200;
 /** Orders read by id in one run; the next night goes on with the rest. */
-export const DELETED_ORDER_READS_PER_RUN = 500;
+const READS_PER_RUN = 500;
 
 type Stretch = { start: Date; end: Date };
 
@@ -65,11 +65,10 @@ export async function removeOrdersDeletedInShopify(input: {
   shopId: string;
   durableJobId: string;
   correlationId: string;
-  now?: Date;
   requestedCanonicalIdentitiesPerTransaction?: number;
   configuredWorstCaseConcurrentCanonicalTransactions?: number;
-}): Promise<{ read: number }> {
-  const now = input.now ?? new Date();
+}): Promise<void> {
+  const now = new Date();
   const storedOrders = (stretch: Stretch) =>
     input.db.$transaction((tx) =>
       queryRows<{ shopifyGid: string }>(asApplyDb(tx))`
@@ -140,7 +139,7 @@ export async function removeOrdersDeletedInShopify(input: {
     const listed = await listedIds(query);
     for (const { shopifyGid } of await storedOrders(stretch)) {
       if (listed.has(shopifyGid)) continue;
-      if (read >= DELETED_ORDER_READS_PER_RUN) return { read };
+      if (read >= READS_PER_RUN) return;
       read += 1;
       try {
         await applyNominatedOrderGid({
@@ -169,5 +168,4 @@ export async function removeOrdersDeletedInShopify(input: {
       }
     }
   }
-  return { read };
 }
