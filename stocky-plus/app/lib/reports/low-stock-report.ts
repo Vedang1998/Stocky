@@ -338,6 +338,13 @@ function facetsFor(view: LowStockView): ReportFacet<LowStockRow>[] {
   return view === "products" ? [vendor] : [];
 }
 
+const NO_WORKSHEET_TILES = [
+  "Variants low or out",
+  "Out of stock",
+  "Suggested order units",
+  "Lost revenue per day",
+].map((label) => ({ label, value: "—" }));
+
 function noticesFor(input: LowStockInput): ReportNotice[] {
   const { worksheet } = input.lowStock;
   if (!worksheet) {
@@ -427,6 +434,9 @@ export function buildLowStockReport(
           ? ["product", "vendor"]
           : ["vendor"],
     summarize: (shown) => {
+      // With no worksheet nothing was worked out, so zeros would read as a
+      // good result.
+      if (!input.lowStock.worksheet) return NO_WORKSHEET_TILES;
       const variants = shown.reduce((t, r) => t + r.variants, 0);
       const out = shown.reduce((t, r) => t + r.outOfStock, 0);
       const suggested = shown.reduce((t, r) => t + (r.suggested ?? 0), 0);

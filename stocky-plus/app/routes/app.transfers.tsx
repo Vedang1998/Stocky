@@ -233,7 +233,10 @@ export default function Transfers() {
             page === 1 && view === "open" ? (
               <EmptyState
                 heading="No transfers in progress"
-                primary={{ label: "New transfer", href: "#new-transfer" }}
+                primary={{
+                  label: "Create a transfer",
+                  href: "#new-transfer",
+                }}
               >
                 Move stock between your locations. A transfer is a draft until
                 you ship it.
