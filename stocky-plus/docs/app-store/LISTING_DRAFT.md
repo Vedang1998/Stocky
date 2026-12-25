@@ -112,7 +112,7 @@ Imports your Stocky export: suppliers, levels, costs and purchase orders
 
 Pricing appears here only [4.2.3]. It must list every option, including trial length and how charges work [4.2.1]. Billing is Shopify App Pricing [1.2.1]: plans are set up in the Partner Dashboard and Shopify hosts the plan selection page. Plan prices are set in USD; Shopify converts for merchants billed in a local currency.
 
-The prices and limits below are the ones the app shows and enforces (`app/billing/plans.ts`). `OWNER TO CONFIRM:` the three plans in the Partner Dashboard match them. Marking them "Free for partners and developers" is optional and not needed for the review (`REVIEWER_TEST_INSTRUCTIONS.md`, Part A, item 3).
+The prices and limits below are the ones the app shows and enforces (`app/billing/plans.ts`). `OWNER TO CONFIRM:` the three plans in the Partner Dashboard match them. They carry the mark "Free for partners and developers" since 2026-12-25, which the review does not need (`REVIEWER_TEST_INSTRUCTIONS.md`, Part A, item 3).
 
 Billing method: Recurring charge. Free trial: 14 days. Shopify gives the trial on a store's first plan and counts trial days already used in the last 180 days, including on another ProPo plan or before a reinstall, so say "14-day free trial" and never "on every plan change".
 
@@ -242,7 +242,7 @@ App URLs and the API contact email must not contain "Shopify" or "Example" (subm
 
 Shopify asks for a point-of-sale or mobile screenshot from apps that work there, so number 6 replaces the supplier page of the older plan. Screens 4 and 5 come out if their switches are off in the reviewed build. Check every banner in a shot before capturing.
 
-State on 2026-12-24: 1, 2, 4 and 5 are taken on the test store at 1600 × 900 (launch rehearsal, issue 74). Number 3 waits for PR #419 and number 6 for a phone or tablet with Shopify POS.
+State on 2026-12-24: 1, 2, 4 and 5 are taken on the test store at 1600 × 900 (launch rehearsal, issue 74). Number 3 waits for PR #419 and number 6 for the owner's POS device.
 
 ## 14. Demo screencast: shot list and captions
 
@@ -262,7 +262,7 @@ Nothing is recorded yet. Record it once the launch build is live with the three 
 | A fresh, free development store with no ProPo: two locations, three products with SKU, barcode, tracked stock of 20 at both locations, one vendor | 1 to 3 | The owner creates it in the Partner Dashboard (free) |
 | The test store with ProPo on Growth: realistic daily sales for at least 30 days up to yesterday, two locations, a supplier with a contact email and products with barcodes | 4 to 13 | Already set up; check the sales history first |
 | The sample file https://propohq.com/help/sample-stocky-export.zip | 4 | Online now |
-| A phone or tablet with Shopify POS signed in to the test store, at a location that has an order on its way | 11 | **Needs a POS device.** The owner |
+| A phone or tablet with Shopify POS signed in to the test store, at a location that has an order on its way | 11 | The owner has a POS device and films this shot shortly before Submit |
 | Receiving, stock count and transfer switches on in the recorded build | 7 to 9 | Only once each release gate has passed |
 | 1600 × 900 or 1920 × 1080 browser window, one tab, no bookmarks bar, no account menu or email in view, made-up names only | all | Whoever records |
 
