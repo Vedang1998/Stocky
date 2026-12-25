@@ -189,7 +189,7 @@ export function freshnessNote(
   }
   return dataAsOf
     ? `Includes Shopify changes up to ${formatShopInstant(dataAsOf, timeZone)}.`
-    : "No Shopify data has been synced for this report yet.";
+    : "No data has reached this report yet.";
 }
 
 /**
