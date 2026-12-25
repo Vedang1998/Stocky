@@ -246,6 +246,12 @@ describe("buildLowStockReport: tiles and notices", () => {
     expect(data.notices.map((n) => n.heading)).toEqual([
       "No replenishment worksheet yet",
     ]);
+    expect(data.notices[0]?.link).toEqual({
+      label: "Open Replenishment",
+      href: "/app/replenishment/live",
+    });
+    expect(data.dataAsOf).toBeNull();
+    expect(data.noDataNote).toBe("There is no replenishment worksheet yet.");
   });
 
   it("names the worksheet the figures come from", () => {

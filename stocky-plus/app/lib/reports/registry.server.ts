@@ -36,6 +36,7 @@ import {
   loadFirstStockSnapshotDate,
   loadStockDayTotals,
   loadStockLevelsOn,
+  loadUnitsOnHandOn,
   loadOutOfStockDays,
   loadStockSnapshotDays,
   loadTrackedDayCounts,
@@ -376,16 +377,20 @@ async function orderHistoryOrNull(
  * How current the figures are. Figures kept from an earlier request say when
  * they were worked out, so a merchant never takes them for this moment's.
  */
-function freshnessOf(
-  data: Pick<ReportData<unknown>, "dataAsOf">,
+export function freshnessOf(
+  data: Pick<ReportData<unknown>, "dataAsOf" | "noDataNote">,
   keptFrom: Date | null,
   timeZone: string,
 ): string {
-  if (keptFrom === null) return freshnessNote(data.dataAsOf, timeZone);
+  const note =
+    data.dataAsOf === null && data.noDataNote
+      ? data.noDataNote
+      : freshnessNote(data.dataAsOf, timeZone);
+  if (keptFrom === null) return note;
   const workedOut = `These figures were worked out at ${formatShopInstant(keptFrom, timeZone)} and are kept for ${KEEP_MINUTES} minutes, so paging and sorting a large report stay quick.`;
   return data.dataAsOf === "live"
     ? workedOut
-    : `${freshnessNote(data.dataAsOf, timeZone)} ${workedOut}`;
+    : `${note} ${workedOut}`;
 }
 
 function register<Row>(definition: ReportDefinition<Row>): RegisteredReport {
@@ -685,6 +690,10 @@ const REPORTS: readonly RegisteredReport[] = [
       "Units on hand at the end of each day, from the daily copies the app keeps. Days it did not capture are marked, not shown as zero.",
     group: "Stock",
     usesDateRange: true,
+    empty: {
+      text: "The table fills in from the first day the app saves your stock, after that day ends in your store's time zone.",
+      widenRange: false,
+    },
     options: [],
     load: async (context, request) => {
       const { startLocalDate: start, endLocalDate: end } = request.range;
@@ -711,6 +720,7 @@ const REPORTS: readonly RegisteredReport[] = [
       "Quantities, cost and retail value at the end of the last day of the range, as the app saved them that day.",
     group: "Stock",
     usesDateRange: true,
+    keepWhenSlow: true,
     empty: {
       text: "There is no stock to show for that day. Try another day that has already ended.",
       widenRange: false,
@@ -727,7 +737,7 @@ const REPORTS: readonly RegisteredReport[] = [
       const levels = snapshot ? await loadStockLevelsOn(context.db, date) : [];
       const { directory } = await loadVariantNames(
         context,
-        levels.map((level) => level.variantGid),
+        new Set(levels.map((level) => level.variantGid)),
       );
       return buildStockOnDateReport({
         date,
@@ -1153,6 +1163,7 @@ const REPORTS: readonly RegisteredReport[] = [
     group: "Stock",
     usesDateRange: true,
     usesOrderHistory: true,
+    keepWhenSlow: true,
     defaultRangePreset: "last_90_days",
     options: [],
     load: async (context, request) => {
@@ -1173,9 +1184,9 @@ const REPORTS: readonly RegisteredReport[] = [
       }
       const openDate = snapshots[0]!.localDate;
       const closeDate = snapshots[snapshots.length - 1]!.localDate;
-      const [openLevels, closeLevels, sales] = await Promise.all([
-        loadStockLevelsOn(context.db, openDate),
-        loadStockLevelsOn(context.db, closeDate),
+      const [openUnits, closeUnits, sales] = await Promise.all([
+        loadUnitsOnHandOn(context.db, openDate),
+        loadUnitsOnHandOn(context.db, closeDate),
         loadSales(
           context,
           {
@@ -1195,8 +1206,8 @@ const REPORTS: readonly RegisteredReport[] = [
           openDate,
           closeDate,
           closeCapturedAt: snapshots[snapshots.length - 1]!.capturedAt,
-          openLevels,
-          closeLevels,
+          openUnits,
+          closeUnits,
           sales,
         },
       });

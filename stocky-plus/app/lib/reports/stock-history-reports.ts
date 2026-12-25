@@ -18,7 +18,7 @@ import type {
 import type { StockLocation } from "../analytics/stock-levels.server";
 import { count, money, sumValues, valueOf } from "./stock-reports";
 import { RETENTION_DAYS } from "../stock-history/snapshot-day";
-import type { VariantDirectory } from "./variant-directory";
+import type { VariantDirectory, VariantInfo } from "./variant-directory";
 import type { ReportData, ReportNotice, ReportTile } from "./types";
 
 export const STOCK_HISTORY_METHOD_NOTES = [
@@ -77,10 +77,13 @@ export function buildStockHistoryReport(
   const snapshots = new Map(input.snapshots.map((s) => [s.localDate, s]));
   const totals = new Map(input.totals.map((t) => [t.localDate, t]));
 
-  const rows: StockHistoryDayRow[] = enumerateLocalDates(
-    input.start,
-    input.end,
-  ).map((localDate) => {
+  // Before the first saved day every row would read "Not captured", which
+  // says nothing the notice above does not.
+  const days =
+    input.firstCapturedDate === null
+      ? []
+      : enumerateLocalDates(input.start, input.end);
+  const rows: StockHistoryDayRow[] = days.map((localDate) => {
     const snapshot = snapshots.get(localDate);
     if (!snapshot) {
       return {
@@ -224,18 +227,16 @@ export function buildStockHistoryReport(
     },
     notices,
     dataAsOf: latest,
+    noDataNote: "No stock was saved on the days shown.",
     methodNotes: STOCK_HISTORY_METHOD_NOTES,
   };
 }
 
 // --- Stock on a past date ----------------------------------------------------
 
+/** Kept small: a large shop has a row for each of its hundreds of thousands of levels. */
 export type StockOnDateRow = {
-  variantGid: string;
-  product: string;
-  variant: string;
-  sku: string | null;
-  vendor: string | null;
+  info: VariantInfo;
   locationGid: string;
   location: string;
   available: number | null;
@@ -284,23 +285,46 @@ function notCapturedNotice(input: StockOnDateInput): ReportNotice {
 const costValue = (row: StockOnDateRow) => valueOf(row.onHand, row.unitCost);
 const retailValue = (row: StockOnDateRow) => valueOf(row.onHand, row.price);
 
+/**
+ * The value of all the rows. Units are added up per amount first: many levels
+ * share one, so there is one exact multiplication per amount, not per level.
+ */
+function totalValue(
+  rows: readonly StockOnDateRow[],
+  amountOf: (row: StockOnDateRow) => Decimal | null,
+): Decimal {
+  const units = new Map<Decimal, number>();
+  for (const row of rows) {
+    const amount = amountOf(row);
+    if (!amount) continue;
+    units.set(amount, (units.get(amount) ?? 0) + Math.max(row.onHand ?? 0, 0));
+  }
+  return sumValues([...units].map(([amount, n]) => amount.times(n)));
+}
+
 /** One row per saved variant and location for one past day. */
 export function buildStockOnDateReport(
   input: StockOnDateInput,
 ): ReportData<StockOnDateRow> {
-  const { currencyCode } = input;
+  // The report may be kept, so nothing it returns holds on to the levels.
+  const { currencyCode, date, snapshot } = input;
   const locationNames = new Map(
     input.locations.map((l) => [l.locationGid, l.name]),
   );
+  const infos = new Map<string, VariantInfo>();
 
   const rows: StockOnDateRow[] = [];
   let unknownQuantity = 0;
-  if (input.snapshot) {
+  if (snapshot) {
     for (const level of input.levels) {
       if (level.onHand === null) unknownQuantity += 1;
       // Like the current report's default, rows at exactly zero are left out.
       if (level.onHand === 0) continue;
-      const info = input.directory(level.variantGid);
+      let info = infos.get(level.variantGid);
+      if (!info) {
+        info = input.directory(level.variantGid);
+        infos.set(level.variantGid, info);
+      }
       const unitCost =
         level.unitCost && level.unitCostCurrencyCode === currencyCode
           ? level.unitCost
@@ -308,11 +332,7 @@ export function buildStockOnDateReport(
       const price =
         level.priceCurrencyCode === currencyCode ? level.price : null;
       rows.push({
-        variantGid: info.variantGid,
-        product: info.product,
-        variant: info.variant,
-        sku: info.sku,
-        vendor: info.vendor,
+        info,
         locationGid: level.locationGid,
         location: locationNames.get(level.locationGid) ?? "Unknown location",
         available: level.available,
@@ -324,19 +344,19 @@ export function buildStockOnDateReport(
   }
 
   const notices: ReportNotice[] = [];
-  if (!input.snapshot) notices.push(notCapturedNotice(input));
+  if (!snapshot) notices.push(notCapturedNotice(input));
   else {
-    if (input.snapshot.levelCount === 0) {
+    if (snapshot.levelCount === 0) {
       notices.push({
         tone: "info",
-        heading: `No tracked stock on ${input.date}`,
+        heading: `No tracked stock on ${date}`,
         body: "The day was saved, and no variant had inventory tracking turned on.",
       });
     }
     const uncosted = new Set(
       rows
         .filter((row) => (row.onHand ?? 0) > 0 && row.unitCost === null)
-        .map((row) => row.variantGid),
+        .map((row) => row.info.variantGid),
     ).size;
     if (uncosted > 0) {
       notices.push({
@@ -353,8 +373,8 @@ export function buildStockOnDateReport(
       });
     }
     const zoneNote =
-      input.snapshot.timeZone !== input.timeZone
-        ? ` The store's time zone was ${input.snapshot.timeZone} when this day was saved.`
+      snapshot.timeZone !== input.timeZone
+        ? ` The store's time zone was ${snapshot.timeZone} when this day was saved.`
         : "";
     if (zoneNote) {
       notices.push({
@@ -371,16 +391,21 @@ export function buildStockOnDateReport(
         key: "product",
         label: "Product",
         kind: "text",
-        value: (r) => r.product,
+        value: (r) => r.info.product,
       },
       {
         key: "variant",
         label: "Variant",
         kind: "text",
-        value: (r) => r.variant,
+        value: (r) => r.info.variant,
       },
-      { key: "sku", label: "SKU", kind: "text", value: (r) => r.sku },
-      { key: "vendor", label: "Vendor", kind: "text", value: (r) => r.vendor },
+      { key: "sku", label: "SKU", kind: "text", value: (r) => r.info.sku },
+      {
+        key: "vendor",
+        label: "Vendor",
+        kind: "text",
+        value: (r) => r.info.vendor,
+      },
       {
         key: "location",
         label: "Location",
@@ -435,27 +460,27 @@ export function buildStockOnDateReport(
       },
     ],
     rows,
-    rowKey: (row) => `${row.variantGid}|${row.locationGid}`,
+    rowKey: (row) => `${row.info.variantGid}|${row.locationGid}`,
     defaultSort: { key: "product", direction: "asc" },
     facets: [
       { key: "location", label: "Location", value: (row) => row.location },
-      { key: "vendor", label: "Vendor", value: (row) => row.vendor },
+      { key: "vendor", label: "Vendor", value: (row) => row.info.vendor },
     ],
     searchKeys: ["product", "variant", "sku", "vendor"],
     summarize: (shown): ReportTile[] =>
-      input.snapshot
+      snapshot
         ? [
             {
               label: "Units on hand",
               value: count(
                 shown.reduce((n, r) => n + (r.onHand ?? 0), 0),
               ),
-              detail: input.date,
+              detail: date,
             },
             {
               label: "Cost value",
               value: money(
-                sumValues(shown.map(costValue)),
+                totalValue(shown, (row) => row.unitCost),
                 currencyCode,
               ),
               detail: "Variants without a cost are not included",
@@ -463,18 +488,19 @@ export function buildStockOnDateReport(
             {
               label: "Retail value",
               value: money(
-                sumValues(shown.map(retailValue)),
+                totalValue(shown, (row) => row.price),
                 currencyCode,
               ),
             },
             {
               label: "Variants",
-              value: count(new Set(shown.map((r) => r.variantGid)).size),
+              value: count(new Set(shown.map((r) => r.info.variantGid)).size),
             },
           ]
-        : [{ label: "Day", value: input.date, detail: "Not captured" }],
+        : [{ label: "Day", value: date, detail: "Not captured" }],
     notices,
-    dataAsOf: input.snapshot?.capturedAt ?? null,
+    dataAsOf: snapshot?.capturedAt ?? null,
+    noDataNote: "No stock was saved for that day.",
     methodNotes: [
       ...STOCK_HISTORY_METHOD_NOTES,
       "Cost and price are the values saved with the day, not today's. Rows with exactly zero on hand are not listed.",

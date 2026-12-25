@@ -51,7 +51,15 @@ export function ReportView({ page }: { page: ReportPage }) {
           tone={notice.tone}
           heading={notice.heading}
         >
-          <s-paragraph>{notice.body}</s-paragraph>
+          <s-paragraph>
+            {notice.body}
+            {notice.link && (
+              <>
+                {" "}
+                <s-link href={notice.link.href}>{notice.link.label}</s-link>
+              </>
+            )}
+          </s-paragraph>
         </s-banner>
       ))}
 
