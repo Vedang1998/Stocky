@@ -41,6 +41,13 @@ export const SYNC_SURFACES: readonly SyncSurface[] = [
     notes: "BullMQ delivery for catalog/ABC cron jobs",
   },
   {
+    kind: "queue",
+    id: "queue:stocky-orders",
+    path: "app/lib/order-facts/sync/constants.ts",
+    symbol: "ORDER_FACTS_CRON_QUEUE",
+    notes: "BullMQ delivery for order import, reconcile and history jobs",
+  },
+  {
     kind: "producer",
     id: "producer:webhook-intake",
     path: "app/sync/intake.server.ts",

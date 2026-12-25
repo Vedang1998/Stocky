@@ -13,8 +13,10 @@ import {
   CRON_QUEUE,
   WEBHOOK_QUEUE,
   getCronQueue,
+  getOrderQueue,
   getWebhookQueue,
 } from "../jobs/queue.server";
+import { ORDER_FACTS_CRON_QUEUE } from "../lib/order-facts/sync/constants";
 import { getControlPlanePrisma } from "./control-plane-db.server";
 import { createTenantJobEnvelopeV3 } from "./envelope-v3.server";
 import {
@@ -144,9 +146,12 @@ export function parseQueueJobId(queueJobId: string): {
   return { durableJobId, dispatchSequence };
 }
 
-function resolveQueue(job: ClaimedJobRow): Queue {
-  return job.queueName === WEBHOOK_QUEUE || job.jobType.startsWith("webhook:")
-    ? getWebhookQueue()
+function resolveQueue(job: Pick<ClaimedJobRow, "queueName" | "jobType">): Queue {
+  if (job.queueName === WEBHOOK_QUEUE || job.jobType.startsWith("webhook:")) {
+    return getWebhookQueue();
+  }
+  return job.queueName === ORDER_FACTS_CRON_QUEUE
+    ? getOrderQueue()
     : getCronQueue();
 }
 
@@ -448,7 +453,7 @@ async function addJobToQueue(
     return queue;
   }
 
-  const queue = getCronQueue();
+  const queue = resolveQueue(job);
   await queue.add(
     job.jobType,
     {
@@ -463,7 +468,7 @@ async function addJobToQueue(
       ...DURABLE_DISPATCH_JOB_OPTIONS,
       jobId: dispatch.queueJobId,
       // One worker serves every shop: filling in old orders waits for all
-      // other work. Jobs without a priority run first.
+      // other order work. Jobs without a priority run first.
       ...(job.jobType === "order-facts-history" ? { priority: 1 } : {}),
     },
   );
@@ -1228,11 +1233,7 @@ export async function recoverStrandedEnqueuedJobs(options?: {
         continue;
       }
 
-      const queue =
-        outcome.live.queueName === WEBHOOK_QUEUE ||
-        outcome.live.jobType.startsWith("webhook:")
-          ? getWebhookQueue()
-          : getCronQueue();
+      const queue = resolveQueue(outcome.live);
       const presence = await inspectQueueDispatchPresence(
         queue,
         outcome.activeDispatch.queueJobId,

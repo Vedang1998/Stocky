@@ -6,9 +6,13 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { PrismaClient } from "@prisma/client";
 import {
   CRON_QUEUE,
+  createCronWorker,
+  createOrderWorker,
   getCronQueue,
+  getOrderQueue,
   getWebhookQueue,
 } from "../../jobs/queue.server";
+import { ORDER_FACTS_CRON_QUEUE } from "../../lib/order-facts/sync/constants";
 import { resetTenantJobEnvelopeSecretCache } from "../../tenant/job-envelope.server";
 import { resetControlPlanePrismaForTests } from "../control-plane-db.server";
 import {
@@ -52,7 +56,7 @@ describe("a backlog of webhooks (issue 363)", () => {
   });
 
   async function emptyQueues() {
-    for (const queue of [getWebhookQueue(), getCronQueue()]) {
+    for (const queue of [getWebhookQueue(), getCronQueue(), getOrderQueue()]) {
       await queue.obliterate({ force: true });
     }
   }
@@ -80,10 +84,14 @@ describe("a backlog of webhooks (issue 363)", () => {
           id,
           shopId,
           jobType,
-          source: jobType === "catalog-sync" ? "catalog_sync" : jobType,
+          source: jobType.startsWith("webhook:")
+            ? jobType
+            : jobType.replaceAll("-", "_"),
           queueName: jobType.startsWith("webhook:")
             ? "stocky-webhooks"
-            : CRON_QUEUE,
+            : jobType.startsWith("order-facts-")
+              ? ORDER_FACTS_CRON_QUEUE
+              : CRON_QUEUE,
           payloadSchemaVersion: "v1",
           sanitizedPayload: {},
           payloadDigest: "e".repeat(64),
@@ -260,5 +268,32 @@ describe("a backlog of webhooks (issue 363)", () => {
       );
     expect(Number(read?.[1])).toBe(50);
     expect(plan).not.toContain('Seq Scan on "DurableJob"');
+  });
+
+  it("syncs a store's products while another store's order import runs (#362)", async () => {
+    const importing = await createShop("importing");
+    const installing = await createShop("installing");
+    await addJobs(importing, "order-facts-sync", 1);
+    await dispatchPendingJobs();
+    await addJobs(installing, "catalog-sync", 1);
+    await dispatchPendingJobs();
+
+    let finishImport = () => {};
+    const importRuns = new Promise<void>((resolve) => {
+      finishImport = resolve;
+    });
+    const started: string[] = [];
+    const run = async (job: { name: string }) => {
+      started.push(job.name);
+      if (job.name === "order-facts-sync") await importRuns;
+    };
+    const workers = [createCronWorker(run), createOrderWorker(run)];
+    try {
+      await expect.poll(() => started, { timeout: 5_000 }).toHaveLength(2);
+      expect(started.sort()).toEqual(["catalog-sync", "order-facts-sync"]);
+    } finally {
+      finishImport();
+      await Promise.all(workers.map((worker) => worker.close()));
+    }
   });
 });
