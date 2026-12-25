@@ -8,6 +8,7 @@ import { createElement, type ComponentType } from "react";
 import { describe, expect, it } from "vitest";
 import { INITIAL_DEFAULTS } from "../../lib/replenishment/settings.server";
 import { setupFormFromDefaults } from "../../lib/replenishment/worksheet/settings";
+import { EVERY_DAY_COUNTS_HELP } from "../../lib/replenishment/types";
 import { parseWorksheetView } from "../../lib/replenishment/worksheet/view";
 import type { WorksheetLine } from "../../lib/replenishment/worksheet/store.server";
 import Replenishment from "../../routes/app.replenishment";
@@ -266,6 +267,8 @@ describe("Replenishment forms over the plan's limits (R228-15)", () => {
       'heading="An active ProPo plan is needed to make changes"',
     );
     expect(noPlan).toContain('href="/app/replenishment/w1"');
+    // Said open or locked: what the average does not correct for.
+    for (const page of [open, locked]) expect(page).toContain(EVERY_DAY_COUNTS_HELP);
 
     for (const label of [
       /Generate worksheet/,
@@ -285,6 +288,11 @@ describe("Replenishment forms over the plan's limits (R228-15)", () => {
         ).toBe(1);
       }
     }
+  });
+
+  it("says beside another period that every day of the sales period counts", async () => {
+    const [, RowDetails] = forms[forms.length - 1];
+    expect(await render(false, RowDetails)).toContain(EVERY_DAY_COUNTS_HELP);
   });
 
   it("is read by every Replenishment component that sends a change", () => {

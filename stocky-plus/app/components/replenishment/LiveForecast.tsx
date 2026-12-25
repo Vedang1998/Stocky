@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type RefObject } from "react";
 import { useFetcher, useNavigate } from "react-router";
 import { liveChoiceSearch, type LiveChoice } from "../../lib/replenishment/worksheet/live";
 import { SHOP_SCOPE } from "../../lib/replenishment/scope";
+import { LOCATION_SALES_HELP } from "../../lib/replenishment/types";
 import { useChangesLocked } from "./changes-locked";
 import { DeliveryLocation, OrderResult } from "./OrderPanel";
 import type { WorksheetActionResult } from "./types";
@@ -60,6 +61,7 @@ export function ForecastPicker({
     <s-grid gridTemplateColumns="repeat(auto-fit, minmax(140px, 1fr))" gap="base">
       <s-select
         label="Stock at"
+        details={locations.length > 1 ? LOCATION_SALES_HELP : undefined}
         value={choice.scopeKey}
         onChange={(event) =>
           navigate(liveChoiceHref({ ...choice, scopeKey: event.currentTarget.value }))
