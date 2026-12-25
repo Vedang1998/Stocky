@@ -75,7 +75,7 @@ export function variantDisplayName(snapshot: {
   return variant ? `${product} - ${variant}` : product;
 }
 
-function normaliseVariantTitle(title: string | null | undefined): string | null {
+export function normaliseVariantTitle(title: string | null | undefined): string | null {
   const trimmed = title?.trim();
   return !trimmed || trimmed === DEFAULT_VARIANT_TITLE ? null : trimmed;
 }
