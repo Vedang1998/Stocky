@@ -13,6 +13,10 @@ import type { Prisma, PrismaClient } from "@prisma/client";
 import { loadCatalogVariants } from "../../../lib/analytics/catalog.server";
 import { loadSalesHistory } from "../../../lib/analytics/sales-history.server";
 import {
+  loadStockLevelsOn,
+  loadUnitsOnHandOn,
+} from "../../../lib/analytics/stock-history.server";
+import {
   loadLastOrderedAt,
   loadStockLevels,
   loadStockTotals,
@@ -176,6 +180,44 @@ async function seedStore(store: Store): Promise<void> {
        FROM sold_line`,
       [shopId, sold],
     );
+    await client.query("ANALYZE");
+  });
+}
+
+/**
+ * Two saved days for a shop of `seedStore`: a full copy of its levels on
+ * 8 November, and on the 9th only the levels that changed, one in three.
+ */
+async function seedStockHistory(store: Store): Promise<void> {
+  const { shopId, variants, locations, onHand } = store;
+  await withMigrationPg(async (client) => {
+    await client.query("SET synchronous_commit = off");
+    await client.query("SET session_replication_role = replica");
+    for (const [day, base, every] of [
+      ["2026-11-08", null, 1],
+      ["2026-11-09", "2026-11-08", 3],
+    ] as const) {
+      const { rowCount } = await client.query(
+        `INSERT INTO "DailyStockLevel"
+           (id, "shopId", "localDate", "variantGid", "locationGid",
+            "availableQuantity", "onHandQuantity", "unitCostAmount",
+            "unitCostCurrencyCode", "priceAmount", "priceCurrencyCode")
+         SELECT $1 || '-h-' || $2 || '-' || n || '-' || l, $1, $2,
+                'gid://shopify/ProductVariant/' || n, 'gid://shopify/Location/' || l,
+                $5::int, $5::int, 4 + n % 40, 'USD', 10 + n % 90, 'USD'
+         FROM generate_series(1, $3::int) n, generate_series(1, $4::int) l
+         WHERE (n + l) % $6::int = 0`,
+        [shopId, day, variants, locations, onHand, every],
+      );
+      await client.query(
+        `INSERT INTO "DailyStockSnapshot"
+           (id, "shopId", "localDate", "timeZone", "dayEndedAt", "capturedAt",
+            "baseLocalDate", "levelCount", "rowCount")
+         SELECT $1 || '-d-' || $2::text, $1, $2, $3, $2::date + interval '29 hours',
+                $2::date + interval '29 hours 5 minutes', $4, $5::int, $6::int`,
+        [shopId, day, TIME_ZONE, base, variants * locations, rowCount],
+      );
+    }
     await client.query("ANALYZE");
   });
 }
@@ -364,6 +406,88 @@ describe("whole-shop report reads", () => {
       ]);
     });
 
+    it("puts a past day together from this shop's own saved levels", async () => {
+      /** [variant, location, on hand, cost, still listed] */
+      type Saved = [number, number, number | null, string | null, boolean?];
+      const save = async (
+        shopId: string,
+        localDate: string,
+        baseLocalDate: string | null,
+        saved: Saved[],
+      ) => {
+        await migrationPrisma.dailyStockSnapshot.create({
+          data: {
+            shopId,
+            localDate,
+            baseLocalDate,
+            timeZone: TIME_ZONE,
+            dayEndedAt: new Date(`${localDate}T12:00:00Z`),
+            capturedAt: new Date(`${localDate}T12:05:00Z`),
+            levelCount: saved.length,
+            rowCount: saved.length,
+          },
+        });
+        await migrationPrisma.dailyStockLevel.createMany({
+          data: saved.map(([n, l, onHand, cost, listed = true]) => ({
+            shopId,
+            localDate,
+            variantGid: variant(n),
+            locationGid: location(l),
+            availableQuantity: onHand,
+            onHandQuantity: onHand,
+            unitCostAmount: cost,
+            unitCostCurrencyCode: cost && "USD",
+            priceAmount: "10",
+            priceCurrencyCode: "USD",
+            listed,
+          })),
+        });
+      };
+      await save(shopAId, "2026-11-06", null, [
+        [1, 1, 5, "4.5"],
+        [1, 2, -3, "4.5"],
+        [2, 1, null, null],
+        [2, 2, 4, "6"],
+        [3, 1, null, "6"],
+        [4, 1, 6, "6"],
+      ]);
+      await save(shopAId, "2026-11-07", "2026-11-06", [
+        [1, 1, 8, "4.75"],
+        [2, 2, null, "6"],
+        [4, 1, 6, "6", false],
+      ]);
+      // The other shop: the same ids and days, a newer day, and one more variant.
+      const other: Saved[] = [1, 2, 3, 4, 5].map((n) => [n, 1, 700, "90"]);
+      for (const day of ["2026-11-06", "2026-11-07", "2026-11-08"]) {
+        await save(shopBId, day, null, other);
+      }
+
+      const unitsOn = (day: string) => readBothWays((db) => loadUnitsOnHandOn(db, day));
+      // Added up over the locations; one Shopify had not reported is left out.
+      expect(await unitsOn("2026-11-06")).toEqual(
+        new Map([
+          [variant(1), 2],
+          [variant(2), 4],
+          [variant(4), 6],
+        ]),
+      );
+      // Its changes on top of the day before; variant 4 was no longer listed.
+      expect(await unitsOn("2026-11-07")).toEqual(new Map([[variant(1), 5]]));
+      expect((await unitsOn("2026-11-08")).size).toBe(0);
+
+      const levels = await readBothWays((db) => loadStockLevelsOn(db, "2026-11-07"));
+      expect(
+        levels.map((l) => [l.variantGid, l.locationGid, l.onHand, l.unitCost?.toNumber()]),
+      ).toEqual([
+        [variant(1), location(1), 8, 4.75],
+        [variant(1), location(2), -3, 4.5],
+        [variant(2), location(1), null, undefined],
+        [variant(2), location(2), null, 6],
+        [variant(3), location(1), null, 6],
+      ]);
+      expect(await readBothWays((db) => loadStockLevelsOn(db, "2026-11-08"))).toEqual([]);
+    });
+
     it("reads only this shop's orders, lines and sales, whatever the page size", async () => {
       const history = await readBothWays((db) => loadSalesHistory(db, RANGE));
       expect(history.events.map((event) => event.units)).toEqual([2, 2, 2, 2]);
@@ -537,6 +661,8 @@ describe("whole-shop report reads", () => {
     const SHOP_DOMAIN = "report-reads-large.myshopify.com";
     /** Three times what the slowest report needs, so a slow runner still passes. */
     const MAX_SECONDS = 10;
+    /** The same for a past day, which reads its full copy and the changes since. */
+    const MAX_SECONDS_PAST_DAY = 20;
     const MAX_HEAP_GROWTH_MB = 900;
     let db: TenantDb;
 
@@ -549,7 +675,7 @@ describe("whole-shop report reads", () => {
           createdAt: new Date("2026-08-01T00:00:00Z"),
         },
       });
-      await seedStore({
+      const store = {
         shopId: shop.id,
         variants: VARIANTS,
         locations: LOCATIONS,
@@ -557,7 +683,9 @@ describe("whole-shop report reads", () => {
         linesPerOrder: 3,
         onHand: 6,
         sold: 2,
-      });
+      };
+      await seedStore(store);
+      await seedStockHistory(store);
       db = createTenantDb(authorityOf(shop.id, SHOP_DOMAIN));
     });
 
@@ -596,9 +724,11 @@ describe("whole-shop report reads", () => {
       ["sales-statistics", null],
       ["gross-profit", null],
       ["forecast-accuracy", null],
-    ])("opens %s, then its next page", async (id, rows) => {
+      ["stock-on-date", VARIANTS * LOCATIONS, MAX_SECONDS_PAST_DAY],
+      ["inventory-turns", VARIANTS],
+    ])("opens %s, then its next page", async (id, rows, maxSeconds = MAX_SECONDS) => {
       const first = await open(id);
-      expect(first.seconds).toBeLessThan(MAX_SECONDS);
+      expect(first.seconds).toBeLessThan(maxSeconds);
       expect(first.heapGrowthMb).toBeLessThan(MAX_HEAP_GROWTH_MB);
       if (rows !== null) expect(first.page.table.filteredRows).toBe(rows);
 

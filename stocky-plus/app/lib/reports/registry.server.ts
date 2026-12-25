@@ -36,6 +36,7 @@ import {
   loadFirstStockSnapshotDate,
   loadStockDayTotals,
   loadStockLevelsOn,
+  loadUnitsOnHandOn,
   loadOutOfStockDays,
   loadStockSnapshotDays,
   loadTrackedDayCounts,
@@ -711,6 +712,7 @@ const REPORTS: readonly RegisteredReport[] = [
       "Quantities, cost and retail value at the end of the last day of the range, as the app saved them that day.",
     group: "Stock",
     usesDateRange: true,
+    keepWhenSlow: true,
     empty: {
       text: "There is no stock to show for that day. Try another day that has already ended.",
       widenRange: false,
@@ -727,7 +729,7 @@ const REPORTS: readonly RegisteredReport[] = [
       const levels = snapshot ? await loadStockLevelsOn(context.db, date) : [];
       const { directory } = await loadVariantNames(
         context,
-        levels.map((level) => level.variantGid),
+        new Set(levels.map((level) => level.variantGid)),
       );
       return buildStockOnDateReport({
         date,
@@ -1155,6 +1157,7 @@ const REPORTS: readonly RegisteredReport[] = [
     group: "Stock",
     usesDateRange: true,
     usesOrderHistory: true,
+    keepWhenSlow: true,
     defaultRangePreset: "last_90_days",
     options: [],
     load: async (context, request) => {
@@ -1175,9 +1178,9 @@ const REPORTS: readonly RegisteredReport[] = [
       }
       const openDate = snapshots[0]!.localDate;
       const closeDate = snapshots[snapshots.length - 1]!.localDate;
-      const [openLevels, closeLevels, sales] = await Promise.all([
-        loadStockLevelsOn(context.db, openDate),
-        loadStockLevelsOn(context.db, closeDate),
+      const [openUnits, closeUnits, sales] = await Promise.all([
+        loadUnitsOnHandOn(context.db, openDate),
+        loadUnitsOnHandOn(context.db, closeDate),
         loadSales(
           context,
           {
@@ -1197,8 +1200,8 @@ const REPORTS: readonly RegisteredReport[] = [
           openDate,
           closeDate,
           closeCapturedAt: snapshots[snapshots.length - 1]!.capturedAt,
-          openLevels,
-          closeLevels,
+          openUnits,
+          closeUnits,
           sales,
         },
       });
