@@ -738,6 +738,15 @@ Given by Vee in the project chat on 2026-12-23 at 03:32 UTC, answering two quest
 
 These decisions change no price, no plan in the Partner Dashboard and no scope, and authorize no deploy.
 
+## Owner staff access decision, 2026-12-24
+
+Owner product decision by Vee, given in the project chat on 2026-12-24 at 20:46 UTC ("Yes"), answering: "ProPo has no staff roles of its own, so anyone who can open it can receive, count and move stock. Each change records who made it. Is that okay for launch? I recommend yes, with roles considered later." Like the decisions above, it takes no D- number.
+
+1. **ProPo launches without staff roles of its own.** Who can open the app is set in Shopify. ProPo still checks the shop, the staff identity and the plan on the server, and records who made each stock change.
+2. **Roles are considered after launch.** Nothing is built or promised for them now.
+
+This decision turns no stock-change switch on, and authorizes no deploy, scope change or live-store mutation.
+
 ## Owner save offer decision, 2026-12-23
 
 Owner product decision by the owner (Vee), given in the project chat on 2026-12-18 at 21:49 UTC (amounts) and on 2026-12-23 at 03:54 UTC ("I would say a credit? … I don’t want any manual reviews at all"). Like the 2026-12-11 decisions, it is an owner product decision and not an item under D-054.
