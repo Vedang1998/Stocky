@@ -125,6 +125,16 @@ describe("Last X days", () => {
     );
     expect(result.parityQuantity).toBe(20);
   });
+
+  it("says that one location's suggestion uses the sales of the whole store", () => {
+    const sold = (oneLocation: boolean) =>
+      run(
+        { method: "LAST_X_DAYS", sampleDays: 30, suggestDays: 30 },
+        { netUnitsInWindow: 45, available: 2, oneLocation },
+      ).trace.find((step) => step.key === "sales.net")?.text;
+    expect(sold(true)).toBe("Net 45 units sold in the window, in the whole store.");
+    expect(sold(false)).toBe("Net 45 units sold in the window.");
+  });
 });
 
 describe("Custom date range", () => {

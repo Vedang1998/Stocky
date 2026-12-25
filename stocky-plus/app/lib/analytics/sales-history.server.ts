@@ -16,7 +16,7 @@
  * Shop-wide grain only: Shopify exposes no stable per-line sale location (Q-014).
  */
 import type { TenantDb } from "../../tenant/tenant-db.server";
-import { toDecimalOrNull, type Decimal } from "./money";
+import { toDecimalOrNull } from "./money";
 import {
   CANCELLED_ORDERS_POLICY,
   NET_REVENUE_POLICY,
@@ -44,6 +44,8 @@ import {
   requireShopTimeZone,
   type LocalDate,
 } from "./shop-calendar";
+import { sharedText } from "./shared-text";
+import { readShopRows } from "./tenant-read.server";
 
 /**
  * Step 2 of a variant-limited read: orders holding the variants, processed
@@ -56,7 +58,7 @@ async function outsideOrdersHoldingVariants(
   holding: ReturnType<typeof ordersHoldingVariants>,
   startUtc: Date,
   endUtcExclusive: Date,
-): Promise<Set<string>> {
+): Promise<string[]> {
   const rows: Array<{ shopifyGid: string }> = await db.shopifyOrderFact.findMany({
     where: {
       existenceState: LIVE,
@@ -80,11 +82,11 @@ async function outsideOrdersHoldingVariants(
     },
     select: { shopifyGid: true },
   });
-  return new Set(rows.map((row) => row.shopifyGid));
+  return rows.map((row) => row.shopifyGid);
 }
 
-/** Orders per child-fact query; keeps `IN (...)` lists bounded. */
-export const SALES_HISTORY_ORDER_BATCH = 500;
+/** Orders read, and turned into unit events, at a time. */
+export const SALES_HISTORY_ORDER_BATCH = 10_000;
 
 export type SalesHistoryInput = {
   startLocalDate: LocalDate;
@@ -157,7 +159,8 @@ export type SalesHistory = {
   timeZone: string;
   reportCurrency: string | null;
   events: UnitEvent[];
-  daily: VariantDailySales[];
+  /** `events` per variant and day; added up when first read. */
+  readonly daily: VariantDailySales[];
   /** Every order with at least one returned event, by order GID. */
   orders: Map<string, SalesOrderSummary>;
   /** Every line with at least one returned event, by line GID. */
@@ -228,27 +231,7 @@ export async function requireOrdersWithin(
 }
 
 const ADDED_ONLY: ReadonlySet<UnitEventKind> = new Set(["ADDED"]);
-/** Sale rows per page when looking for later additions. */
-const LATE_SALE_PAGE = 5000;
-
 type Cursor = { at: Date; id: string };
-
-/**
- * Keyset predicate over `(timestamp, id)` for `[startUtc, endUtcExclusive)`:
- * everything strictly after `cursor` in that order.
- */
-function afterCursor(
-  field: "processedAt" | "happenedAt",
-  startUtc: Date,
-  endUtcExclusive: Date,
-  cursor: Cursor | null,
-): Record<string, unknown> {
-  if (!cursor) return { [field]: { gte: startUtc, lt: endUtcExclusive } };
-  return {
-    [field]: { gte: cursor.at, lt: endUtcExclusive },
-    NOT: { [field]: cursor.at, id: { lte: cursor.id } },
-  };
-}
 
 type OrderRow = {
   id: string;
@@ -270,6 +253,55 @@ const ORDER_SELECT = {
   unitDiagnosticState: true,
 } as const;
 
+/**
+ * One page of LIVE orders processed in `[startUtc, endUtcExclusive)`, in
+ * `(processedAt, id)` order after `cursor`; with `holding`, only those orders.
+ */
+async function readOrderPage(
+  db: TenantDb,
+  range: { startUtc: Date; endUtcExclusive: Date },
+  holding: ReturnType<typeof ordersHoldingVariants> | null,
+  cursor: Cursor | null,
+  limit: number,
+): Promise<OrderRow[]> {
+  const from = cursor?.at ?? range.startUtc;
+  const until = range.endUtcExclusive;
+  if (holding) {
+    return db.shopifyOrderFact.findMany({
+      where: {
+        existenceState: LIVE,
+        ...holding,
+        processedAt: { gte: from, lt: until },
+        ...(cursor
+          ? { NOT: { processedAt: cursor.at, id: { lte: cursor.id } } }
+          : {}),
+      },
+      select: ORDER_SELECT,
+      orderBy: [{ processedAt: "asc" }, { id: "asc" }],
+      take: limit,
+    });
+  }
+  return readShopRows<OrderRow>(
+    db,
+    (reader, shopId) => reader.$queryRaw`
+      SELECT
+        "id", "shopifyGid", "name", "processedAt",
+        "test", "cancelledAt", "unitDiagnosticState"
+      FROM "ShopifyOrderFact"
+      WHERE "shopId" = ${shopId}
+        AND "existenceState" = 'LIVE'
+        AND "processedAt" >= ${from.toISOString()}::timestamptz
+        AND "processedAt" < ${until.toISOString()}::timestamptz
+        AND NOT (
+          "processedAt" = ${from.toISOString()}::timestamptz
+          AND "id" <= ${cursor?.id ?? ""}
+        )
+      ORDER BY "processedAt", "id"
+      LIMIT ${limit}
+    `,
+  );
+}
+
 function chunk<T>(items: readonly T[], size: number): T[][] {
   const chunks: T[][] = [];
   for (let i = 0; i < items.length; i += size) {
@@ -288,133 +320,134 @@ function toOrderInput(row: OrderRow): SalesOrderInput {
   };
 }
 
-type LineRow = {
-  shopifyGid: string;
-  shopifyOrderGid: string;
-  title: string;
-  variantTitle: string | null;
-  sku: string | null;
-  vendor: string | null;
-  variantGidAtSale: string | null;
-  productGidAtSale: string | null;
-  isGiftCard: boolean;
-  orderShopCurrencyCode: string;
-  discountedUnitPriceAfterAllDiscountsShopAmount: Decimal | null;
-  discountedUnitPriceAfterAllDiscountsShopCurrencyCode: string | null;
-  unitDiagnosticState: string | null;
-};
-
-type AgreementRow = {
-  shopifyGid: string;
-  shopifyOrderGid: string;
-  reason: string | null;
-  happenedAt: Date;
-};
-
-type SaleRow = {
-  shopifyGid: string;
-  shopifyAgreementGid: string;
-  shopifyOrderGid: string;
-  shopifyLineItemGid: string | null;
-  lineType: string | null;
-  actionType: string | null;
-  saleTypename: string;
-  quantity: number | null;
-};
+type LineRow = SalesLineInput & SaleLineDescriptor;
 
 async function loadOrderChildren(
   db: TenantDb,
   orderGids: readonly string[],
+  shared: ReturnType<typeof sharedText>,
 ): Promise<{
   lines: SalesLineInput[];
   agreements: SalesAgreementInput[];
   sales: SalesSaleInput[];
   descriptors: SaleLineDescriptor[];
 }> {
-  const where = { existenceState: LIVE, shopifyOrderGid: { in: [...orderGids] } };
-  const [lineRows, agreementRows, saleRows]: [LineRow[], AgreementRow[], SaleRow[]] =
-    await Promise.all([
-      db.shopifyOrderLineFact.findMany({
-        where,
-        select: {
-          shopifyGid: true,
-          shopifyOrderGid: true,
-          title: true,
-          variantTitle: true,
-          sku: true,
-          vendor: true,
-          variantGidAtSale: true,
-          productGidAtSale: true,
-          isGiftCard: true,
-          orderShopCurrencyCode: true,
-          discountedUnitPriceAfterAllDiscountsShopAmount: true,
-          discountedUnitPriceAfterAllDiscountsShopCurrencyCode: true,
-          unitDiagnosticState: true,
-        },
-      }),
-      db.shopifyOrderAgreementFact.findMany({
-        where,
-        select: {
-          shopifyGid: true,
-          shopifyOrderGid: true,
-          reason: true,
-          happenedAt: true,
-        },
-      }),
-      db.shopifyOrderAgreementSaleFact.findMany({
-        where,
-        select: {
-          shopifyGid: true,
-          shopifyAgreementGid: true,
-          shopifyOrderGid: true,
-          shopifyLineItemGid: true,
-          lineType: true,
-          actionType: true,
-          saleTypename: true,
-          quantity: true,
-        },
-      }),
-    ]);
+  const [lineRows, agreements, sales] = await Promise.all([
+    readShopRows<LineRow>(
+      db,
+      (reader, shopId) => reader.$queryRaw`
+        SELECT
+          "shopifyGid" AS "lineGid",
+          "shopifyOrderGid" AS "orderGid",
+          "title",
+          "variantTitle",
+          "sku",
+          "vendor",
+          "variantGidAtSale",
+          "productGidAtSale",
+          "isGiftCard",
+          "orderShopCurrencyCode",
+          "discountedUnitPriceAfterAllDiscountsShopAmount"
+            AS "unitPriceAfterDiscounts",
+          "discountedUnitPriceAfterAllDiscountsShopCurrencyCode"
+            AS "unitPriceCurrencyCode",
+          "unitDiagnosticState"
+        FROM "ShopifyOrderLineFact"
+        WHERE "shopId" = ${shopId}
+          AND "existenceState" = 'LIVE'
+          AND "shopifyOrderGid" = ANY(${orderGids}::text[])
+      `,
+    ),
+    readShopRows<SalesAgreementInput>(
+      db,
+      (reader, shopId) => reader.$queryRaw`
+        SELECT
+          "shopifyGid" AS "agreementGid",
+          "shopifyOrderGid" AS "orderGid",
+          "reason",
+          "happenedAt"
+        FROM "ShopifyOrderAgreementFact"
+        WHERE "shopId" = ${shopId}
+          AND "existenceState" = 'LIVE'
+          AND "shopifyOrderGid" = ANY(${orderGids}::text[])
+      `,
+    ),
+    readShopRows<SalesSaleInput>(
+      db,
+      (reader, shopId) => reader.$queryRaw`
+        SELECT
+          "shopifyGid" AS "saleGid",
+          "shopifyAgreementGid" AS "agreementGid",
+          "shopifyOrderGid" AS "orderGid",
+          "shopifyLineItemGid" AS "lineItemGid",
+          "lineType",
+          "actionType",
+          "saleTypename",
+          "quantity"
+        FROM "ShopifyOrderAgreementSaleFact"
+        WHERE "shopId" = ${shopId}
+          AND "existenceState" = 'LIVE'
+          AND "shopifyOrderGid" = ANY(${orderGids}::text[])
+      `,
+    ),
+  ]);
 
-  return {
-    lines: lineRows.map((row) => ({
-      lineGid: row.shopifyGid,
-      orderGid: row.shopifyOrderGid,
-      variantGidAtSale: row.variantGidAtSale,
-      productGidAtSale: row.productGidAtSale,
-      isGiftCard: row.isGiftCard,
-      orderShopCurrencyCode: row.orderShopCurrencyCode,
-      unitPriceAfterDiscounts: toDecimalOrNull(
-        row.discountedUnitPriceAfterAllDiscountsShopAmount,
-      ),
-      unitPriceCurrencyCode:
-        row.discountedUnitPriceAfterAllDiscountsShopCurrencyCode,
-      unitDiagnosticState: row.unitDiagnosticState,
-    })),
-    agreements: agreementRows.map((row) => ({
-      agreementGid: row.shopifyGid,
-      orderGid: row.shopifyOrderGid,
-      reason: row.reason,
-      happenedAt: row.happenedAt,
-    })),
-    sales: saleRows.map((row) => ({
-      saleGid: row.shopifyGid,
-      agreementGid: row.shopifyAgreementGid,
-      orderGid: row.shopifyOrderGid,
-      lineItemGid: row.shopifyLineItemGid,
-      lineType: row.lineType,
-      actionType: row.actionType,
-      saleTypename: row.saleTypename,
-      quantity: row.quantity,
-    })),
-    descriptors: lineRows.map((row) => ({
-      lineGid: row.shopifyGid,
-      title: row.title,
-      variantTitle: row.variantTitle,
-      sku: row.sku,
-      vendor: row.vendor,
-    })),
-  };
+  const lines: SalesLineInput[] = [];
+  const descriptors: SaleLineDescriptor[] = [];
+  for (const { title, variantTitle, sku, vendor, ...line } of lineRows) {
+    lines.push({
+      ...line,
+      variantGidAtSale: shared(line.variantGidAtSale),
+      productGidAtSale: shared(line.productGidAtSale),
+      unitPriceAfterDiscounts: toDecimalOrNull(line.unitPriceAfterDiscounts),
+    });
+    descriptors.push({
+      lineGid: line.lineGid,
+      title: shared(title),
+      variantTitle: shared(variantTitle),
+      sku: shared(sku),
+      vendor: shared(vendor),
+    });
+  }
+  return { lines, agreements, sales, descriptors };
+}
+
+/**
+ * Orders not processed in the range that hold an ORDER-action sale inside it:
+ * the only ones whose later additions can land in the range.
+ */
+async function ordersAddedToInRange(
+  db: TenantDb,
+  startUtc: Date,
+  endUtcExclusive: Date,
+): Promise<string[]> {
+  const from = startUtc.toISOString();
+  const until = endUtcExclusive.toISOString();
+  // `processedAt` has a time zone and `happenedAt` is UTC without one, so only
+  // the second is compared with a UTC wall time.
+  const rows = await readShopRows<{ orderGid: string }>(
+    db,
+    (reader, shopId) => reader.$queryRaw`
+      SELECT DISTINCT ord."shopifyGid" AS "orderGid"
+      FROM "ShopifyOrderAgreementSaleFact" sale
+      JOIN "ShopifyOrderFact" ord
+        ON ord."shopId" = sale."shopId"
+       AND ord."shopifyGid" = sale."shopifyOrderGid"
+      WHERE sale."shopId" = ${shopId}
+        AND sale."existenceState" = 'LIVE'
+        AND upper(sale."actionType") = 'ORDER'
+        AND sale."happenedAt" >= ${from}::timestamptz AT TIME ZONE 'UTC'
+        AND sale."happenedAt" < ${until}::timestamptz AT TIME ZONE 'UTC'
+        AND ord."existenceState" = 'LIVE'
+        AND (
+          ord."processedAt" IS NULL
+          OR ord."processedAt" < ${from}::timestamptz
+          OR ord."processedAt" >= ${until}::timestamptz
+        )
+      ORDER BY ord."shopifyGid"
+    `,
+  );
+  return rows.map((row) => row.orderGid);
 }
 
 /**
@@ -496,6 +529,7 @@ export async function loadSalesHistory(
   const orders = new Map<string, SalesOrderSummary>();
   const lines = new Map<string, SaleLineDescriptor>();
   const diagnostics = emptyNetUnitsDiagnostics();
+  const shared = sharedText();
   const keep = (
     batch: UnitEvent[],
     orderRows: readonly OrderRow[],
@@ -524,28 +558,24 @@ export async function loadSalesHistory(
   };
 
   // 1. Orders processed inside the range.
-  const inRangeOrderGids = new Set<string>();
   let orderCursor: Cursor | null = null;
   for (;;) {
-    const rows: OrderRow[] = await db.shopifyOrderFact.findMany({
-      where: {
-        existenceState: LIVE,
-        ...holding,
-        ...afterCursor("processedAt", startUtc, endUtcExclusive, orderCursor),
-      },
-      select: ORDER_SELECT,
-      orderBy: [{ processedAt: "asc" }, { id: "asc" }],
-      take: batchSize,
-    });
+    const rows = await readOrderPage(
+      db,
+      { startUtc, endUtcExclusive },
+      holding,
+      orderCursor,
+      batchSize,
+    );
     if (rows.length === 0) break;
     const last = rows[rows.length - 1];
     // The range filter guarantees a processedAt on every row.
     orderCursor = { at: last.processedAt as Date, id: last.id };
-    for (const row of rows) inRangeOrderGids.add(row.shopifyGid);
 
     const { descriptors, ...children } = await loadOrderChildren(
       db,
       rows.map((row) => row.shopifyGid),
+      shared,
     );
     const derived = deriveUnitEvents({
       timeZone,
@@ -559,37 +589,11 @@ export async function loadSalesHistory(
     if (rows.length < batchSize) break;
   }
 
-  // 2. Later additions inside the range on orders processed outside it. A
-  // sale fact carries its agreement's happenedAt, so ORDER-action sales that
-  // happened in range and belong to no in-range order are the candidates.
+  // 2. Later additions inside the range on orders processed outside it.
   const outsideOrderGids = holding
     ? await outsideOrdersHoldingVariants(db, holding, startUtc, endUtcExclusive)
-    : new Set<string>();
-  let saleCursor: Cursor | null = null;
-  while (!holding) {
-    const rows: Array<{ id: string; happenedAt: Date; shopifyOrderGid: string }> =
-      await db.shopifyOrderAgreementSaleFact.findMany({
-        where: {
-          existenceState: LIVE,
-          actionType: ORDER_ACTION,
-          ...afterCursor("happenedAt", startUtc, endUtcExclusive, saleCursor),
-        },
-        select: { id: true, happenedAt: true, shopifyOrderGid: true },
-        orderBy: [{ happenedAt: "asc" }, { id: "asc" }],
-        take: LATE_SALE_PAGE,
-      });
-    if (rows.length === 0) break;
-    const last = rows[rows.length - 1];
-    saleCursor = { at: last.happenedAt, id: last.id };
-    for (const row of rows) {
-      if (!inRangeOrderGids.has(row.shopifyOrderGid)) {
-        outsideOrderGids.add(row.shopifyOrderGid);
-      }
-    }
-    if (rows.length < LATE_SALE_PAGE) break;
-  }
-
-  for (const batch of chunk([...outsideOrderGids], batchSize)) {
+    : await ordersAddedToInRange(db, startUtc, endUtcExclusive);
+  for (const batch of chunk(outsideOrderGids, batchSize)) {
     const rows: OrderRow[] = await db.shopifyOrderFact.findMany({
       where: { existenceState: LIVE, shopifyGid: { in: batch } },
       select: ORDER_SELECT,
@@ -598,6 +602,7 @@ export async function loadSalesHistory(
     const { descriptors, ...children } = await loadOrderChildren(
       db,
       rows.map((row) => row.shopifyGid),
+      shared,
     );
     const derived = deriveUnitEvents({
       timeZone,
@@ -633,6 +638,7 @@ export async function loadSalesHistory(
         : 1,
   );
 
+  let daily: VariantDailySales[] | undefined;
   return {
     policies: {
       netUnits: NET_UNITS_POLICY,
@@ -644,7 +650,9 @@ export async function loadSalesHistory(
     timeZone,
     reportCurrency: input.reportCurrency,
     events,
-    daily: aggregateDaily(events),
+    get daily() {
+      return (daily ??= aggregateDaily(events));
+    },
     orders,
     lines,
     diagnostics,

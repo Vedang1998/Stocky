@@ -46,13 +46,18 @@ export type ReplenishmentDefaults = {
   roundUpToPackSize: boolean;
 };
 
-/** What a shop gets before it saves anything. Matches the column defaults. */
+/**
+ * What a shop gets before it saves anything. The same as the column defaults,
+ * except incoming stock: orders made in ProPo or brought in from Stocky are
+ * not in Shopify's incoming figure, so a forecast that counted that figure
+ * would suggest ordering them again.
+ */
 export const INITIAL_DEFAULTS: ReplenishmentDefaults = {
   defaultMethod: "LAST_X_DAYS",
   sampleDays: 30,
   suggestDays: 30,
   targetQuantity: null,
-  incomingSource: "SHOPIFY_INCOMING",
+  incomingSource: "APP_PURCHASE_ORDERS",
   defaultLeadTimeDays: null,
   applyMinimumOrderQuantity: false,
   roundUpToPackSize: false,
@@ -90,7 +95,7 @@ export async function getReplenishmentDefaults(
 }
 
 /**
- * Writes part of the shop's settings row, creating it with the column
+ * Writes part of the shop's settings row, creating it with the initial
  * defaults for everything else the first time.
  */
 export async function writeSettings<Row>(
@@ -107,7 +112,9 @@ export async function writeSettings<Row>(
         data,
       })) as Row;
     }
-    return (await db.replenishmentSettings.create({ data })) as Row;
+    return (await db.replenishmentSettings.create({
+      data: { incomingSource: INITIAL_DEFAULTS.incomingSource, ...data },
+    })) as Row;
   };
 
   try {

@@ -232,8 +232,15 @@ export function computeSuggestion(
       }
       trace.push({
         key: "sales.net",
-        text: `Net ${units(netUnits)} sold in the window.`,
+        text: `Net ${units(netUnits)} sold in the window${input.oneLocation ? ", in the whole store" : ""}.`,
       });
+
+      if (input.soldInBundles) {
+        trace.push({
+          key: "sales.bundles",
+          text: `Sold in bundles listed on the Bundles page: ${input.soldInBundles} of them.`,
+        });
+      }
 
       velocity = rational(netUnits, sample.days);
       if (params.method === "SAME_PERIOD_LAST_YEAR") {

@@ -15,9 +15,9 @@ import {
   freshnessNote,
   orderHistoryNotices,
   resolveSort,
-  sortRows,
   tablePage,
 } from "./present";
+import { sortRows } from "./sort-rows";
 import type { ReportData } from "./types";
 
 type Row = {

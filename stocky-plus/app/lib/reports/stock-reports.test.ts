@@ -13,6 +13,7 @@ import {
   cellsByColumn,
   locationGid,
   stockLevel,
+  stockTotal,
   variantGid,
 } from "./test-fixtures";
 import type { ReportData } from "./types";
@@ -29,6 +30,8 @@ const LOCATIONS: StockLocation[] = [
   { locationGid: locationGid(1), name: "Main warehouse", isActive: true },
   { locationGid: locationGid(2), name: "Downtown store", isActive: true },
 ];
+
+const LEVELS_CHANGED_AT = new Date("2026-11-09T00:00:00Z");
 
 function tiles<Row>(
   data: ReportData<Row>,
@@ -73,6 +76,7 @@ describe("buildStockOnHandReport", () => {
     buildStockOnHandReport({
       catalog,
       levels,
+      levelsChangedAt: LEVELS_CHANGED_AT,
       locations: LOCATIONS,
       currencyCode: "USD",
       filter,
@@ -115,14 +119,14 @@ describe("buildStockOnHandReport", () => {
   it("leaves cost value blank without a cost in the store currency", () => {
     const data = build("stocked");
     const byProduct = new Map(
-      data.rows.map((r) => [r.variant.productTitle, r]),
+      data.rows.map((r) => [r.variant.productTitle, cellsByColumn(data, r)]),
     );
 
     expect(byProduct.get("Laces")).toMatchObject({
       unitCost: null,
       costValue: null,
+      retailValue: "80.00",
     });
-    expect(byProduct.get("Laces")?.retailValue?.toFixed(2)).toBe("80.00");
     // A cost in another currency is not converted and not counted.
     expect(byProduct.get("Insole")).toMatchObject({
       unitCost: null,
@@ -133,8 +137,10 @@ describe("buildStockOnHandReport", () => {
   it("shows a negative quantity as reported and values it at zero", () => {
     const data = build("stocked");
     const insole = data.rows.find((r) => r.variant.productTitle === "Insole");
-    expect(insole?.level.onHand).toBe(-2);
-    expect(insole?.retailValue?.toFixed(2)).toBe("0.00");
+    expect(insole && cellsByColumn(data, insole)).toMatchObject({
+      onHand: -2,
+      retailValue: "0.00",
+    });
   });
 
   it("keeps an unreported quantity blank instead of zero", () => {
@@ -173,6 +179,7 @@ describe("buildStockOnHandReport", () => {
     const data = buildStockOnHandReport({
       catalog,
       levels: [stockLevel(1, 7, 3)],
+      levelsChangedAt: LEVELS_CHANGED_AT,
       locations: LOCATIONS,
       currencyCode: "USD",
       filter: "stocked",
@@ -184,6 +191,7 @@ describe("buildStockOnHandReport", () => {
     const data = buildStockOnHandReport({
       catalog: [],
       levels: [],
+      levelsChangedAt: null,
       locations: [],
       currencyCode: "USD",
       filter: "stocked",
@@ -195,42 +203,51 @@ describe("buildStockOnHandReport", () => {
     expect(data.dataAsOf).toBeNull();
   });
 
-  it("reports the latest stock change it reflects", () => {
+  it("says when the stock last changed", () => {
+    expect(build("stocked").dataAsOf).toEqual(LEVELS_CHANGED_AT);
+  });
+
+  it("adds decimal values up exactly over many locations", () => {
     const data = buildStockOnHandReport({
-      catalog,
-      levels: [
-        stockLevel(1, 1, 1, {
-          shopifyUpdatedAt: new Date("2026-11-01T00:00:00Z"),
+      catalog: [
+        catalogVariant(1, {
+          unitCost: new Decimal("0.1"),
+          priceAmount: new Decimal("0.7"),
         }),
-        stockLevel(2, 1, 1, {
-          shopifyUpdatedAt: new Date("2026-11-09T00:00:00Z"),
-        }),
-        stockLevel(4, 1, 1, { shopifyUpdatedAt: null }),
       ],
+      levels: [stockLevel(1, 1, 1), stockLevel(1, 2, 2), stockLevel(1, 3, -5)],
+      levelsChangedAt: LEVELS_CHANGED_AT,
       locations: LOCATIONS,
       currencyCode: "USD",
       filter: "stocked",
     });
-    expect(data.dataAsOf).toEqual(new Date("2026-11-09T00:00:00Z"));
+    // The location below zero lowers the units but is valued at zero.
+    expect(tiles(data)).toEqual({
+      "Units on hand": "-2",
+      "Cost value": "$0.30",
+      "Retail value": "$2.10",
+      Variants: "1",
+    });
   });
 });
 
 describe("stockedVariants", () => {
-  it("adds a variant's locations together and keeps positive totals", () => {
+  it("keeps tracked variants with something on hand", () => {
     const totals = stockedVariants(
       [
         catalogVariant(1),
         catalogVariant(2),
         catalogVariant(3),
         catalogVariant(4, { tracked: false }),
+        catalogVariant(5),
       ],
       [
-        stockLevel(1, 1, 5),
-        stockLevel(1, 2, -2),
-        stockLevel(2, 1, 3),
-        stockLevel(2, 2, -3),
-        stockLevel(3, 1, null),
-        stockLevel(4, 1, 9),
+        stockTotal(1, 3),
+        stockTotal(2, 0),
+        stockTotal(3, null),
+        stockTotal(4, 9),
+        stockTotal(5, -1),
+        stockTotal(99, 8),
       ],
     );
     expect([...totals].map(([gid, entry]) => [gid, entry.onHand])).toEqual([
@@ -254,15 +271,14 @@ describe("buildDeadStockReport", () => {
     catalogVariant(6, { productTitle: "Exactly on the line", unitCost: null }),
     catalogVariant(7, { productTitle: "Age unknown", createdLocalDate: null }),
   ];
-  const levels = [
-    stockLevel(1, 1, 5),
-    stockLevel(2, 1, 6),
-    stockLevel(2, 2, 4),
-    stockLevel(3, 1, 2),
-    stockLevel(4, 1, 30),
-    stockLevel(5, 1, 0),
-    stockLevel(6, 1, 1),
-    stockLevel(7, 1, 1),
+  const stock = [
+    stockTotal(1, 5),
+    stockTotal(2, 10, new Date("2026-11-09T00:00:00Z")),
+    stockTotal(3, 2),
+    stockTotal(4, 30),
+    stockTotal(5, 0),
+    stockTotal(6, 1),
+    stockTotal(7, 1, null),
   ];
   const lastOrderedAt = new Map([
     [variantGid(1), new Date("2026-11-03T15:00:00Z")],
@@ -276,7 +292,7 @@ describe("buildDeadStockReport", () => {
   ) =>
     buildDeadStockReport({
       catalog,
-      levels,
+      stock,
       lastOrderedAt,
       coverage: { historyStartLocalDate },
       timeZone: TZ,
@@ -297,7 +313,7 @@ describe("buildDeadStockReport", () => {
       "Never sold",
       "Sold in spring",
     ]);
-    // 02:30Z on 04-02 is still 04-01 in New York; both locations are added up.
+    // 02:30Z on 04-02 is still 04-01 in New York; the day is the shop's.
     expect(rows.get("Sold in spring")).toMatchObject({
       onHand: 10,
       lastOrderedDate: "2026-04-01",
@@ -314,6 +330,10 @@ describe("buildDeadStockReport", () => {
       daysSinceOrdered: 90,
       costValue: null,
     });
+  });
+
+  it("reports the latest stock change it reflects", () => {
+    expect(build(90).dataAsOf).toEqual(new Date("2026-11-09T00:00:00Z"));
   });
 
   it("moves the line with the chosen period", () => {
@@ -363,7 +383,7 @@ describe("buildDeadStockReport", () => {
           priceAmount: new Decimal("0.7"),
         }),
       ],
-      levels: [stockLevel(1, 1, 3)],
+      stock: [stockTotal(1, 3)],
       lastOrderedAt: new Map(),
       coverage: { historyStartLocalDate: "2025-01-01" },
       timeZone: TZ,

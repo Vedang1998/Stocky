@@ -2,7 +2,7 @@
  * One variant's daily demand for Smart Forecast, from the same sales history
  * the reports and the parity worksheet read.
  */
-import { loadSalesHistory, requireOrdersWithin } from "../analytics/sales-history.server";
+import { loadSalesWithBundleParts } from "../analytics/sales-with-bundle-parts.server";
 import { enumerateLocalDates } from "../analytics/shop-calendar";
 import { addDays, compareLocalDates, type LocalDate } from "../replenishment/local-date";
 import type { TenantDb } from "../../tenant/tenant-db.server";
@@ -61,22 +61,14 @@ export async function loadDemandHistories(
 
   const wanted = demandHistoryDays(input.horizonDays, input.averageDays);
   const requestedStart = addDays(input.endLocalDate, -(wanted - 1));
-  if (input.maxOrders != null) {
-    await requireOrdersWithin(db, {
-      startLocalDate: requestedStart,
-      endLocalDate: input.endLocalDate,
-      timeZone: input.timeZone,
-      variantGids,
-      maxOrders: input.maxOrders,
-    });
-  }
-  const history = await loadSalesHistory(db, {
+  const history = await loadSalesWithBundleParts(db, {
     startLocalDate: requestedStart,
     endLocalDate: input.endLocalDate,
     timeZone: input.timeZone,
     reportCurrency: input.currencyCode,
     variantGids,
     onlyOrdersWithVariants: true,
+    maxOrders: input.maxOrders,
     installedAt: input.installedAt,
   });
 

@@ -173,6 +173,21 @@ describe("replenishment planning inputs", () => {
       });
     });
 
+    it("still counts open ProPo orders when another setting is saved first, and keeps a saved choice", async () => {
+      const incoming = async () => (await getReplenishmentDefaults(dbB())).incomingSource;
+      await saveWorksheetColumns(dbB(), [...DEFAULT_WORKSHEET_COLUMNS]);
+      expect(await incoming()).toBe("APP_PURCHASE_ORDERS");
+
+      await saveReplenishmentDefaults(dbB(), {
+        ...INITIAL_DEFAULTS,
+        incomingSource: "SHOPIFY_INCOMING",
+      });
+      await saveWorksheetColumns(dbB(), [...DEFAULT_WORKSHEET_COLUMNS]);
+      expect(await incoming()).toBe("SHOPIFY_INCOMING");
+
+      await migrationPrisma.replenishmentSettings.deleteMany({ where: { shopId: shopBId } });
+    });
+
     it("keeps one row when two first saves race", async () => {
       const results = await Promise.all([
         saveReplenishmentDefaults(dbB(), CUSTOM_DEFAULTS),

@@ -61,6 +61,19 @@ Excluded entirely:
 A sale whose line or agreement fact is missing is skipped and counted in
 diagnostics.
 
+### 2.1 Units sold in bundles
+
+Forecasts, their previews, Smart Forecast and the sales pace on a purchase order
+also count a variant's units that were sold inside a bundle on the Bundles page:
+the bundle's net units × the quantity on the list, dated as the bundle's own
+units are (`app/lib/analytics/sales-with-bundle-parts.server.ts`).
+
+- A part's units carry no revenue, so ABC/U does not change.
+- One level: a bundle inside a bundle is not opened.
+- The list as it is now applies to the whole period.
+- With a decimal quantity the total over the period is rounded up.
+- The reports in §9 count the bundle only.
+
 ## 3. Cancelled orders — `cancelled-orders-excluded-v1` (provisional)
 
 An order with `cancelledAt` set contributes no units and no revenue, on any
@@ -162,6 +175,12 @@ The reports live in `app/lib/reports/`. `registry.server.ts` lists them and is
 the only way a route runs one, so a report's page and its CSV download are the
 same computation. Each report defines typed columns; the columns drive the
 table, sorting, filtering, the totals and the export.
+
+A report marked `keepWhenSlow` that took a second or more is kept in the
+server's memory for 5 minutes (`kept-results.server.ts`), per shop, range and
+options, so paging, sorting and the CSV of a large shop use the same figures.
+The freshness line then says when they were worked out. Reports on records made
+in this app are never kept.
 
 | Report | Rows | Period | Source |
 | --- | --- | --- | --- |

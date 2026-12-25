@@ -78,8 +78,9 @@ Two tenant-owned tables, both under row-level security:
 
 - `ReplenishmentSettings`: one row per shop with the method, periods, incoming
   source, default lead time and rounding switches a new worksheet opens with.
-  A shop with no row gets last 30 days, suggest 30 days, Shopify incoming, no
-  lead time, rounding off.
+  A shop with no row gets last 30 days, suggest 30 days, open ProPo purchase
+  orders as incoming stock, no lead time, rounding off. Another setting saved
+  first creates the row with the same incoming source.
 - `ReplenishmentVariantRule`: minimum, shelf limit, manual reorder point,
   safety stock and lead time for one variant in one stock scope. The scope is
   either the whole shop or one location. Quantities never carry from one scope
@@ -94,11 +95,20 @@ These were open in `OPEN_QUESTIONS.md` or unspecified in the PRD. Each is
 isolated so changing it is a small edit.
 
 1. **Incoming stock (Q-004).** The merchant chooses one source per run:
-   Shopify's incoming quantity (default), open purchase orders in this app, or
-   none. The two sources are never added together, because a purchase order
-   pushed to Shopify would be counted twice.
+   open purchase orders in this app (default), Shopify's incoming quantity, or
+   none. The default was Shopify's until 25 December 2026: orders made in ProPo
+   or imported from Stocky are not in that figure, so a forecast suggested
+   ordering them again. The two sources are never added together, because an
+   order imported from Stocky can be in both: Stocky wrote its ordered purchase
+   orders to Shopify's incoming, and Shopify tells shops that leave Stocky to
+   enter what is still to come again in Shopify. The worksheet names the source
+   it counted and, beside it, the units on their way that it did not count: the
+   other source, and ProPo transfers, which no source holds.
 2. **Demand is shop-wide (Q-014).** Sales are not attributed to a location.
-   The chosen location only decides whose stock is subtracted.
+   The chosen location only decides whose stock is subtracted, so sales
+   suggestions made for several locations add up to more than the store needs.
+   The setup page, the forecast, "Why this number?" and the low-stock report
+   say so wherever one location is chosen.
 3. **Last X days excludes today.**
 4. **Reorder point and low-stock rule** as written above. Shopify's help page
    for Stocky's low-stock report could not be retrieved, so this follows the
