@@ -462,9 +462,11 @@ async function addJobToQueue(
     {
       ...DURABLE_DISPATCH_JOB_OPTIONS,
       jobId: dispatch.queueJobId,
-      // One worker serves every shop: filling in old orders waits for all
-      // other work. Jobs without a priority run first.
-      ...(job.jobType === "order-facts-history" ? { priority: 1 } : {}),
+      // One worker serves every shop, and jobs without a priority run first:
+      // a new shop's import goes before the nightly check of orders that are
+      // stored already, and filling in old orders waits for all other work.
+      ...(job.jobType === "order-facts-reconcile" ? { priority: 1 } : {}),
+      ...(job.jobType === "order-facts-history" ? { priority: 2 } : {}),
     },
   );
   return queue;
