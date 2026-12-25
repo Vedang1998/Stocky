@@ -293,7 +293,7 @@ describe("test:sync-dispatch-recovery", () => {
     await q.close();
   });
 
-  it("puts filling in old orders behind every other background job", async () => {
+  it("runs a first order import before nightly order checks, and those before filling in old orders", async () => {
     const shop = await prisma.shop.findUniqueOrThrow({ where: { myshopifyDomain: SHOP } });
     const create = (jobType: string, source: string) =>
       createDurableJob({
@@ -307,14 +307,23 @@ describe("test:sync-dispatch-recovery", () => {
         correlationId: "priority",
       });
     const history = await create("order-facts-history", "order_facts_history");
+    const nightly = await create("order-facts-reconcile", "order_facts_reconcile");
     const sync = await create("order-facts-sync", "order_facts_sync");
+    // One pass hands over at most two jobs of a shop.
+    await dispatchPendingJobs({ batchSize: 10 });
     await dispatchPendingJobs({ batchSize: 10 });
 
     const q = new Queue(CRON_QUEUE, { connection: redis.duplicate() });
-    const historyJob = await q.getJob(formatQueueJobId(history.id, 1));
-    const syncJob = await q.getJob(formatQueueJobId(sync.id, 1));
-    expect(await historyJob!.getState()).toBe("prioritized");
-    expect(await syncJob!.getState()).toBe("waiting");
+    const order: string[] = [];
+    const worker = new Worker(CRON_QUEUE, async (job) => void order.push(job.id!), {
+      connection: redis.duplicate(),
+    });
+    await expect.poll(() => order).toEqual([
+      formatQueueJobId(sync.id, 1),
+      formatQueueJobId(nightly.id, 1),
+      formatQueueJobId(history.id, 1),
+    ]);
+    await worker.close();
     await q.close();
   });
 
