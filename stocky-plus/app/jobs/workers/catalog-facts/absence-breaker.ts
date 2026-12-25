@@ -6,6 +6,7 @@ import { getControlPlanePrisma } from "../../../sync/control-plane-db.server";
 import type { TenantAuthority } from "../../../tenant/authority.server";
 import type { createTenantDb } from "../../../tenant/tenant-db.server";
 import {
+  DEFAULT_ABSENCE_BREAKER_ABSOLUTE_COUNT,
   DOMAIN_FACTS,
   countFacts,
   loadFactPage,
@@ -31,13 +32,16 @@ type ReleaseInput = {
   domain: PresenceAuthorityDomain;
   epochId: string;
   fenceGeneration: bigint;
+  breakerAbsoluteCount?: number;
 };
 
 /**
  * Lets go of what the breaker holds, once a second complete sync has missed it
  * as well and the counts agree that it is gone. It is then asked for
  * by id like any other candidate. Until all of that is so, it stays listed and
- * the sync status says so.
+ * the sync status says so. When the second sync found nearly all of it again,
+ * what is left is no more than the breaker lets through on any day, and the
+ * counts are not needed.
  */
 export async function releaseHeldAbsences(
   input: ReleaseInput,
@@ -87,11 +91,16 @@ export async function releaseHeldAbsences(
   for (const descriptor of DOMAIN_FACTS[input.domain]) {
     missing[descriptor.resourceKind] = await countFacts(db, descriptor, held);
   }
-  const counts =
-    input.domain === "inventory_levels"
-      ? await countLevels(input, db, { ...sync, fenceAt: sync.fenceAt })
-      : await countResources(input, db);
-  if (!counts || !isExplainedBy(missing, counts)) return;
+  const limit =
+    input.breakerAbsoluteCount ?? DEFAULT_ABSENCE_BREAKER_ABSOLUTE_COUNT;
+  let counts: Counts | null = null;
+  if (Object.values(missing).some((count) => count >= limit)) {
+    counts =
+      input.domain === "inventory_levels"
+        ? await countLevels(input, db, { ...sync, fenceAt: sync.fenceAt })
+        : await countResources(input, db);
+    if (!counts || !isExplainedBy(missing, counts)) return;
+  }
 
   await prisma.dataIssue.create({
     data: {
