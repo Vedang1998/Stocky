@@ -10,12 +10,13 @@ import {
   writeFileSync,
 } from "node:fs";
 import { spawn as spawnProcess, type ChildProcess } from "node:child_process";
+import { createConnection, type Socket } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { writeFile } from "node:fs/promises";
 import { finished } from "node:stream/promises";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { OrderFactsJsonlError } from "./errors";
 import {
   createOwnedScratchDir,
@@ -98,6 +99,16 @@ function inventoryFiles(dir: string): Record<string, string> {
     out[name] = sha256(st);
   }
   return out;
+}
+
+/** Leaves a ledger as a release that did not record owners wrote it. */
+function forgetScratchOwners(root: string): void {
+  const file = path.join(root, ORDER_FACTS_SCRATCH_RESERVATION);
+  const ledger = JSON.parse(readFileSync(file, "utf8")) as {
+    reservations: Record<string, { owner?: string }>;
+  };
+  for (const row of Object.values(ledger.reservations)) delete row.owner;
+  writeFileSync(file, `${JSON.stringify(ledger)}\n`);
 }
 
 async function waitStatus(
@@ -499,7 +510,7 @@ describe("PR6-D scratch integrity and resource failure", () => {
     expect(sha256(readFileSync(foreign))).toBe(before);
   });
 
-  it("rebuilds after process loss on a fresh unique dir and leaves abandoned bytes", async () => {
+  it("rebuilds after process loss on a fresh unique dir and leaves abandoned bytes whose owner is not recorded", async () => {
     const root = scratchRoot();
     const statusPath = path.join(root, "status.json");
     mkdirSync(root, { recursive: true });
@@ -538,6 +549,7 @@ describe("PR6-D scratch integrity and resource failure", () => {
     // The writer is gone, so the leftover is now fixed: the rebuild, restage
     // and dispose below must not change any file in it.
     const beforeInventory = inventoryFiles(leftover);
+    forgetScratchOwners(root);
     const rebuilt = await createOwnedScratchDir({
       shopId: "pl-shop",
       syncRunId: "pl-run",
@@ -715,7 +727,7 @@ describe("PR6-D SC-R-02/03 quota admission and occupancy", () => {
     two.kill("SIGKILL");
   }, 30_000);
 
-  it("crash after reservation still occupies capacity until operator reclaim", async () => {
+  it("crash after a reservation without a recorded owner still occupies capacity until operator reclaim", async () => {
     const root = scratchRoot();
     mkdirSync(root, { recursive: true });
     const statusPath = path.join(root, "crash.json");
@@ -745,6 +757,7 @@ describe("PR6-D SC-R-02/03 quota admission and occupancy", () => {
     }
     child.kill("SIGKILL");
     await new Promise((resolve) => setTimeout(resolve, 50));
+    forgetScratchOwners(root);
     await expect(
       createOwnedScratchDir({
         shopId: "next",
@@ -1452,5 +1465,242 @@ describe("PR6-D NEW-SCQ-01 reservation-evidence integrity", () => {
     expect(occupancy.orphanMetadataPresent).toBe(true);
     expect(occupancy.operatorInterventionRequired).toBe(true);
     expect(JSON.stringify(occupancy)).not.toMatch(/shop|att-/);
+  });
+});
+
+describe("scratch space of a process that stopped (issue 421)", () => {
+  const MAX_BYTES = 1_000_000;
+
+  type Holder = { child: ChildProcess; pid: number; dir: string; file: string };
+
+  /** Another process that holds the whole space, as an import does. */
+  async function startHolder(root: string): Promise<Holder> {
+    mkdirSync(root, { recursive: true });
+    const statusPath = `${root}-status.json`;
+    const child = spawn(process.execPath, ["--import", "tsx", LIVE_WORKER_CHILD], {
+      cwd: APP_ROOT,
+      env: {
+        ...process.env,
+        PR6_D_LIVE_STATUS_PATH: statusPath,
+        PR6_D_LIVE_SCRATCH_ROOT: root,
+        PR6_D_LIVE_SHOP_ID: "holder-shop",
+        PR6_D_LIVE_RUN_ID: "holder-run",
+        PR6_D_LIVE_MAX_BYTES: String(MAX_BYTES),
+      },
+      stdio: ["ignore", "ignore", "pipe"],
+    });
+    const parked = await waitStatus(statusPath, "parked");
+    return {
+      child,
+      pid: Number(parked.pid),
+      dir: String(parked.dir),
+      file: String(parked.livePath),
+    };
+  }
+
+  async function kill(holder: Holder): Promise<void> {
+    process.kill(holder.pid, "SIGKILL");
+    await processTreeExited(holder.child);
+  }
+
+  function reserve(root: string): Promise<ScratchOwnershipHandle> {
+    return createOwnedScratchDir({
+      shopId: "next-shop",
+      syncRunId: "next-run",
+      scratchRoot: root,
+      maxScratchBytes: MAX_BYTES,
+    });
+  }
+
+  type Row = { owner?: string; pid: number; createdAt: string };
+
+  function editRow(root: string, edit: (row: Row) => void): Row {
+    const file = path.join(root, ORDER_FACTS_SCRATCH_RESERVATION);
+    const ledger = JSON.parse(readFileSync(file, "utf8")) as {
+      reservations: Record<string, Row>;
+    };
+    const [row] = Object.values(ledger.reservations);
+    edit(row);
+    writeFileSync(file, `${JSON.stringify(ledger)}\n`);
+    return row;
+  }
+
+  const ownerSockets = (root: string): string[] =>
+    readdirSync(root).filter((name) => name.startsWith("owner-"));
+
+  it("frees the space, the files and the socket of a killed process, though its process number is in use", async () => {
+    const root = scratchRoot();
+    const holder = await startHolder(root);
+    await kill(holder);
+    editRow(root, (row) => {
+      row.pid = process.pid;
+    });
+    const next = await reserve(root);
+    expect(next.reservedBytes).toBe(MAX_BYTES);
+    expect(existsSync(holder.dir)).toBe(false);
+    expect(ownerSockets(root)).toHaveLength(1);
+    await disposeOwnedScratch(next, root);
+    const occupancy = await inspectDScratchOccupancy({ scratchRoot: root });
+    expect(occupancy.operatorInterventionRequired).toBe(false);
+    expect(occupancy.reservedBytes).toBe(0);
+  }, 30_000);
+
+  it("never frees the space of a process that runs, even one that is stopped, old, and has a process number nobody uses", async () => {
+    const root = scratchRoot();
+    const holder = await startHolder(root);
+    process.kill(holder.pid, "SIGSTOP");
+    editRow(root, (row) => {
+      row.pid = 2 ** 30;
+      row.createdAt = "2020-01-01T00:00:00.000Z";
+    });
+    await expect(reserve(root)).rejects.toMatchObject({
+      code: "scratch_resource_exhausted",
+    });
+    expect(readFileSync(holder.file, "utf8")).toBe("LIVE-WORKER-BYTES");
+  }, 30_000);
+
+  it.runIf(process.platform === "linux")(
+    "does not take a running process that is too busy to answer for a stopped one",
+    async () => {
+      const root = scratchRoot();
+      const holder = await startHolder(root);
+      process.kill(holder.pid, "SIGSTOP");
+      const socket = path.join(root, String(editRow(root, () => undefined).owner));
+      const queued: Socket[] = [];
+      let code = "";
+      while (!code) {
+        const connection = createConnection({ path: socket });
+        queued.push(connection);
+        code = await new Promise((resolve) => {
+          connection.once("connect", () => resolve(""));
+          connection.once("error", (error: NodeJS.ErrnoException) =>
+            resolve(String(error.code)),
+          );
+        });
+      }
+      expect(code).toBe("EAGAIN");
+      await expect(reserve(root)).rejects.toMatchObject({
+        code: "scratch_resource_exhausted",
+      });
+      expect(existsSync(holder.file)).toBe(true);
+      for (const connection of queued) connection.destroy();
+    },
+    30_000,
+  );
+
+  for (const [what, damage] of [
+    ["is missing", (socket: string) => unlinkSync(socket)],
+    [
+      "is an ordinary file",
+      (socket: string) => {
+        unlinkSync(socket);
+        writeFileSync(socket, "");
+      },
+    ],
+  ] as const) {
+    it(`leaves the space to an operator when the owner's socket ${what}`, async () => {
+      const root = scratchRoot();
+      const holder = await startHolder(root);
+      await kill(holder);
+      const row = editRow(root, () => undefined);
+      damage(path.join(root, String(row.owner)));
+      await expect(reserve(root)).rejects.toMatchObject({
+        code: "scratch_resource_exhausted",
+        name: "OrderFactsJsonlError",
+      });
+      expect(existsSync(holder.file)).toBe(true);
+    }, 30_000);
+  }
+
+  it("leaves a directory without D's marker, or a link in its place, alone", async () => {
+    const root = scratchRoot();
+    const holder = await startHolder(root);
+    await kill(holder);
+    rmSync(path.join(holder.dir, ORDER_FACTS_SCRATCH_MARKER));
+    await expect(reserve(root)).rejects.toMatchObject({
+      code: "scratch_resource_exhausted",
+    });
+    expect(existsSync(holder.file)).toBe(true);
+
+    const elsewhere = scratchRoot();
+    mkdirSync(elsewhere);
+    writeFileSync(path.join(elsewhere, "keep"), "keep");
+    rmSync(holder.dir, { recursive: true });
+    symlinkSync(elsewhere, holder.dir);
+    await expect(reserve(root)).rejects.toMatchObject({
+      code: "scratch_resource_exhausted",
+    });
+    expect(existsSync(path.join(elsewhere, "keep"))).toBe(true);
+  }, 30_000);
+
+  it("refuses a ledger that names something other than a socket as owner", async () => {
+    const root = scratchRoot();
+    const holder = await startHolder(root);
+    await kill(holder);
+    editRow(root, (row) => {
+      row.owner = "../somewhere-else";
+    });
+    await expect(reserve(root)).rejects.toThrow(/integrity malformed_entry/);
+  }, 30_000);
+
+  it("tells an import to wait only while a running import holds the space", async () => {
+    const root = scratchRoot();
+    const stage = () =>
+      stageOrderFactsJsonl(
+        (async function* () {
+          yield `${JSON.stringify({ id: "gid://shopify/Order/wait-1" })}\n`;
+        })(),
+        {
+          shopId: "b",
+          syncRunId: "b",
+          scratchRoot: root,
+          maxScratchBytes: MAX_BYTES,
+          expectedObjectCount: "1",
+          expectedRootObjectCount: "1",
+        },
+      );
+    const busy = {
+      status: "SCRATCH_RESOURCE",
+      reason: expect.stringContaining("leaves no capacity"),
+    };
+    const first = await reserve(root);
+    expect(await stage()).toMatchObject({ ...busy, waitsForScratch: true });
+
+    const day = 24 * 60 * 60 * 1000;
+    editRow(root, (row) => {
+      row.createdAt = new Date(Date.now() - day).toISOString();
+    });
+    const stuck = await stage();
+    expect(stuck).toMatchObject(busy);
+    expect(stuck).not.toHaveProperty("waitsForScratch");
+
+    editRow(root, (row) => {
+      row.createdAt = new Date().toISOString();
+      delete row.owner;
+    });
+    const unknown = await stage();
+    expect(unknown).toMatchObject(busy);
+    expect(unknown).not.toHaveProperty("waitsForScratch");
+
+    await disposeOwnedScratch(first, root);
+    const staged = await stage();
+    expect(staged.status).toBe("COMPLETE");
+    if (staged.status === "COMPLETE") await disposeOwnedScratch(staged.ownership, root);
+  });
+
+  it("still reserves space, for an operator to free, when it cannot listen in the folder", async () => {
+    // A socket path has a length limit of about 100 characters.
+    const root = path.join(scratchRoot(), "x".repeat(120));
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    try {
+      const handle = await reserve(root);
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringMatching(/^Order import scratch: cannot listen/),
+      );
+      expect(editRow(root, () => undefined)).not.toHaveProperty("owner");
+      await disposeOwnedScratch(handle, root);
+    } finally {
+      warn.mockRestore();
+    }
   });
 });

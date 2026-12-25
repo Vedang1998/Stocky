@@ -52,6 +52,7 @@ import {
   ORDER_FACTS_HEALTH_DOMAIN,
   ORDER_FACTS_SCRATCH_MARKER,
   ORDER_FACTS_SCRATCH_PREFIX,
+  ORDER_FACTS_SCRATCH_RESERVATION,
   ORDER_FACTS_SCRATCH_RESOURCE_REASON,
   ORDER_FACTS_SYNC_JOB_TYPE,
 } from "../../../app/lib/order-facts/sync/constants";
@@ -1258,6 +1259,13 @@ describe("PR6-D SC-R control corrections", () => {
       syncRunId: "block-run",
       scratchRoot: scratch,
     });
+    // An owner that is not recorded cannot be shown to run, so nothing waits.
+    const ledgerFile = path.join(scratch, ORDER_FACTS_SCRATCH_RESERVATION);
+    const ledger = JSON.parse(readFileSync(ledgerFile, "utf8")) as {
+      reservations: Record<string, { owner?: string }>;
+    };
+    for (const row of Object.values(ledger.reservations)) delete row.owner;
+    writeFileSync(ledgerFile, JSON.stringify(ledger));
     const gid = "gid://shopify/Order/scr03-exhaust";
     const result = await withTxnHost(shopAId, (db) =>
       runOrderFactsImportStep({

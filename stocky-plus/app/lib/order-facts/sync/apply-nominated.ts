@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import type { OrderAdminReadClient, TrustedShopIdentity } from "../admin-read";
 import type { OrderApplyReceiptInput, OrderSnapshot, FullSyncOrderObservation } from "../apply/types";
 import type { OrderSourceKind } from "../types";
+import { scopesGrantReadOrders } from "../apply/existence";
 import {
   applyCanonicalAndLegacy,
   asApplyDb,
@@ -11,6 +12,7 @@ import {
 } from "./apply-composition";
 import {
   ORDER_FACTS_DIRECT_LEASE_MS,
+  ORDER_FACTS_GONE_BEFORE_STORED_REASON,
   ORDER_FACTS_READ_OLDER_THAN_LISTED_REASON,
 } from "./constants";
 import { recordOrderFactsDataIssue } from "./control-plane";
@@ -28,6 +30,7 @@ import {
   readShopTimezoneCurrencyOrThrow,
 } from "./refetch";
 import { isRetryableMappedReadIssue } from "./mapper";
+import { loadStoredOrderFactExistence } from "./stored-fact";
 
 export type NominatedApplyResult =
   | { status: "applied"; shopifyGid: string }
@@ -118,6 +121,31 @@ export async function applyNominatedOrderGid(input: {
         status: "incomplete",
         shopifyGid: input.shopifyGid,
         reason: ORDER_FACTS_READ_OLDER_THAN_LISTED_REASON,
+      };
+    }
+    if (
+      read.status === "null_observed" &&
+      scopesGrantReadOrders(scopes) &&
+      (await input.db.$transaction((tx) =>
+        loadStoredOrderFactExistence(
+          asApplyDb(tx),
+          input.shopId,
+          input.shopifyGid,
+        ),
+      )) === null
+    ) {
+      await input.db.$transaction((tx) =>
+        abandonActiveObservation(asApplyDb(tx), {
+          shopId: input.shopId,
+          token: handle.token,
+          requestGen: handle.requestGen,
+          failureCode: ORDER_FACTS_GONE_BEFORE_STORED_REASON,
+        }),
+      );
+      return {
+        status: "blocked",
+        shopifyGid: input.shopifyGid,
+        reason: ORDER_FACTS_GONE_BEFORE_STORED_REASON,
       };
     }
     const mapped = await input.db.$transaction((tx) =>
