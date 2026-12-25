@@ -55,10 +55,13 @@ function copyableLetters(pdf: Uint8Array): Set<string> {
       continue;
     }
     if (!table.includes("begincmap")) continue;
-    for (const [, , code] of table.matchAll(
-      /<([0-9a-f]+)>\s*<([0-9a-f]+)>/gi,
+    // A glyph maps to one or more UTF-16 units, four hex digits each.
+    for (const [, , units] of table.matchAll(
+      /<([0-9a-f]+)>\s*<([0-9a-f ]+)>/gi,
     )) {
-      letters.add(String.fromCodePoint(Number.parseInt(code, 16)));
+      for (const unit of units.replace(/ /g, "").match(/.{4}/g) ?? []) {
+        letters.add(String.fromCharCode(Number.parseInt(unit, 16)));
+      }
     }
   }
   return letters;
@@ -153,33 +156,58 @@ describe("the fonts of the printed papers", () => {
     expect(Buffer.from(bytes).subarray(0, 5).toString()).toBe("%PDF-");
   });
 
-  it("keep every letter copyable after an earlier paper used composed letters", async () => {
-    await renderPdf(() => paper("źródło Österreich Übung"));
-    const second = "Size zone SKU-OUZ1 zebra";
-    const letters = copyableLetters(await renderPdf(() => paper(second)));
-    const missing = [...second.replace(/\s/g, "")].filter(
-      (letter) => !letters.has(letter),
-    );
-    expect(missing).toEqual([]);
-  });
+  const FIRST = "źródło Österreich Übung";
+  const SECOND = "Size zone SKU-OUZ1 zebra Coffee filter office";
 
-  it("keep every letter copyable in the bold font too", async () => {
+  function missingFrom(letters: Set<string>, text: string): string[] {
+    return [...text.replace(/\s/g, "")].filter((l) => !letters.has(l));
+  }
+
+  function sheet(text: string, fontFamily: string) {
     const { Document, Page, Text } = reactPdf;
-    const bold = (text: string) =>
+    return h(
+      Document,
+      null,
       h(
-        Document,
-        null,
-        h(
-          Page,
-          { style: PDF_STYLES.page },
-          h(Text, { style: { fontFamily: "NotoSans-Bold" } }, text),
-        ),
+        Page,
+        { style: PDF_STYLES.page },
+        h(Text, { style: { fontFamily } }, text),
+      ),
+    );
+  }
+
+  const FONTS_UNDER_TEST = [
+    ["regular", "NotoSans"],
+    ["bold", "NotoSans-Bold"],
+  ];
+
+  it.each(FONTS_UNDER_TEST)(
+    "keep every letter copyable in the %s font after a paper with composed letters",
+    async (_name, fontFamily) => {
+      await renderPdf(() => sheet(FIRST, fontFamily));
+      const letters = copyableLetters(
+        await renderPdf(() => sheet(SECOND, fontFamily)),
       );
-    await renderPdf(() => bold("źródło Österreich Übung"));
-    const second = "Size zone SKU-OUZ1 zebra";
-    const letters = copyableLetters(await renderPdf(() => bold(second)));
-    expect(
-      [...second.replace(/\s/g, "")].filter((l) => !letters.has(l)),
-    ).toEqual([]);
-  });
+      expect(missingFrom(letters, SECOND)).toEqual([]);
+    },
+  );
+
+  it.each(FONTS_UNDER_TEST)(
+    "copy ff, fi and ffi back as plain letters in the %s font, before and after such a paper",
+    async (_name, fontFamily) => {
+      const joined = (letters: Set<string>) =>
+        [...letters].filter((l) => /[\ufb00-\ufb06]/.test(l));
+      const before = copyableLetters(
+        await renderPdf(() => sheet(SECOND, fontFamily)),
+      );
+      await renderPdf(() => sheet(FIRST, fontFamily));
+      const after = copyableLetters(
+        await renderPdf(() => sheet(SECOND, fontFamily)),
+      );
+      for (const letters of [before, after]) {
+        expect(joined(letters)).toEqual([]);
+        expect(missingFrom(letters, "Coffee filter office")).toEqual([]);
+      }
+    },
+  );
 });

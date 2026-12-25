@@ -48,6 +48,9 @@ type LoadedFont = {
   glyphForCodePoint(codePoint: number): unknown;
 };
 
+const JOINED_LETTERS_START = 0xfb00;
+const JOINED_LETTERS_END = 0xfb06;
+
 let fontsWarmed = false;
 
 /**
@@ -69,6 +72,15 @@ async function warmFonts({ Font }: ReactPdf): Promise<void> {
     const font = Font.getFont(descriptor)?.data as unknown as
       LoadedFont | undefined;
     for (const codePoint of font?.characterSet ?? []) {
+      // The joined shapes for ff, fi, fl, ffi, ffl and st are drawn in place
+      // of those letter pairs. Cached under their own code they would copy
+      // as the joined character, which a search for "office" does not find.
+      if (
+        codePoint >= JOINED_LETTERS_START &&
+        codePoint <= JOINED_LETTERS_END
+      ) {
+        continue;
+      }
       font?.glyphForCodePoint(codePoint);
     }
   }
