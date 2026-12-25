@@ -15,6 +15,7 @@ import {
   getReplenishmentDefaults,
   parseDefaultsForm,
   saveReplenishmentDefaults,
+  type ReplenishmentDefaults,
 } from "../lib/replenishment/settings.server";
 import {
   INCOMING_SOURCES,
@@ -24,7 +25,26 @@ import {
   MAX_SUGGEST_DAYS,
   PARITY_METHOD_LABELS,
 } from "../lib/replenishment/types";
+import {
+  CHANGED_SINCE_SHOWN_MESSAGE,
+  changedSinceShown,
+  SHOWN_FIELD,
+  shownValues,
+} from "../lib/shown-values";
 import { requireAdminTenant } from "../tenant/require-admin-tenant.server";
+
+/** The settings by the name of their field. */
+const defaultsFields = (defaults: ReplenishmentDefaults) => ({
+  defaultMethod: defaults.defaultMethod,
+  sampleDays: String(defaults.sampleDays),
+  suggestDays: String(defaults.suggestDays),
+  targetQuantity: defaults.targetQuantity == null ? "" : String(defaults.targetQuantity),
+  incomingSource: defaults.incomingSource,
+  defaultLeadTimeDays:
+    defaults.defaultLeadTimeDays == null ? "" : String(defaults.defaultLeadTimeDays),
+  applyMinimumOrderQuantity: defaults.applyMinimumOrderQuantity,
+  roundUpToPackSize: defaults.roundUpToPackSize,
+});
 
 export const loader = async ({ request, params }: LoaderFunctionArgs) => {
   const { admin, db } = await requireAdminTenant({ request, params });
@@ -37,17 +57,7 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
   return {
     ...access,
     methods: DEFAULTABLE_METHODS.map((value) => ({ value, label: PARITY_METHOD_LABELS[value] })),
-    form: {
-      defaultMethod: defaults.defaultMethod,
-      sampleDays: String(defaults.sampleDays),
-      suggestDays: String(defaults.suggestDays),
-      targetQuantity: defaults.targetQuantity == null ? "" : String(defaults.targetQuantity),
-      incomingSource: defaults.incomingSource,
-      defaultLeadTimeDays:
-        defaults.defaultLeadTimeDays == null ? "" : String(defaults.defaultLeadTimeDays),
-      applyMinimumOrderQuantity: defaults.applyMinimumOrderQuantity,
-      roundUpToPackSize: defaults.roundUpToPackSize,
-    },
+    form: defaultsFields(defaults),
   };
 };
 
@@ -60,8 +70,13 @@ export const action = async ({ request, params }: ActionFunctionArgs) => {
     await getShopEntitlements({ admin, db }),
     "core.replenishment",
   );
-  const parsed = parseDefaultsForm(await request.formData());
+  const formData = await request.formData();
+  const parsed = parseDefaultsForm(formData);
   if (!parsed.ok) return { ok: false, errors: parsed.errors } satisfies ActionResult;
+  const stored = defaultsFields(await getReplenishmentDefaults(db));
+  if (changedSinceShown(formData, stored, defaultsFields(parsed.values))) {
+    return { ok: false, errors: { form: CHANGED_SINCE_SHOWN_MESSAGE } } satisfies ActionResult;
+  }
   await saveReplenishmentDefaults(db, parsed.values);
   return { ok: true } satisfies ActionResult;
 };
@@ -93,7 +108,9 @@ export default function ReplenishmentSettings() {
       )}
       {result && !result.ok && (
         <s-banner tone="critical" heading="Settings were not saved">
-          <s-paragraph>Check the highlighted fields and save again.</s-paragraph>
+          <s-paragraph>
+            {errors.form ?? "Check the highlighted fields and save again."}
+          </s-paragraph>
         </s-banner>
       )}
 
@@ -102,6 +119,7 @@ export default function ReplenishmentSettings() {
         failed={result?.ok === false}
         saveDisabled={locked}
       >
+        <input type="hidden" name={SHOWN_FIELD} value={shownValues(form)} />
         <s-stack direction="block" gap="base">
           <s-section heading="What a new worksheet opens with">
             <s-stack direction="block" gap="base">

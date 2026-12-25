@@ -10,6 +10,7 @@ import {
   NO_CONTACT_METHOD,
   SUPPLIER_CONTACT_METHOD_LABELS,
   SUPPLIER_CONTACT_METHODS,
+  type SupplierProfileInput,
   type SupplierStatus,
 } from "./suppliers.server";
 import { variantDisplayName } from "./variants.server";
@@ -127,6 +128,41 @@ export function emptySupplierProfile(
 const text = (value: string | null) => value ?? "";
 const whole = (value: number | null) => (value === null ? "" : String(value));
 
+export function supplierProfileValues(
+  supplier: SupplierProfileInput,
+): SupplierProfileValues {
+  return {
+    name: supplier.name,
+    accountNumber: text(supplier.accountNumber),
+    contactName: text(supplier.contactName),
+    contactEmail: text(supplier.contactEmail),
+    contactPhone: text(supplier.contactPhone),
+    preferredContactMethod:
+      supplier.preferredContactMethod ?? NO_CONTACT_METHOD,
+    website: text(supplier.website),
+    addressLine1: text(supplier.addressLine1),
+    addressLine2: text(supplier.addressLine2),
+    city: text(supplier.city),
+    region: text(supplier.region),
+    postalCode: text(supplier.postalCode),
+    countryCode: text(supplier.countryCode),
+    currency: supplier.currency,
+    paymentTerms: text(supplier.paymentTerms),
+    shippingTerms: text(supplier.shippingTerms),
+    defaultTaxRatePercent:
+      supplier.defaultTaxRatePercent === null
+        ? ""
+        : decimalToWire(supplier.defaultTaxRatePercent),
+    defaultLeadTimeDays: whole(supplier.defaultLeadTimeDays),
+    defaultRestockDays: whole(supplier.defaultRestockDays),
+    minimumOrderValue:
+      supplier.minimumOrderValue === null
+        ? ""
+        : decimalToWire(supplier.minimumOrderValue),
+    vendorNotes: text(supplier.vendorNotes),
+  };
+}
+
 export async function getSupplierView(
   db: TenantDb,
   supplierId: string,
@@ -153,36 +189,7 @@ export async function getSupplierView(
     status: supplier.status,
     currency: supplier.currency,
     contactEmail: supplier.contactEmail,
-    profile: {
-      name: supplier.name,
-      accountNumber: text(supplier.accountNumber),
-      contactName: text(supplier.contactName),
-      contactEmail: text(supplier.contactEmail),
-      contactPhone: text(supplier.contactPhone),
-      preferredContactMethod:
-        supplier.preferredContactMethod ?? NO_CONTACT_METHOD,
-      website: text(supplier.website),
-      addressLine1: text(supplier.addressLine1),
-      addressLine2: text(supplier.addressLine2),
-      city: text(supplier.city),
-      region: text(supplier.region),
-      postalCode: text(supplier.postalCode),
-      countryCode: text(supplier.countryCode),
-      currency: supplier.currency,
-      paymentTerms: text(supplier.paymentTerms),
-      shippingTerms: text(supplier.shippingTerms),
-      defaultTaxRatePercent:
-        supplier.defaultTaxRatePercent === null
-          ? ""
-          : decimalToWire(supplier.defaultTaxRatePercent),
-      defaultLeadTimeDays: whole(supplier.defaultLeadTimeDays),
-      defaultRestockDays: whole(supplier.defaultRestockDays),
-      minimumOrderValue:
-        supplier.minimumOrderValue === null
-          ? ""
-          : decimalToWire(supplier.minimumOrderValue),
-      vendorNotes: text(supplier.vendorNotes),
-    },
+    profile: supplierProfileValues(supplier),
     defaultLeadTimeDays: supplier.defaultLeadTimeDays,
     measuredLeadTimeDays: supplier.leadTimeDays,
     leadTimeHistory: supplier.leadTimeSnapshots.map((snapshot) => ({
