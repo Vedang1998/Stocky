@@ -15,7 +15,7 @@ export async function loadSetupGuide(db: TenantDb): Promise<SetupGuide> {
       select: { shopifyGid: true },
     }),
     db.shopifyLocationFact.findMany({
-      where: { ...LIVE, isActive: true },
+      where: { ...LIVE, isActive: true, isFulfillmentService: false },
       select: { name: true },
       orderBy: { name: "asc" },
     }),

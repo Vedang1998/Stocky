@@ -1005,6 +1005,7 @@ export default function TransferDetail() {
               </s-stack>
             </Form>
             <ScanResults
+              refusedHeading="Not added"
               pending={scan.pending}
               refused={scan.shown.refused}
               last={scan.shown.last}
