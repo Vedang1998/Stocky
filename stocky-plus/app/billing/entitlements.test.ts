@@ -8,6 +8,7 @@ import {
   resolveEntitlements,
   selectActiveSubscription,
   snapshotAllowsChanges,
+  snapshotPlanUnrecognized,
   storedPlanLacks,
   trialEndsAt,
   type ShopEntitlements,
@@ -224,12 +225,33 @@ describe("resolveEntitlements", () => {
     for (const key of CAPABILITY_KEYS) {
       expect(hasCapability(result, key)).toBe(false);
     }
-    expect(entitlementSnapshot(result)).toEqual({
+    const snapshot = entitlementSnapshot(result);
+    expect(snapshot).toEqual({
       subscriptionActive: false,
-      subscriptionPlan: null,
+      subscriptionPlan: "gold",
       subscriptionEndsAt: null,
       trialEndsAt: null,
     });
+    expect(snapshotAllowsChanges(snapshot)).toBe(false);
+  });
+
+  it("tells an unknown plan from no plan in the stored snapshot (R219-6)", () => {
+    const stored = (subscriptions: SubscriptionRecord[]) =>
+      entitlementSnapshot(resolveEntitlements(subscriptions));
+
+    // Without a handle the subscription's name is kept.
+    const named = stored([subscription({ name: "Legacy Gold", planHandle: null })]);
+    expect(named.subscriptionPlan).toBe("Legacy Gold");
+    expect(snapshotPlanUnrecognized(named)).toBe(true);
+
+    // An unknown handle is kept as it is, never the plan its name suggests.
+    const misnamed = stored([subscription({ name: "Pro", planHandle: "pro-legacy" })]);
+    expect(misnamed.subscriptionPlan).toBe("pro-legacy");
+    expect(snapshotPlanUnrecognized(misnamed)).toBe(true);
+
+    expect(snapshotPlanUnrecognized(stored([]))).toBe(false);
+    expect(snapshotPlanUnrecognized(stored([subscription({ planHandle: "growth" })]))).toBe(false);
+    expect(snapshotPlanUnrecognized(null)).toBe(false);
   });
 
   it("does not grant contract-plan entitlements from a subscription name", () => {

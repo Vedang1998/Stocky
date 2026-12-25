@@ -4,8 +4,10 @@
  */
 import {
   PLAN_ENDED_MESSAGE,
+  PLAN_UNRECOGNIZED_MESSAGE,
   isNearingLimit,
   snapshotHasEnded,
+  snapshotPlanUnrecognized,
   trialEndsAt,
   type PlanUsage,
   type SubscriptionRecord,
@@ -40,6 +42,9 @@ export function planSummary(
   } | null,
   now: Date = new Date(),
 ): string {
+  if (snapshotPlanUnrecognized(settings)) {
+    return PLAN_UNRECOGNIZED_MESSAGE;
+  }
   if (!settings?.subscriptionActive) {
     return "No active plan. An active plan is needed to make changes.";
   }
