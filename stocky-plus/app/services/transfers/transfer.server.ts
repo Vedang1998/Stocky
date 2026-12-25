@@ -1,4 +1,5 @@
 import type { TenantDb } from "../../tenant/tenant-db.server";
+import { updateTogether } from "../../tenant/update-together.server";
 import type { AdminGraphQLClient } from "../shopify-gql.server";
 import { STAFF_REQUIRED_MESSAGE } from "../inventory-writes/actor.server";
 import type { ExecuteInventoryOperationOptions } from "../inventory-writes/execute.server";
@@ -892,13 +893,17 @@ export async function shipTransfer(
     const moreToShip =
       current.shipsInParts &&
       current.lineItems.some((line) => shippedOf(line) < line.quantity);
-    for (const line of current.lineItems) {
-      const shipped = shippedOf(line);
-      await tx.transferLineItem.update({
-        where: { id: line.id },
-        data: { shippedQty: shipped, pickedQty: moreToShip ? 0 : shipped },
-      });
-    }
+    await updateTogether(
+      tx,
+      "transferLineItem",
+      current.lineItems.map((line) => {
+        const shipped = shippedOf(line);
+        return {
+          id: line.id,
+          data: { shippedQty: shipped, pickedQty: moreToShip ? 0 : shipped },
+        };
+      }),
+    );
     await tx.transferOrder.update({
       where: { id: transfer.id },
       data: {
@@ -1063,17 +1068,19 @@ export async function shipNextTransferShipment(
       stillToShipUnits += line.quantity - shipped;
       return shipped;
     });
-    for (const [index, line] of current.lineItems.entries()) {
-      const shipped = shippedNow[index];
-      // Once everything has shipped the transfer is written like one that
-      // shipped in one go: `pickedQty` holds the shipped units.
-      const pickedQty = stillToShipUnits > 0 ? 0 : shipped;
-      if (shipped === line.shippedQty && pickedQty === line.pickedQty) continue;
-      await tx.transferLineItem.update({
-        where: { id: line.id },
-        data: { shippedQty: shipped, pickedQty },
-      });
-    }
+    await updateTogether(
+      tx,
+      "transferLineItem",
+      current.lineItems.flatMap((line, index) => {
+        const shippedQty = shippedNow[index];
+        // Once everything has shipped the transfer is written like one that
+        // shipped in one go: `pickedQty` holds the shipped units.
+        const pickedQty = stillToShipUnits > 0 ? 0 : shippedQty;
+        return shippedQty === line.shippedQty && pickedQty === line.pickedQty
+          ? []
+          : [{ id: line.id, data: { shippedQty, pickedQty } }];
+      }),
+    );
     if (stillToShipUnits === 0) {
       await tx.transferOrder.update({
         where: { id: transfer.id },

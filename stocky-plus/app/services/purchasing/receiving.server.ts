@@ -21,6 +21,7 @@ import {
 import type { FieldErrors } from "../../lib/purchasing/form-input";
 import { readShopReportingProfile } from "../../tenant/bootstrap.server";
 import type { TenantDb } from "../../tenant/tenant-db.server";
+import { updateTogether } from "../../tenant/update-together.server";
 import { STAFF_REQUIRED_MESSAGE } from "../inventory-writes/actor.server";
 import { InventoryOperationValidationError } from "../inventory-writes/errors";
 import {
@@ -999,23 +1000,31 @@ async function settleReceipt(
     );
     if (claimed.count === 0) return;
 
-    for (const entry of settled) {
-      if (entry.line.acceptedQty === 0) continue;
-      await tx.purchaseOrderReceiptLine.update({
-        where: { id: entry.line.id },
-        data: {
-          postedQty: entry.postedQty,
-          errorCode: entry.errorCode,
-          errorMessage: clip(entry.errorMessage),
-        },
-      });
-      if (entry.postedQty > 0) {
-        await tx.pOLineItem.update({
-          where: { id: entry.line.lineItemId },
+    await updateTogether(
+      tx,
+      "purchaseOrderReceiptLine",
+      settled
+        .filter((entry) => entry.line.acceptedQty > 0)
+        .map((entry) => ({
+          id: entry.line.id,
+          data: {
+            postedQty: entry.postedQty,
+            errorCode: entry.errorCode,
+            errorMessage: clip(entry.errorMessage),
+          },
+        })),
+    );
+    // A receipt names an order line once, so no line is increased twice.
+    await updateTogether(
+      tx,
+      "pOLineItem",
+      settled
+        .filter((entry) => entry.postedQty > 0)
+        .map((entry) => ({
+          id: entry.line.lineItemId,
           data: { receivedQty: { increment: entry.postedQty } },
-        });
-      }
-    }
+        })),
+    );
 
     const actor = eventActor(recordedActor(receipt));
     const costs = await applyAverageCosts(tx, {
@@ -1108,26 +1117,36 @@ async function settleReversal(
     );
     if (claimed.count === 0) return;
 
-    const poLines = new Map(po.lineItems.map((line) => [line.id, line]));
-    for (const entry of settled) {
-      await tx.purchaseOrderReceiptLine.update({
-        where: { id: entry.line.id },
+    await updateTogether(
+      tx,
+      "purchaseOrderReceiptLine",
+      settled.map((entry) => ({
+        id: entry.line.id,
         data: {
           reversedQty: entry.reversedQty,
           errorCode: entry.errorCode,
           errorMessage: clip(entry.errorMessage),
         },
-      });
-      const poLine = poLines.get(entry.line.lineItemId);
-      if (entry.reversedQty > 0 && poLine) {
-        const receivedQty = Math.max(0, poLine.receivedQty - entry.reversedQty);
-        poLine.receivedQty = receivedQty;
-        await tx.pOLineItem.update({
-          where: { id: poLine.id },
-          data: { receivedQty },
-        });
-      }
-    }
+      })),
+    );
+    const received = new Map(
+      po.lineItems.map((line) => [line.id, line.receivedQty]),
+    );
+    await updateTogether(
+      tx,
+      "pOLineItem",
+      settled.flatMap(({ line, reversedQty }) => {
+        const before = received.get(line.lineItemId);
+        return reversedQty > 0 && before !== undefined
+          ? [
+              {
+                id: line.lineItemId,
+                data: { receivedQty: Math.max(0, before - reversedQty) },
+              },
+            ]
+          : [];
+      }),
+    );
 
     const actor: PurchasingActor = receipt.reversedByUserId
       ? { type: "STAFF", id: receipt.reversedByUserId }
