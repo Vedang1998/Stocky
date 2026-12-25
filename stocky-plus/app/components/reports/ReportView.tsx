@@ -72,7 +72,9 @@ export function ReportView({ page }: { page: ReportPage }) {
                 >
                   <s-stack direction="block" gap="small-300">
                     <s-text color="subdued">{tile.label}</s-text>
-                    <s-heading>{tile.value}</s-heading>
+                    <s-heading accessibilityRole="presentation">
+                      {tile.value}
+                    </s-heading>
                     {tile.detail && (
                       <s-text color="subdued">{tile.detail}</s-text>
                     )}

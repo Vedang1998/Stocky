@@ -245,7 +245,7 @@ function countTiles(html: string): Record<string, string> {
   return Object.fromEntries(
     [
       ...html.matchAll(
-        /<s-text color="subdued">([^<]+)<\/s-text><s-heading>([^<]+)<\/s-heading>/g,
+        /<s-text color="subdued">([^<]+)<\/s-text><s-heading accessibilityRole="presentation">([^<]+)<\/s-heading>/g,
       ),
     ].map((match) => [match[1], match[2]]),
   );
