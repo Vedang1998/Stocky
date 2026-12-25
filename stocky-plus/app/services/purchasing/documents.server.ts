@@ -72,6 +72,21 @@ function productDetails(line: PurchaseOrderLineView): string {
   );
 }
 
+/** The longest code, in characters, that fits the product column in one piece. */
+const WHOLE_CODE_LENGTH = 40;
+
+/**
+ * Keeps a SKU in one piece. A word divided at the end of a line gets a hyphen,
+ * and a supplier would read that hyphen as part of the code.
+ */
+function wholeCodes(
+  word: string | null,
+  divide?: (word: string | null) => string[],
+): string[] {
+  if (word === null || word.length <= WHOLE_CODE_LENGTH) return [word ?? ""];
+  return divide?.(word) ?? [word];
+}
+
 function shipTo(order: PurchaseOrderView): string {
   return (
     order.header.shipToAddress ??
@@ -203,7 +218,11 @@ export function purchaseOrderDocument(
             { style: columns.product },
             h(Text, null, line.name),
             productDetails(line)
-              ? h(Text, { style: PDF_STYLES.detail }, productDetails(line))
+              ? h(
+                  Text,
+                  { style: PDF_STYLES.detail, hyphenationCallback: wholeCodes },
+                  productDetails(line),
+                )
               : null,
             line.note ? h(Text, { style: PDF_STYLES.detail }, line.note) : null,
           ),
@@ -511,13 +530,18 @@ export function purchaseOrderListCsv(
   return csvDownloadResponse(csv, filename);
 }
 
-/** Longest email body offered; mail apps and browsers cut longer links. */
-const EMAIL_BODY_LIMIT = 1_800;
+/**
+ * Longest email link offered, as the browser gets it: a space counts three
+ * characters there and a Cyrillic letter six. Chrome on Windows does nothing
+ * with a link over 2,046 characters, and mail apps have similar limits.
+ */
+const EMAIL_LINK_LIMIT = 2_000;
 
 /**
  * A draft email to the supplier, opened in the merchant's own mail app. It
  * lists the order and asks the merchant to attach the PDF; nothing is sent
- * from the app. Null when the supplier has no email address.
+ * from the app. What does not fit in the link is left to the PDF. Null when
+ * the supplier has no email address.
  */
 export function supplierEmailHref(
   order: PurchaseOrderView,
@@ -525,8 +549,9 @@ export function supplierEmailHref(
 ): string | null {
   const to = order.supplier.contactEmail?.trim();
   if (!to) return null;
-  const money = (amount: string) => formatMoney(amount, order.currency);
   const { header } = order;
+  const address = encodeURIComponent(to).replace(/%40/g, "@");
+  const subject = `Purchase order ${order.poNumber}${shopName ? ` from ${shopName}` : ""}`;
 
   const parts = purchaseOrderPdfParts(order);
   const intro = [
@@ -535,37 +560,42 @@ export function supplierEmailHref(
     `Please find our purchase order ${order.poNumber} (version ${order.version}) attached${parts > 1 ? ` in ${parts} parts` : ""}.`,
     "",
   ];
-  const closing = [
-    "",
-    `Total: ${money(order.totals.totalAmount)}`,
-    ...(header.expectedOn ? [`Expected: ${formatDay(header.expectedOn)}`] : []),
-    ...(shipTo(order) ? [`Ship to: ${shipTo(order)}`] : []),
-    ...(header.supplierNotes ? ["", header.supplierNotes] : []),
-    "",
-    "Thank you,",
-    shopName ?? "",
-  ];
+  let destination = shipTo(order);
+  let notes = header.supplierNotes;
+  const lines = printedLines(order).map(
+    (line) =>
+      `- ${orderedUnits(line)} × ${line.name}${line.vendorSku ? ` (${line.vendorSku})` : ""}`,
+  );
+  /** The link with the first `count` lines, and how many more there are. */
+  const link = (count: number): string => {
+    const more = lines.length - count;
+    const body = [
+      ...intro,
+      ...lines.slice(0, count),
+      ...(more > 0
+        ? [`- and ${more} more ${more === 1 ? "line" : "lines"}; see the attached PDF`]
+        : []),
+      "",
+      `Total: ${formatMoney(order.totals.totalAmount, order.currency)}`,
+      ...(header.expectedOn
+        ? [`Expected: ${formatDay(header.expectedOn)}`]
+        : []),
+      ...(destination ? [`Ship to: ${destination}`] : []),
+      ...(notes ? ["", notes] : []),
+      "",
+      "Thank you,",
+      shopName ?? "",
+    ]
+      .join("\n")
+      .trimEnd();
+    return `mailto:${address}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+  };
+  const fits = (href: string) => href.length <= EMAIL_LINK_LIMIT;
 
-  const budget = EMAIL_BODY_LIMIT - [...intro, ...closing].join("\n").length;
-  const lines = printedLines(order);
-  const listed: string[] = [];
-  let used = 0;
-  for (const [index, line] of lines.entries()) {
-    const text = `- ${orderedUnits(line)} × ${line.name}${line.vendorSku ? ` (${line.vendorSku})` : ""}`;
-    const remaining = lines.length - index - 1;
-    const reserve = remaining > 0 ? 40 : 0;
-    if (used + text.length + 1 + reserve > budget) {
-      listed.push(
-        `- and ${lines.length - index} more ${lines.length - index === 1 ? "line" : "lines"}; see the attached PDF`,
-      );
-      break;
-    }
-    listed.push(text);
-    used += text.length + 1;
-  }
-
-  const body = [...intro, ...listed, ...closing].join("\n").trimEnd();
-  const subject = `Purchase order ${order.poNumber}${shopName ? ` from ${shopName}` : ""}`;
-  const address = encodeURIComponent(to).replace(/%40/g, "@");
-  return `mailto:${address}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+  if (notes && !fits(link(0))) notes = "Our notes are in the attached PDF.";
+  if (destination && !fits(link(0))) destination = "see the attached PDF";
+  if (fits(link(lines.length))) return link(lines.length);
+  let count = 0;
+  while (count + 1 < lines.length && fits(link(count + 1))) count++;
+  return link(count);
 }
