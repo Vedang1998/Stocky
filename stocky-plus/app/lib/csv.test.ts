@@ -1,6 +1,6 @@
 import { Prisma } from "@prisma/client";
 import { describe, expect, it } from "vitest";
-import { csvCell, csvDownloadResponse, csvRow, toCsv } from "./csv.server";
+import { csvCell, csvDownloadResponse, csvRow, toCsv, unguardedText } from "./csv.server";
 
 describe("csvCell formula neutralization", () => {
   it.each([
@@ -28,6 +28,15 @@ describe("csvCell formula neutralization", () => {
     "keeps numeric string %j verbatim",
     (input) => {
       expect(csvCell(input)).toBe(input);
+    },
+  );
+});
+
+describe("unguardedText", () => {
+  it.each(["-ABC", "=1+1", "+1 555 0100", "@x", " -A", "＝x", "plain", "-12.50", "it's", "'quoted'"])(
+    "gives back %j as it was before the export",
+    (text) => {
+      expect(unguardedText(csvCell(text).replace(/^"|"$/g, ""))).toBe(text);
     },
   );
 });

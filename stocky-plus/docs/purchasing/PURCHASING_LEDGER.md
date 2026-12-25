@@ -269,20 +269,40 @@ amounts as the order page.
 | `/app/purchase-orders/:id/receiver` | The receiving sheet: ordered, received and still-expected units per line, barcode or SKU, retail price and a box to write the count. No costs. |
 | `/app/purchase-orders/:id/csv` | The order's lines with every amount as an exact decimal. |
 | `/app/purchase-orders/export?view=&q=` | The orders of a list view and search, newest first, at most 5,000, read 250 at a time. |
+| `/app/suppliers/export` | Every supplier, active and archived, with their details and terms. |
+| `/app/suppliers/export?file=products&supplier=` | The products of one supplier, or of all, in the columns the catalog import reads. Price tiers are not in it. |
+
+The two supplier files (`app/services/purchasing/supplier-export.server.ts`)
+hold at most 50,000 rows; a cut file sets `X-Report-Truncated`, and the page
+says so. Like every download they need no plan.
 
 Lines can be imported into an order whose lines are editable from a CSV file
 (`app/services/purchasing/line-import.server.ts`, intent `importLines`): a
 Quantity column and a Variant ID, Barcode or SKU column (looked up in that
 order, exact match, live variants of this shop only), with an optional Unit
 cost. A column named only "Variant" counts as the ID when the file has no SKU
-or Barcode column. The file is at most 1 MB and 1,000 rows, saved as UTF-8,
+or Barcode column, or when most of its filled cells are Shopify variant IDs;
+a cell that is not one is then named as a mistake. The file is at most 1 MB and 1,000 rows, saved as UTF-8,
 with columns separated by commas, semicolons or tabs (its header line decides).
-Costs use a decimal point. The supplier price list and purchase orders imports
-read files the same way. Every row is checked first;
+Costs use a decimal point or a decimal comma. `1,234` is refused, since it can
+mean 1.234 or 1234; so is `1.234` in a file with semicolons or with a decimal
+comma in another cost. The supplier price list and purchase orders imports
+read files the same way. All three refuse what a spreadsheet can spoil without
+showing it: a row with more values than headings (an unquoted `3,50`), two
+columns for one meaning with different values, a cost whose Currency column is
+not the order's or supplier's, codes in one row that belong to different
+products, a stray quote mark that runs rows together, and stored text such as
+`1E+05` or `#N/A`. A file without a Cost column but with another price column
+is imported, and the result says that the price was not read. Every row is
+checked first;
 if any row is malformed, unknown or matches several products, nothing is added
 and the first ten problems are listed by row. Rows go through
 `addPurchaseOrderLines` at the version the page showed, so a product already
-on the order has its quantity raised. The lines CSV export imports as is.
+on the order has its quantity raised. The lines CSV export can be imported;
+its discount, tax and note columns are not read, and the result names the ones
+that had something in them. The imports take off the apostrophe that our
+exports put before text such as `-ABC`. The catalog import refuses a file whose
+Supplier column names more than one supplier.
 
 "Email to supplier" on the order page opens the merchant's own mail app with
 the order summarised (lines are cut short to keep the link under 1,800

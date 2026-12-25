@@ -1,9 +1,14 @@
 import { useState } from "react";
+import { saveBlob } from "../../lib/save-blob";
 
 type Props = {
   /** Same-origin export URL, including the report's query string. */
   href: string;
   fallbackFilename: string;
+  label?: string;
+  /** What to call the file's contents, and how to get the rest, when it was cut. */
+  whole?: string;
+  rest?: string;
 };
 
 type DownloadState =
@@ -18,17 +23,6 @@ function filenameFrom(response: Response, fallback: string): string {
   return match?.[1] ?? fallback;
 }
 
-function saveBlob(blob: Blob, filename: string) {
-  const url = URL.createObjectURL(blob);
-  const anchor = document.createElement("a");
-  anchor.href = url;
-  anchor.download = filename;
-  document.body.append(anchor);
-  anchor.click();
-  anchor.remove();
-  URL.revokeObjectURL(url);
-}
-
 /** The export route answers 409 while the shop's reporting profile is missing. */
 function failureMessage(status: number): string {
   return status === 409
@@ -40,7 +34,13 @@ function failureMessage(status: number): string {
  * Downloads a CSV through `fetch`, which App Bridge signs with the session
  * token. A plain link or a new tab would reach the server unauthenticated.
  */
-export function CsvDownloadButton({ href, fallbackFilename }: Props) {
+export function CsvDownloadButton({
+  href,
+  fallbackFilename,
+  label = "Download CSV",
+  whole = "report",
+  rest = "Narrow the date range or add a filter to download the rest.",
+}: Props) {
   const [state, setState] = useState<DownloadState>({ status: "idle" });
 
   async function download() {
@@ -76,7 +76,7 @@ export function CsvDownloadButton({ href, fallbackFilename }: Props) {
         disabled={state.status === "working"}
         onClick={download}
       >
-        Download CSV
+        {label}
       </s-button>
       {state.status === "failed" && (
         <s-banner tone="critical" heading="CSV download failed">
@@ -84,10 +84,9 @@ export function CsvDownloadButton({ href, fallbackFilename }: Props) {
         </s-banner>
       )}
       {state.status === "done" && state.truncated && (
-        <s-banner tone="warning" heading="The download is not the whole report">
+        <s-banner tone="warning" heading={`The download is not the whole ${whole}`}>
           <s-paragraph>
-            It holds the first rows only. Narrow the date range or add a filter
-            to download the rest.
+            It holds the first rows only. {rest}
           </s-paragraph>
         </s-banner>
       )}

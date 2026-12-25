@@ -108,6 +108,37 @@ export async function readCatalogSyncStatus(
   });
 }
 
+/**
+ * Whether the shop's locations and products have been read from Shopify once
+ * since it was installed or last reinstalled. Work that looks records up in
+ * them, such as an import, leaves out what has not arrived.
+ *
+ * - `under_way`: a catalog sync is queued or running and has not got that far.
+ * - `stopped`: none is, so only a new sync brings them in.
+ */
+export type FirstCatalogSync = "done" | "under_way" | "stopped";
+
+export async function readFirstCatalogSync(
+  authority: TenantAuthority,
+): Promise<FirstCatalogSync> {
+  assertTenantAuthority(authority);
+  const [shop, statuses] = await Promise.all([
+    getControlPlanePrisma().shop.findUniqueOrThrow({
+      where: { id: authority.shopId },
+      select: { createdAt: true, reinstalledAt: true },
+    }),
+    readCatalogSyncStatus(authority),
+  ]);
+  const installedAt = lastInstalledAt(shop);
+  const missing = statuses.filter(
+    ({ domain, lastSucceededAt }) =>
+      domain !== "inventory_levels" &&
+      (lastSucceededAt === null || lastSucceededAt < installedAt),
+  );
+  if (missing.length === 0) return "done";
+  return missing.some((status) => status.syncing) ? "under_way" : "stopped";
+}
+
 /** The job that imports a shop's order history, and later keeps it current. */
 const ORDER_FACTS_SYNC_JOB_TYPE = "order-facts-sync";
 

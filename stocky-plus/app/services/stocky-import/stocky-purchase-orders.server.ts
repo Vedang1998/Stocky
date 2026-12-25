@@ -23,12 +23,15 @@ import {
 } from "./stocky-export.server";
 
 const KEY_CHUNK = 500;
+const MS_PER_DAY = 24 * 60 * 60 * 1000;
+/** What `refreshSupplierLeadTime` averages over. */
+const LEAD_TIME_WINDOW_DAYS = 90;
 const MAX_NOTES = 4000;
 /**
- * Most orders one import adds, so that it finishes while the merchant waits
- * for the page. Importing the file again adds the next ones.
+ * Most orders added in one go, so that no request runs for many minutes. The
+ * page asks for the next ones by itself until `left` is 0.
  */
-export const MAX_ORDERS_PER_IMPORT = 1_000;
+export const MAX_ORDERS_PER_PART = 1_000;
 
 export type StockyPurchaseOrderCounts = {
   added: number;
@@ -37,6 +40,16 @@ export type StockyPurchaseOrderCounts = {
   open: number;
   /** Deleted in Stocky, left out. */
   deleted: number;
+  /** Not added yet: more than one part of an import takes. */
+  left: number;
+  /** The Stocky number of the first of those, in the file's order. */
+  next: string | null;
+  /** Added orders in another currency with units to come and no exchange rate. */
+  withoutRate: number;
+  /** Added orders whose receive location is not in this store. */
+  relocated: number;
+  /** The location those were set to. */
+  relocatedTo: string | null;
 };
 
 /** Where each order goes, as the supplier part of the import decided it. */
@@ -47,6 +60,8 @@ export type PurchaseOrderSuppliers = {
   currencyOf(stockyId: string): string | null;
   /** ProPo supplier for an order to a vendor, created when there is none. */
   forVendor(name: string): Promise<string>;
+  /** Why an order to a supplier that is not here was left out, or null when that was said before. */
+  missing(stockyId: string): string | null;
 };
 
 function creationKeyOf(order: StockyPurchaseOrder): string {
@@ -97,53 +112,77 @@ export function stockyOrderOutcome(order: StockyPurchaseOrder): Outcome {
   return { status: "CANCELLED", open: false, fullyReceivedAt: null };
 }
 
-async function importedKeys(db: TenantDb, orders: readonly StockyPurchaseOrder[]): Promise<Set<string>> {
+/** The creation keys of orders already imported, and the suppliers of those fully received. */
+async function importedOrders(
+  db: TenantDb,
+  orders: readonly StockyPurchaseOrder[],
+): Promise<{ keys: Set<string>; receivedFrom: Set<string> }> {
   const keys = orders.map(creationKeyOf);
   const found = new Set<string>();
+  const receivedFrom = new Set<string>();
   for (let i = 0; i < keys.length; i += KEY_CHUNK) {
-    const rows: Array<{ creationKey: string | null }> = await db.purchaseOrder.findMany({
-      where: { creationKey: { in: keys.slice(i, i + KEY_CHUNK) } },
-      select: { creationKey: true },
-    });
-    for (const row of rows) if (row.creationKey) found.add(row.creationKey);
+    const rows: Array<{ creationKey: string | null; supplierId: string; status: PurchaseOrderStatus }> =
+      await db.purchaseOrder.findMany({
+        where: { creationKey: { in: keys.slice(i, i + KEY_CHUNK) } },
+        select: { creationKey: true, supplierId: true, status: true },
+      });
+    for (const row of rows) {
+      if (row.creationKey) found.add(row.creationKey);
+      if (row.status === "RECEIVED") receivedFrom.add(row.supplierId);
+    }
   }
-  return found;
+  return { keys: found, receivedFrom };
 }
 
 /**
+ * Measures the suppliers' lead times again. One without a delivery in the last
+ * 90 days keeps the lead time it has: an old export says nothing newer.
+ */
+async function refreshLeadTimes(db: TenantDb, supplierIds: ReadonlySet<string>): Promise<void> {
+  for (const supplierId of supplierIds) {
+    const recent: { id: string } | null = await db.leadTimeSnapshot.findFirst({
+      where: {
+        supplierId,
+        recordedAt: { gte: new Date(Date.now() - LEAD_TIME_WINDOW_DAYS * MS_PER_DAY) },
+      },
+      select: { id: true },
+    });
+    if (!recent) continue;
+    await db.$transaction((tx) => refreshSupplierLeadTime(tx, supplierId));
+  }
+}
+
+export const SUPPLIER_SKIPPED = "its supplier was skipped.";
+
+/**
  * Orders not imported yet whose supplier is known. An order to a Stocky
- * supplier that was skipped is reported and left out, and so are orders past
- * what one import adds.
+ * supplier that was skipped is reported and left out.
  */
 async function pending(
   db: TenantDb,
   orders: readonly StockyPurchaseOrder[],
   hasSupplier: (stockyId: string) => boolean,
   problems: StockyProblem[],
-): Promise<{ orders: StockyPurchaseOrder[]; alreadyImported: number }> {
-  const imported = await importedKeys(db, orders);
+  whyMissing: PurchaseOrderSuppliers["missing"] = () => SUPPLIER_SKIPPED,
+): Promise<{ orders: StockyPurchaseOrder[]; alreadyImported: number; receivedFrom: Set<string> }> {
+  const { keys: imported, receivedFrom } = await importedOrders(db, orders);
   const result: StockyPurchaseOrder[] = [];
   for (const order of orders) {
     if (imported.has(creationKeyOf(order))) continue;
     if (order.supplierStockyId !== null && !hasSupplier(order.supplierStockyId)) {
-      problems.push({
-        file: PURCHASE_ORDERS_FILE,
-        line: order.line,
-        message: `Purchase order ${order.number} was left out because its supplier was skipped.`,
-      });
+      const why = whyMissing(order.supplierStockyId);
+      if (why !== null) {
+        problems.push({
+          file: PURCHASE_ORDERS_FILE,
+          line: order.line,
+          message: `Purchase order ${order.number} was left out because ${why}`,
+        });
+      }
       continue;
     }
     result.push(order);
   }
-  const later = result.length - MAX_ORDERS_PER_IMPORT;
-  if (later > 0) {
-    problems.push({
-      file: PURCHASE_ORDERS_FILE,
-      line: 0,
-      message: `One import adds up to ${MAX_ORDERS_PER_IMPORT.toLocaleString("en-US")} purchase orders. Import the file again to add the other ${later.toLocaleString("en-US")}.`,
-    });
-  }
-  return { orders: result.slice(0, MAX_ORDERS_PER_IMPORT), alreadyImported: imported.size };
+  return { orders: result, alreadyImported: imported.size, receivedFrom };
 }
 
 /** The orders importing would add, with their counts. Changes nothing. */
@@ -161,6 +200,11 @@ export async function previewStockyPurchaseOrders(
       alreadyImported: plan.alreadyImported,
       open: plan.orders.filter((order) => stockyOrderOutcome(order).open).length,
       deleted,
+      left: 0,
+      next: null,
+      withoutRate: 0,
+      relocated: 0,
+      relocatedTo: null,
     },
     orders: plan.orders,
   };
@@ -232,7 +276,10 @@ function notesOf(order: StockyPurchaseOrder, status: PurchaseOrderStatus, needsR
   return [reminder, order.notes].filter(Boolean).join("\n\n").slice(0, MAX_NOTES);
 }
 
-/** Adds the orders not imported yet. Each order is its own transaction. */
+/**
+ * Adds the next orders not imported yet, up to MAX_ORDERS_PER_PART. Each order
+ * is its own transaction.
+ */
 export async function applyStockyPurchaseOrders(
   db: TenantDb,
   actor: PurchasingActor,
@@ -242,14 +289,31 @@ export async function applyStockyPurchaseOrders(
   shopCurrency: string,
   problems: StockyProblem[],
 ): Promise<StockyPurchaseOrderCounts> {
-  const plan = await pending(db, orders, (id) => suppliers.forSupplier(id) !== null, problems);
+  const plan = await pending(
+    db,
+    orders,
+    (id) => suppliers.forSupplier(id) !== null,
+    problems,
+    suppliers.missing,
+  );
   const counts: StockyPurchaseOrderCounts = {
     added: 0,
     alreadyImported: plan.alreadyImported,
     open: 0,
     deleted,
+    left: Math.max(0, plan.orders.length - MAX_ORDERS_PER_PART),
+    next: plan.orders[MAX_ORDERS_PER_PART]?.number ?? null,
+    withoutRate: 0,
+    relocated: 0,
+    relocatedTo: null,
   };
-  if (plan.orders.length === 0) return counts;
+  // Suppliers of orders already here are measured again, since an import cut
+  // off before its end left them without a lead time.
+  const measured = new Set(plan.receivedFrom);
+  if (plan.orders.length === 0) {
+    await refreshLeadTimes(db, measured);
+    return counts;
+  }
 
   const locations = await listLocations(db);
   const fallback = locations[0];
@@ -259,14 +323,11 @@ export async function applyStockyPurchaseOrders(
       line: 0,
       message: "Purchase orders were left out because the store's locations have not synced yet. Import the file again later.",
     });
-    return counts;
+    return { ...counts, left: 0, next: null };
   }
   const known = new Set(locations.map((location) => location.gid));
-  let relocated = 0;
-  let withoutRate = 0;
-  const measured = new Set<string>();
 
-  for (const order of plan.orders) {
+  for (const order of plan.orders.slice(0, MAX_ORDERS_PER_PART)) {
     const supplierId =
       order.supplierStockyId !== null
         ? suppliers.forSupplier(order.supplierStockyId)!
@@ -278,7 +339,6 @@ export async function applyStockyPurchaseOrders(
       order.receiveLocationGid && known.has(order.receiveLocationGid)
         ? order.receiveLocationGid
         : fallback.gid;
-    if (locationId !== order.receiveLocationGid) relocated++;
     const outcome = stockyOrderOutcome(order);
     const needsRate = currency !== shopCurrency && (outcome.open || outcome.status === "DRAFT");
     const charges = chargeData(order);
@@ -356,25 +416,13 @@ export async function applyStockyPurchaseOrders(
     }
     counts.added++;
     if (outcome.open) counts.open++;
-    if (needsRate) withoutRate++;
+    if (needsRate) counts.withoutRate++;
+    if (locationId !== order.receiveLocationGid) {
+      counts.relocated++;
+      counts.relocatedTo = fallback.name;
+    }
   }
 
-  for (const supplierId of measured) {
-    await db.$transaction((tx) => refreshSupplierLeadTime(tx, supplierId));
-  }
-  if (withoutRate > 0) {
-    problems.push({
-      file: PURCHASE_ORDERS_FILE,
-      line: 0,
-      message: `${withoutRate === 1 ? "1 open purchase order is" : `${withoutRate} open purchase orders are`} in another currency and came in without an exchange rate. The notes on each order say what to do.`,
-    });
-  }
-  if (relocated > 0) {
-    problems.push({
-      file: PURCHASE_ORDERS_FILE,
-      line: 0,
-      message: `${relocated === 1 ? "1 purchase order" : `${relocated} purchase orders`} had no receive location in this store and were set to ${fallback.name}.`,
-    });
-  }
+  await refreshLeadTimes(db, measured);
   return counts;
 }

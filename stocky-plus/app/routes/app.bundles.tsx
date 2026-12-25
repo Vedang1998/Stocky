@@ -124,7 +124,7 @@ export default function Bundles() {
   return (
     <s-page heading="Bundles / Bill of Materials">
       {!planActive && (
-        <PlanRequiredBanner records="Bundles" ended={planEnded} overLimit={overLimit} />
+        <PlanRequiredBanner records="Bundles" exportable={false} ended={planEnded} overLimit={overLimit} />
       )}
       <s-section heading="Map a component">
         <s-paragraph>

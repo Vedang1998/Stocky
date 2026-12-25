@@ -5,11 +5,47 @@ Stocky emails a merchant: a ZIP with `manifest.json` (export schema version 1)
 and CSV files. The merchant checks the file first ("Check file" changes
 nothing), then imports. Nothing is written to Shopify.
 
+Import waits until the store's locations and products have been read from
+Shopify once since the install (`readFirstCatalogSync`), because it leaves out
+what ProPo does not know. The page and the server both hold it back and say
+what to do when that sync stopped. Later syncs do not.
+
+## Files that are not as Stocky sent them
+
+Macs unpack a downloaded ZIP by themselves, so merchants zip the folder again,
+and some open the files in a spreadsheet first. Such an export is read when it
+still says the same, and refused in plain words when it no longer does.
+
+| What happened | What the import does |
+|---|---|
+| Zipped again inside a folder | Read. A ZIP with two exports in it is refused, so that they are not mixed. |
+| Columns in another order, extra columns, column names in another case, blank rows | Read. A missing column is named and the file refused. |
+| Semicolons or tabs between the columns, a byte-order mark, Windows line ends, TRUE and FALSE in capitals or in another language (WAHR, VRAI) | Read. |
+| Prices such as `$4.50`, `1,234.50`, `1.234,50` and `4,50`; quantities such as `1,000` | Read. One that can be read two ways (`1,234` as a price, `1.000` as a quantity between tabs) is left empty and listed. |
+| Dates not written as 2026-05-31 | Left empty and listed: 5/1/2026 is in May to some and in January to others. An order that loses its order date says what that means for incoming stock. |
+| Shopify IDs shortened to `4.56E+13` | The file is refused, since its rows no longer say which product they are for. A supplier code, SKU or barcode shortened like that is left empty and listed. |
+| Letters in an encoding other than UTF-8 | The file is refused, since names would be garbled. |
+| A line with more values than there are columns, a supplier's name that runs over several lines | The line is left out and listed. |
+
+When `purchase_order_items.csv` is refused, that is listed and the rest of the
+export is imported.
+
+## An export of another store
+
+Shopify's IDs are never shared between stores. When an export names products,
+costs or levels and ProPo knows none of those products in this store, deleted
+ones included, Import answers with the check and asks first ("This export may
+be from another store"). It is either the wrong file, or ProPo has not read the
+store's products yet; both would add suppliers and orders without their
+products. "Import anyway" goes ahead. Purchase orders alone are not looked at,
+since old ones name products that are gone. The manifest's `shopify_shop_id` is
+not used, because Stocky does not document what it holds.
+
 ## What is taken over
 
 | Stocky file and column | ProPo |
 |---|---|
-| `suppliers.csv` Name | Supplier name. A supplier already in ProPo with the same name (any case, active or archived) is reused and its details are not changed. |
+| `suppliers.csv` Name | Supplier name. A supplier already in ProPo with the same name (any case, active or archived) is reused and its details are not changed; so is one an earlier import created that has been renamed since, which is listed. Two Stocky suppliers with one name become one, which is listed. |
 | Hidden = true | The new supplier is archived. |
 | Currency (`base` = the store's currency) | Supplier currency. If the store's currency cannot be read from Shopify, nothing is imported. |
 | Contact name, Contact email, Phone, Website, Address 1/2, City, Province, Zip, Payment terms, Account number, Notes | The same supplier fields, through the supplier form's checks. A value the form refuses is left out and listed; the supplier is still created. |
@@ -34,9 +70,9 @@ import goes back to Stocky's; the level history keeps the earlier value.
 order per Stocky Purchase order ID, as a record of what was bought. Importing
 it moves no stock and no average cost: Stocky already put received units on
 hand. Orders with "Purchase order deleted at" set are counted and left out, as
-are lines with nothing ordered and orders left with no lines. An order with more
-than 1,000 lines, the most a ProPo order can have, is listed and left out, and
-so is a line with no Shopify product.
+are lines with nothing ordered. An order left with no lines or with more than
+1,000, the most a ProPo order can have, is listed and left out, and so is a
+line with no Shopify product.
 
 | Stocky column | ProPo |
 |---|---|
@@ -55,7 +91,7 @@ so is a line with no Shopify product.
 | Quantity ordered | Ordered quantity. |
 | Status delivered | Received: the Expected quantity (the ordered quantity when empty). Units ordered but not expected are cancelled. |
 | Status rejected | Every unit cancelled. |
-| Status not delivered | Units ordered but not expected are cancelled; the rest are still to come. |
+| Status not delivered | Units ordered but not expected are cancelled; the rest are still to come. A Quantity delivered above 0 on such a line is listed, since Stocky's own exports leave it empty or 0. |
 | Cost price locked | Unit cost, in the supplier's currency (the store's for a vendor). An empty or 0 cost is flagged as missing, like on any other order. |
 | Exchange rate | Not kept: neither Stocky's help nor the export says which way round it is. An open order in another currency says so in its internal notes. The rate can be set on the order until stock is received; without one, receiving does not update average costs. |
 
@@ -69,8 +105,10 @@ recorded in its history as imported from Stocky.
 
 A value that cannot be read (not a whole number, not a cost, not a Shopify ID,
 a supplier ID missing from `suppliers.csv`) is listed with its file and line
-and left out; the rest is imported. Importing the same file again adds no
-suppliers, supplier products or purchase orders.
+and left out; the rest is imported. The page shows the first 20 notes and
+offers all of them, up to 10,000, as a CSV file. Importing the same file again
+adds no suppliers, supplier products or purchase orders. An order already
+imported is kept as it is, also when a newer export says more of it arrived.
 
 ## Not taken over yet
 
@@ -86,15 +124,47 @@ most 30 MB, `purchase_order_items.csv` to 60 MB. Rows are counted while each fil
 the file is refused past 1,000 suppliers, 100,000 supplier products, 250,000
 variants or 500,000 per-location level rows. A purchase orders file that is too
 large, has more than 60,000 rows or cannot be read is listed as a problem and
-the rest of the export is imported. One import adds up to 1,000 purchase
-orders; importing the file again adds the next ones. The upload route raises the tenant
-guard's 1 MiB body ceiling to its own limit for this multipart form only.
-Because one export is held in memory several times while its request runs,
+the rest of the export is imported. These limits stay as they are because of
+memory: reading 59,000 order lines takes about 550 MB, and 118,000 take 1.1 GB.
+
+One request adds up to 1,000 purchase orders. The page then sends the same file
+again by itself, with the intent "continue", until none is left, and shows how
+many orders are in ProPo. A later part adds purchase orders only: it leaves
+suppliers, planning levels and average costs alone, so a level changed in
+between stays. The page waits out the store's turn between two parts (below)
+and has to stay open. When another store has the turn, the upload runs out of
+time or the connection drops, it tries again up to 20 times in a row; after any
+other failure it stops, says how many orders are in and offers "Go on". Importing
+the file from the start is safe too, except that it sets the levels to Stocky's
+values again. 7,375 orders of eight lines take eight parts of about 25 s locally,
+so about ten minutes with the waits.
+
+An import that is not done 20 seconds after its file arrived is answered
+"running", and its work goes on: a proxy such as Cloudflare gives up on a
+request after about two minutes, and a store with 50,000 variants and levels at
+six locations takes four to seven. The page asks every ten seconds and shows
+the outcome. Which import runs is known only to the server process that runs
+it, so it ends with that process and can never stay "running" after a crash.
+The purchasing history records that an import started, each part that is in
+(with the purchase orders still missing and the number of the first of them)
+and that it finished. A page opened later reads that and says that the import
+runs, finished, or stopped partway, and to import the same file again. A
+restart of the web server, such as a deploy, stops a running import: check
+that none is running before one (the latest `stocky_import.*` event of a shop is
+`stocky_import.started`, minutes old).
+
+The upload route raises the tenant guard's 1 MiB body ceiling to its own limit
+for this multipart form only. Because one export is held in memory several times while its request runs,
 each server reads one export at a time: a second upload meanwhile is refused at
-once with "try again in a minute" and nothing is imported.
-The page signs the shop in before it takes that turn, and the file must
-arrive within 90 seconds of it; a shop whose upload ran out of time waits five
-minutes before its next one, so a stalled upload cannot keep other shops out.
+once with "try again in a few minutes" and nothing is imported.
+The page signs the shop in once, before it takes that turn, and hands that
+sign-in to the tenant guard, so a slow upload does not outlive Shopify's
+session token. The file must arrive within 90 seconds of taking the turn.
+After each turn the shop waits twice as long as ProPo spent on it (upload,
+unpacking and saving included) before its next one, and a shop whose upload
+ran out of time waits five minutes, so one shop alone holds the turn at most
+a third of the time. The page keeps its buttons off for that time and counts it down, after a check
+or a refused file too.
 
 Time: a 50,000-variant catalog with a few level values imports in under a
 minute locally, also on a database whose planner statistics say the levels
@@ -105,5 +175,5 @@ so levels that are all different from variant to variant (thousands of
 distinct values of one level) take longer; 3,000 variants with 350 different
 pairs of minimum and shelf limit take 120 saves, about 12 s locally. A purchase
 order of eight lines takes about 37 ms, so 1,000 take about 37 s. Each order is
-saved on its own: if the request is cut off, importing the file again adds the
-orders that are missing.
+saved on its own, like each supplier and each group of levels. An import that
+stops partway says so, and importing the file again adds what is missing.
