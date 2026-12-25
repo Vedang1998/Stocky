@@ -12,6 +12,7 @@ import { boundary } from "@shopify/shopify-app-react-router/server";
 import { requireActivePlanSnapshot } from "../billing/entitlements.server";
 import { ActionFeedback } from "../components/ActionFeedback";
 import { formatMoney } from "../lib/decimal-format";
+import { AVERAGE_COST_NOT_FOUND } from "../lib/merchant-messages";
 import { AVERAGE_COST_RULE_LABELS } from "../lib/purchasing/average-cost";
 import { formatInstant } from "../lib/replenishment/worksheet/describe";
 import { isProductVariantGid } from "../lib/shopify-gid";
@@ -53,10 +54,10 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   const variantGid = search.get("variant");
   if (variantGid !== null) {
     if (!isProductVariantGid(variantGid)) {
-      throw new Response("Not found", { status: 404 });
+      throw new Response(AVERAGE_COST_NOT_FOUND, { status: 404 });
     }
     const history = await getAverageCostHistory(db, variantGid, pageNumber(search));
-    if (!history) throw new Response("Not found", { status: 404 });
+    if (!history) throw new Response(AVERAGE_COST_NOT_FOUND, { status: 404 });
     return {
       kind: "history" as const,
       variantGid,
