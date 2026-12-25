@@ -63,6 +63,8 @@ export type TransferRow = {
   /** Null until the first units are received. */
   receivedUnits: number | null;
   inTransitUnits: number;
+  /** Shipped units that will not arrive; null until the transfer ships. */
+  lostUnits: number | null;
 };
 
 export type TransfersInput = {
@@ -92,6 +94,7 @@ export function buildTransfersReport(
 
   const rows = input.lines.map((line): TransferRow => {
     const shippedUnits = shippedUnitsOf(line);
+    const inTransitUnits = transferInTransitQuantity(line.status, line);
     return {
       line,
       info: input.directory(line.variantGid),
@@ -106,7 +109,11 @@ export function buildTransfersReport(
         line.status === "RECEIVED" || line.receivedQty > 0
           ? line.receivedQty
           : null,
-      inTransitUnits: transferInTransitQuantity(line.status, line),
+      inTransitUnits,
+      lostUnits:
+        shippedUnits === null
+          ? null
+          : shippedUnits - line.receivedQty - inTransitUnits,
     };
   });
 
@@ -154,6 +161,14 @@ export function buildTransfersReport(
         value: (r) => r.inTransitUnits,
       },
       {
+        key: "lost",
+        label: "Rejected or missing",
+        kind: "integer",
+        definition:
+          "Units shipped that will not arrive: rejected at the destination, put back at the source, or written off when the transfer was closed. Blank until the transfer ships.",
+        value: (r) => r.lostUnits,
+      },
+      {
         key: "shippedDate",
         label: "Shipped on",
         kind: "date",
@@ -195,6 +210,10 @@ export function buildTransfersReport(
       {
         label: "Units in transit",
         value: count(sumOf(shown, (r) => r.inTransitUnits)),
+      },
+      {
+        label: "Units rejected or missing",
+        value: count(sumOf(shown, (r) => r.lostUnits ?? 0)),
       },
     ],
     notices: [],

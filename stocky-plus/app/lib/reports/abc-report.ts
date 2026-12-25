@@ -161,7 +161,7 @@ export function buildAbcReport(run: AbcParityRun): ReportData<AbcReportRow> {
       `Grades use net revenue over the ${ABC_WINDOW_DAYS} days from ${run.windowStartLocalDate} to ${run.windowEndLocalDate}, in your store's time zone.`,
       `Variants are ranked by net revenue. Grade A covers the first ${ABC_A_CUMULATIVE_PERCENT}% of revenue, B the next ${ABC_B_CUMULATIVE_PERCENT - ABC_A_CUMULATIVE_PERCENT}% and C the rest.`,
       `A variant created less than ${ABC_WINDOW_DAYS} days ago is ungraded (U) because it has not had a full period to sell.`,
-      "Test orders, cancelled orders, gift cards and custom items without a variant are left out.",
+      "Test orders, cancelled orders, gift cards and custom items without a variant are left out. A gift card product is still listed, with no sales.",
     ],
   };
 }
