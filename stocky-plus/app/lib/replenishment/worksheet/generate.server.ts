@@ -11,6 +11,7 @@ import {
   readOrderHistoryStatus,
   type OrderHistoryStatus,
 } from "../../../sync/sync-status.server";
+import { noProductsMessage } from "./empty-catalog";
 import { loadAbcParityRun } from "../../analytics/abc-parity.server";
 import { loadCatalogVariants, type CatalogVariant } from "../../analytics/catalog.server";
 import { requireShopCurrency } from "../../analytics/errors";
@@ -354,7 +355,7 @@ export async function generateWorksheet(
     throw new WorksheetError(
       "no_variants",
       catalog.length === 0
-        ? "No products match this selection."
+        ? noProductsMessage(settings.selection)
         : `None of the selected products are stocked at ${scopeName}.`,
     );
   }
