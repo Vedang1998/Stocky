@@ -65,6 +65,25 @@ and record a new operation.
 | Throttle, 5xx, timeout, dropped connection, unreadable body, `IDEMPOTENCY_CONCURRENT_REQUEST`, `SERVICE_UNAVAILABLE`, `ADJUST_QUANTITIES_FAILED` | Outcome unknown. Lines stay `IN_FLIGHT`, operation `RETRY_PENDING`; the next call resends the same key                                                  |
 | HTTP 400/403/404, GraphQL validation or access error                                                                                             | Not executed; batch `FAILED`                                                                                                                            |
 
+## Changes left unfinished
+
+Nothing resends a change by itself: a person finishes it on the page of its
+receipt, count, transfer or adjustment. So that support hears of one that was
+left, the worker looks at every shop every ten minutes
+(`app/jobs/workers/unfinished-stock-changes.ts`,
+`STOCKY_UNFINISHED_STOCK_CHECK_INTERVAL_MS`, `0` turns it off) and logs one
+line per shop with a stock change nothing has happened to for 15 minutes:
+
+- an operation that is not in a terminal state;
+- a purchase order receipt that is `PENDING` or `REVERSING`;
+- an open count that already changed stock;
+- a draft or in-transit transfer that its own page would show as unfinished
+  (`transferAttention`).
+
+A line names the shop, the documents and their states. It holds no names,
+notes or products. The same change is logged again only after a day. The check
+reads and never resumes, resends or closes anything.
+
 ## Using it from a module
 
 A one-off change (a manual adjustment) records and executes one operation:
