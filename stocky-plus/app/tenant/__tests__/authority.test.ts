@@ -77,6 +77,7 @@ describe("tenant authority (PR 2)", () => {
       requireAdminTenant({
         request: new Request("https://example.com/app"),
         authenticateAdmin: adminAuth("missing-shop.myshopify.com"),
+        reinstallWait: { timeoutMs: 50, pollMs: 10 },
       }),
     ).rejects.toMatchObject({ code: "canonical_shop_missing" });
   });
