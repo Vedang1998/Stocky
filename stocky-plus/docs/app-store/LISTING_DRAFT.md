@@ -38,12 +38,12 @@ Section 4 of the requirements does not say whether a listing may name another ap
 ## 2. App name
 
 ```
-ProPo Inventory & Purchasing
+ProPo Purchase Orders & Stock
 ```
 
-28 characters (limit 30, BP 5.A.1). Leads with the brand [4.1.2]. The short form "ProPo" is acceptable in the Dev Dashboard because both names share the distinctive word [4.1.1].
+29 characters (limit 30, BP 5.A.1). Leads with the brand [4.1.2]. The short form "ProPo" is acceptable in the Dev Dashboard because both names share the distinctive word [4.1.1].
 
-- `OWNER TO CONFIRM:` the final listing name. The app is called "ProPo" in the Dev Dashboard.
+- **Decided 2026-12-25 (owner):** this is the listing name. The app is called "ProPo" in the Dev Dashboard.
 - `OWNER TO CONFIRM:` search the App Store for "ProPo" and check that no app or developer already uses it [4.1.2]. On 2026-12-24 no app used the address `apps.shopify.com/propo`.
 
 ## 3. App card subtitle

@@ -57,5 +57,5 @@ Not covered:
 
 ## Owner decisions
 
-1. **Retention window.** `PRIVACY_UNINSTALLED_RETENTION_DAYS` defaults to 28 and cannot be set higher (`OWNER TO CONFIRM` the value inside the cap, with counsel): Shopify's API Terms (section 6.2.3) require a merchant's data to be deleted within 30 days of uninstall, and the two days left over let the erasure and its retries finish. It can be shortened (safer for privacy, but a returning merchant loses purchase orders and suppliers sooner); the privacy policy must say the same.
+1. **Retention window.** `PRIVACY_UNINSTALLED_RETENTION_DAYS` defaults to 28 and cannot be set higher (the owner chose 28 days on 2026-12-25; counsel still reads the policy wording): Shopify's API Terms (section 6.2.3) require a merchant's data to be deleted within 30 days of uninstall, and the two days left over let the erasure and its retries finish. It can be shortened (safer for privacy, but a returning merchant loses purchase orders and suppliers sooner); the privacy policy must say the same.
 2. **Order facts on `customers/redact`.** Kept, for the reason above. If counsel wants them deleted instead, the listed orders' rows would have to be removed and blocked from re-syncing.
