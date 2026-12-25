@@ -117,6 +117,14 @@ export function PurchaseOrderDetailsForm({
         <input type="hidden" name="version" value={order.version} />
         <input type="hidden" name="shownInternal" value={order.shownInternal} />
         <s-stack direction="block" gap="base">
+          {editTerms && (
+            <s-text color="subdued">
+              The supplier of an order cannot be changed. To order from another
+              one, download Lines (CSV) under Documents, create an order for the
+              right supplier, import that file there and check its unit costs.
+              Then {order.status === "DRAFT" ? "delete" : "cancel"} this order.
+            </s-text>
+          )}
           {editTerms ? (
             <s-stack direction="inline" gap="base">
               <s-select

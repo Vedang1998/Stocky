@@ -3305,6 +3305,29 @@ describe("purchase-order pages", () => {
       expect(asked).toContain('name="intent" value="close"');
     });
 
+    it("offers to reverse a receipt only while the order is not closed", async () => {
+      const po = await purchaseOrder({ ordered: true });
+      await receive(po.id, {
+        idempotencyKey: "closed-receipt-0001",
+        [`accepted-${po.blueLineId}`]: "4",
+      });
+      const receipt = await prisma.purchaseOrderReceipt.findFirstOrThrow({
+        where: { purchaseOrderId: po.id },
+      });
+      const confirm = `?confirm=${encodeURIComponent(`reverse:${receipt.id}`)}`;
+      expect(await render(po.id)).toContain("Reverse receipt");
+      expect(await render(po.id, confirm)).toContain("Reason for reversing");
+
+      await prisma.purchaseOrder.update({
+        where: { id: po.id },
+        data: { status: "CLOSED" },
+      });
+      const closed = await render(po.id, confirm);
+      expect(closed).not.toContain("Reverse receipt");
+      expect(closed).not.toContain("Reason for reversing");
+      expect(closed).toContain("Receipts on a closed order cannot be reversed.");
+    });
+
     it("asks for the exchange rate of an order in another currency while it can still be set", async () => {
       const po = await purchaseOrder({ ordered: true });
       expect(await render(po.id)).not.toContain("No exchange rate");

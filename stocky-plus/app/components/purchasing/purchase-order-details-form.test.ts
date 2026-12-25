@@ -97,6 +97,21 @@ it("submits the version and the internal details of the order the form was given
   );
 });
 
+it("says how to get round a wrong supplier while the order can still be changed", () => {
+  const render = (changes: object) =>
+    renderToStaticMarkup(
+      createElement(PurchaseOrderDetailsForm, {
+        order: { ...order, ...changes } as PurchaseOrderView,
+        shopCurrency: "USD",
+        onDiscard: () => {},
+      }),
+    );
+  const permissions = { ...order.permissions, editTerms: true };
+  expect(render({ permissions, status: "DRAFT" })).toContain("Then delete this order.");
+  expect(render({ permissions, status: "SENT" })).toContain("Then cancel this order.");
+  expect(render({ status: "RECEIVED" })).not.toContain("The supplier of an order");
+});
+
 it("submits which note the line editor showed", () => {
   const line = {
     id: "line-1",

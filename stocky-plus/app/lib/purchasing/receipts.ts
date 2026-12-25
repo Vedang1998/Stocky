@@ -3,6 +3,8 @@
  * receipt in that status. Safe for client and server bundles.
  */
 
+import type { PurchaseOrderStatus } from "./status";
+
 export const RECEIPT_STATUSES = [
   "PENDING",
   "POSTED",
@@ -45,7 +47,15 @@ export function canResumeReceipt(status: ReceiptStatus): boolean {
   return status === "PENDING" || status === "REVERSING";
 }
 
-/** Stock was received and has not been taken back out. */
-export function canReverseReceipt(status: ReceiptStatus): boolean {
-  return status === "POSTED" || status === "PARTIALLY_POSTED";
+/** Stock was received, was not taken back out, and the order is not finished. */
+export function canReverseReceipt(
+  status: ReceiptStatus,
+  order: { status: PurchaseOrderStatus; archived: boolean },
+): boolean {
+  return (
+    (status === "POSTED" || status === "PARTIALLY_POSTED") &&
+    order.status !== "CLOSED" &&
+    order.status !== "CANCELLED" &&
+    !order.archived
+  );
 }
