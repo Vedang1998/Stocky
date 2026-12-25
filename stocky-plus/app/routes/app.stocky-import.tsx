@@ -9,16 +9,16 @@ import { boundary } from "@shopify/shopify-app-react-router/server";
 import { requireActivePlanSnapshot } from "../billing/entitlements.server";
 import { PlanRequiredBanner } from "../components/PlanRequiredBanner";
 import { readPlanAccess } from "../services/inventory-writes/plan-access.server";
-import { requirePurchasingContext } from "../services/purchasing/actor.server";
 import { readShopProfile } from "../services/purchasing/shop-profile.server";
+import { requireUploadContext } from "../services/purchasing/upload-context.server";
 import {
   readUploadInTime,
   UPLOAD_DEADLINE_MS,
-  AFTER_TIMEOUT_WAIT_MS,
   waitAfterTimeout,
   withStockyImportSlot,
 } from "../services/stocky-import/import-slot.server";
 import { authenticate } from "../shopify.server";
+import type { AdminAuthentication } from "../services/purchasing/actor.server";
 import {
   MAX_STOCKY_EXPORT_BYTES,
   readStockyExport,
@@ -49,33 +49,63 @@ type ActionResult =
       counts: Omit<StockyImportCounts, "problems">;
       problems: Array<{ where: string; message: string }>;
       problemCount: number;
+      /** How long before this shop can send a file again. */
+      nextUploadIn: string | null;
     }
   | { ok: false; message: string };
 
 const BUSY =
   "ProPo is reading another Stocky export right now. Try again in a minute; nothing was imported.";
 
-const TIMED_OUT = `The upload took longer than ${UPLOAD_DEADLINE_MS / 1000} seconds, so nothing was imported. Try again in ${AFTER_TIMEOUT_WAIT_MS / 60_000} minutes, on a faster connection if you can.`;
-const WAITING = `Your last upload took too long. Try again in a few minutes (at most ${AFTER_TIMEOUT_WAIT_MS / 60_000}); nothing was imported.`;
+/** A wait in words, rounded up: "40 seconds", "3 minutes". Null when none is left. */
+function waitInWords(ms: number): string | null {
+  if (ms < 1_000) return null;
+  if (ms <= 90_000) return plural(Math.ceil(ms / 1_000), "second", "seconds");
+  return plural(Math.ceil(ms / 60_000), "minute", "minutes");
+}
+
+const tryAgainIn = (ms: number) => `Try again in ${waitInWords(ms) ?? "a moment"}`;
+
+const waiting = (ms: number) =>
+  `Each Stocky upload makes this store wait twice as long as ProPo spent on it, so other stores get a turn. ${tryAgainIn(ms)}; nothing was imported.`;
+
+const timedOut = (ms: number) =>
+  `The upload took longer than ${UPLOAD_DEADLINE_MS / 1000} seconds, so nothing was imported. ${tryAgainIn(ms)}, on a faster connection if you can.`;
 
 export const action = async ({ request }: ActionFunctionArgs): Promise<ActionResult> => {
-  // Signed in first, from the request's headers alone: no body is read
-  // before the slot is taken, and only a signed-in shop can take it.
-  const { session } = await authenticate.admin(request);
-  const result = await withStockyImportSlot(session.shop, () =>
-    readAndImport(request, session.shop),
+  // Signed in once, first, from the request's headers alone: no body is read
+  // before the slot is taken, only a signed-in shop can take it, and the
+  // session token is not checked again after a long upload (S251-7).
+  const authenticated = await authenticate.admin(request);
+  const shop = authenticated.session.shop;
+  const result = await withStockyImportSlot(shop, () =>
+    readAndImport(request, authenticated),
   );
-  if (result.ok) return result.value;
-  return { ok: false, message: result.reason === "busy" ? BUSY : WAITING };
+  if (result.ok) {
+    const value = result.value;
+    if (value === TIMED_OUT) return { ok: false, message: timedOut(result.waitMs) };
+    return value.ok ? { ...value, nextUploadIn: waitInWords(result.waitMs) } : value;
+  }
+  return { ok: false, message: result.reason === "busy" ? BUSY : waiting(result.waitMs) };
 };
 
-async function readAndImport(request: Request, shop: string): Promise<ActionResult> {
+const TIMED_OUT = Symbol("timed out");
+
+/** What one turn produced; the action adds how long until the next. */
+type ImportResult =
+  | Omit<Extract<ActionResult, { ok: true }>, "nextUploadIn">
+  | Extract<ActionResult, { ok: false }>;
+
+async function readAndImport(
+  request: Request,
+  authenticated: AdminAuthentication,
+): Promise<ImportResult | typeof TIMED_OUT> {
   // Reading stops at the limit, whatever Content-Length says, and at the
   // deadline, so a stalled upload cannot keep the slot (S251-5).
   const body = await readUploadInTime(request, MAX_FORM_BYTES);
   if (body === "timed_out") {
-    waitAfterTimeout(shop);
-    return { ok: false, message: TIMED_OUT };
+    waitAfterTimeout(authenticated.session.shop);
+    return TIMED_OUT;
   }
   if (!body) return { ok: false, message: TOO_LARGE };
   const received = new Request(request.url, {
@@ -85,10 +115,12 @@ async function readAndImport(request: Request, shop: string): Promise<ActionResu
   });
   // The export is far larger than the tenant guard's default body ceiling
   // (R251-1); the guard reads up to this route's own limit instead.
-  const context = await requirePurchasingContext({
+  const context = await requireUploadContext({
     request: received,
-    maxMultipartBytes: MAX_FORM_BYTES,
+    maxFormBytes: MAX_FORM_BYTES,
+    authenticated,
   });
+  if (!context) return { ok: false, message: TOO_LARGE };
   const form = await received.formData();
   const intent = form.get("intent") === "import" ? "import" : "check";
   if (intent === "import") await requireActivePlanSnapshot(context.db, context.admin);
@@ -298,6 +330,11 @@ export default function StockyImport() {
         <s-section>
           <s-stack direction="block" gap="base">
             <Summary result={result} />
+            {result.nextUploadIn && (
+              <s-text color="subdued">
+                You can send a file again in {result.nextUploadIn}.
+              </s-text>
+            )}
             {result.problemCount > 0 && (
               <s-stack direction="block" gap="small-200">
                 <s-heading>
