@@ -50,6 +50,8 @@ import {
   completeVariantData,
 } from "../../../../scripts/tenant-enforcement/tests/pr5-f3-test-helpers";
 import {
+  DELETED_IN_SHOPIFY,
+  LIVE_IN_SHOPIFY,
   requireRuntimeUrl,
   resetAndEnforce,
   seedActivePlans,
@@ -985,6 +987,34 @@ describe("purchasing ledger", () => {
       expect([line.orderedQty, line.unitCost.toFixed(2), line.manualCostOverride]).toEqual([
         12,
         "3.50",
+        false,
+      ]);
+    });
+
+    it("keeps the cost of a product deleted in Shopify when its quantity changes", async () => {
+      const { id } = await draft(await acme(), [{ variantGid: GADGET, quantity: 5 }]);
+      const line = (await loadPurchaseOrder(dbA, id)).lineItems[0]!;
+      expect([line.unitCost.toFixed(2), line.manualCostOverride]).toEqual(["4.00", false]);
+      const setProduct = (data: typeof DELETED_IN_SHOPIFY | typeof LIVE_IN_SHOPIFY) =>
+        migrationPrisma.shopifyVariantFact.updateMany({ where: { shopifyGid: GADGET }, data });
+      await setProduct(DELETED_IN_SHOPIFY);
+
+      try {
+        await updatePurchaseOrderLine(dbA, STAFF, id, await versionOf(id), line.id, {
+          quantity: 3,
+          unitCost: decimal("4.00"),
+          discountPercent: null,
+          taxRatePercent: null,
+          note: null,
+        });
+      } finally {
+        await setProduct(LIVE_IN_SHOPIFY);
+      }
+
+      const after = (await loadPurchaseOrder(dbA, id)).lineItems[0]!;
+      expect([after.orderedQty, after.unitCost.toFixed(2), after.manualCostOverride]).toEqual([
+        3,
+        "4.00",
         false,
       ]);
     });
