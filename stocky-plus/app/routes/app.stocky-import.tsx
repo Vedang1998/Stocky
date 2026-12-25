@@ -1,4 +1,4 @@
-import { useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import type {
   ActionFunctionArgs,
   HeadersFunction,
@@ -42,70 +42,52 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   return readPlanAccess(db, admin);
 };
 
-type ActionResult =
+/** What one turn produced. */
+type ImportResult =
   | {
       ok: true;
       intent: "check" | "import";
       counts: Omit<StockyImportCounts, "problems">;
       problems: Array<{ where: string; message: string }>;
       problemCount: number;
-      /** How long before this shop can send a file again. */
-      nextUploadIn: string | null;
     }
   | { ok: false; message: string };
+
+/** `waitMs`: how long before this shop can send a file again. */
+type ActionResult = ImportResult & { waitMs: number };
 
 const BUSY =
   "ProPo is reading another Stocky export right now. Try again in a minute; nothing was imported.";
 
-/** A wait in words, rounded up: "40 seconds", "3 minutes". Null when none is left. */
-function waitInWords(ms: number): string | null {
-  if (ms < 1_000) return null;
-  if (ms <= 90_000) return plural(Math.ceil(ms / 1_000), "second", "seconds");
-  return plural(Math.ceil(ms / 60_000), "minute", "minutes");
-}
+const WAITING =
+  "Each Stocky upload makes this store wait twice as long as ProPo spent on it, so other stores get a turn. Nothing was imported.";
 
-const tryAgainIn = (ms: number) => `Try again in ${waitInWords(ms) ?? "a moment"}`;
-
-const waiting = (ms: number) =>
-  `Each Stocky upload makes this store wait twice as long as ProPo spent on it, so other stores get a turn. ${tryAgainIn(ms)}; nothing was imported.`;
-
-const timedOut = (ms: number) =>
-  `The upload took longer than ${UPLOAD_DEADLINE_MS / 1000} seconds, so nothing was imported. ${tryAgainIn(ms)}, on a faster connection if you can.`;
+const TIMED_OUT = `The upload took longer than ${UPLOAD_DEADLINE_MS / 1000} seconds, so nothing was imported. Use a faster connection if you can.`;
 
 export const action = async ({ request }: ActionFunctionArgs): Promise<ActionResult> => {
   // Signed in once, first, from the request's headers alone: no body is read
   // before the slot is taken, only a signed-in shop can take it, and the
   // session token is not checked again after a long upload (S251-7).
   const authenticated = await authenticate.admin(request);
-  const shop = authenticated.session.shop;
-  const result = await withStockyImportSlot(shop, () =>
+  const result = await withStockyImportSlot(authenticated.session.shop, () =>
     readAndImport(request, authenticated),
   );
-  if (result.ok) {
-    const value = result.value;
-    if (value === TIMED_OUT) return { ok: false, message: timedOut(result.waitMs) };
-    return value.ok ? { ...value, nextUploadIn: waitInWords(result.waitMs) } : value;
-  }
-  return { ok: false, message: result.reason === "busy" ? BUSY : waiting(result.waitMs) };
+  if (result.ok) return { ...result.value, waitMs: result.waitMs };
+  return result.reason === "busy"
+    ? { ok: false, message: BUSY, waitMs: 0 }
+    : { ok: false, message: WAITING, waitMs: result.waitMs };
 };
-
-const TIMED_OUT = Symbol("timed out");
-
-/** What one turn produced; the action adds how long until the next. */
-type ImportResult =
-  | Omit<Extract<ActionResult, { ok: true }>, "nextUploadIn">
-  | Extract<ActionResult, { ok: false }>;
 
 async function readAndImport(
   request: Request,
   authenticated: AdminAuthentication,
-): Promise<ImportResult | typeof TIMED_OUT> {
+): Promise<ImportResult> {
   // Reading stops at the limit, whatever Content-Length says, and at the
   // deadline, so a stalled upload cannot keep the slot (S251-5).
   const body = await readUploadInTime(request, MAX_FORM_BYTES);
   if (body === "timed_out") {
     waitAfterTimeout(authenticated.session.shop);
-    return TIMED_OUT;
+    return { ok: false, message: TIMED_OUT };
   }
   if (!body) return { ok: false, message: TOO_LARGE };
   const received = new Request(request.url, {
@@ -243,11 +225,35 @@ function Summary({ result }: { result: Extract<ActionResult, { ok: true }> }) {
   );
 }
 
+/** A wait in words, rounded up: "40 seconds", "3 minutes". */
+function waitInWords(ms: number): string {
+  if (ms <= 90_000) return plural(Math.ceil(ms / 1_000), "second", "seconds");
+  return plural(Math.ceil(ms / 60_000), "minute", "minutes");
+}
+
+/** What is left of the wait an answer gave, counted down from its arrival. */
+function useWaitLeft(result: ActionResult | undefined): number {
+  const [wait, setWait] = useState({ result, left: result?.waitMs ?? 0 });
+  if (wait.result !== result) setWait({ result, left: result?.waitMs ?? 0 });
+  useEffect(() => {
+    if (!result || result.waitMs <= 0) return;
+    const ends = Date.now() + result.waitMs;
+    const timer = setInterval(() => {
+      const left = Math.max(0, ends - Date.now());
+      setWait({ result, left });
+      if (left === 0) clearInterval(timer);
+    }, 250);
+    return () => clearInterval(timer);
+  }, [result]);
+  return wait.left;
+}
+
 export default function StockyImport() {
   const { planActive, planEnded, overLimit } = useLoaderData<typeof loader>();
   const fetcher = useFetcher<typeof action>();
-  const busy = fetcher.state !== "idle";
   const result = fetcher.data;
+  const waitLeft = useWaitLeft(result);
+  const locked = fetcher.state !== "idle" || waitLeft > 0;
   const formRef = useRef<HTMLFormElement>(null);
   // An s-button of type "submit" submits the form before its onClick runs, so
   // the pressed button sends the form itself (issue 418).
@@ -306,17 +312,22 @@ export default function StockyImport() {
                 required
               />
               <s-stack direction="inline" gap="small-200">
-                <s-button onClick={() => send("check")} disabled={busy}>
+                <s-button onClick={() => send("check")} disabled={locked}>
                   Check file
                 </s-button>
                 <s-button
                   onClick={() => send("import")}
                   variant="primary"
-                  disabled={busy || !planActive}
+                  disabled={locked || !planActive}
                 >
                   Import
                 </s-button>
               </s-stack>
+              {waitLeft > 0 && (
+                <s-text color="subdued">
+                  You can send a file again in {waitInWords(waitLeft)}.
+                </s-text>
+              )}
             </s-stack>
           </form>
         </s-stack>
@@ -330,11 +341,6 @@ export default function StockyImport() {
         <s-section>
           <s-stack direction="block" gap="base">
             <Summary result={result} />
-            {result.nextUploadIn && (
-              <s-text color="subdued">
-                You can send a file again in {result.nextUploadIn}.
-              </s-text>
-            )}
             {result.problemCount > 0 && (
               <s-stack direction="block" gap="small-200">
                 <s-heading>

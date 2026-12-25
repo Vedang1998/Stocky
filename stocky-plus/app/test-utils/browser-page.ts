@@ -1,14 +1,18 @@
 /**
  * Runs a page script in a real headless Chrome, for tests of what a click
  * sends: server-rendered markup cannot show the order in which a button, its
- * form and React handle one click. Nothing here reaches the network.
+ * form and React handle one click. The page and its report go through a
+ * server on this machine; nothing here reaches the network.
  */
-import { execFile } from "node:child_process";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { existsSync, mkdtempSync } from "node:fs";
+import { rm } from "node:fs/promises";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { pathToFileURL } from "node:url";
-import { promisify } from "node:util";
+import { text } from "node:stream/consumers";
 import { build, type Plugin } from "esbuild";
 
 const CHROME_PATHS = [
@@ -62,6 +66,15 @@ customElements.define("s-button", class extends HTMLElement {
   }
 });`;
 
+const REPORT_DEADLINE_MS = 60_000;
+
+const PAGE = `<!doctype html><meta charset="utf-8"><body><div id="root"></div><script>${S_BUTTON}
+const send = (outcome) => fetch("/report", { method: "POST", body: JSON.stringify(outcome) });
+window.report = (result) => send({ result });
+window.onerror = (message) => send({ failure: String(message) });
+window.onunhandledrejection = (event) => send({ failure: String(event.reason) });
+</script><script src="/page.js"></script></body>`;
+
 /**
  * Bundle `script`, whose imports are relative to `resolveDir`, run it in a page
  * with an empty `<div id="root">`, and return what it passed to `report`.
@@ -77,43 +90,52 @@ export async function runInBrowser<Result>(script: string, resolveDir: string): 
     plugins: [withoutServerModules],
     logLevel: "silent",
   });
-  const dir = mkdtempSync(join(tmpdir(), "browser-page-"));
+  let settle!: (outcome: { result?: Result; failure?: string }) => void;
+  const reported = new Promise<{ result?: Result; failure?: string }>((resolve) => (settle = resolve));
+  const server = createServer(async (request, response) => {
+    if (request.url === "/report") {
+      settle(JSON.parse(await text(request)));
+      response.end();
+    } else if (request.url === "/page.js") {
+      response.setHeader("Content-Type", "text/javascript; charset=utf-8");
+      response.end(bundle.outputFiles[0].text);
+    } else {
+      response.setHeader("Content-Type", "text/html; charset=utf-8");
+      response.end(PAGE);
+    }
+  }).listen(0, "127.0.0.1");
+  await once(server, "listening");
+
+  const profile = mkdtempSync(join(tmpdir(), "browser-page-"));
+  const chrome = spawn(
+    chromePath(),
+    [
+      "--headless",
+      "--no-sandbox",
+      "--disable-gpu",
+      "--remote-debugging-port=0",
+      `--user-data-dir=${profile}`,
+      `http://127.0.0.1:${(server.address() as AddressInfo).port}/`,
+    ],
+    // Its own process group, so its helper processes can be stopped with it.
+    { stdio: "ignore", detached: true },
+  );
+  const closed = once(chrome, "close");
+  const deadline = setTimeout(
+    () => settle({ failure: `nothing was reported in ${REPORT_DEADLINE_MS / 1000} seconds` }),
+    REPORT_DEADLINE_MS,
+  );
+  chrome.on("exit", (code) => settle({ failure: `Chrome stopped with exit code ${code}` }));
   try {
-    writeFileSync(join(dir, "page.js"), bundle.outputFiles[0].text);
-    writeFileSync(
-      join(dir, "index.html"),
-      `<!doctype html><meta charset="utf-8"><body><div id="root"></div><script>${S_BUTTON}
-const show = (kind, value) => {
-  const output = document.createElement("output");
-  output.id = kind;
-  output.textContent = encodeURIComponent(value);
-  document.body.append(output);
-};
-window.report = (result) => show("report", JSON.stringify(result));
-window.onerror = (message) => show("failure", String(message));
-window.onunhandledrejection = (event) => show("failure", String(event.reason));
-</script><script src="page.js"></script></body>`,
-    );
-    const { stdout } = await promisify(execFile)(
-      chromePath(),
-      [
-        "--headless",
-        "--no-sandbox",
-        "--disable-gpu",
-        `--user-data-dir=${join(dir, "profile")}`,
-        "--virtual-time-budget=10000",
-        "--dump-dom",
-        pathToFileURL(join(dir, "index.html")).href,
-      ],
-      { maxBuffer: 20_000_000, timeout: 60_000 },
-    );
-    const read = (kind: string) => new RegExp(`<output id="${kind}">([^<]*)</output>`).exec(stdout)?.[1];
-    const failure = read("failure");
-    if (failure !== undefined) throw new Error(`The page failed: ${decodeURIComponent(failure)}`);
-    const report = read("report");
-    if (report === undefined) throw new Error("The page reported nothing.");
-    return JSON.parse(decodeURIComponent(report)) as Result;
+    const { result, failure } = await reported;
+    if (failure !== undefined) throw new Error(`The page failed: ${failure}`);
+    return result as Result;
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    clearTimeout(deadline);
+    if (chrome.exitCode === null && chrome.pid) process.kill(-chrome.pid, "SIGKILL");
+    await closed;
+    server.close();
+    server.closeAllConnections();
+    await rm(profile, { recursive: true, force: true, maxRetries: 10 });
   }
 }
