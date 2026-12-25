@@ -113,8 +113,9 @@ export function AdjustmentItemSearch({
           ) : null}
           {searched && items.length > 0 ? (
             <s-text color="subdued">
-              {items.length} {items.length === 1 ? "match" : "matches"} for “
-              {searchedFor}”.
+              {search.data?.truncated
+                ? `Showing the first ${items.length} matches for “${searchedFor}”. Type more to narrow it down.`
+                : `${items.length} ${items.length === 1 ? "match" : "matches"} for “${searchedFor}”.`}
             </s-text>
           ) : null}
         </div>
@@ -149,11 +150,6 @@ export function AdjustmentItemSearch({
                 </s-button>
               </s-stack>
             ))}
-            {search.data?.truncated ? (
-              <s-text color="subdued">
-                Showing the first matches. Type more to narrow it down.
-              </s-text>
-            ) : null}
           </s-stack>
         ) : null}
         {listed.length > 0 ? (

@@ -57,6 +57,19 @@ describe("the product search above the Items box", () => {
     expect(html()).toMatch(/<div role="status"><s-text[^>]*>1 match for/);
   });
 
+  it("says the list is cut when there are more matches than shown", () => {
+    fetcher.data = {
+      items: Array.from({ length: 20 }, (_, n) => item(n + 1)),
+      truncated: true,
+    };
+    const markup = html();
+    expect(markup).toMatch(
+      /<div role="status"><s-text[^>]*>Showing the first 20 matches for/,
+    );
+    expect(markup).not.toContain(">20 matches for");
+    expect(markup.match(/Type more to narrow it down/g)).toHaveLength(1);
+  });
+
   it("does not announce while a search is still running", () => {
     fetcher.state = "loading";
     fetcher.data = { items: [item(1)], truncated: false };

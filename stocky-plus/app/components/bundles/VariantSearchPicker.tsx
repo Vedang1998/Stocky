@@ -100,8 +100,9 @@ export function VariantSearchPicker({
         ) : null}
         {resultsOpen && searched && items.length > 0 ? (
           <s-text color="subdued">
-            {items.length} {items.length === 1 ? "match" : "matches"} for “
-            {searchedFor}”.
+            {search.data?.truncated
+              ? `Showing the first ${items.length} matches for “${searchedFor}”. Type more to narrow it down.`
+              : `${items.length} ${items.length === 1 ? "match" : "matches"} for “${searchedFor}”.`}
           </s-text>
         ) : null}
       </div>
@@ -130,11 +131,6 @@ export function VariantSearchPicker({
           </s-button>
         </s-stack>
       ))}
-      {resultsOpen && search.data?.truncated ? (
-        <s-text color="subdued">
-          Showing the first matches. Type more to narrow it down.
-        </s-text>
-      ) : null}
     </s-stack>
   );
 }
