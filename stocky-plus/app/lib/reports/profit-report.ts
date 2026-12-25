@@ -101,13 +101,14 @@ function missingCostNotice(variants: number): ReportNotice {
 export function buildProfitReport(
   input: SalesReportInput,
 ): ReportData<ProfitRow> {
-  const rows = aggregateVariantWindow(input.history.events).map((sales) => {
-    const variant = input.catalog.get(sales.variantGid);
-    const unitCost = variant ? unitCostIn(variant, input.currencyCode) : null;
+  const { history, catalog, directory, currencyCode } = input;
+  const rows = aggregateVariantWindow(history.events).map((sales) => {
+    const variant = catalog.get(sales.variantGid);
+    const unitCost = variant ? unitCostIn(variant, currencyCode) : null;
     const cost = unitCost ? unitCost.times(sales.netUnits) : null;
     const profit = profitOf(sales, cost);
     return {
-      info: input.directory(sales.variantGid),
+      info: directory(sales.variantGid),
       sales,
       unitCost,
       cost,
@@ -119,7 +120,7 @@ export function buildProfitReport(
     };
   });
 
-  const notices = salesNotices(input.history);
+  const notices = salesNotices(history);
   const uncosted = rows.filter((row) => row.unitCost === null).length;
   if (uncosted > 0) notices.push(missingCostNotice(uncosted));
 
@@ -177,9 +178,9 @@ export function buildProfitReport(
     defaultSort: { key: "profit", direction: "desc" },
     facets: [VENDOR_FACET],
     searchKeys: IDENTITY_SEARCH_KEYS,
-    summarize: (shown) => profitTiles(shown, input.currencyCode),
+    summarize: (shown) => profitTiles(shown, currencyCode),
     notices,
-    dataAsOf: input.history.coverage.latestOrderChangeAt,
+    dataAsOf: history.coverage.latestOrderChangeAt,
     methodNotes: [...PROFIT_METHOD_NOTES, ...SALES_METHOD_NOTES],
   };
 }

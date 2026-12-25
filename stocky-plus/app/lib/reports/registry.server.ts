@@ -42,8 +42,10 @@ import {
 } from "../analytics/stock-history.server";
 import {
   loadLastOrderedAt,
+  loadStockChangedAt,
   loadStockLevels,
   loadStockLocations,
+  loadStockTotals,
 } from "../analytics/stock-levels.server";
 import { buildAbcReport } from "./abc-report";
 import { buildProfitReport } from "./profit-report";
@@ -58,6 +60,7 @@ import {
   REPORT_EXPORT_ROW_LIMIT,
   exportTable,
   facetChoiceList,
+  formatShopInstant,
   freshnessNote,
   orderHistoryNotices,
   tablePage,
@@ -65,6 +68,7 @@ import {
   type ReportExport,
   type ReportTablePage,
 } from "./present";
+import { KEEP_MINUTES, KeptResults } from "./kept-results.server";
 import { LOW_STOCK_VIEWS, buildLowStockReport } from "./low-stock-report";
 import {
   buildPurchaseOrderItemsReport,
@@ -357,19 +361,55 @@ export function ignoredFilterNotices(
 }
 
 /** A failed status lookup only costs the warning; the report itself still renders. */
-async function orderHistoryNoticesOrNone(
+async function orderHistoryOrNull(
   context: ReportContext,
-): Promise<ReportNotice[]> {
+): Promise<OrderHistoryStatus | null> {
   try {
-    return orderHistoryNotices(await context.orderHistory());
+    return await context.orderHistory();
   } catch (err) {
     console.warn("Order history status unavailable for report notice:", err);
-    return [];
+    return null;
   }
 }
 
+/**
+ * How current the figures are. Figures kept from an earlier request say when
+ * they were worked out, so a merchant never takes them for this moment's.
+ */
+function freshnessOf(
+  data: Pick<ReportData<unknown>, "dataAsOf">,
+  keptFrom: Date | null,
+  timeZone: string,
+): string {
+  if (keptFrom === null) return freshnessNote(data.dataAsOf, timeZone);
+  const workedOut = `These figures were worked out at ${formatShopInstant(keptFrom, timeZone)} and are kept for ${KEEP_MINUTES} minutes, so paging and sorting a large report stay quick.`;
+  return data.dataAsOf === "live"
+    ? workedOut
+    : `${freshnessNote(data.dataAsOf, timeZone)} ${workedOut}`;
+}
+
 function register<Row>(definition: ReportDefinition<Row>): RegisteredReport {
-  const { load, ...report } = definition;
+  const { load, keepWhenSlow, ...report } = definition;
+  const keptResults = keepWhenSlow ? new KeptResults<Row>() : null;
+
+  async function compute(
+    context: ReportContext,
+    request: ReportRequest,
+    orderHistory: OrderHistoryStatus | null,
+  ) {
+    if (!keptResults) {
+      return { data: await load(context, request), keptFrom: null };
+    }
+    const { db, timeZone, currencyCode, installedAt, today } = context;
+    const { data, computedAt, reused } = await keptResults.computeOrReuse(
+      db.authority.shopId,
+      // With the import's status, so that figures from the middle of an import
+      // are not shown without its warning once it has finished.
+      { request, timeZone, currencyCode, installedAt, today, orderHistory },
+      () => load(context, request),
+    );
+    return { data, keptFrom: reused ? computedAt : null };
+  }
 
   async function run(context: ReportContext, searchParams: URLSearchParams) {
     const parsed = parseReportRequest({
@@ -379,19 +419,27 @@ function register<Row>(definition: ReportDefinition<Row>): RegisteredReport {
       options: report.options,
       today: context.today,
     });
-    const data = await load(context, parsed.request);
+    const orderHistory = report.usesOrderHistory
+      ? await orderHistoryOrNull(context)
+      : null;
+    const { data, keptFrom } = await compute(
+      context,
+      parsed.request,
+      orderHistory,
+    );
     const requested = parseReportView(
       searchParams,
       data.facets.map((facet) => facet.key),
     );
     const { view, ignored } = dropUnknownFacetValues(data, requested);
-    return { parsed, data, view, ignored };
+    return { parsed, orderHistory, data, keptFrom, view, ignored };
   }
 
   return {
     ...report,
     async page(context, searchParams) {
-      const { parsed, data, view, ignored } = await run(context, searchParams);
+      const { parsed, orderHistory, data, keptFrom, view, ignored } =
+        await run(context, searchParams);
       const table = tablePage(data, view, context.currencyCode);
       return {
         report,
@@ -420,14 +468,12 @@ function register<Row>(definition: ReportDefinition<Row>): RegisteredReport {
           .filter((column) => data.searchKeys.includes(column.key))
           .map((column) => column.label),
         notices: [
-          ...(report.usesOrderHistory
-            ? await orderHistoryNoticesOrNone(context)
-            : []),
+          ...(orderHistory ? orderHistoryNotices(orderHistory) : []),
           ...ignoredFilterNotices(ignored),
           ...data.notices,
         ],
         methodNotes: data.methodNotes,
-        freshness: freshnessNote(data.dataAsOf, context.timeZone),
+        freshness: freshnessOf(data, keptFrom, context.timeZone),
         timeZone: context.timeZone,
         exportRowLimit: REPORT_EXPORT_ROW_LIMIT,
       };
@@ -451,6 +497,7 @@ const REPORTS: readonly RegisteredReport[] = [
     group: "Sales",
     usesDateRange: true,
     usesOrderHistory: true,
+    keepWhenSlow: true,
     options: [SELLER_VIEW_OPTION],
     load: async (context, request) => {
       const view = request.options[SELLER_VIEW_OPTION.key];
@@ -468,6 +515,7 @@ const REPORTS: readonly RegisteredReport[] = [
     group: "Sales",
     usesDateRange: true,
     usesOrderHistory: true,
+    keepWhenSlow: true,
     options: [],
     load: async (context, request) =>
       buildVariantSalesReport(await loadSales(context, request, "sold")),
@@ -480,6 +528,7 @@ const REPORTS: readonly RegisteredReport[] = [
     group: "Sales",
     usesDateRange: true,
     usesOrderHistory: true,
+    keepWhenSlow: true,
     options: [],
     load: async (context, request) =>
       buildProductSalesReport(await loadSales(context, request, "sold")),
@@ -492,6 +541,7 @@ const REPORTS: readonly RegisteredReport[] = [
     group: "Sales",
     usesDateRange: true,
     usesOrderHistory: true,
+    keepWhenSlow: true,
     options: [],
     load: async (context, request) =>
       buildVendorSalesReport(await loadSales(context, request, "sold")),
@@ -504,6 +554,7 @@ const REPORTS: readonly RegisteredReport[] = [
     group: "Sales",
     usesDateRange: true,
     usesOrderHistory: true,
+    keepWhenSlow: true,
     options: [],
     load: async (context, request) =>
       buildSaleItemsReport(await loadSales(context, request, "sold")),
@@ -515,6 +566,7 @@ const REPORTS: readonly RegisteredReport[] = [
     group: "Sales",
     usesDateRange: true,
     usesOrderHistory: true,
+    keepWhenSlow: true,
     options: [],
     load: async (context, request) =>
       buildOrdersReport(await loadSales(context, request, "sold")),
@@ -527,6 +579,7 @@ const REPORTS: readonly RegisteredReport[] = [
     group: "Sales",
     usesDateRange: true,
     usesOrderHistory: true,
+    keepWhenSlow: true,
     options: [],
     load: async (context, request) =>
       buildStatisticsReport(await loadSales(context, request, "sold")),
@@ -539,6 +592,7 @@ const REPORTS: readonly RegisteredReport[] = [
     group: "Sales",
     usesDateRange: true,
     usesOrderHistory: true,
+    keepWhenSlow: true,
     options: [],
     load: async (context, request) =>
       buildProfitReport(await loadSales(context, request, "sold")),
@@ -551,6 +605,7 @@ const REPORTS: readonly RegisteredReport[] = [
     group: "Sales",
     usesDateRange: true,
     usesOrderHistory: true,
+    keepWhenSlow: true,
     options: [FORECAST_SAMPLE_OPTION],
     load: async (context, request) => {
       const sampleDays = Number(request.options[FORECAST_SAMPLE_OPTION.key]);
@@ -585,6 +640,7 @@ const REPORTS: readonly RegisteredReport[] = [
     group: "Stock",
     usesDateRange: false,
     usesOrderHistory: true,
+    keepWhenSlow: true,
     options: [],
     load: async (context) =>
       buildAbcReport(
@@ -603,16 +659,19 @@ const REPORTS: readonly RegisteredReport[] = [
       "Current quantities at each location with their cost and retail value.",
     group: "Stock",
     usesDateRange: false,
+    keepWhenSlow: true,
     options: [STOCK_FILTER_OPTION],
     load: async (context, request) => {
-      const [catalog, levels, locations] = await Promise.all([
+      const [catalog, levels, levelsChangedAt, locations] = await Promise.all([
         loadCatalogVariants(context.db, { timeZone: context.timeZone }),
         loadStockLevels(context.db),
+        loadStockChangedAt(context.db),
         loadStockLocations(context.db),
       ]);
       return buildStockOnHandReport({
         catalog,
         levels,
+        levelsChangedAt,
         locations,
         currencyCode: context.currencyCode,
         filter: request.options[STOCK_FILTER_OPTION.key],
@@ -691,12 +750,13 @@ const REPORTS: readonly RegisteredReport[] = [
     group: "Stock",
     usesDateRange: false,
     usesOrderHistory: true,
+    keepWhenSlow: true,
     options: [DEAD_STOCK_OPTION],
     load: async (context, request) => {
       const days = Number(request.options[DEAD_STOCK_OPTION.key]);
-      const [catalog, levels, coverage] = await Promise.all([
+      const [catalog, stock, coverage] = await Promise.all([
         loadCatalogVariants(context.db, { timeZone: context.timeZone }),
-        loadStockLevels(context.db),
+        loadStockTotals(context.db),
         loadSalesCoverage(
           context.db,
           context.timeZone,
@@ -705,11 +765,11 @@ const REPORTS: readonly RegisteredReport[] = [
         ),
       ]);
       const lastOrderedAt = await loadLastOrderedAt(context.db, [
-        ...stockedVariants(catalog, levels).keys(),
+        ...stockedVariants(catalog, stock).keys(),
       ]);
       return buildDeadStockReport({
         catalog,
-        levels,
+        stock,
         lastOrderedAt,
         coverage,
         timeZone: context.timeZone,
@@ -727,13 +787,14 @@ const REPORTS: readonly RegisteredReport[] = [
     group: "Stock",
     usesDateRange: true,
     usesOrderHistory: true,
+    keepWhenSlow: true,
     options: [],
     load: async (context, request) => {
-      const [sales, levels] = await Promise.all([
+      const [sales, stock] = await Promise.all([
         loadSales(context, request, "all"),
-        loadStockLevels(context.db),
+        loadStockTotals(context.db),
       ]);
-      return buildSellThroughReport({ ...sales, levels, today: context.today });
+      return buildSellThroughReport({ ...sales, stock, today: context.today });
     },
   }),
   register({
@@ -745,15 +806,16 @@ const REPORTS: readonly RegisteredReport[] = [
     usesDateRange: true,
     usesOrderHistory: true,
     defaultRangePreset: "last_90_days",
+    keepWhenSlow: true,
     options: [OVERSTOCK_OPTION],
     load: async (context, request) => {
-      const [sales, levels] = await Promise.all([
+      const [sales, stock] = await Promise.all([
         loadSales(context, request, "all"),
-        loadStockLevels(context.db),
+        loadStockTotals(context.db),
       ]);
       return buildOverstockReport({
         ...sales,
-        levels,
+        stock,
         today: context.today,
         coverDays: Number(request.options[OVERSTOCK_OPTION.key]),
       });

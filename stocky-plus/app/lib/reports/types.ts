@@ -134,6 +134,12 @@ export type ReportDefinition<Row> = {
   usesOrderHistory?: boolean;
   /** Range shown until the merchant picks one; the last 30 complete days when unset. */
   defaultRangePreset?: string;
+  /**
+   * A result that was slow to work out may be used again for a few minutes.
+   * For figures from Shopify's data only: a merchant opens a report on records
+   * made in this app to see what they just did.
+   */
+  keepWhenSlow?: boolean;
   options: readonly ReportOption[];
   load: (
     context: ReportContext,
