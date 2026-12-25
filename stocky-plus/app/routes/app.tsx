@@ -17,6 +17,7 @@ import {
   savingNow,
   wasSaving,
 } from "../lib/save-in-flight";
+import { readAmountsAsTyped } from "../lib/typed-amount";
 import { authenticate } from "../shopify.server";
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
@@ -30,6 +31,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
 export default function App() {
   const { apiKey } = useLoaderData<typeof loader>();
   useEffect(refreshTableHeadersWhenReady, []);
+  useEffect(readAmountsAsTyped, []);
   const navigation = useNavigation();
 
   const fetchers = useFetchers();
