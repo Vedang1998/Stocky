@@ -1,6 +1,7 @@
 import type { CatalogAdminReadClient } from "../admin-read";
 import { assertCanonicalCatalogDocumentForModule } from "../admin-read/safety/graphql-ast";
 import { parseBulkOperationGid } from "../admin-read/bulk-operation";
+import { assertExportAllowed, shopifyErrorsOf } from "./export-unavailable";
 
 export const BULK_OPERATION_SUBMITTER_MODULE_PATH =
   "ingest/bulk-operation-submitter.ts" as const;
@@ -41,10 +42,14 @@ export async function submitCatalogFactBulkOperation(
     CATALOG_FACT_BULK_OPERATION_RUN_QUERY_MUTATION,
     BULK_OPERATION_SUBMITTER_MODULE_PATH,
   );
-  const response = await admin.graphql(
-    CATALOG_FACT_BULK_OPERATION_RUN_QUERY_MUTATION,
-    { variables: { query, groupObjects: false } },
-  );
+  const response = await admin
+    .graphql(CATALOG_FACT_BULK_OPERATION_RUN_QUERY_MUTATION, {
+      variables: { query, groupObjects: false },
+    })
+    .catch((error: unknown) => {
+      assertExportAllowed(shopifyErrorsOf(error));
+      throw error;
+    });
   const json = (await response.json()) as {
     data?: {
       bulkOperationRunQuery?: {
@@ -56,10 +61,14 @@ export async function submitCatalogFactBulkOperation(
         }>;
       } | null;
     };
-    errors?: Array<{ message?: unknown }>;
+    errors?: Array<{
+      message?: unknown;
+      extensions?: { code?: unknown } | null;
+    }>;
   };
 
   const topErrors = json.errors ?? [];
+  assertExportAllowed(topErrors);
   if (topErrors.length > 0) {
     throw new BulkOperationSubmitError(
       topErrors
@@ -69,6 +78,7 @@ export async function submitCatalogFactBulkOperation(
   }
   const payload = json.data?.bulkOperationRunQuery;
   const userErrors = payload?.userErrors ?? [];
+  assertExportAllowed(userErrors);
   if (userErrors.length > 0) {
     throw new BulkOperationSubmitError(
       userErrors

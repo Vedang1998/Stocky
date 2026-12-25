@@ -41,6 +41,10 @@ import {
   recoverOrphanBulkOperation,
 } from "../../../lib/catalog-facts/ingest/bulk-operation-recovery";
 import { submitCatalogFactBulkOperation } from "../../../lib/catalog-facts/ingest/bulk-operation-submitter";
+import {
+  assertExportAllowed,
+  describeExport,
+} from "../../../lib/catalog-facts/ingest/export-unavailable";
 import { streamJsonlBatches } from "../../../lib/catalog-facts/ingest/jsonl-stream";
 import type {
   JsonlBulkDomain,
@@ -440,6 +444,8 @@ async function runBulkDomain(input: {
   }
 
   if (!polled.canonicalSuccessEligible || !polled.snapshot.url) {
+    const ended = describeExport(polled.snapshot);
+    assertExportAllowed([{ code: polled.snapshot.errorCode, message: ended }]);
     await persistBulkCounts({
       shopId: input.authority.shopId,
       syncRunId: run.id,
@@ -451,9 +457,9 @@ async function runBulkDomain(input: {
       shopId: input.authority.shopId,
       syncRunId: run.id,
       errorCode: "bulk_not_complete",
-      failureSummary: `BulkOperation status=${polled.snapshot.status}; partial data is never canonical completion`,
+      failureSummary: `BulkOperation status=${ended}; partial data is never canonical completion`,
     });
-    return { status: "PARTIAL_FAILURE", reason: "bulk_not_complete" };
+    return { status: "PARTIAL_FAILURE", reason: `bulk_not_complete: ${ended}` };
   }
 
   await persistBulkCounts({
