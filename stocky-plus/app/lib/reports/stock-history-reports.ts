@@ -227,6 +227,7 @@ export function buildStockHistoryReport(
     },
     notices,
     dataAsOf: latest,
+    noDataNote: "No stock was saved on the days shown.",
     methodNotes: STOCK_HISTORY_METHOD_NOTES,
   };
 }
@@ -499,6 +500,7 @@ export function buildStockOnDateReport(
         : [{ label: "Day", value: date, detail: "Not captured" }],
     notices,
     dataAsOf: snapshot?.capturedAt ?? null,
+    noDataNote: "No stock was saved for that day.",
     methodNotes: [
       ...STOCK_HISTORY_METHOD_NOTES,
       "Cost and price are the values saved with the day, not today's. Rows with exactly zero on hand are not listed.",

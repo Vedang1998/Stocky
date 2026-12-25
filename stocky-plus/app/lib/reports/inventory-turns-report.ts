@@ -376,6 +376,7 @@ function buildData(
           window.closeCapturedAt,
         )
       : null,
+    noDataNote: "No stock was saved for this range.",
     methodNotes: [
       "Stock is the app's own end-of-day copy, so only the first and the last saved day in the range are used; stock in between is not sampled. A variant sold out and restocked inside the range can show a lower average than it really had.",
       "A day's stock is read shortly after midnight (up to six hours after the day ends), so sales made in those first hours are already out of the stock but are counted in the next day. The average can read a little low and turns a little high.",

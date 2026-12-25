@@ -287,7 +287,9 @@ describe("buildInventoryTurnsReport", () => {
   });
 
   it("has no freshness date when no stock was saved", () => {
-    expect(build({ window: null }).dataAsOf).toBeNull();
+    const report = build({ window: null });
+    expect(report.dataAsOf).toBeNull();
+    expect(report.noDataNote).toBe("No stock was saved for this range.");
   });
 
   it("warns that stock is read shortly after midnight", () => {

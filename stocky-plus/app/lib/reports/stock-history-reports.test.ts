@@ -143,6 +143,7 @@ describe("buildStockHistoryReport", () => {
     ]);
     expect(report.rows).toEqual([]);
     expect(report.dataAsOf).toBeNull();
+    expect(report.noDataNote).toBe("No stock was saved on the days shown.");
   });
 
   it("does not count today or a future day as a day the app missed", () => {
@@ -364,6 +365,7 @@ describe("buildStockOnDateReport", () => {
       }),
     ]);
     expect(report.dataAsOf).toBeNull();
+    expect(report.noDataNote).toBe("No stock was saved for that day.");
   });
 
   it("does not substitute another day when the day is before the first saved one", () => {
