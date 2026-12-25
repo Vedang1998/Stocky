@@ -29,6 +29,10 @@ export const CONFIRMATIONS: Partial<
     heading: "Cancel this purchase order?",
     body: "Its units stop counting as incoming stock. A cancelled order cannot be reopened; duplicate it to order again.",
   },
+  close: {
+    heading: "Close this purchase order?",
+    body: "Units that have not arrived stop counting as incoming stock, and its receipts can no longer be reversed. A closed order cannot be reopened; duplicate it to order the rest.",
+  },
   delete: {
     heading: "Delete this draft?",
     body: "The draft and its lines are removed. This cannot be undone.",
@@ -48,6 +52,26 @@ export function changedSinceSent(order: OrderState): boolean {
     order.sentVersion !== null &&
     order.sentVersion !== order.version &&
     isIncoming(order.status)
+  );
+}
+
+/**
+ * In another currency without a rate: receiving would leave average costs as
+ * they are, and the rate is fixed from then on.
+ */
+export function needsExchangeRate(
+  order: {
+    currency: string;
+    exchangeRateInput: string;
+    permissions: { editTerms: boolean };
+  },
+  shopCurrency: string | null,
+): boolean {
+  return (
+    shopCurrency !== null &&
+    order.currency !== shopCurrency &&
+    order.exchangeRateInput === "" &&
+    order.permissions.editTerms
   );
 }
 

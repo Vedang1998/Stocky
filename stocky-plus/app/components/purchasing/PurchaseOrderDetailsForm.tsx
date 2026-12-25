@@ -141,6 +141,7 @@ export function PurchaseOrderDetailsForm({
                 name="currency"
                 value={order.currency}
                 maxLength={3}
+                details="Unit costs and charges keep their numbers. Check them after changing it."
                 error={fieldErrors.currency}
                 required
               />
@@ -162,6 +163,8 @@ export function PurchaseOrderDetailsForm({
             <s-text color="subdued">
               Delivering to {destinationName(order)} in {order.currency}. The
               destination and currency are fixed once receiving has started.
+              {(order.status === "PARTIAL" || order.status === "RECEIVED") &&
+                " To change them, reverse the receipts first."}
             </s-text>
           )}
 

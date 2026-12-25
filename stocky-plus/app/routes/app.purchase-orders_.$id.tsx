@@ -13,6 +13,7 @@ import { ChargesEditor } from "../components/purchasing/ChargesEditor";
 import { OrderHeader } from "../components/purchasing/OrderHeader";
 import { OrderLines, useLineSales } from "../components/purchasing/OrderLines";
 import {
+  ExchangeRateNotice,
   OrderActionButtons,
   OrderDocuments,
   OrderHistory,
@@ -112,6 +113,7 @@ export default function PurchaseOrderDetail() {
         order={order}
         pendingAction={pendingConfirmation(actions, confirm)}
       />
+      <ExchangeRateNotice order={order} shopCurrency={shopCurrency} />
 
       <OrderHeader order={order}>
         <OrderActionButtons order={order} actions={actions} />
