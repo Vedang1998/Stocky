@@ -961,6 +961,18 @@ export const RAW_SQL_GATEWAYS: RawSqlGateway[] = [
     reason: `Page boundary read on DailyStockLevel WHERE "shopId" = the authority's shop; ${IN_TENANT_TRANSACTION}`,
   },
   {
+    path: "app/lib/analytics/catalog.server.ts",
+    reason: `Catalogue page of a report, variants, products and items each on the authority's shopId; ${IN_TENANT_TRANSACTION}`,
+  },
+  {
+    path: "app/lib/analytics/sales-history.server.ts",
+    reason: `Orders, lines and sales of a report's range, each on the authority's shopId; ${IN_TENANT_TRANSACTION}`,
+  },
+  {
+    path: "app/lib/analytics/stock-levels.server.ts",
+    reason: `Stock levels, totals and last orders of a report, each on the authority's shopId; ${IN_TENANT_TRANSACTION}`,
+  },
+  {
     path: "app/lib/analytics/stock-history.server.ts",
     reason: `Stock history reads for reports, each on the authority's shopId (latestLevelsSql takes it as its first argument); ${IN_TENANT_TRANSACTION}`,
   },

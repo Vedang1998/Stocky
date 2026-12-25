@@ -362,6 +362,20 @@ describe("whole-shop report reads", () => {
       }
     });
 
+    it("reads the stock levels of the items asked for only", async () => {
+      const asked = await readBothWays((db) =>
+        // The last is another shop's item.
+        loadStockLevels(db, { inventoryItemGids: [item(2), item(2), item(9)] }),
+      );
+      expect(asked.map((row) => [row.inventoryItemGid, row.available])).toEqual([
+        [item(2), 5],
+        [item(2), 5],
+      ]);
+      expect(
+        await readBothWays((db) => loadStockLevels(db, { inventoryItemGids: [] })),
+      ).toEqual([]);
+    });
+
     it("adds up stock over locations the same as the levels do", async () => {
       const level = (n: number, l: number) => ({
         shopId: shopAId,

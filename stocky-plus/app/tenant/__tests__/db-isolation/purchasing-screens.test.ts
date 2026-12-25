@@ -1996,18 +1996,6 @@ describe("purchase-order pages", () => {
         "A-2,Acme Supply,Warehouse,W-RED,,3,1.10,,",
       ].join("\n");
 
-      it.each([
-        ["PO number,Supplier,Destination,SKU,Quantity\n1E+05,Acme Supply,Warehouse,W-RED,1\n", "Row 2: 1E+05 is a number"],
-        [
-          "PO number,Supplier,Destination,SKU,Quantity,Currency,Cost\nA-1,Acme Supply,Warehouse,W-RED,1,EUR,2\n",
-          "Row 2: the cost is in EUR, but USD is used here.",
-        ],
-      ])("creates nothing from a file with a shortened PO number or costs in another currency", async (csv, problem) => {
-        await createSupplier(dbA, BUYER, supplierProfile("Acme Supply"));
-        expect(await importFile(csv)).toMatchObject({ ok: false, error: expect.stringContaining(problem) });
-        expect(await prisma.purchaseOrder.count()).toBe(0);
-      });
-
       it("keeps a shop with no plan on the list, says why and links to Billing", async () => {
         await createSupplier(dbA, BUYER, supplierProfile("Acme Supply"));
         const route = await import("../../../routes/app.purchase-orders");
@@ -2024,6 +2012,18 @@ describe("purchase-order pages", () => {
           expect(page).toContain('heading="Purchase orders not imported"');
           expect(page).toContain('<s-link href="/app/billing">Open Billing</s-link>');
         });
+        expect(await prisma.purchaseOrder.count()).toBe(0);
+      });
+
+      it.each([
+        ["PO number,Supplier,Destination,SKU,Quantity\n1E+05,Acme Supply,Warehouse,W-RED,1\n", "Row 2: 1E+05 is a number"],
+        [
+          "PO number,Supplier,Destination,SKU,Quantity,Currency,Cost\nA-1,Acme Supply,Warehouse,W-RED,1,EUR,2\n",
+          "Row 2: the cost is in EUR, but USD is used here.",
+        ],
+      ])("creates nothing from a file with a shortened PO number or costs in another currency", async (csv, problem) => {
+        await createSupplier(dbA, BUYER, supplierProfile("Acme Supply"));
+        expect(await importFile(csv)).toMatchObject({ ok: false, error: expect.stringContaining(problem) });
         expect(await prisma.purchaseOrder.count()).toBe(0);
       });
 
@@ -3620,12 +3620,10 @@ describe("purchase-order pages", () => {
     it("opens the order when reading its stock fails", async () => {
       const po = await purchaseOrder();
       const unreadable = new Proxy(dbA, {
-        get: (db, model) =>
-          model === "shopifyInventoryLevelFact"
-            ? {
-                findMany: () => Promise.reject(new Error("connection lost")),
-              }
-            : Reflect.get(db, model),
+        get: (db, member) =>
+          member === "$transaction"
+            ? () => Promise.reject(new Error("connection lost"))
+            : Reflect.get(db, member),
       });
       requirePurchasingContext.mockResolvedValue({
         ...shopA(),
