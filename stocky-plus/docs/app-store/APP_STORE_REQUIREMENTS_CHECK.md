@@ -1,6 +1,6 @@
 # App Store requirements check
 
-ProPo against every numbered requirement on Shopify's [App Store requirements](https://shopify.dev/docs/apps/launch/shopify-app-store/app-store-requirements) page, read on 2026-12-24. What was judged is what will be submitted: `main` at `bd223a0` joined with the pull requests waiting on that day. #403 and #410 were read on their own, because they change only how fast reports load.
+ProPo against every numbered requirement on Shopify's [App Store requirements](https://shopify.dev/docs/apps/launch/shopify-app-store/app-store-requirements) page, read on 2026-12-24 and again on 2026-12-25 (no change). What was judged is what will be submitted: `main` at `bd223a0` joined with the pull requests waiting on that day. #403 and #410 were read on their own, because they change only how fast reports load.
 
 Shopify's own app review skill for Claude did not load in this workspace, so the check follows the page itself. Nothing was submitted, and no setting, scope or switch was changed for it.
 
@@ -8,12 +8,14 @@ Shopify's own app review skill for Claude did not load in this workspace, so the
 
 "Rehearsal" is the launch rehearsal on the test store of 2026-12-24 ([issue 74](https://github.com/Vedang1998/Stocky/issues/74#issuecomment-8046085760)). It ran `main` on a computer connected to the test store, not the app at `app.propohq.com`.
 
+"Reviewer walk" is the second one, of 2026-12-25: reviewer steps 1 to 10 followed word for word on a local copy of `main` with every launch pull request joined, starting from a store without products. A stand-in took Shopify's place, so it says nothing about the look inside Shopify admin. Stock moved as the steps say, and no page crashed. It found two faults, #520 and #522, and five wordings in the steps (corrected in #427).
+
 ## Not met yet
 
 | Requirement | What is missing | What fixes it |
 |---|---|---|
-| 1.1.1 Works without cookies or browser storage | On `main`, the stock count and transfer pages crash when a browser blocks site data (`app/lib/use-scan-queue.ts`). Everything else already copes | #433 |
-| 2.1.2 No minor errors | The rehearsal found R1 to R5. R1 is the important one: a forecast run while the first orders are still arriving suggests too little and does not say so | R1: purchasing thread. R2 to R5: lists thread |
+| 1.1.1 Works without cookies or browser storage | On `main`, the stock count and transfer pages crash when a browser blocks site data (`app/lib/use-scan-queue.ts`). Everything else already copes. With the launch pull requests joined, 16 pages opened with storage and cookies refused (reviewer walk) | #433 |
+| 2.1.2 No minor errors | The rehearsal found R1 to R5. R1 is the important one: a forecast run while the first orders are still arriving suggests too little and does not say so. The reviewer walk found two more: a store without products never finishes its first sync, and Adjustments stands in the menu although its switch stays off | R1: purchasing thread. R2 to R5: lists thread. #520 and #522 |
 | 2.1.4 Data matches Shopify | A product deleted in Shopify stays in ProPo's lists (#394). Stock read during a sync can be out of date (#374), and an order import can stop when a worker restarts (#421) | #373 and #422. For deleted products: #398, then #489 items 1 and 2, then the switch with the owner's yes. The switch stays off at the launch release, and is turned on before Submit, so this part stays open until then |
 | 3.1.3 IP allowlist | The allowlist is on, but with a temporary list. The live server's own addresses are not saved in it yet | Owner: save them with the passkey |
 | 4.5.3 Demo screencast | Not recorded | Testing thread, once #419 is on `main` |
@@ -22,7 +24,7 @@ Shopify's own app review skill for Claude did not load in this workspace, so the
 
 | Requirement | Why | What makes it checkable |
 |---|---|---|
-| 1.2.2 Billing works: accept, decline, ask again after a reinstall | No one has approved a plan on Shopify's plan page. In the rehearsal the page opened and showed all three plans at $0 | The owner's yes to choosing a free test plan on the test store, then the steps in `PLAN_TEST.md` |
+| 1.2.2 Billing works: accept, decline, ask again after a reinstall | No one has approved a plan on Shopify's plan page. In the rehearsal the page opened and showed all three plans at $0 | The steps in `PLAN_TEST.md` on the live app after the launch release. The owner agreed on 2026-12-24, as long as every amount is $0.00 |
 | 1.2.3 Plans can be changed | Same: "Change plan" opens Shopify's page, but no change has been made there | Same test: choose, move up, move down, cancel |
 | 2.1.1 No error that stops the review | No page crashed in the rehearsal (53 pages, two screen sizes). The app a reviewer opens is the one at `app.propohq.com`, which runs older code with receiving, counts and transfers switched off | The launch release, then the reviewer steps once more on the live app |
 | 4.1.2 Unique name | `apps.shopify.com/propo` was unused on 2026-12-24. Whether the name is too close to another app or brand is a judgement | Owner: search the App Store for "ProPo" before approving the name |
