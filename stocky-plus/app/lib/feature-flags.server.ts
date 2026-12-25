@@ -8,7 +8,8 @@
 
 function envFlag(name: string, defaultEnabled = false): boolean {
   const raw = process.env[name];
-  if (raw === undefined || raw === "") return defaultEnabled;
+  if (raw === undefined) return defaultEnabled;
+  // Anything that is not clearly "on" is off, also a blank or a typing error.
   return ["1", "true", "yes", "on"].includes(raw.toLowerCase());
 }
 
@@ -24,9 +25,8 @@ export const featureFlags = {
   /** Transfer create/ship/complete mutations against Shopify */
   transferWrites: () => envFlag("FEATURE_TRANSFER_WRITES"),
   /**
-   * PR5 absence confirmation may tombstone terminal canonical identities.
-   * This destructive read-model transition is separately authorized and
-   * remains DEFAULT OFF through F3.
+   * What was deleted in Shopify may leave ProPo's lists. Writes nothing to
+   * Shopify.
    */
   pr5AbsenceTombstone: () => envFlag("FEATURE_PR5_ABSENCE_TOMBSTONE"),
   /** "Cancel plan" in Billing and the save offer, whose credits cost money */

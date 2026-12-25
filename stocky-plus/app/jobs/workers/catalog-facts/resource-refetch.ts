@@ -24,6 +24,7 @@ import {
   readInventoryItem,
   readInventoryLevelByPair,
   readLocation,
+  readMayReadCatalog,
   readProduct,
   readProductVariant,
   readProductVariants,
@@ -57,8 +58,13 @@ import {
 import { listProductVariantGids } from "../../../lib/catalog-facts/ingest/product-variant-ids";
 import { featureFlags } from "../../../lib/feature-flags.server";
 import { projectAppliedCanonicalFacts } from "./projection";
-import { writeCanonicalFactMetadata } from "./fact-diagnostics";
-import type { PresenceAuthorityDomain } from "./absence";
+import { writeCanonicalFactDiagnostic } from "./fact-diagnostics";
+import {
+  WAITS_FOR_NEXT_SYNC,
+  clearNominations,
+  nominateResources,
+  type PresenceAuthorityDomain,
+} from "./absence";
 import { reconcileCatalogDiagnostics } from "./diagnostic-reconciler";
 
 export const CATALOG_FACT_ATOMIC_WEBHOOK_TOPICS = [
@@ -97,6 +103,7 @@ type RefetchDependencies = {
   readInventoryLevel: typeof readInventoryLevelByPair;
   readLocation: typeof readLocation;
   readCurrency: typeof readShopCurrencyCode;
+  readMayReadCatalog: typeof readMayReadCatalog;
 };
 
 const DEFAULT_READS: RefetchDependencies = {
@@ -107,6 +114,7 @@ const DEFAULT_READS: RefetchDependencies = {
   readInventoryLevel: readInventoryLevelByPair,
   readLocation,
   readCurrency: readShopCurrencyCode,
+  readMayReadCatalog,
 };
 
 function gidFromPayload(
@@ -184,29 +192,32 @@ type CatalogResourceRead =
   | LocationRead
   | null;
 
-type MappedRead = DirectCanonicalObservation | { tombstoneHeld: true };
+/** `unconfirmed`: Shopify did not return it, and nothing else says it is gone. */
+type MappedRead = DirectCanonicalObservation | { unconfirmed: true };
 
 type RefetchReaderInput = Pick<
   CatalogFactWebhookRefetchInput,
   | "authority"
   | "admin"
-  | "topic"
   | "durableJobId"
   | "attemptId"
   | "correlationId"
-  | "signalReceivedAt"
-  | "signalDeliveryId"
   | "leaseDurationMs"
   | "reads"
->;
+> & {
+  /** The webhook that asked for the read, null when a sync did. */
+  topic: CatalogFactAtomicWebhookTopic | null;
+  signalReceivedAt: Date | null;
+  signalDeliveryId: string | null;
+};
 
 /**
- * Reads resources from Shopify for one webhook job. A read is recorded before
+ * Reads resources from Shopify for one job. A read is recorded before
  * its request goes out, so that the applicator can tell which of two reads of
  * the same resource is the newer one. `begun` collects every read that was
  * mapped, for the caller to give back when the job fails.
  */
-function createRefetchReader(
+export function createRefetchReader(
   input: RefetchReaderInput,
   begun: DirectCanonicalObservation[],
 ) {
@@ -245,11 +256,13 @@ function createRefetchReader(
       responseGeneration,
       observedAt: new Date(),
       sourceKind:
-        input.topic === "inventory_levels/disconnect"
-          ? ("DISCONNECT_WEBHOOK" as const)
-          : input.topic.endsWith("/delete")
-            ? ("DELETE_WEBHOOK" as const)
-            : ("INCREMENTAL_REFETCH" as const),
+        input.topic === null
+          ? ("RECONCILE" as const)
+          : input.topic === "inventory_levels/disconnect"
+            ? ("DISCONNECT_WEBHOOK" as const)
+            : input.topic.endsWith("/delete")
+              ? ("DELETE_WEBHOOK" as const)
+              : ("INCREMENTAL_REFETCH" as const),
       durableJobId: input.durableJobId,
       signalReceivedAt: input.signalReceivedAt,
       signalTopic: input.topic,
@@ -295,6 +308,7 @@ function createRefetchReader(
   const readTogether = async (
     identities: readonly CanonicalFactIdentity[],
     fetchValues: () => Promise<CatalogResourceRead[]>,
+    reportedGone: boolean,
   ): Promise<MappedRead[]> => {
     const open = new Set(
       await beginDirectObservations(
@@ -315,15 +329,27 @@ function createRefetchReader(
         input.authority,
         handles.length,
       );
+      const mayRemove =
+        reportedGone &&
+        values.some((value) => value == null) &&
+        featureFlags.pr5AbsenceTombstone() &&
+        (await reads.readMayReadCatalog(input.admin));
       const mapped: MappedRead[] = [];
       for (const [index, handle] of handles.entries()) {
         const value = values[index] ?? null;
-        if (value == null && !featureFlags.pr5AbsenceTombstone()) {
+        if (value == null && !mayRemove) {
           // Server-side destructive gate immediately before an ABSENT
           // observation could reach the canonical applicator.
           open.delete(handle);
           await abandonDirectObservation(input.authority, handle);
-          mapped.push({ tombstoneHeld: true });
+          // What a sync has in question already stays with that sync.
+          await nominateResources(
+            createTenantDb(input.authority),
+            [handle.identity],
+            { existenceState: "LIVE", absenceNominationState: "NONE" },
+            WAITS_FOR_NEXT_SYNC,
+          );
+          mapped.push({ unconfirmed: true });
           continue;
         }
         const observation = await map(handle, generations[index]!, value);
@@ -343,16 +369,25 @@ function createRefetchReader(
     }
   };
 
+  // A read that finds nothing is only taken for a deletion when something else
+  // reported the resource gone as well. Otherwise one wrong or early answer
+  // could remove a live product.
   return {
-    async read(identity: CanonicalFactIdentity): Promise<MappedRead> {
-      const [mapped] = await readTogether([identity], async () => [
-        await readValue(identity),
-      ]);
+    async read(
+      identity: CanonicalFactIdentity,
+      { reportedGone = false } = {},
+    ): Promise<MappedRead> {
+      const [mapped] = await readTogether(
+        [identity],
+        async () => [await readValue(identity)],
+        reportedGone,
+      );
       return mapped!;
     },
-    /** The variants that still exist, in pages of one request each. */
+    /** What Shopify says about the variants, in pages of one request each. */
     async *readVariantPages(
       gids: readonly string[],
+      { reportedGone = false } = {},
     ): AsyncGenerator<DirectCanonicalObservation[]> {
       for (
         let start = 0;
@@ -367,8 +402,9 @@ function createRefetchReader(
             shopifyGid,
           })),
           () => reads.readVariants(input.admin, page),
+          reportedGone,
         );
-        yield mapped.flatMap((item) => ("tombstoneHeld" in item ? [] : [item]));
+        yield mapped.flatMap((item) => ("unconfirmed" in item ? [] : [item]));
       }
     },
   };
@@ -424,9 +460,10 @@ export function catalogRefetchRetryDelayMs(attemptNumber: number): number {
 
 /**
  * What Shopify returned was not stored: an older read of the same resource is
- * still in flight, or a live resource got no fact because another read finished
- * while this one was running or the response was incomplete. Nothing is
- * recorded as applied, so the job runs again with a fresh read.
+ * still in flight, a live resource got no fact because another read finished
+ * while this one was running or the response was incomplete, or a deletion ran
+ * into such a read. Nothing is recorded as applied, so the job runs again with
+ * a fresh read.
  */
 export class CatalogFactNotStoredError extends Error {
   readonly code = "catalog_fact_not_stored";
@@ -529,7 +566,7 @@ async function readMissingParents(
       queued.add(key);
       if (await hasCanonicalFact(db, parent)) continue;
       const mapped = await read(parent);
-      if ("tombstoneHeld" in mapped) continue;
+      if ("unconfirmed" in mapped) continue;
       parents.push(mapped);
       pending.push(mapped);
     }
@@ -646,7 +683,9 @@ async function applyChunkWithReceipt(
                 // is a real second attempt and not an "already applied" no-op.
                 if (
                   row.outcome === "blocked" ||
-                  (item.existenceKind === "LIVE_REFETCH" && row.factId == null)
+                  (item.existenceKind === "LIVE_REFETCH"
+                    ? row.factId == null
+                    : row.outcome === "conflict" && row.factId != null)
                 ) {
                   throw new CatalogFactNotStoredError(
                     item.identity,
@@ -702,7 +741,7 @@ export type CatalogFactWebhookRefetchInput = {
   payload: Record<string, unknown>;
   durableJobId: string;
   rootDurableJobId: string;
-  attemptId: string;
+  attemptId: string | null;
   correlationId: string;
   signalDeliveryId: string;
   signalReceivedAt: Date;
@@ -721,10 +760,7 @@ export type CatalogFactWebhookRefetchInput = {
 
 export type CatalogFactWebhookRefetchResult = {
   applicationStatus:
-    | "applied"
-    | "already_applied"
-    | "tombstone_held"
-    | "covered_by_later_read";
+    "applied" | "already_applied" | "tombstone_held" | "covered_by_later_read";
   canonicalOutcome?: string;
   /** Kept with the job's attempt; read by isCoveredByLaterRead. */
   coversEarlierChanges?: boolean;
@@ -740,6 +776,26 @@ export async function applyCatalogFactWebhookRefetch(
     await abandonUnfinishedObservations(input.authority, begun);
     throw error;
   }
+}
+
+/** Whether the webhook itself says that the resource no longer exists. */
+function isReportedGone(topic: CatalogFactAtomicWebhookTopic): boolean {
+  return topic.endsWith("/delete") || topic === "inventory_levels/disconnect";
+}
+
+/** The variants of a product that ProPo still lists. */
+async function liveVariantGids(
+  db: TenantDb,
+  product: CanonicalFactIdentity,
+): Promise<string[]> {
+  if (product.resourceKind !== "Product") return [];
+  const variants: Array<{ shopifyGid: string }> =
+    await db.shopifyVariantFact.findMany({
+      where: { shopifyProductGid: product.shopifyGid, existenceState: "LIVE" },
+      select: { shopifyGid: true },
+      orderBy: { shopifyGid: "asc" },
+    });
+  return variants.map((variant) => variant.shopifyGid);
 }
 
 /** Allows for clocks of two servers that are not quite the same. */
@@ -758,8 +814,8 @@ async function isCoveredByLaterRead(
   db: TenantDb,
   identity: CanonicalFactIdentity,
 ): Promise<boolean> {
-  const [resource, change] = input.topic.split("/");
-  if (change === "delete" || change === "disconnect") return false;
+  if (isReportedGone(input.topic)) return false;
+  const [resource] = input.topic.split("/");
   const later = await db.catalogObservationInFlight.findFirst({
     where: {
       ...identity,
@@ -814,63 +870,6 @@ async function refetchAndApply(
     return { applicationStatus: "covered_by_later_read" };
   }
   const reader = createRefetchReader(input, begun);
-  const observation = await reader.read(identity);
-
-  if ("tombstoneHeld" in observation) {
-    const marked = await writeCanonicalFactMetadata(input.authority, {
-      identity,
-      diagnostic: "ABSENCE_TOMBSTONE_FLAG_HELD",
-    });
-    if (!marked) {
-      const domain = healthDomainForIdentity(identity);
-      const existing = await getControlPlanePrisma().dataIssue.findFirst({
-        where: {
-          shopId: input.authority.shopId,
-          reasonCode: "CATALOG_ABSENCE_RECONCILIATION_UNCERTAIN",
-          externalResourceType: domain,
-          status: "OPEN",
-        },
-      });
-      if (!existing) {
-        await getControlPlanePrisma().dataIssue.create({
-          data: {
-            shopId: input.authority.shopId,
-            reasonCode: "CATALOG_ABSENCE_RECONCILIATION_UNCERTAIN",
-            severity: "ERROR",
-            status: "OPEN",
-            externalResourceType: domain,
-            redactedEvidence: { reason: "absence_tombstone_flag_off" },
-          },
-        });
-      }
-    }
-    await db.$transaction((tx) =>
-      applyWithApplicationReceipt(
-        tx,
-        {
-          applicationKey: input.applicationKey,
-          sourceJobType: `webhook:${input.topic}`,
-          rootDurableJobId: input.rootDurableJobId,
-          applyingDurableJobId: input.durableJobId,
-          payloadDigest:
-            input.applicationPayloadDigest ??
-            catalogRefetchApplicationDigest({
-              applyingDurableJobId: input.durableJobId,
-              topic: input.topic,
-              shopId: input.authority.shopId,
-              resolvedIdentities: [identity],
-            }),
-        },
-        async () => ({ tombstoneHeld: true as const }),
-      ),
-    );
-    await refreshDiagnostics(
-      input.authority,
-      healthDomainForIdentity(identity),
-    );
-    return { applicationStatus: "tombstone_held" };
-  }
-
   if (
     !Number.isSafeInteger(input.canonicalBatchSize) ||
     input.canonicalBatchSize < 1
@@ -902,6 +901,69 @@ async function refetchAndApply(
     return applied;
   };
 
+  // A chunk is keyed by the variants in it: a retry may find others in the
+  // product.
+  const applyVariants = async (
+    gids: readonly string[],
+    options?: { reportedGone: boolean },
+  ): Promise<boolean> => {
+    let changed = false;
+    for await (const page of reader.readVariantPages(gids, options)) {
+      for (
+        let start = 0;
+        start < page.length;
+        start += input.canonicalBatchSize
+      ) {
+        const chunk = page.slice(start, start + input.canonicalBatchSize);
+        const { status } = await apply(
+          chunk,
+          `${options?.reportedGone ? "gone-variants" : "variants"}:${digestCanonicalJson(chunk.map((item) => canonicalIdentityKeyForReceipt(item.identity)))}`,
+        );
+        changed ||= status === "applied";
+      }
+    }
+    return changed;
+  };
+
+  // Shopify sends no webhook for a variant. The variants of a deleted product
+  // go first, so that none is left behind without its product.
+  if (input.topic === "products/delete") {
+    await applyVariants(await liveVariantGids(db, identity), {
+      reportedGone: true,
+    });
+  }
+  const observation = await reader.read(identity, {
+    reportedGone: isReportedGone(input.topic),
+  });
+
+  if ("unconfirmed" in observation) {
+    await db.$transaction((tx) =>
+      applyWithApplicationReceipt(
+        tx,
+        {
+          applicationKey: input.applicationKey,
+          sourceJobType: `webhook:${input.topic}`,
+          rootDurableJobId: input.rootDurableJobId,
+          applyingDurableJobId: input.durableJobId,
+          payloadDigest:
+            input.applicationPayloadDigest ??
+            catalogRefetchApplicationDigest({
+              applyingDurableJobId: input.durableJobId,
+              topic: input.topic,
+              shopId: input.authority.shopId,
+              resolvedIdentities: [identity],
+            }),
+        },
+        async () => ({ unconfirmed: true as const }),
+      ),
+    );
+    await refreshDiagnostics(
+      input.authority,
+      healthDomainForIdentity(identity),
+    );
+    return { applicationStatus: "tombstone_held" };
+  }
+
   // Each parent has its own receipt, keyed by what it is rather than by its
   // position, because a retry may find some of them already in place.
   for (const parent of await readMissingParents(
@@ -929,29 +991,23 @@ async function refetchAndApply(
       input.admin,
       identity.shopifyGid,
     );
-    for await (const page of reader.readVariantPages(variantGids)) {
-      for (
-        let start = 0;
-        start < page.length;
-        start += input.canonicalBatchSize
-      ) {
-        const chunk = page.slice(start, start + input.canonicalBatchSize);
-        // Keyed by the variants in it: a retry may find others in the product.
-        const { status } = await apply(
-          chunk,
-          `variants:${digestCanonicalJson(chunk.map((item) => canonicalIdentityKeyForReceipt(item.identity)))}`,
-        );
-        if (status === "applied") applicationStatus = "applied";
-      }
+    if (await applyVariants(variantGids)) applicationStatus = "applied";
+    // The list is complete, so a variant that ProPo has and Shopify does not
+    // list was removed from the product.
+    const listed = new Set(variantGids);
+    const removed = (await liveVariantGids(db, identity)).filter(
+      (gid) => !listed.has(gid),
+    );
+    if (await applyVariants(removed, { reportedGone: true })) {
+      applicationStatus = "applied";
     }
   }
 
   if (
     observation.existenceKind === "LIVE_REFETCH" &&
-    (input.topic.endsWith("/delete") ||
-      input.topic === "inventory_levels/disconnect")
+    isReportedGone(input.topic)
   ) {
-    await writeCanonicalFactMetadata(input.authority, {
+    await writeCanonicalFactDiagnostic(input.authority, {
       identity,
       diagnostic:
         input.topic === "inventory_levels/disconnect"
@@ -960,14 +1016,12 @@ async function refetchAndApply(
     });
   }
 
+  await clearNominations(db, stored);
   await projectAppliedCanonicalFacts({
     authority: input.authority,
     canonicalIdentities: stored,
   });
-  await refreshDiagnostics(
-    input.authority,
-    healthDomainForIdentity(identity),
-  );
+  await refreshDiagnostics(input.authority, healthDomainForIdentity(identity));
   return {
     applicationStatus,
     canonicalOutcome: applied.results[0]?.outcome,

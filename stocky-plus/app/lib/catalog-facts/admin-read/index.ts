@@ -41,6 +41,13 @@ export {
   CanonicalAdminReadError,
   executeAdminReadQuery,
 } from "./execute";
+export {
+  EXISTENCE_IDS_PER_READ,
+  readCatalogCounts,
+  readExistence,
+  readMayReadCatalog,
+  type ExistenceRequest,
+} from "./existence";
 export { readAllLocations, LocationPaginationError } from "./locations";
 export {
   CollectionPaginationError,

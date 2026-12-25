@@ -146,6 +146,7 @@ export async function persistOrderFactsCoverageHealth(input: {
       unknownAuthoritativeQuantityCount: 0,
       projectionPendingCount: 0,
       projectionFailedCount: 0,
+      absenceCandidateCount: 0,
       absenceUncertaintyCount: 0,
       reconcileUncertaintyCount:
         input.evidence.unresolvedCoverageCount +
