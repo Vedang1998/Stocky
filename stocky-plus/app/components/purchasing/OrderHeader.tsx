@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { formatMoney, MISSING_VALUE } from "../../lib/decimal-format";
 import { destinationName, formatDay } from "../../lib/purchasing/display";
+import { undeliveredUnits } from "../../lib/purchasing/order-page";
 import type { PurchaseOrderView } from "../../services/purchasing/purchase-order-view.server";
 import { plural, quantity } from "../replenishment/format";
 import { OrderStatusBadges } from "./OrderPanels";
@@ -45,6 +46,7 @@ export function OrderHeader({
   children: ReactNode;
 }) {
   const { supplier, totals } = order;
+  const undelivered = undeliveredUnits(order);
   const linesReceived = order.lines.filter(
     (line) => line.receivedQty > 0 && line.remainingQty === 0,
   ).length;
@@ -104,7 +106,7 @@ export function OrderHeader({
                 </s-text>
               </Fact>
               <Fact
-                label="Total"
+                label={undelivered > 0 ? "Total ordered" : "Total"}
                 value={formatMoney(totals.totalAmount, order.currency)}
               >
                 {order.header.paymentTerms && (
