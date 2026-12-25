@@ -1615,7 +1615,7 @@ describe("purchase-order pages", () => {
         ),
       );
       expect(lookups.error).toBe(
-        "Nothing was imported. Row 2: no product has SKU NOPE. Row 3: no product in this store has that variant ID.",
+        "Nothing was imported. Row 2: no product has SKU NOPE. Row 3: no product in this store has variant ID 901.",
       );
       expect(await linesOf(po.id)).toEqual(before);
       expect((await current(po.id)).version).toBe(po.version);

@@ -116,6 +116,25 @@ describe("purchasing CSV imports", () => {
     expect(read("SKU,Variant\nW-1,\n")).toMatchObject([{ variantGid: null, sku: "W-1" }]);
   });
 
+  it("names the row with a mistyped ID in a Variant column of IDs (R407-2)", () => {
+    const read = (csv: string) =>
+      readProductRows(readCsvRecords(csv), PRODUCT_COLUMN_NAMES, () => ({}));
+    const id = "44556677889900";
+    const typed = "4455667788990O";
+    // Blank cells do not count, however many there are.
+    expect(
+      read(`SKU,Variant\nW-1,${id}\n,${typed}\nW-3,${id}\nW-4,\nW-5,\nW-6,\n`),
+    ).toMatchObject({
+      rows: [{ line: 2 }, { line: 4 }, { line: 5 }, { line: 6 }, { line: 7 }],
+      problems: [`Row 3: "${typed}" is not a Shopify variant ID.`],
+    });
+    // Mostly sizes: the SKU says which product, as before.
+    expect(read(`SKU,Variant\nW-1,${id}\nW-2,Blue\nW-3,Red\n`)).toMatchObject({
+      rows: [{ variantGid: null }, { variantGid: null }, { variantGid: null }],
+      problems: [],
+    });
+  });
+
   it("finds columns by any accepted header name, ignoring case and spacing", () => {
     const names = { ...PRODUCT_COLUMN_NAMES, cost: ["unit cost", "cost"] } as const;
     expect(columnIndexes([" Unit  Cost ", "UPC", "Notes"], names)).toEqual({
