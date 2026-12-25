@@ -5,7 +5,11 @@ import {
   startDispatcherLoop,
 } from "./dispatcher-loop";
 
-const IDLE = { enqueued: 0, webhookQueueFull: false };
+const IDLE = {
+  enqueued: 0,
+  webhookQueueFull: false,
+  webhooksHeldBack: false,
+};
 
 describe("dispatcher loop (issue 363)", () => {
   beforeEach(() => {
@@ -32,8 +36,9 @@ describe("dispatcher loop (issue 363)", () => {
   });
 
   it.each([
-    ["a pass moved jobs", { enqueued: 1, webhookQueueFull: false }],
-    ["the queue was full", { enqueued: 0, webhookQueueFull: true }],
+    ["a pass moved jobs", { ...IDLE, enqueued: 1 }],
+    ["the queue was full", { ...IDLE, webhookQueueFull: true }],
+    ["a shop was held back", { ...IDLE, webhooksHeldBack: true }],
   ])("goes on almost at once after %s", async (_case, result) => {
     const dispatch = vi.fn(async () => IDLE).mockResolvedValueOnce(result);
     startDispatcherLoop({}, dispatch);
