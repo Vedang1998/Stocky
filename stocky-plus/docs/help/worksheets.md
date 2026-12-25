@@ -30,11 +30,11 @@ A worksheet lists a supplier's products with ProPo's suggested order quantity fo
 
 **To order for one location**, choose it, then choose under **Sales to count**:
 
-| Choice | What is counted |
-| --- | --- |
-| **Only sales made at this location** | Sales made in person there, less their returns. This is where a new forecast starts. |
+| Choice                                | What is counted                                                                                                                   |
+| ------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| **Only sales made at this location**  | Sales made in person there, less their returns. This is where a new forecast starts.                                              |
 | **Sales at this location and online** | The same, plus every sale without a store location. Use it for the location that ships your online orders, and for that one only. |
-| **All sales of the store** | Everything. Ordering this way for more than one location orders the same sales more than once. |
+| **All sales of the store**            | Everything. Ordering this way for more than one location orders the same sales more than once.                                    |
 
 Shopify gives a sale a store location only when it is made in person. Online orders have none, and ProPo does not know which location shipped an order. The worksheet always says how many units it left out, and each row's details say it for that product. If most units were sold online, the worksheet says so, because the suggestion can then be too low for a location that ships them.
 
