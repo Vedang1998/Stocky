@@ -2,6 +2,8 @@
  * #371: one renewal of a store's access token at a time, a refusal by Shopify
  * is waited out, and the reason is readable and free of tokens.
  */
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
 import { describe, expect, it, vi } from "vitest";
 import { Session } from "@shopify/shopify-api";
 import {
@@ -102,8 +104,24 @@ function world() {
     call: number,
   ) => Promise<RenewalAnswer> | RenewalAnswer = () => RENEWED;
 
+  /** Session reads so far: a keeper that never waits reads without end. */
+  let loads = 0;
+  /** One pause read that is held back until the lock is next released. */
+  let staleRead: {
+    released: Promise<void>;
+    release: () => void;
+    taken: boolean;
+  } | null = null;
+
   const deps: OfflineTokenKeeperDeps = {
-    load: async (shop) => sessions.get(shop),
+    load: async (shop) => {
+      loads += 1;
+      // Such a keeper never lets a timer run, so no time limit would end it.
+      if (loads > 5_000) {
+        throw new Error("the keeper read the session 5,000 times without waiting");
+      }
+      return sessions.get(shop);
+    },
     withLock: async (shop, work) => {
       if (locked.has(shop)) return RENEWAL_LOCK_BUSY;
       locked.add(shop);
@@ -119,6 +137,7 @@ function world() {
         });
       } finally {
         locked.delete(shop);
+        staleRead?.release();
       }
     },
     renew: async (shop, refreshToken) => {
@@ -126,7 +145,14 @@ function world() {
       return answer(shop, renewals.length);
     },
     pauses: {
-      get: async (shop) => pauses.get(shop) ?? null,
+      get: async (shop) => {
+        const found = pauses.get(shop) ?? null;
+        if (staleRead && !staleRead.taken) {
+          staleRead.taken = true;
+          await staleRead.released;
+        }
+        return found;
+      },
       set: async (shop, pause) => void pauses.set(shop, pause),
     },
     now: () => time,
@@ -144,6 +170,14 @@ function world() {
       createOfflineTokenKeeper({ ...deps, sleep: undefined }),
     answerWith(next: typeof answer) {
       answer = next;
+    },
+    /**
+     * The next read of a pause answers what was true when it was asked, but
+     * only once the store's lock has been released: a slow Redis read.
+     */
+    answerNextPauseReadLate() {
+      const held = gate();
+      staleRead = { released: held.opened, release: held.open, taken: false };
     },
     advance(ms: number) {
       time += ms;
@@ -270,6 +304,26 @@ describe("renewing a store's access token (#371)", () => {
       expect(w.warnings).toEqual([
         `Shopify refused to renew the access token for ${SHOP} (429); trying again in 30 seconds`,
       ]);
+    });
+
+    it("does not ask again when another process was refused while this one was on its way to the lock", async () => {
+      const w = world();
+      w.sessions.set(SHOP, offlineSession(SHOP, -MINUTE));
+      w.answerWith((_shop, call) =>
+        call === 1
+          ? { kind: "throttled", status: 429, retryAfterMs: 30_000 }
+          : RENEWED,
+      );
+      // This process sees no pause, and reaches the lock only after the
+      // other one has been refused and has let go of it.
+      w.answerNextPauseReadLate();
+      const late = w.process().requireUsableToken(SHOP);
+      const refused = w.process().requireUsableToken(SHOP);
+
+      await Promise.all([late, refused]);
+
+      expect(w.renewals.map((renewal) => renewal.at - START)).toEqual([0, 30_000]);
+      expect(w.sessions.get(SHOP)?.accessToken).toBe(NEW_ACCESS);
     });
 
     it("lets jobs go on with a token that still has life, without asking again", async () => {
@@ -778,14 +832,14 @@ describe("renewing a store's access token (#371)", () => {
 describe("asking Shopify for a renewal", () => {
   const SECRET = "fixture-client-secret_0123456789abcdef";
 
-  function ask(fetchFn: typeof fetch, shop = SHOP) {
+  function ask(fetchFn: typeof fetch, shop = SHOP, timeoutMs = 50) {
     return requestOfflineTokenRenewal({
       shop,
       refreshToken: OLD_REFRESH,
       clientId: "fixture-client-id",
       clientSecret: SECRET,
       fetchFn,
-      timeoutMs: 50,
+      timeoutMs,
     });
   }
 
@@ -952,6 +1006,60 @@ describe("asking Shopify for a renewal", () => {
       status: 400,
       code: null,
     });
+  });
+
+  it("does not follow a redirect, which would carry the secret to another host", async () => {
+    const listen = (server: Server) =>
+      new Promise<number>((resolve) => {
+        server.listen(0, "127.0.0.1", () =>
+          resolve((server.address() as AddressInfo).port),
+        );
+      });
+    const received: string[] = [];
+    const elsewhere = createServer((request, response) => {
+      let body = "";
+      request.on("data", (chunk) => (body += chunk));
+      request.on("end", () => {
+        received.push(`${request.method} ${body}`);
+        response.end("{}");
+      });
+    });
+    const elsewherePort = await listen(elsewhere);
+    let status = 307;
+    const shopify = createServer((request, response) => {
+      request.resume();
+      response.writeHead(status, {
+        Location: `http://127.0.0.1:${elsewherePort}/admin/oauth/access_token`,
+      });
+      response.end();
+    });
+    const shopifyPort = await listen(shopify);
+    // The real fetch with the options the renewal passes, against a server
+    // that stands for the store's domain.
+    const fetchFn: typeof fetch = (_url, init) =>
+      fetch(`http://127.0.0.1:${shopifyPort}/admin/oauth/access_token`, init);
+
+    try {
+      for (status of [307, 308, 301, 302, 303]) {
+        // A real connection: 50 ms can pass on a busy machine.
+        expect(await ask(fetchFn, SHOP, 5_000)).toEqual({
+          kind: "unavailable",
+          status: null,
+          detail: "network error",
+        });
+      }
+      expect(received).toEqual([]);
+    } finally {
+      await Promise.all(
+        [shopify, elsewhere].map(
+          (server) =>
+            new Promise((resolve) => {
+              server.closeAllConnections();
+              server.close(resolve);
+            }),
+        ),
+      );
+    }
   });
 
   it("sends the app's secret nowhere but to a store's own Shopify domain", async () => {

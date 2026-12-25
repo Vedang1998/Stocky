@@ -22,7 +22,11 @@ import {
   salesNotices,
   type SalesReportInput,
 } from "./sales-reports";
-import { stockedVariants, unitCostIn } from "./stock-reports";
+import {
+  latestStockChange,
+  stockedVariants,
+  unitCostIn,
+} from "./stock-reports";
 import type { ReportData, ReportNotice } from "./types";
 import type { VariantInfo } from "./variant-directory";
 
@@ -68,10 +72,10 @@ export function buildOverstockReport(
     diffLocalDays(paceStart, history.endLocalDate) + 1,
   );
   const sold = new Map(
-    aggregateVariantWindow(history.events).map((w) => [
-      w.variantGid,
-      Math.max(0, w.netUnits),
-    ]),
+    aggregateVariantWindow(history.events, {
+      startLocalDate: paceStart,
+      endLocalDate: history.endLocalDate,
+    }).map((w) => [w.variantGid, Math.max(0, w.netUnits)]),
   );
 
   const rows: OverstockRow[] = [];
@@ -140,7 +144,7 @@ export function buildOverstockReport(
         label: "Net units sold",
         kind: "integer",
         definition:
-          "Units ordered and added, minus units refunded, returned or removed by an edit, in the range. Below zero counts as zero.",
+          "Units ordered and added, minus units refunded, returned or removed by an edit, on the days of the range that the order history covers. Below zero counts as zero.",
         value: (r) => r.netUnits,
       },
       {
@@ -205,7 +209,7 @@ export function buildOverstockReport(
       ];
     },
     notices,
-    dataAsOf: "live",
+    dataAsOf: latestStockChange(input.stock),
     methodNotes: [
       "Pace is the average over the whole range, so a seasonal or one-off spike in the range makes cover look shorter than it is, and a quiet range makes it look longer. Choose a range that reflects normal selling.",
       "Days of cover use stock now, not stock at the end of the range, and do not count stock already on order or in transit.",

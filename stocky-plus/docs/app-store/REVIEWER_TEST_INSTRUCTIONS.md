@@ -1,7 +1,7 @@
 # ProPo — testing instructions for Shopify App Review
 
 **Status:** Draft for owner review. Not submitted.
-**Prepared:** 2026-11-10, against `main` at `2685081`. **Labels rechecked:** 2026-12-16, against `main` at `c59dd5c`, with steps 2 and 3 as they work once PR #219 (plan selection on first open) is merged. **Test data, POS step and known limitations updated:** 2026-12-18, against `main` at `34b09cf`.
+**Prepared:** 2026-11-10, against `main` at `2685081`. **Labels rechecked:** 2026-12-16, against `main` at `c59dd5c`, with steps 2 and 3 as they work since #219 (plan selection on first open, on `main` through #406). **Test data, POS step and known limitations updated:** 2026-12-18, against `main` at `34b09cf`.
 **Sources:** App Store requirements 1.2, 2.1, 2.3 and 4.5 ([link](https://shopify.dev/docs/apps/launch/shopify-app-store/app-store-requirements)); [Pass app review](https://shopify.dev/docs/apps/launch/app-store-review/pass-app-review); [Shopify App Pricing — Testing](https://shopify.dev/docs/apps/launch/billing/shopify-app-pricing#testing).
 
 Part A is for the owner and is not pasted anywhere. Part B is the text for the **Testing instructions** field of the submission form. Button and field names in Part B are copied from the UI code on `main`; update them if the UI changes before submission.

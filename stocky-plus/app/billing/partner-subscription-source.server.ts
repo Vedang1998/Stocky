@@ -2,85 +2,17 @@
  * Subscription state from the Partner API's activeSubscription query, which
  * Shopify documents as the record for App Pricing
  * (https://shopify.dev/docs/api/partner/active-subscription).
- *
- * The access token belongs to the Partner organization, not to a shop. It is
- * read from the environment, sent only to partners.shopify.com and kept out
- * of every log line and error.
  */
 import type { SubscriptionRecord } from "./entitlements";
+import {
+  isRecord,
+  PartnerApiError,
+  partnerApiRequest,
+  type PartnerApiConfig,
+} from "./partner-api.server";
 import type { SubscriptionSource } from "./subscription-source.server";
 
-const PARTNER_API_VERSION = "2026-07";
-const REQUEST_TIMEOUT_MS = 10_000;
-
-const ENV_NAMES = [
-  "SHOPIFY_PARTNER_ORG_ID",
-  "SHOPIFY_PARTNER_API_ACCESS_TOKEN",
-  "SHOPIFY_APP_GID",
-] as const;
-
-const APP_GID = /^gid:\/\/shopify\/App\/\d+$/;
 const SHOP_GID = /^gid:\/\/shopify\/Shop\/\d+$/;
-
-export interface PartnerApiConfig {
-  organizationId: string;
-  accessToken: string;
-  appGid: string;
-}
-
-export class PartnerApiConfigError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = "PartnerApiConfigError";
-  }
-}
-
-export type PartnerApiErrorCode =
-  | "request_failed"
-  | "http_error"
-  | "graphql_error"
-  | "malformed_response"
-  | "shop_mismatch";
-
-export class PartnerApiError extends Error {
-  constructor(
-    readonly code: PartnerApiErrorCode,
-    message: string,
-  ) {
-    super(message);
-    this.name = "PartnerApiError";
-  }
-}
-
-/**
- * Null when no Partner API setting is present. A partial or malformed set is
- * a configuration error, not a reason to fall back to another source.
- */
-export function loadPartnerApiConfig(
-  env: NodeJS.ProcessEnv = process.env,
-): PartnerApiConfig | null {
-  const [organizationId, accessToken, appGid] = ENV_NAMES.map(
-    (name) => env[name]?.trim() ?? "",
-  );
-  const missing = ENV_NAMES.filter((name) => !env[name]?.trim());
-  if (missing.length === ENV_NAMES.length) return null;
-  if (missing.length > 0) {
-    throw new PartnerApiConfigError(
-      `Partner API settings are incomplete: ${missing.join(", ")} not set`,
-    );
-  }
-  if (!/^\d+$/.test(organizationId)) {
-    throw new PartnerApiConfigError(
-      "SHOPIFY_PARTNER_ORG_ID must be the Partner ID, the number in the Partner Dashboard URL",
-    );
-  }
-  if (!APP_GID.test(appGid)) {
-    throw new PartnerApiConfigError(
-      "SHOPIFY_APP_GID must look like gid://shopify/App/<number>",
-    );
-  }
-  return { organizationId, accessToken, appGid };
-}
 
 const ACTIVE_SUBSCRIPTION_QUERY = `query StockyActiveSubscription($appId: ID!, $shopId: ID!) {
   activeSubscription(appId: $appId, shopId: $shopId) {
@@ -91,6 +23,7 @@ const ACTIVE_SUBSCRIPTION_QUERY = `query StockyActiveSubscription($appId: ID!, $
     cancelAtEndOfCycle
     trialEndsAt
     currentBillingCycle {
+      startTime
       endTime
     }
     items {
@@ -124,13 +57,10 @@ export interface PartnerActiveSubscription {
   billingPeriod: string;
   cancelAtEndOfCycle: boolean;
   trialEndsAt: string | null;
-  currentBillingCycle: { endTime: string } | null;
+  /** `startTime` is null when Shopify sent none that can be compared. */
+  currentBillingCycle: { startTime: string | null; endTime: string } | null;
   items: PartnerSubscriptionItem[];
   legacySubscriptionId: string | null;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function stringOrNull(value: unknown): string | null {
@@ -198,7 +128,12 @@ function parseActiveSubscription(
     cancelAtEndOfCycle: value.cancelAtEndOfCycle === true,
     trialEndsAt: trialEndsAt ?? null,
     currentBillingCycle: isRecord(currentBillingCycle)
-      ? { endTime: currentBillingCycle.endTime as string }
+      ? {
+          startTime: isTimestamp(currentBillingCycle.startTime)
+            ? currentBillingCycle.startTime
+            : null,
+          endTime: currentBillingCycle.endTime as string,
+        }
       : null,
     items: parsedItems as PartnerSubscriptionItem[],
     legacySubscriptionId: stringOrNull(value.legacySubscriptionId),
@@ -246,16 +181,54 @@ export function partnerSubscriptionRecord(
   };
 }
 
-function graphqlErrorSummary(errors: unknown): string {
-  if (!Array.isArray(errors)) return "unreadable error list";
-  return errors
-    .map((error) =>
-      isRecord(error) && typeof error.message === "string"
-        ? error.message
-        : "error without a message",
-    )
-    .join("; ")
-    .slice(0, 300);
+/**
+ * The shop's subscription, or null when it has none. Throws `PartnerApiError`
+ * for any answer that is not clearly one or the other, so a failed read is
+ * never taken for "no subscription".
+ */
+export async function readActiveSubscription({
+  config,
+  shopGid,
+  fetchImpl = fetch,
+}: {
+  config: PartnerApiConfig;
+  shopGid: string;
+  fetchImpl?: typeof fetch;
+}): Promise<PartnerActiveSubscription | null> {
+  if (!SHOP_GID.test(shopGid)) {
+    throw new PartnerApiError(
+      "malformed_response",
+      "The shop id for the Partner API query is not a Shop GID",
+    );
+  }
+  const data = await partnerApiRequest({
+    config,
+    query: ACTIVE_SUBSCRIPTION_QUERY,
+    variables: { appId: config.appGid, shopId: shopGid },
+    fetchImpl,
+  });
+  if (!("activeSubscription" in data)) {
+    throw new PartnerApiError(
+      "malformed_response",
+      "Partner API response has no activeSubscription field",
+    );
+  }
+  if (data.activeSubscription === null) return null;
+
+  const subscription = parseActiveSubscription(data.activeSubscription);
+  if (!subscription) {
+    throw new PartnerApiError(
+      "malformed_response",
+      "Partner API returned a subscription in an unexpected shape",
+    );
+  }
+  if (subscription.shop.id !== shopGid) {
+    throw new PartnerApiError(
+      "shop_mismatch",
+      "Partner API returned a subscription for a different shop",
+    );
+  }
+  return subscription;
 }
 
 export function partnerApiSubscriptionSource({
@@ -268,99 +241,15 @@ export function partnerApiSubscriptionSource({
   resolveShopGid: () => Promise<string>;
   fetchImpl?: typeof fetch;
 }): SubscriptionSource {
-  const endpoint = `https://partners.shopify.com/${config.organizationId}/api/${PARTNER_API_VERSION}/graphql.json`;
-
   return {
     kind: "partner_api",
     async listSubscriptions() {
-      const shopGid = await resolveShopGid();
-      if (!SHOP_GID.test(shopGid)) {
-        throw new PartnerApiError(
-          "malformed_response",
-          "The shop id for the Partner API query is not a Shop GID",
-        );
-      }
-
-      let response: Response;
-      try {
-        response = await fetchImpl(endpoint, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "X-Shopify-Access-Token": config.accessToken,
-          },
-          body: JSON.stringify({
-            query: ACTIVE_SUBSCRIPTION_QUERY,
-            variables: { appId: config.appGid, shopId: shopGid },
-          }),
-          redirect: "error",
-          signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-        });
-      } catch (error) {
-        // The cause is not attached: a fetch failure can echo request details.
-        const reason =
-          error instanceof Error && error.name === "TimeoutError"
-            ? "timed out"
-            : "could not be sent";
-        throw new PartnerApiError(
-          "request_failed",
-          `Partner API request ${reason}`,
-        );
-      }
-
-      if (!response.ok) {
-        throw new PartnerApiError(
-          "http_error",
-          `Partner API responded with HTTP ${response.status}`,
-        );
-      }
-
-      let body: unknown;
-      try {
-        body = await response.json();
-      } catch {
-        throw new PartnerApiError(
-          "malformed_response",
-          "Partner API response was not JSON",
-        );
-      }
-      if (!isRecord(body)) {
-        throw new PartnerApiError(
-          "malformed_response",
-          "Partner API response was not an object",
-        );
-      }
-      // A throttled or failed query must not read as "no subscription".
-      if (body.errors !== undefined && body.errors !== null) {
-        throw new PartnerApiError(
-          "graphql_error",
-          `Partner API returned errors: ${graphqlErrorSummary(body.errors)}`,
-        );
-      }
-      if (!isRecord(body.data) || !("activeSubscription" in body.data)) {
-        throw new PartnerApiError(
-          "malformed_response",
-          "Partner API response has no activeSubscription field",
-        );
-      }
-
-      const raw = body.data.activeSubscription;
-      if (raw === null) return [];
-
-      const subscription = parseActiveSubscription(raw);
-      if (!subscription) {
-        throw new PartnerApiError(
-          "malformed_response",
-          "Partner API returned a subscription in an unexpected shape",
-        );
-      }
-      if (subscription.shop.id !== shopGid) {
-        throw new PartnerApiError(
-          "shop_mismatch",
-          "Partner API returned a subscription for a different shop",
-        );
-      }
-      return [partnerSubscriptionRecord(subscription)];
+      const subscription = await readActiveSubscription({
+        config,
+        shopGid: await resolveShopGid(),
+        fetchImpl,
+      });
+      return subscription ? [partnerSubscriptionRecord(subscription)] : [];
     },
   };
 }
