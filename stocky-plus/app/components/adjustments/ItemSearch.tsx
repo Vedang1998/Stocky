@@ -104,12 +104,20 @@ export function AdjustmentItemSearch({
             Search
           </s-button>
         </s-stack>
-        {searched && items.length === 0 ? (
-          <s-paragraph>
-            No product matches “{searchedFor}”. Products added in Shopify in the
-            last few minutes may not have synced yet.
-          </s-paragraph>
-        ) : null}
+        <div role="status">
+          {searched && items.length === 0 ? (
+            <s-paragraph>
+              No product matches “{searchedFor}”. Products added in Shopify in
+              the last few minutes may not have synced yet.
+            </s-paragraph>
+          ) : null}
+          {searched && items.length > 0 ? (
+            <s-text color="subdued">
+              {items.length} {items.length === 1 ? "match" : "matches"} for “
+              {searchedFor}”.
+            </s-text>
+          ) : null}
+        </div>
         {items.length > 0 ? (
           <s-stack direction="block" gap="small-200">
             {items.map((item) => (
