@@ -1265,7 +1265,7 @@ describe("PR6-D complete webhook/import/reconciliation integration", () => {
       );
     expect(await attempt()).toMatchObject({
       status: "PARTIAL_FAILURE",
-      reason: "FAILED",
+      reason: "order_export_ended: FAILED",
     });
     expect((await attempt()).status).toBe("SUCCEEDED");
     expect(await factCount(shopAId, gid)).toBe(1);
