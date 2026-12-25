@@ -149,6 +149,7 @@ const forms: Array<[string, ComponentType, RegExp, number]> = [
         linesWithoutSupplier: 0,
         destination: { gid: "gid://shopify/Location/1", name: "Warehouse" },
         locations: [{ gid: "gid://shopify/Location/1", name: "Warehouse" }],
+        lowQuantities: false,
       }),
     /Create (?:draft|all 2 draft purchase orders)/,
     3,
@@ -239,6 +240,7 @@ describe("Replenishment forms over the plan's limits (R228-15)", () => {
       },
       suppliers: [],
       storeDetailsMissing: false,
+      orderHistory: "ready",
       worksheets: [
         {
           id: "w1",

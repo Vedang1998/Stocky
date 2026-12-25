@@ -40,6 +40,9 @@ vi.mock("../../billing/entitlements.server", async (original) => ({
   ...(await original<typeof import("../../billing/entitlements.server")>()),
   getShopEntitlements: mocks.entitlements,
 }));
+vi.mock("../../sync/sync-status.server", () => ({
+  readOrderHistoryStatus: vi.fn(async () => "ready"),
+}));
 vi.mock("../../tenant/bootstrap.server", () => ({
   readShopReportingProfile: vi.fn(async () => ({
     ianaTimezone: "America/New_York",
