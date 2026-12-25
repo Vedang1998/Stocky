@@ -1,0 +1,119 @@
+/**
+ * What the Stocky import page answers once a file is read: every note is
+ * available, not only the first ones, and an import that stops partway says
+ * what that means instead of claiming that nothing was imported.
+ */
+import { renderToStaticMarkup } from "react-dom/server";
+import { createElement } from "react";
+import type { ActionFunctionArgs } from "react-router";
+import { beforeEach, expect, it, vi } from "vitest";
+import {
+  PURCHASE_ORDER_ITEM_COLUMNS,
+  STOCKY_MANIFEST,
+  stockyCsv,
+  stockyZip,
+  SUPPLIER_COLUMNS,
+  SUPPLIER_PRODUCT_COLUMNS,
+  VARIANT_COLUMNS,
+} from "../../test-utils/stocky-export";
+import type { StockyExport, StockyProblem } from "./stocky-export.server";
+
+const mocks = vi.hoisted(() => ({ apply: vi.fn(), preview: vi.fn(), routeError: vi.fn(), shop: 0 }));
+
+vi.mock("../../shopify.server", () => ({
+  // A shop of its own for each upload, so that none waits for its next turn.
+  authenticate: { admin: async () => ({ session: { shop: `shop-${mocks.shop++}` }, admin: {} }) },
+}));
+vi.mock("../purchasing/upload-context.server", () => ({
+  requireUploadContext: async () => ({ db: {}, admin: {}, actor: { type: "STAFF", id: "1" } }),
+}));
+vi.mock("../purchasing/shop-profile.server", () => ({
+  readShopProfile: async () => ({ currencyCode: "CAD" }),
+}));
+vi.mock("../../billing/entitlements.server", async (original) => ({
+  ...(await original<object>()),
+  requireActivePlanSnapshot: async () => ({}),
+}));
+vi.mock("./stocky-import.server", () => ({
+  applyStockyImport: mocks.apply,
+  previewStockyImport: mocks.preview,
+}));
+vi.mock("react-router", async (original) => ({
+  ...(await original<object>()),
+  useRouteError: mocks.routeError,
+}));
+
+const { action, ErrorBoundary } = await import("../../routes/app.stocky-import");
+
+const counts = { suppliers: { created: 0 } };
+const withNotes = (problems: StockyProblem[]) => async (_db: unknown, data: StockyExport) => ({
+  ...counts,
+  problems: [...data.problems, ...problems],
+});
+
+function send(intent: "check" | "import") {
+  const zip = stockyZip({
+    "manifest.json": STOCKY_MANIFEST,
+    "suppliers.csv": stockyCsv(SUPPLIER_COLUMNS, []),
+    "supplier_variant_costs.csv": stockyCsv(SUPPLIER_PRODUCT_COLUMNS, []),
+    "product_variants.csv": stockyCsv(VARIANT_COLUMNS, []),
+    "purchase_order_items.csv": stockyCsv(PURCHASE_ORDER_ITEM_COLUMNS, []),
+  });
+  const body = new FormData();
+  body.set("intent", intent);
+  body.set("export", new File([new Uint8Array(zip)], "stocky.zip"));
+  const request = new Request("https://app.example.test/app/stocky-import", { method: "POST", body });
+  return action({ request, params: {}, context: {} } as unknown as ActionFunctionArgs);
+}
+
+const notes = (count: number): StockyProblem[] =>
+  Array.from({ length: count }, (_, i) => ({ file: "suppliers.csv", line: i, message: `Note, ${i}` }));
+
+beforeEach(() => {
+  mocks.apply.mockReset();
+  mocks.preview.mockReset();
+});
+
+it("hands over the whole list of notes when the page shows only some", async () => {
+  mocks.preview.mockImplementation(withNotes(notes(21)));
+  const result = await send("check");
+  expect(result).toMatchObject({ ok: true, problemCount: 21 });
+  if (!result.ok) throw new Error("refused");
+  expect(result.problems).toHaveLength(20);
+  const lines = result.problemList!.trim().split("\r\n");
+  expect(lines).toHaveLength(22);
+  expect([lines[0], lines[1], lines[21]]).toEqual([
+    "File,Line,Note",
+    'suppliers.csv,,"Note, 0"',
+    'suppliers.csv,20,"Note, 20"',
+  ]);
+});
+
+it("sends no list when the page shows every note", async () => {
+  mocks.preview.mockImplementation(withNotes(notes(20)));
+  expect(await send("check")).toMatchObject({ ok: true, problemCount: 20, problemList: null });
+});
+
+it("says that an import stopped partway keeps what it added, and logs why", async () => {
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  mocks.apply.mockRejectedValue(new Error("connection lost"));
+  expect(await send("import")).toMatchObject({
+    ok: false,
+    stopped: true,
+    message: expect.stringContaining("What was already added stays in ProPo. Import the same file again"),
+  });
+  expect(log).toHaveBeenCalledWith(
+    "[stocky-import] stopped before it was finished:",
+    "Error: connection lost",
+  );
+  log.mockRestore();
+});
+
+it("says the same when the connection breaks before the answer arrives", () => {
+  mocks.routeError.mockReturnValue(new TypeError("Failed to fetch"));
+  expect(renderToStaticMarkup(createElement(ErrorBoundary))).toContain(
+    "Open this page again and import the same file: it adds what is missing, and nothing twice.",
+  );
+  mocks.routeError.mockReturnValue({ status: 403, statusText: "", internal: false, data: "Your plan has ended." });
+  expect(renderToStaticMarkup(createElement(ErrorBoundary))).toContain("Your plan has ended.");
+});

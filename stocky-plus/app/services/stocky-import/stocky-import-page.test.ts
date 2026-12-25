@@ -32,7 +32,7 @@ const router = createMemoryRouter([{
     const form = await request.formData();
     const file = form.get("export");
     sent.push({ intents: form.getAll("intent"), file: file.name, text: await file.text() });
-    return { ok: true, intent: form.get("intent"), counts, problems: [], problemCount: 0, waitMs: 0, ...answer };
+    return { ok: true, intent: form.get("intent"), counts, problems: [], problemCount: 0, problemList: null, waitMs: 0, ...answer };
   },
 }]);
 createRoot(document.getElementById("root")).render(<RouterProvider router={router} />);
@@ -97,6 +97,40 @@ const WAIT = `
   await until(() => sent.length === 2);
   return { atFirst, later, after, intents: sent.map(({ intents }) => intents[0]) };
 }`;
+
+const OUTCOMES = `
+  chooseFile();
+  answer = { ok: false, stopped: true, message: "Import the same file again." };
+  const stopped = await shownAfter("Import");
+  answer = { ok: false, message: "This is not a ZIP file." };
+  const refused = await shownAfter("Import");
+
+  answer = {
+    problems: [{ where: "suppliers.csv, line 2", message: "First note" }],
+    problemCount: 3,
+    problemList: "File,Line,Note\\r\\n",
+  };
+  await shownAfter("Check file");
+  const saved = [];
+  URL.createObjectURL = (blob) => (saved.push(blob), "#");
+  HTMLAnchorElement.prototype.click = function () { saved.push(this.download); };
+  press("Download the list");
+  return {
+    stopped,
+    refused,
+    more: document.body.textContent.includes("And 2 more."),
+    saved: [await saved[0].text(), saved[1]],
+  };
+}`;
+
+it("says whether an import stopped or never began, and saves the whole list of notes", async () => {
+  expect(await runInBrowser(PAGE + OUTCOMES, __dirname)).toEqual({
+    stopped: "The import stopped partway",
+    refused: "The file was not imported",
+    more: true,
+    saved: ["File,Line,Note\r\n", "stocky-import-notes.csv"],
+  });
+}, 90_000);
 
 it("sends what the pressed button says, once, with the chosen file, and nothing without one", async () => {
   const file = { file: "stocky.zip", text: "made-up export" };
