@@ -98,6 +98,10 @@ export const INCOMING_SOURCE_HELP =
 export const LOCATION_SALES_HELP =
   "For one location, ProPo takes that location's stock but the sales of the whole store.";
 
+/** What a rate from past sales does not correct for, said where a merchant checks a suggestion. */
+export const EVERY_DAY_COUNTS_HELP =
+  "Units per day is a plain average: every day of the sales period counts, also days without stock, days before a product went on sale and a day with one very large order. If that does not fit a product, try another sales period for it.";
+
 /** Units on their way that a forecast left out, and where they are recorded. */
 export type IncomingNotCounted = {
   source: "SHOPIFY_INCOMING" | "APP_PURCHASE_ORDERS" | "APP_TRANSFERS";
