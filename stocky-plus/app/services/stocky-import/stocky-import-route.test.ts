@@ -61,6 +61,7 @@ describe("Stocky import page action", () => {
         run: null,
         last: null,
         timeZone: null,
+        firstSync: "done",
       });
       const label = (tag: string) => tag.slice(tag.indexOf(">") + 1);
       const tags = html.match(/<s-button\b[^>]*>(?:Check file|Import)(?=<)/g) ?? [];
@@ -83,6 +84,7 @@ describe("Stocky import page action", () => {
         run: null,
         last: { at, ...last },
         timeZone: "America/Toronto",
+        firstSync: "done",
       });
       return html.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ");
     };

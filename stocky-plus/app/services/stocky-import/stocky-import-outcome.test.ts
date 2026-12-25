@@ -18,7 +18,7 @@ import {
 } from "../../test-utils/stocky-export";
 import type { StockyExport, StockyProblem } from "./stocky-export.server";
 
-const mocks = vi.hoisted(() => ({ apply: vi.fn(), proceed: vi.fn(), preview: vi.fn(), profile: vi.fn(), routeError: vi.fn(), shop: 0 }));
+const mocks = vi.hoisted(() => ({ apply: vi.fn(), proceed: vi.fn(), preview: vi.fn(), profile: vi.fn(), routeError: vi.fn(), firstSync: vi.fn(), shop: 0 }));
 
 vi.mock("../../shopify.server", () => ({
   // A shop of its own for each upload, so that none waits for its next turn.
@@ -34,6 +34,7 @@ vi.mock("../../billing/entitlements.server", async (original) => ({
   ...(await original<object>()),
   requireActivePlanSnapshot: async () => ({}),
 }));
+vi.mock("../../sync/sync-status.server", () => ({ readFirstCatalogSync: mocks.firstSync }));
 vi.mock("./stocky-import.server", () => ({
   applyStockyImport: mocks.apply,
   continueStockyImport: mocks.proceed,
@@ -75,6 +76,7 @@ beforeEach(() => {
   mocks.proceed.mockReset();
   mocks.preview.mockReset();
   mocks.profile.mockReset().mockResolvedValue({ currencyCode: "CAD" });
+  mocks.firstSync.mockReset().mockResolvedValue("done");
 });
 
 it("hands over the whole list of notes when the page shows only some", async () => {
@@ -117,6 +119,19 @@ it("goes on with the next part without starting the import again", async () => {
   expect(await send("continue")).toMatchObject({ ok: true, intent: "continue" });
   expect(mocks.apply).not.toHaveBeenCalled();
   expect(mocks.proceed).toHaveBeenCalledOnce();
+});
+
+it("imports nothing before the store's products are read, but still checks the file", async () => {
+  mocks.preview.mockResolvedValue({ ...counts, problems: [] });
+  for (const firstSync of ["under_way", "stopped"]) {
+    mocks.firstSync.mockResolvedValue(firstSync);
+    expect(await send("import")).toMatchObject({
+      ok: false,
+      message: expect.stringContaining(firstSync === "stopped" ? "Choose Sync catalog" : "as soon as that is done"),
+    });
+    expect(await send("check")).toMatchObject({ ok: true, intent: "check" });
+  }
+  expect(mocks.apply).not.toHaveBeenCalled();
 });
 
 it("lets an import go on when Shopify does not answer for a moment", async () => {

@@ -49,7 +49,7 @@ const page = {
   loader: () => clientLoader({ serverLoader: async () => {
     asked++;
     reach(online && state !== "unreachable");
-    return { planActive: true, planEnded: false, overLimit: null, run: null, last: null, timeZone: "UTC", ...state };
+    return { planActive: true, planEnded: false, overLimit: null, run: null, last: null, timeZone: "UTC", firstSync: "done", ...state };
   } }),
   action: ({ request }) => clientAction({ serverAction: async () => {
     if (!online) failed++;
@@ -165,6 +165,8 @@ const PARTS = `
   let skipped = 0;
   const now = Date.now;
   Date.now = () => now() + skipped;
+  const settleOpenOrders = () =>
+    text().includes("Do not receive it") && !!document.querySelector('s-link[href="/app/purchase-orders"]');
   chooseFile();
 `;
 
@@ -195,10 +197,12 @@ const GOES_ON = PARTS + `
   const sentDuringPause = sent.length;
   skipped += 15_000;
   await until(() => progress()?.startsWith("2,400"));
+  const settle = [settleOpenOrders()];
   await until(() => banner() === "Import finished");
   await new Promise((resolve) => setTimeout(resolve, 1_500));
+  settle.push(settleOpenOrders());
   return {
-    first, refused, sentDuringPause, sent,
+    first, refused, sentDuringPause, sent, settle,
     items: [...document.querySelectorAll("s-list-item")].map((item) => item.textContent)
       .filter((item) => /purchase order|First note/.test(item)),
   };
@@ -228,6 +232,7 @@ const STOPS = PARTS + `
     atStart, partway, sentWhileStopped, goneAtOnce,
     intents: sent.map(({ intents }) => intents[0]),
     added: text().includes("1,500 purchase orders added"),
+    settle: settleOpenOrders(),
   };
 }`;
 
@@ -333,6 +338,51 @@ const ANSWER_LOST = PARTS + `
   return { intents: sent.map(({ intents }) => intents[0]), added: text().match(/[0-9,]+ purchase orders added/)[0] };
 }`;
 
+const FIRST_SYNC = PARTS + `
+  await until(() => banner());
+  const page = () => ({
+    banner: banner(),
+    off: ["Check file", "Import"].map((label) => button(label).getAttribute("disabled")),
+  });
+  const reading = page();
+  answers.push({ intent: "check" });
+  press("Check file");
+  await until(() => sent.length === 1);
+  state = { firstSync: "stopped" };
+  await until(() => banner() !== reading.banner);
+  const stopped = { ...page(), whatToDo: text().includes("Choose Sync catalog on the Home page") };
+  return { reading, stopped, sent: sent.map(({ intents }) => intents[0]) };
+}`;
+
+const FIRST_SYNC_ENDS = PARTS + `
+  await until(() => banner());
+  const before = banner();
+  state = {};
+  await until(() => !banner());
+  press("Import");
+  await until(() => sent.length === 1);
+  return { before, sent: sent.map(({ intents }) => intents[0]) };
+}`;
+
+it("keeps Import off until the store's products are read, and says what to do when that stopped", async () => {
+  expect(await runInBrowser(page({ firstSync: "under_way" }) + FIRST_SYNC, __dirname)).toEqual({
+    reading: { banner: "ProPo is still reading your products from Shopify", off: [null, "true"] },
+    stopped: {
+      banner: "Your products have not been read from Shopify yet",
+      off: [null, "true"],
+      whatToDo: true,
+    },
+    sent: ["check"],
+  });
+}, 90_000);
+
+it("switches Import on by itself once the products are read", async () => {
+  expect(await runInBrowser(page({ firstSync: "under_way" }) + FIRST_SYNC_ENDS, __dirname)).toEqual({
+    before: "ProPo is still reading your products from Shopify",
+    sent: ["import"],
+  });
+}, 90_000);
+
 it("keeps the file and counts every order when answers are lost on the way", async () => {
   expect(await runInBrowser(page() + ANSWER_LOST, __dirname)).toEqual({
     intents: ["import", "import", "continue", "continue"],
@@ -394,6 +444,8 @@ it("adds a long history part by part after one press, with the same file, and su
     refused: { banner: "The import is running", progress: "1,500 of 2,500 purchase orders are in ProPo" },
     sentDuringPause: 2,
     sent: ["import", "continue", "continue", "continue"].map((intent) => ({ intents: [intent], ...file })),
+    // What to do with orders still open is said once all are in.
+    settle: [false, true],
     items: [
       "2,000 purchase orders added (5 still open, counted as incoming stock); 500 already imported and kept as they are.",
       "3 suppliers added for purchase orders Stocky made out to a vendor.",
@@ -415,6 +467,7 @@ it("stops with what is in so far when a part fails, and goes on from there when 
     goneAtOnce: true,
     intents: ["import", "import", "continue", "continue"],
     added: true,
+    settle: false,
   });
 }, 90_000);
 
