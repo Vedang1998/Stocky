@@ -412,8 +412,20 @@ describe("Suggested transfers: what the page shows", () => {
     expect(html).toMatch(/<s-option value="any" selected="[^"]*">Any location/);
     expect(html).toContain(">Warehouse<");
     expect(html).toContain(">Shop floor<");
-    expect(html).toContain('href="/app/replenishment/levels"');
+    // The levels address only answers the forms in a worksheet row; it has no page.
+    expect(html).toContain('href="/app/replenishment/live"');
+    expect(html).not.toContain("/app/replenishment/levels");
     expect(html).not.toContain("is short of");
+  });
+
+  it("sends a location with no Minimum to that location's replenishment page", () => {
+    const html = render({ to: SHOP_FLOOR, read: read({ itemsChecked: 0 }) });
+
+    expect(html).toContain("No item has a Minimum set for Shop floor");
+    expect(html).toContain(
+      'href="/app/replenishment/live?scope=gid%3A%2F%2Fshopify%2FLocation%2F2"',
+    );
+    expect(html).not.toContain("/app/replenishment/levels");
   });
 
   it("keeps the chosen location chosen", () => {
