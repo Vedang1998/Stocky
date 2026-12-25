@@ -6,7 +6,7 @@ If you used Stocky, you can bring your suppliers, the products they sell you and
 
 ## What you need
 
-The data export Stocky emailed you: a ZIP file. Upload the ZIP as it is; do not unzip it.
+The data export Stocky emailed you: a ZIP file. Upload the ZIP as it is. If your computer unpacked it by itself, zip the folder again without changing the files.
 
 ## Import
 
@@ -38,4 +38,8 @@ Free migration help is available. Just reach out: `OWNER TO CONFIRM: support@pro
 
 ## Limits
 
-The ZIP can be up to 50 MB, with up to 1,000 suppliers and 100,000 supplier products.
+The ZIP can be up to 25 MB, with up to 1,000 suppliers, 100,000 supplier products and 60,000 purchase order lines.
+
+Press **Import** once. A long purchase order history is added in parts of up to 1,000 orders, with a short wait in between. ProPo goes on by itself and shows how many orders are in. Keep the page open until it says **Import finished**. A large export can take several minutes.
+
+If you close the page, open **Import from Stocky** again to see where the import stands: still running, finished, or stopped, with how many purchase orders are missing. If it stopped, press **Go on**, or choose the same file and press **Import**: only what is missing is added, and nothing twice.

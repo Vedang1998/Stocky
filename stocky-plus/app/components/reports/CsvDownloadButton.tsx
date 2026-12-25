@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { saveBlob } from "../../lib/save-blob";
 
 type Props = {
   /** Same-origin export URL, including the report's query string. */
@@ -16,17 +17,6 @@ function filenameFrom(response: Response, fallback: string): string {
     response.headers.get("Content-Disposition") ?? "",
   );
   return match?.[1] ?? fallback;
-}
-
-function saveBlob(blob: Blob, filename: string) {
-  const url = URL.createObjectURL(blob);
-  const anchor = document.createElement("a");
-  anchor.href = url;
-  anchor.download = filename;
-  document.body.append(anchor);
-  anchor.click();
-  anchor.remove();
-  URL.revokeObjectURL(url);
 }
 
 /** The export route answers 409 while the shop's reporting profile is missing. */
