@@ -63,6 +63,7 @@ describe("parseWorksheetSetup", () => {
       form({
         ...LAST_30,
         scopeKey: "gid://shopify/Location/7",
+        salesFrom: "LOCATION",
         vendor: filterOptionValue("Acme"),
         productType: filterOptionValue("Wine"),
         supplierId: filterOptionValue("sup_1"),
@@ -70,6 +71,7 @@ describe("parseWorksheetSetup", () => {
       AS_OF,
     );
     expect(parsed.ok && parsed.settings.scopeKey).toBe("gid://shopify/Location/7");
+    expect(parsed.ok && parsed.settings.salesFrom).toBe("LOCATION");
     expect(parsed.ok && parsed.settings.selection).toEqual({
       vendor: "Acme",
       productType: "Wine",
@@ -140,6 +142,16 @@ describe("parseWorksheetSetup", () => {
         incomingSource: "Choose which incoming stock to count.",
       },
     });
+  });
+
+  it("asks which sales to count for one location, and only there", () => {
+    const main = { ...LAST_30, scopeKey: "gid://shopify/Location/7" };
+    expect(parseWorksheetSetup(form(main), AS_OF)).toEqual({
+      ok: false,
+      errors: { salesFrom: "Choose which sales to count." },
+    });
+    const everywhere = parseWorksheetSetup(form({ ...LAST_30, salesFrom: "LOCATION" }), AS_OF);
+    expect(everywhere.ok && "salesFrom" in everywhere.settings).toBe(false);
   });
 
   it("requires a method", () => {
@@ -219,6 +231,7 @@ describe("setup form values", () => {
       endDate: "",
       targetQuantity: "12",
       scopeKey: "SHOP",
+      salesFrom: "LOCATION",
       incomingSource: "SHOPIFY_INCOMING",
       applyMinimumOrderQuantity: false,
       roundUpToPackSize: false,
@@ -237,6 +250,7 @@ describe("setup form values", () => {
         suggestDays: 21,
       },
       scopeKey: "gid://shopify/Location/7",
+      salesFrom: "LOCATION_AND_ONLINE",
       incomingSource: "APP_PURCHASE_ORDERS",
       rounding: { applyMinimumOrderQuantity: true, roundUpToPackSize: false },
       selection: { vendor: "Acme", productType: null, supplierId: "sup_1" },
@@ -249,6 +263,7 @@ describe("setup form values", () => {
       startDate: values.startDate,
       endDate: values.endDate,
       scopeKey: values.scopeKey,
+      salesFrom: values.salesFrom,
       incomingSource: values.incomingSource,
       vendor: filterOptionValue(values.vendor),
       productType: filterOptionValue(values.productType),
@@ -256,6 +271,21 @@ describe("setup form values", () => {
       ...(values.applyMinimumOrderQuantity ? { applyMinimumOrderQuantity: "on" } : {}),
     });
     expect(parseWorksheetSetup(resubmitted, AS_OF)).toEqual({ ok: true, settings });
+  });
+});
+
+describe("a location's worksheet from before the choice of sales", () => {
+  it("is still read, and opens the form with the whole store's sales it counted", () => {
+    const stored = {
+      params: { method: "LAST_X_DAYS", sampleDays: 30, suggestDays: 30 },
+      scopeKey: "gid://shopify/Location/7",
+      incomingSource: "NONE",
+      rounding: {},
+      selection: {},
+    };
+    const settings = readWorksheetSettings(stored);
+    expect(settings && setupFormFromSettings(settings, DEFAULTS).salesFrom).toBe("WHOLE_STORE");
+    expect(readWorksheetSettings({ ...stored, salesFrom: "ELSEWHERE" })).toBeNull();
   });
 });
 

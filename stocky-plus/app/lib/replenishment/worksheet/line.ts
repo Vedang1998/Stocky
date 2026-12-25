@@ -23,6 +23,7 @@ import {
   type MethodParameters,
   type RoundingOptions,
   type RuleAdjustment,
+  type SalesFrom,
   type SampleWindow,
   type TraceStep,
   type Warning,
@@ -41,8 +42,8 @@ const SUPPLIER_LEAD_TIME_SOURCES: Record<SupplierLeadTimeSource, LeadTimeSource>
 /** Everything about the run that is the same for every row. */
 export type LineContext = {
   params: MethodParameters;
-  /** The stock is one location's, while the sales are always the whole store's. */
-  oneLocation?: boolean;
+  /** Whose sales were counted, when the stock is one location's. */
+  salesFrom?: SalesFrom;
   /**
    * The days whose sales the row reports. For a sales method this is the
    * method's own window; for a stock-level method it is the shop's default
@@ -95,6 +96,8 @@ export type LineFacts = {
   appIncoming: number | null;
   /** Null when the variant has no sales in the window. */
   sales: LineSales | null;
+  /** Units sold without a store location that `sales` leaves out. */
+  unitsWithoutLocation?: number;
   /** The shop's ABC/U class for the variant; null when it is not in the run. */
   abcClass: AbcClass | null;
   rule: EffectiveRule | null;
@@ -236,7 +239,8 @@ export function buildWorksheetLine(
       incoming,
       incomingSource: context.incomingSource,
       netUnitsInWindow: netUnits,
-      oneLocation: context.oneLocation,
+      salesFrom: context.salesFrom,
+      unitsWithoutLocation: facts.unitsWithoutLocation,
       coverage,
       minimumQuantity: rule?.minimumQuantity ?? null,
       shelfLimitQuantity: rule?.shelfLimitQuantity ?? null,

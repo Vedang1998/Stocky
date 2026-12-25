@@ -104,11 +104,17 @@ isolated so changing it is a small edit.
    enter what is still to come again in Shopify. The worksheet names the source
    it counted and, beside it, the units on their way that it did not count: the
    other source, and ProPo transfers, which no source holds.
-2. **Demand is shop-wide (Q-014).** Sales are not attributed to a location.
-   The chosen location only decides whose stock is subtracted, so sales
-   suggestions made for several locations add up to more than the store needs.
-   The setup page, the forecast, "Why this number?" and the low-stock report
-   say so wherever one location is chosen.
+2. **Whose sales one location counts (Q-014).** All locations together counts
+   every sale. For one location the merchant chooses: only sales made at that
+   location (the start), those and sales without a store location, or the whole
+   store's. A sale belongs to the order's `retailLocation`, where an in-person
+   order was made; returns follow the order. Online orders have none, nor do
+   draft orders marked as paid in the admin. Where an order was shipped from is
+   not stored, so it plays no part. Units left out are always named: on the
+   forecast in total, in "Why this number?" for the variant. A run without the
+   choice, made before it existed, counted the whole store. A shop with one
+   active location counts every sale. ABC/U classes, Smart Forecast and the
+   sales reports stay shop-wide.
 3. **Last X days excludes today.**
 4. **Reorder point and low-stock rule** as written above. Shopify's help page
    for Stocky's low-stock report could not be retrieved, so this follows the

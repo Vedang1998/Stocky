@@ -121,8 +121,23 @@ describe("what Run forecast runs", () => {
     ).toEqual({
       ...base,
       scopeKey: MAIN,
+      salesFrom: "LOCATION",
       selection: { vendor: null, productType: null, supplierId: "sup_1" },
     });
+  });
+
+  it("keeps the sales a location's own forecast counts, and starts another location anew", () => {
+    const online = settings({ scopeKey: MAIN, salesFrom: "LOCATION_AND_ONLINE" });
+    const counted = (scopeKey: string, base: WorksheetSettings | null = online) =>
+      forecastSettings(base, INITIAL_DEFAULTS, { ...ALL, scopeKey })?.salesFrom;
+    expect(counted(MAIN)).toBe("LOCATION_AND_ONLINE");
+    expect(counted("gid://shopify/Location/2")).toBe("LOCATION");
+    expect(counted("SHOP")).toBeUndefined();
+    expect(counted(MAIN, null)).toBe("LOCATION");
+    // The only location of a store ships its online orders.
+    expect(
+      forecastSettings(null, INITIAL_DEFAULTS, { ...ALL, scopeKey: MAIN }, "WHOLE_STORE")?.salesFrom,
+    ).toBe("WHOLE_STORE");
   });
 
   it("uses the shop's defaults when no forecast is shown", () => {

@@ -1224,6 +1224,69 @@ describe("replenishment worksheets", () => {
     });
   });
 
+  describe("a location's own sales", () => {
+    const atTill = (retailLocationGid: string | null) =>
+      migrationPrisma.shopifyOrderFact.updateMany({
+        where: { shopId: shopAId, shopifyGid: "gid://shopify/Order/1" },
+        data: { retailLocationGid },
+      });
+    // Order 1, 18 Merlot, was sold at the main store; everything else online.
+    beforeAll(() => atTill(MAIN));
+    afterAll(() => atTill(null));
+
+    async function merlotAt(scopeKey: string, salesFrom: WorksheetSettings["salesFrom"]) {
+      const { id } = await generateWorksheet(
+        dbA(),
+        fakeSources(),
+        input({ scopeKey, salesFrom, incomingSource: "NONE" }),
+      );
+      const worksheet = (await getWorksheet(dbA(), id))!;
+      return { worksheet, line: bySku(await linesOf(dbA(), id), "MER-750") };
+    }
+
+    it("suggests from them, and says how many units it left out", async () => {
+      const { worksheet, line } = await merlotAt(MAIN, "LOCATION");
+      expect(line).toMatchObject({ availableQuantity: 4, netUnits: 18, parityQuantity: 14 });
+      expect(line.detail.trace.find((step) => step.key === "sales.net")?.text).toBe(
+        "Net 18 units sold in the window, at this location. Not counted: 12 units sold online or without a store location.",
+      );
+      expect(worksheet.settings?.salesFrom).toBe("LOCATION");
+      expect(worksheet.summary).toMatchObject({
+        netUnits: 18,
+        salesNotCounted: { withoutLocation: 12, atOtherLocations: 0 },
+      });
+
+      // Trying another period on the row counts the same sales.
+      const preview = await previewLineSuggestion(dbA(), {
+        worksheet: {
+          asOfLocalDate: worksheet.asOfLocalDate,
+          timeZone: worksheet.timeZone,
+          settings: worksheet.settings!,
+          currencyCode: "USD",
+        },
+        line,
+        params: { method: "LAST_X_DAYS", sampleDays: 30, suggestDays: 60 },
+        installedAt: new Date("2026-08-01T00:00:00Z"),
+      });
+      expect(preview.parityQuantity).toBe(32);
+    });
+
+    it("adds online sales for the location that ships them", async () => {
+      const { worksheet, line } = await merlotAt(MAIN, "LOCATION_AND_ONLINE");
+      expect(line).toMatchObject({ netUnits: 30, parityQuantity: 26 });
+      expect(worksheet.summary?.salesNotCounted).toEqual({
+        withoutLocation: 0,
+        atOtherLocations: 0,
+      });
+    });
+
+    it("names units sold at another location, and suggests nothing from them", async () => {
+      const { worksheet, line } = await merlotAt(WAREHOUSE, "LOCATION");
+      expect(line).toMatchObject({ netUnits: 0, parityQuantity: 0 });
+      expect(worksheet.summary?.salesNotCounted?.atOtherLocations).toBe(18);
+    });
+  });
+
   describe("trying another period on a row", () => {
     it("recalculates one variant from the row's saved stock without changing the worksheet", async () => {
       const { id } = await generateWorksheet(dbA(), fakeSources(), input());

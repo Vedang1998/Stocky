@@ -55,6 +55,7 @@ const WORKSHEET: LowStockWorksheet = {
   generatedAt: new Date("2026-11-19T15:00:00Z"),
   locationName: null,
   allLocations: true,
+  salesFrom: "WHOLE_STORE",
   selection: { vendor: null, productType: null, supplierId: null },
 };
 
@@ -267,6 +268,13 @@ describe("buildLowStockReport: tiles and notices", () => {
     expect(byHeading.get("Counted at one location")?.body).toContain(
       "Downtown store only, but the sales of the whole store",
     );
+    const own = build([line("v1")], "variants", {
+      ...WORKSHEET,
+      allLocations: false,
+      locationName: "Downtown store",
+      salesFrom: "LOCATION",
+    }).notices.find((notice) => notice.heading === "Counted at one location");
+    expect(own?.body).toContain("only the sales made there. Online orders have no store location");
     const partial = byHeading.get(
       "The worksheet covers only part of your products",
     );
