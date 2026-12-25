@@ -58,6 +58,22 @@ Code: `app/lib/order-facts/sync/nightly.server.ts` (slot and planning),
 `enqueueOrderFactsReconcile` and `orderFactsImportSettled` in
 `app/jobs/queue.server.ts`.
 
+## Products, locations and stock
+
+The same loop queues one full catalog sync a night, in the shop's same slot
+(`catalog-sync-nightly.ts`, `enqueueNightlyCatalogSync`). It is the sync that
+runs after an install, so the same rules decide which figure is newer and
+whether something missing from Shopify is removed. It is skipped while a
+catalog sync of the shop runs or when one ended less than six hours ago, and
+tried again on the next pass. It waits for every other job in its queue, so a
+new shop's first sync goes first. A shop whose time zone is not known goes by
+UTC. Home warns when the last full read is more than 48 hours old.
+
+Shopify sends no webhook when only committed stock changes. Shipping an order
+lowers on hand and committed and leaves available alone, so units on hand can
+be too high from the shipment until the item's next stock webhook or this
+sync: at most about a day. Available stock is not affected.
+
 ## Not covered
 
 - The sampled drift check of plan section 11, item 2 (refetch a sample of

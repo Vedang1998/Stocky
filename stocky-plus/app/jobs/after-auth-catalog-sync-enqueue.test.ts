@@ -6,9 +6,10 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const { findShop, findFirst, createDurableJob, dispatchPendingJobs } =
+const { findShop, findJobByKey, findFirst, createDurableJob, dispatchPendingJobs } =
   vi.hoisted(() => ({
     findShop: vi.fn(),
+    findJobByKey: vi.fn(),
     findFirst: vi.fn(),
     createDurableJob: vi.fn(),
     dispatchPendingJobs: vi.fn(),
@@ -17,7 +18,7 @@ const { findShop, findFirst, createDurableJob, dispatchPendingJobs } =
 vi.mock("../sync/control-plane-db.server", () => ({
   getControlPlanePrisma: () => ({
     shop: { findUnique: findShop },
-    durableJob: { findFirst },
+    durableJob: { findFirst, findUnique: findJobByKey },
   }),
 }));
 vi.mock("../sync/intake.server", () => ({ createDurableJob }));
@@ -30,13 +31,14 @@ vi.mock("../tenant/authority.server", () => ({
 
 import type { TenantAuthority } from "../tenant/authority.server";
 import {
-  AFTER_AUTH_CATALOG_SYNC_MIN_INTERVAL_MS,
   enqueueAfterAuthCatalogSync,
+  enqueueNightlyCatalogSync,
+  UNATTENDED_CATALOG_SYNC_MIN_INTERVAL_MS,
 } from "./queue.server";
 
 const NOW = Date.parse("2026-11-14T10:00:30.000Z");
 const recently = {
-  gte: new Date(NOW - AFTER_AUTH_CATALOG_SYNC_MIN_INTERVAL_MS),
+  gte: new Date(NOW - UNATTENDED_CATALOG_SYNC_MIN_INTERVAL_MS),
 };
 
 function authority(correlationId: string): TenantAuthority {
@@ -134,7 +136,7 @@ describe("enqueueAfterAuthCatalogSync", () => {
 
   it("keeps the interval when the reinstall is older than it", async () => {
     const reinstalledAt = new Date(
-      NOW - 2 * AFTER_AUTH_CATALOG_SYNC_MIN_INTERVAL_MS,
+      NOW - 2 * UNATTENDED_CATALOG_SYNC_MIN_INTERVAL_MS,
     );
     findShop.mockResolvedValue({ reinstalledAt });
 
@@ -181,5 +183,59 @@ describe("enqueueAfterAuthCatalogSync", () => {
       ([input]) => (input as { idempotencyKey: string }).idempotencyKey,
     );
     expect(first).not.toBe(second);
+  });
+});
+
+describe("enqueueNightlyCatalogSync", () => {
+  beforeEach(() => {
+    findShop.mockReset().mockResolvedValue({ reinstalledAt: null });
+    findJobByKey.mockReset().mockResolvedValue(null);
+    findFirst.mockReset().mockResolvedValue(null);
+    createDurableJob.mockReset().mockResolvedValue({ id: "job-1" });
+    dispatchPendingJobs.mockReset().mockResolvedValue(undefined);
+  });
+
+  it("queues the shop's sync of that night", async () => {
+    expect(await enqueueNightlyCatalogSync(authority("night-1"), "2026-11-14")).toEqual({
+      enqueued: true,
+    });
+    expect(createDurableJob).toHaveBeenCalledTimes(1);
+    expect(createDurableJob).toHaveBeenCalledWith(
+      expect.objectContaining({
+        shopId: "shop-a",
+        jobType: "catalog-sync",
+        source: "catalog_sync",
+        sanitizedPayload: { shopId: "shop-a", reason: "nightly" },
+        idempotencyKey: "nightly-catalog-sync:shop-a:2026-11-14",
+        correlationId: "night-1",
+      }),
+    );
+  });
+
+  it("queues one a night", async () => {
+    findJobByKey.mockResolvedValue({ id: "tonight" });
+    expect(await enqueueNightlyCatalogSync(authority("night-1"), "2026-11-14")).toEqual({
+      enqueued: false,
+      reason: "already_created",
+    });
+    expect(findJobByKey).toHaveBeenCalledWith({
+      where: {
+        shopId_idempotencyKey: {
+          shopId: "shop-a",
+          idempotencyKey: "nightly-catalog-sync:shop-a:2026-11-14",
+        },
+      },
+      select: { id: true },
+    });
+    expect(createDurableJob).not.toHaveBeenCalled();
+  });
+
+  it("waits while a sync of the shop is running or has just ended", async () => {
+    findFirst.mockResolvedValue({ id: "running" });
+    expect(await enqueueNightlyCatalogSync(authority("night-1"), "2026-11-14")).toEqual({
+      enqueued: false,
+      reason: "already_requested",
+    });
+    expect(createDurableJob).not.toHaveBeenCalled();
   });
 });

@@ -465,6 +465,10 @@ async function addJobToQueue(
       // One worker serves every shop: filling in old orders waits for all
       // other work. Jobs without a priority run first.
       ...(job.jobType === "order-facts-history" ? { priority: 1 } : {}),
+      // So does the nightly catalog sync: a new shop's first sync goes first.
+      ...(job.jobType === "catalog-sync" && payload.reason === "nightly"
+        ? { priority: 1 }
+        : {}),
     },
   );
   return queue;
