@@ -110,7 +110,7 @@ const WRITES: Write[] = [
     // Not a step of the page: a misspelt or missing step is not finishing.
     "Close",
     "",
-  ].map((intent) => purchaseOrderStep(intent)),
+  ].map(purchaseOrderStep),
   {
     name: "add a bundle component",
     route: () => import("../routes/app.bundles"),
@@ -130,6 +130,7 @@ const WRITES: Write[] = [
   },
 ];
 
+/** The step on the purchase order page. */
 function purchaseOrderStep(intent: string): Write {
   return {
     name: `change a purchase order (${JSON.stringify(intent)})`,
@@ -152,9 +153,7 @@ const FINISHING: Write[] = [
     params: { id: "po-1" },
     fields: { idempotencyKey: "key-2" },
   },
-  ...["resumeReceipt", "approve", "close", "cancel"].map((intent) =>
-    purchaseOrderStep(intent),
-  ),
+  ...["resumeReceipt", "approve", "close", "cancel"].map(purchaseOrderStep),
 ];
 
 async function post(write: Write): Promise<unknown> {
