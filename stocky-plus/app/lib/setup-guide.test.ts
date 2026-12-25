@@ -5,7 +5,8 @@ const fresh: SetupFacts = {
   catalogSynced: false,
   locationNames: [],
   supplierCount: 0,
-  purchaseOrderCount: 0,
+  orderPlaced: false,
+  draftOrderId: null,
 };
 
 function step(facts: SetupFacts, id: string) {
@@ -42,7 +43,7 @@ describe("buildSetupGuide", () => {
     expect(step(facts, "catalog").action).toBeNull();
     expect(step(facts, "suppliers").detail).toBe("2 suppliers added.");
     expect(step(facts, "purchase_order").action).toMatchObject({
-      href: "/app/purchase-orders",
+      href: "/app/purchase-orders/new",
     });
   });
 
@@ -71,12 +72,22 @@ describe("buildSetupGuide", () => {
       catalogSynced: true,
       locationNames: ["Shop"],
       supplierCount: 1,
-      purchaseOrderCount: 1,
+      orderPlaced: true,
+      draftOrderId: null,
     });
     expect(guide.complete).toBe(true);
     expect(guide.doneCount).toBe(guide.steps.length);
-    expect(step({ ...fresh, purchaseOrderCount: 1 }, "purchase_order").detail).toBe(
-      "1 purchase order created.",
-    );
+  });
+
+  it("keeps the order step open for a draft and links to it", () => {
+    const facts = { ...fresh, draftOrderId: "po1" };
+    expect(step(facts, "purchase_order")).toMatchObject({
+      done: false,
+      action: { label: "Open your draft", href: "/app/purchase-orders/po1" },
+    });
+    expect(step({ ...facts, orderPlaced: true }, "purchase_order")).toMatchObject({
+      done: true,
+      action: null,
+    });
   });
 });
