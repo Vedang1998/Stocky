@@ -447,15 +447,20 @@ const RESOURCE_KIND_APPLY_ORDER = [
 
 /** How long a begun read keeps later reads of the same resource from applying. */
 export const CATALOG_REFETCH_LEASE_MS = 60_000;
+const MAX_RETRY_DELAY_MS = 5 * 60_000;
 
 /**
  * Delay before a failed catalog webhook job runs again. The first retry is
  * quick because the usual cause is another job for the same new product still
  * running. Later retries wait out the lease of a read that a crashed job left
- * behind.
+ * behind, and double up to MAX_RETRY_DELAY_MS while Shopify keeps failing.
  */
 export function catalogRefetchRetryDelayMs(attemptNumber: number): number {
-  return attemptNumber <= 1 ? 5_000 : CATALOG_REFETCH_LEASE_MS + 15_000;
+  if (attemptNumber <= 1) return 5_000;
+  return Math.min(
+    (CATALOG_REFETCH_LEASE_MS + 15_000) * 2 ** (attemptNumber - 2),
+    MAX_RETRY_DELAY_MS,
+  );
 }
 
 /**

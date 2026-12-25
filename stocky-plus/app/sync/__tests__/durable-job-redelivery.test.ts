@@ -25,7 +25,7 @@ import { issueSyncDispatchAuthority } from "../../tenant/sync-dispatch-authority
 import { resetControlPlanePrismaForTests } from "../control-plane-db.server";
 import { dispatchPendingJobs, formatQueueJobId } from "../dispatcher.server";
 import { createTenantJobEnvelopeV3 } from "../envelope-v3.server";
-import { ingestAuthenticatedWebhook } from "../intake.server";
+import { ingestAuthenticatedWebhook, WEBHOOK_JOB_MAX_ATTEMPTS } from "../intake.server";
 import { claimAttempt, completeAttemptSuccess } from "../lifecycle.server";
 import {
   transitionRetryWaitToEnqueuedForTests,
@@ -153,9 +153,31 @@ describe("re-delivery of durable webhook jobs (#94)", () => {
     return before;
   }
 
+  it("keeps trying a change for hours, because Shopify does not send it again", async () => {
+    const { job, delivery } = await enqueuedDelivery("wh-hours");
+    expect(job.maxAttempts).toBe(WEBHOOK_JOB_MAX_ATTEMPTS);
+    const catalogWaitMs = Array.from({ length: job.maxAttempts - 1 }, (_unused, index) =>
+      catalogRefetchRetryDelayMs(index + 1),
+    ).reduce((sum, delay) => sum + delay, 0);
+    expect(catalogWaitMs).toBeGreaterThan(3.5 * 60 * 60_000);
+
+    // One try before the last: still not given up.
+    await prisma.durableJob.update({
+      where: { id: job.id },
+      data: { attemptCount: job.maxAttempts - 2 },
+    });
+    const before = await failOnce(delivery);
+    const waiting = await prisma.durableJob.findUniqueOrThrow({ where: { id: job.id } });
+    expect(waiting.state).toBe("RETRY_WAIT");
+    expect(waiting.nextEligibleAt!.getTime() - before).toBeLessThan(5 * 60_000 + 5_000);
+  });
+
   it("retries a failed catalog webhook on the catalog schedule, dead-letters it once, and drops a later re-delivery", async () => {
     const { job, delivery } = await enqueuedDelivery("wh-redelivery-1");
-    expect(job.maxAttempts).toBe(3);
+    await prisma.durableJob.update({
+      where: { id: job.id },
+      data: { maxAttempts: 3 },
+    });
 
     for (const attemptNumber of [1, 2]) {
       const before = await failOnce(delivery);
