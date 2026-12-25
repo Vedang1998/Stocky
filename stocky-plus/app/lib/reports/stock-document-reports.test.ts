@@ -183,7 +183,7 @@ describe("buildTransfersReport", () => {
 
   it("takes what has arrived so far out of transit while the rest is on its way", () => {
     const data = report([
-      // Three of eight are in stock, one was refused, two are counted in.
+      // Three of eight are in stock, one was rejected, two are counted in.
       transferLine("a", {
         status: "IN_TRANSIT",
         shippedQty: 8,

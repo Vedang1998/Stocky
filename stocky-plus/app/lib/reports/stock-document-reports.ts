@@ -150,7 +150,7 @@ export function buildTransfersReport(
         label: "In transit",
         kind: "integer",
         definition:
-          "Units shipped that are still on their way: not received, refused or put back yet.",
+          "Units shipped that are still on their way: not received, rejected or put back yet.",
         value: (r) => r.inTransitUnits,
       },
       {
