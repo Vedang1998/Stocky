@@ -6,6 +6,7 @@
  * requested, shipped, received, counted or written here. Reports read them as
  * they are and never change them.
  */
+import type { TransferLineQuantities } from "../../services/transfers/transfer-quantities";
 import type { TenantDb } from "../../tenant/tenant-db.server";
 import { toDecimalOrNull, type Decimal } from "./money";
 import type { UtcRange } from "./shop-calendar";
@@ -15,7 +16,7 @@ const IN_LIST_SIZE = 200;
 
 export type TransferStatus = "DRAFT" | "IN_TRANSIT" | "RECEIVED" | "CANCELLED";
 
-export type TransferLine = {
+export type TransferLine = TransferLineQuantities & {
   lineId: string;
   transferId: string;
   status: TransferStatus;
@@ -25,12 +26,6 @@ export type TransferLine = {
   shippedAt: Date | null;
   receivedAt: Date | null;
   variantGid: string;
-  /** Units the transfer asked for. */
-  quantity: number;
-  pickedQty: number;
-  /** Units that left the source; null on a line that keeps them in `pickedQty`. */
-  shippedQty?: number | null;
-  receivedQty: number;
 };
 
 export type StocktakeLine = {
@@ -65,14 +60,10 @@ type TransferRow = {
   receivedAt: Date | null;
 };
 
-type TransferLineRow = {
+type TransferLineRow = TransferLineQuantities & {
   id: string;
   transferOrderId: string;
   shopifyVariantId: string;
-  quantity: number;
-  pickedQty: number;
-  shippedQty: number | null;
-  receivedQty: number;
 };
 
 type StocktakeRow = {
@@ -221,6 +212,9 @@ export async function loadTransferLines(
       pickedQty: true,
       shippedQty: true,
       receivedQty: true,
+      pendingReceiveQty: true,
+      rejectedQty: true,
+      returnedQty: true,
     },
   );
 
@@ -241,6 +235,9 @@ export async function loadTransferLines(
       pickedQty: line.pickedQty,
       shippedQty: line.shippedQty,
       receivedQty: line.receivedQty,
+      pendingReceiveQty: line.pendingReceiveQty,
+      rejectedQty: line.rejectedQty,
+      returnedQty: line.returnedQty,
     };
   });
 }

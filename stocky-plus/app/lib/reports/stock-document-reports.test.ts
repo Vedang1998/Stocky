@@ -90,6 +90,9 @@ function transferLine(
     quantity: 10,
     pickedQty: 0,
     receivedQty: 0,
+    pendingReceiveQty: 0,
+    rejectedQty: 0,
+    returnedQty: 0,
     ...overrides,
   };
 }
@@ -176,6 +179,29 @@ describe("buildTransfersReport", () => {
 
     expect(rows.get("a")).toMatchObject({ shipped: 4, inTransit: 4 });
     expect(rows.get("b")).toMatchObject({ shipped: 0, inTransit: 0 });
+  });
+
+  it("takes what has arrived so far out of transit while the rest is on its way", () => {
+    const data = report([
+      // Three of eight are in stock, one was rejected, two are counted in.
+      transferLine("a", {
+        status: "IN_TRANSIT",
+        shippedQty: 8,
+        receivedQty: 3,
+        rejectedQty: 1,
+        pendingReceiveQty: 2,
+      }),
+    ]);
+
+    expect(rowsByKey(data).get("a")).toMatchObject({
+      shipped: 8,
+      received: 3,
+      inTransit: 4,
+    });
+    expect(tiles(data)).toMatchObject({
+      "Units received": "3",
+      "Units in transit": "4",
+    });
   });
 
   it("moves received units out of transit", () => {
