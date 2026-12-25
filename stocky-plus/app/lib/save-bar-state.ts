@@ -18,7 +18,7 @@ export type SaveBarState = {
 
 export type SaveBarEvent =
   | { type: "edited" }
-  | { type: "submitted" }
+  | { type: "submitted"; busy?: boolean }
   | { type: "navigation"; busy: boolean; failed: boolean }
   | { type: "discarded" };
 
@@ -46,8 +46,10 @@ export function saveBarReducer(
         ...state,
         saving: true,
         // A second submit while one is in flight: the router stays busy and
-        // reports no new busy, so keep waiting for the idle that ends it.
-        sawBusy: state.saving && state.sawBusy,
+        // reports no new busy, so keep waiting for the idle that ends it. A
+        // submit while the router was already busy with something else will
+        // not report a new busy either, so that busy counts.
+        sawBusy: event.busy === true || (state.saving && state.sawBusy),
         editedWhileSaving: false,
       };
     case "navigation":
@@ -69,4 +71,24 @@ export function saveBarReducer(
         generation: state.generation + 1,
       };
   }
+}
+
+/**
+ * Lets one submit through at a time. The Save button is disabled while a save
+ * is on its way, but Enter in a field submits the form again, and the server
+ * would take that for a second save.
+ */
+export function createSubmitGuard() {
+  let sent = false;
+  return {
+    /** True for the first submit; false for any after it until `release`. */
+    allow(): boolean {
+      if (sent) return false;
+      sent = true;
+      return true;
+    },
+    release() {
+      sent = false;
+    },
+  };
 }
