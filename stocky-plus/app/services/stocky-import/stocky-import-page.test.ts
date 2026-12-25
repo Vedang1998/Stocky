@@ -186,7 +186,11 @@ const GOES_ON = PARTS + `
     { ...part(500, 1_000, 1_000, { open: 2 }), problems: [{ where: "suppliers.csv, line 2", message: "First note" }], problemCount: 1 },
     { ok: false, message: "ProPo is reading another Stocky export right now.", retry: true, waitMs: 0 },
     part(1_500, 900, 100, { open: 3, withoutRate: 2 }),
-    part(2_400, 100, 0, { relocated: 4, relocatedTo: "Main street" }),
+    {
+      ...part(2_400, 100, 0, { relocated: 4, relocatedTo: "Main street" }),
+      problems: [{ where: "purchase_order_items.csv, line 9", message: "Late purchase order note" }],
+      problemCount: 1,
+    },
   );
   press("Import");
   await until(progress);
@@ -467,6 +471,7 @@ it("adds a long history part by part after one press, with the same file, and su
       "2 open purchase orders are in another currency and came in without an exchange rate. The notes on each order say what to do.",
       "4 purchase orders had no receive location in this store and were set to Main street.",
       "suppliers.csv, line 2: First note",
+      "purchase_order_items.csv, line 9: Late purchase order note",
     ],
   });
 }, 90_000);

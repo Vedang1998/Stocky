@@ -184,8 +184,10 @@ export type StockyExport = {
 
 type Row = {
   line: number;
-  /** The file's columns are set apart by semicolons, so its decimals use commas. */
+  /** The file's decimals use commas. */
   decimalComma: boolean;
+  /** Nothing in the file says whether its decimals use points or commas. */
+  eitherDecimal: boolean;
   get(column: string): string;
 };
 
@@ -233,6 +235,12 @@ function rowsOf(
       `${file} has no ${named}${more} column${missing.length === 1 ? "" : "s"}. Upload the export as Stocky sent it.`,
     );
   }
+  // Semicolons are what a spreadsheet writes where the comma is the decimal
+  // sign. It writes tabs either way, so there the prices have to tell.
+  const tabs = separator === "\t";
+  const decimalComma =
+    separator === ";" ||
+    (tabs && records.some((record) => record.some((cell) => /^-?\d+,\d{1,2}$/.test(cell.trim()))));
   const rows: Row[] = [];
   for (let i = 1; i < records.length; i++) {
     const record = records[i]!;
@@ -247,7 +255,8 @@ function rowsOf(
     }
     rows.push({
       line: i + 1,
-      decimalComma: separator === ";",
+      decimalComma,
+      eitherDecimal: tabs && !decimalComma,
       get: (column) => (record[indexes.get(column)!] ?? "").trim(),
     });
   }
@@ -269,6 +278,26 @@ function plainPrice(value: string, decimalComma: boolean): string | null {
   return ambiguous.test(text) ? null : text;
 }
 
+/** A whole number; Stocky writes some as "12.0", spreadsheets some as "1,000". Null for anything else. */
+function wholeNumber(value: string, row: Row): number | null {
+  if (row.eitherDecimal && /^[1-9]\d{0,2}\.000$/.test(value)) return null;
+  const thousands = row.decimalComma ? /^\d{1,3}(?:\.\d{3})+$/ : /^\d{1,3}(?:,\d{3})+$/;
+  const plain = thousands.test(value) ? value.replace(/[.,]/g, "") : value;
+  const match = /^(\d{1,9})(?:[.,]0+)?$/.exec(plain);
+  return match ? Number(match[1]) : null;
+}
+
+/** TRUE and FALSE as spreadsheets write them in other languages. */
+const TRUE_WORDS = new Set(
+  "true wahr vrai verdadero verdadeiro vero waar sant sann sand tosi prawda pravda igaz doğru".split(" "),
+);
+const FALSE_WORDS = new Set(
+  "false falsch faux falso onwaar falskt usann falsk epätosi fałsz nepravda hamis yanlış yanliş".split(" "),
+);
+
+/** A long number the way a spreadsheet shortens it: 1.23E+11. */
+const SHORTENED_NUMBER = /^\d(?:[.,]\d+)?E\+?\d+$/i;
+
 class Reader {
   constructor(
     private readonly file: string,
@@ -285,24 +314,34 @@ class Reader {
     return value === "" ? null : value;
   }
 
-  /** Stocky writes "true" and "false"; spreadsheets put them in capitals. */
+  /** Stocky writes "true" and "false"; spreadsheets put them in capitals, or in the merchant's language. */
   flag(row: Row, column: string): boolean {
     const value = row.get(column).toLowerCase();
-    if (value !== "" && value !== "true" && value !== "false") {
+    if (TRUE_WORDS.has(value)) return true;
+    if (value !== "" && !FALSE_WORDS.has(value)) {
       this.problem(row.line, `${column} "${row.get(column)}" is neither true nor false. It was read as false.`);
     }
-    return value === "true";
+    return false;
   }
 
-  /** Whole numbers; Stocky writes some as "12.0", spreadsheets some as "1,000". */
+  /**
+   * A product code to order or scan by. One a spreadsheet shortened is left
+   * out: the supplier would be sent a code that stands for nothing.
+   */
+  code(row: Row, column: string, max: number): string | null {
+    const value = row.get(column);
+    // 1E10 can be a real code; a spreadsheet writes the plus sign.
+    if (SHORTENED_NUMBER.test(value) && value.includes("+")) {
+      return this.problem(row.line, `${column} "${value}" was shortened by a spreadsheet, so it was left empty.`);
+    }
+    return this.clipped(row, column, max);
+  }
+
   quantity(row: Row, column: string, min: number, max: number): number | null {
     const value = row.get(column);
     if (value === "") return null;
-    const thousands = row.decimalComma ? /^\d{1,3}(?:\.\d{3})+$/ : /^\d{1,3}(?:,\d{3})+$/;
-    const plain = thousands.test(value) ? value.replace(/[.,]/g, "") : value;
-    const match = /^(\d{1,9})(?:[.,]0+)?$/.exec(plain);
-    const number = match ? Number(match[1]) : NaN;
-    if (!Number.isSafeInteger(number) || number < min || number > max) {
+    const number = wholeNumber(value, row);
+    if (number === null || number < min || number > max) {
       return this.problem(row.line, `${column} "${value}" is not a whole number from ${min} to ${max}.`);
     }
     return number;
@@ -369,7 +408,7 @@ class Reader {
 
   gid(row: Row, column: string, type: "ProductVariant" | "Location"): string | null {
     const value = row.get(column);
-    if (/^\d(?:[.,]\d+)?E\+?\d+$/i.test(value)) {
+    if (SHORTENED_NUMBER.test(value)) {
       throw new StockyExportError(
         `${this.file} was saved from a spreadsheet that shortened its Shopify IDs (line ${row.line} says ${value}), so ProPo can't tell what they stand for. Upload the export as Stocky sent it.`,
       );
@@ -463,8 +502,7 @@ function readSupplierProducts(
       reader.problem(row.line, `Supplier ${supplierStockyId} has this product on a line above too. This line's terms are used.`);
     }
     seen.add(key);
-    const supplierCode = reader.text(row, "Supplier code");
-    if (supplierCode !== null && supplierCode.length > MAX_SUPPLIER_CODE) {
+    if (row.get("Supplier code").length > MAX_SUPPLIER_CODE) {
       reader.problem(row.line, `Supplier code is longer than ${MAX_SUPPLIER_CODE} characters.`);
       continue;
     }
@@ -480,7 +518,7 @@ function readSupplierProducts(
     products.push({
       supplierStockyId,
       variantGid,
-      supplierCode,
+      supplierCode: reader.code(row, "Supplier code", MAX_SUPPLIER_CODE),
       cost,
       moq: reader.quantity(row, "Minimum order", 1, MAX_QUANTITY),
       packSize: reader.quantity(row, "Pack size", 1, MAX_QUANTITY),
@@ -576,7 +614,7 @@ function readPurchaseOrderLine(reader: Reader, row: Row): StockyPurchaseOrderLin
     reader.quantity(row, "Expected quantity", 0, MAX_QUANTITY) ?? orderedQty,
   );
   // Stocky's own exports leave this empty or 0 on a line still to come.
-  const delivered = Number(row.get("Quantity delivered"));
+  const delivered = wholeNumber(row.get("Quantity delivered"), row) ?? Number(row.get("Quantity delivered"));
   if (status === "not delivered" && delivered > 0) {
     reader.problem(
       row.line,
@@ -590,9 +628,9 @@ function readPurchaseOrderLine(reader: Reader, row: Row): StockyPurchaseOrderLin
     variantGid,
     productTitle: reader.clipped(row, "Product title", 512),
     variantTitle: reader.clipped(row, "Variant title", 512),
-    sku: reader.clipped(row, "Variant SKU", 255),
-    barcode: reader.clipped(row, "Variant barcode", 255),
-    supplierCode: reader.clipped(row, "Variant supplier code", 255),
+    sku: reader.code(row, "Variant SKU", 255),
+    barcode: reader.code(row, "Variant barcode", 255),
+    supplierCode: reader.code(row, "Variant supplier code", 255),
     status,
     orderedQty,
     receivedQty: status === "delivered" ? expected : 0,

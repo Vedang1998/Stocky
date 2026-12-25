@@ -20,10 +20,10 @@ still says the same, and refused in plain words when it no longer does.
 |---|---|
 | Zipped again inside a folder | Read. A ZIP with two exports in it is refused, so that they are not mixed. |
 | Columns in another order, extra columns, column names in another case, blank rows | Read. A missing column is named and the file refused. |
-| Semicolons or tabs between the columns, a byte-order mark, Windows line ends, TRUE and FALSE in capitals | Read. |
-| Prices such as `$4.50`, `1,234.50`, `1.234,50` and `4,50`; quantities such as `1,000` | Read. One that can be read two ways (`1,234` as a price) is left empty and listed. |
+| Semicolons or tabs between the columns, a byte-order mark, Windows line ends, TRUE and FALSE in capitals or in another language (WAHR, VRAI) | Read. |
+| Prices such as `$4.50`, `1,234.50`, `1.234,50` and `4,50`; quantities such as `1,000` | Read. One that can be read two ways (`1,234` as a price, `1.000` as a quantity between tabs) is left empty and listed. |
 | Dates not written as 2026-05-31 | Left empty and listed: 5/1/2026 is in May to some and in January to others. An order that loses its order date says what that means for incoming stock. |
-| Shopify IDs shortened to `4.56E+13` | The file is refused, since its rows no longer say which product they are for. |
+| Shopify IDs shortened to `4.56E+13` | The file is refused, since its rows no longer say which product they are for. A supplier code, SKU or barcode shortened like that is left empty and listed. |
 | Letters in an encoding other than UTF-8 | The file is refused, since names would be garbled. |
 | A line with more values than there are columns, a supplier's name that runs over several lines | The line is left out and listed. |
 

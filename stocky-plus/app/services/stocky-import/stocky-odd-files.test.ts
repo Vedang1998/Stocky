@@ -151,6 +151,7 @@ describe("a Stocky export saved from a spreadsheet", () => {
     ["1.234", ";", null],
     ["4.50 USD", ",", null],
     ["(4.50)", ",", null],
+    ["4.125", "\t", "4.125"],
   ])("reads the price %s in a file with '%s' between its columns", (price, separator, cost) => {
     const csv = stockyCsv(SUPPLIER_PRODUCT_COLUMNS, [{ ...supplierProduct, "Base cost price": "PRICE" }])
       .replace(/,/g, separator)
@@ -168,6 +169,9 @@ describe("a Stocky export saved from a spreadsheet", () => {
     ["12.0", ",", 12],
     ["12,0", ";", 12],
     ["1,5", ";", null],
+    ["1,000", "\t", 1000],
+    // Nothing else in the file says what the point stands for.
+    ["1.000", "\t", null],
   ])("reads the quantity %s in a file with '%s' between its columns", (quantity, separator, moq) => {
     const csv = stockyCsv(SUPPLIER_PRODUCT_COLUMNS, [{ ...supplierProduct, "Minimum order": "MOQ" }])
       .replace(/,/g, separator)
@@ -175,6 +179,38 @@ describe("a Stocky export saved from a spreadsheet", () => {
     const data = read({ "supplier_variant_costs.csv": csv });
     expect(data.supplierProducts[0]!.moq).toBe(moq);
     expect(data.problems).toHaveLength(moq === null ? 1 : 0);
+  });
+
+  it("reads points as thousands in a file with tabs whose prices use commas", () => {
+    const csv = products({ ...supplierProduct, "Base cost price": "COST", "Minimum order": "1.000" })[
+      "supplier_variant_costs.csv"
+    ].replace(/,/g, "\t");
+    const [product] = read({ "supplier_variant_costs.csv": csv.replace("COST", "4,50") }).supplierProducts;
+    expect([product!.moq, product!.cost!.toFixed()]).toEqual([1000, "4.5"]);
+  });
+
+  it("knows TRUE and FALSE in the spreadsheet's language, so an archived order does not come in as open", () => {
+    for (const word of ["TRUE", "WAHR", "VRAI", "VERDADERO"]) {
+      const data = read(orders({ ...order, "Purchase order archived": word }));
+      expect(data.purchaseOrders[0]!.archived).toBe(true);
+      expect(data.problems).toEqual([]);
+    }
+    const changed = orders({ ...order, "Purchase order archived": "FALSCH" });
+    expect(read(changed).purchaseOrders[0]!.archived).toBe(false);
+    expect(messages(changed)).toEqual([]);
+  });
+
+  it("leaves out and lists product codes a spreadsheet shortened", () => {
+    const changed = {
+      ...products({ ...supplierProduct, "Supplier code": "1.23E+11" }),
+      ...orders({ ...order, "Variant supplier code": "1.23E+11", "Variant SKU": "1E10" }),
+    };
+    expect(read(changed).supplierProducts[0]!.supplierCode).toBeNull();
+    expect(read(changed).purchaseOrders[0]!.lines[0]).toMatchObject({ supplierCode: null, sku: "1E10" });
+    expect(messages(changed)).toEqual([
+      '2: Supplier code "1.23E+11" was shortened by a spreadsheet, so it was left empty.',
+      '2: Variant supplier code "1.23E+11" was shortened by a spreadsheet, so it was left empty.',
+    ]);
   });
 
   it("leaves out a date that can be read two ways, and says what that does to the order", () => {
@@ -233,8 +269,8 @@ describe("a Stocky export edited by hand", () => {
   });
 
   it("says when it cannot tell whether a supplier is hidden", () => {
-    expect(messages(suppliers({ ...supplier, Hidden: "WAHR" }))).toEqual([
-      '2: Hidden "WAHR" is neither true nor false. It was read as false.',
+    expect(messages(suppliers({ ...supplier, Hidden: "maybe" }))).toEqual([
+      '2: Hidden "maybe" is neither true nor false. It was read as false.',
     ]);
   });
 });
@@ -246,6 +282,11 @@ describe("purchase orders in a Stocky export", () => {
     expect(messages(changed)).toEqual([
       "2: Purchase order 1001 was left out because it has no line with units ordered that this app can read.",
     ]);
+  });
+
+  it("reads delivered units written with a thousands sign", () => {
+    const changed = orders({ ...order, "Quantity ordered": "2000", "Expected quantity": "2000", "Quantity delivered": "1,000" });
+    expect(messages(changed)).toEqual([expect.stringContaining("Stocky says 1000 of 2000 units arrived")]);
   });
 
   it("points out a line Stocky calls not delivered although units arrived", () => {

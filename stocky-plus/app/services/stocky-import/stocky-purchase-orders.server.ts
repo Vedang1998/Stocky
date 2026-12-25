@@ -23,6 +23,9 @@ import {
 } from "./stocky-export.server";
 
 const KEY_CHUNK = 500;
+const MS_PER_DAY = 24 * 60 * 60 * 1000;
+/** What `refreshSupplierLeadTime` averages over. */
+const LEAD_TIME_WINDOW_DAYS = 90;
 const MAX_NOTES = 4000;
 /**
  * Most orders added in one go, so that no request runs for many minutes. The
@@ -57,6 +60,8 @@ export type PurchaseOrderSuppliers = {
   currencyOf(stockyId: string): string | null;
   /** ProPo supplier for an order to a vendor, created when there is none. */
   forVendor(name: string): Promise<string>;
+  /** Why an order to a supplier that is not here was left out, or null when that was said before. */
+  missing(stockyId: string): string | null;
 };
 
 function creationKeyOf(order: StockyPurchaseOrder): string {
@@ -129,11 +134,25 @@ async function importedOrders(
   return { keys: found, receivedFrom };
 }
 
+/**
+ * Measures the suppliers' lead times again. One without a delivery in the last
+ * 90 days keeps the lead time it has: an old export says nothing newer.
+ */
 async function refreshLeadTimes(db: TenantDb, supplierIds: ReadonlySet<string>): Promise<void> {
   for (const supplierId of supplierIds) {
+    const recent: { id: string } | null = await db.leadTimeSnapshot.findFirst({
+      where: {
+        supplierId,
+        recordedAt: { gte: new Date(Date.now() - LEAD_TIME_WINDOW_DAYS * MS_PER_DAY) },
+      },
+      select: { id: true },
+    });
+    if (!recent) continue;
     await db.$transaction((tx) => refreshSupplierLeadTime(tx, supplierId));
   }
 }
+
+export const SUPPLIER_SKIPPED = "its supplier was skipped.";
 
 /**
  * Orders not imported yet whose supplier is known. An order to a Stocky
@@ -144,17 +163,21 @@ async function pending(
   orders: readonly StockyPurchaseOrder[],
   hasSupplier: (stockyId: string) => boolean,
   problems: StockyProblem[],
+  whyMissing: PurchaseOrderSuppliers["missing"] = () => SUPPLIER_SKIPPED,
 ): Promise<{ orders: StockyPurchaseOrder[]; alreadyImported: number; receivedFrom: Set<string> }> {
   const { keys: imported, receivedFrom } = await importedOrders(db, orders);
   const result: StockyPurchaseOrder[] = [];
   for (const order of orders) {
     if (imported.has(creationKeyOf(order))) continue;
     if (order.supplierStockyId !== null && !hasSupplier(order.supplierStockyId)) {
-      problems.push({
-        file: PURCHASE_ORDERS_FILE,
-        line: order.line,
-        message: `Purchase order ${order.number} was left out because its supplier was skipped.`,
-      });
+      const why = whyMissing(order.supplierStockyId);
+      if (why !== null) {
+        problems.push({
+          file: PURCHASE_ORDERS_FILE,
+          line: order.line,
+          message: `Purchase order ${order.number} was left out because ${why}`,
+        });
+      }
       continue;
     }
     result.push(order);
@@ -266,7 +289,13 @@ export async function applyStockyPurchaseOrders(
   shopCurrency: string,
   problems: StockyProblem[],
 ): Promise<StockyPurchaseOrderCounts> {
-  const plan = await pending(db, orders, (id) => suppliers.forSupplier(id) !== null, problems);
+  const plan = await pending(
+    db,
+    orders,
+    (id) => suppliers.forSupplier(id) !== null,
+    problems,
+    suppliers.missing,
+  );
   const counts: StockyPurchaseOrderCounts = {
     added: 0,
     alreadyImported: plan.alreadyImported,

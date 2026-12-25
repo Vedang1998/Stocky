@@ -49,6 +49,8 @@ import type {
 import {
   applyStockyPurchaseOrders,
   previewStockyPurchaseOrders,
+  SUPPLIER_SKIPPED,
+  type PurchaseOrderSuppliers,
   type StockyPurchaseOrderCounts,
 } from "./stocky-purchase-orders.server";
 
@@ -152,12 +154,12 @@ async function renamedSinceImport(
       select: { subjectId: true, details: true },
       orderBy: { createdAt: "asc" },
     });
-  const idByName = new Map<string, string>();
+  const importedAs = new Map<string, string>();
   for (const { subjectId, details } of imported) {
     const name = (details as { name?: unknown } | null)?.name;
-    if (typeof name === "string" && names.has(lowerName(name))) idByName.set(lowerName(name), subjectId);
+    if (typeof name === "string" && names.has(lowerName(name))) importedAs.set(subjectId, lowerName(name));
   }
-  const ids = [...idByName.values()];
+  const ids = [...importedAs.keys()];
   const byId = new Map<string, FoundSupplier>();
   for (let i = 0; i < ids.length; i += LOOKUP_CHUNK) {
     const rows: FoundSupplier[] = await db.supplier.findMany({
@@ -166,8 +168,11 @@ async function renamedSinceImport(
     });
     for (const row of rows) byId.set(row.id, row);
   }
-  // A supplier deleted since then is not found, and is added again.
-  return new Map([...idByName].flatMap(([name, id]) => (byId.has(id) ? [[name, byId.get(id)!]] : [])));
+  // The newest one of a name counts among those still here. A supplier deleted
+  // since then is not found, and is added again.
+  return new Map(
+    [...importedAs].flatMap(([id, name]) => (byId.has(id) ? [[name, byId.get(id)!]] : [])),
+  );
 }
 
 async function catalogVariants(db: TenantDb, gids: Iterable<string>): Promise<Set<string>> {
@@ -644,7 +649,7 @@ export async function applyStockyImport(
  * Goes on with an import whose first part is done: adds the next purchase
  * orders and leaves everything else as it is, so that a level the merchant
  * changes meanwhile stays. What the file has wrong was reported by the first
- * part and is not repeated.
+ * part and is not repeated; orders whose supplier has gone since are.
  */
 export async function continueStockyImport(
   db: TenantDb,
@@ -659,6 +664,7 @@ export async function continueStockyImport(
     // Deleted since the first part: its orders are left for a new import.
     if (existing) idByStockyId.set(source.stockyId, existing.id);
   }
+  const planned = new Set(suppliers.map(({ source }) => source.stockyId));
   await importOrders(
     db,
     actor,
@@ -667,9 +673,13 @@ export async function continueStockyImport(
     suppliers.filter((supplier) => supplier.existing),
     idByStockyId,
     counts,
+    (stockyId) => (planned.has(stockyId) ? SUPPLIER_DELETED : null),
   );
   return counts;
 }
+
+const SUPPLIER_DELETED =
+  "its supplier was deleted in ProPo while the import ran. Import the file again to add both.";
 
 /** The next purchase orders, and the suppliers of those made out to a vendor. */
 async function importOrders(
@@ -680,6 +690,7 @@ async function importOrders(
   suppliers: readonly SupplierPlan[],
   idByStockyId: ReadonlyMap<string, string>,
   counts: StockyImportCounts,
+  missing: PurchaseOrderSuppliers["missing"] = () => SUPPLIER_SKIPPED,
 ): Promise<void> {
   const stockyCurrency = new Map(data.suppliers.map((s) => [s.stockyId, s.currency]));
   const { existing: existingVendors } = await vendorSuppliers(db, data.purchaseOrders, suppliers);
@@ -712,6 +723,7 @@ async function importOrders(
         idByName.set(key, id);
         return id;
       },
+      missing,
     },
     shopCurrency,
     counts.problems,

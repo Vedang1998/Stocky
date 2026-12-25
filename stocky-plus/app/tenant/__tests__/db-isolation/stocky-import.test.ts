@@ -559,6 +559,55 @@ describe("Stocky import", () => {
     expect(again.suppliers).toMatchObject({ created: 1, reused: 2 });
   });
 
+  it("goes back to the renamed supplier once a second copy of it was deleted", async () => {
+    await applyStockyImport(dbA, BUYER, stockyExport(), "CAD");
+    const { id } = await prisma.supplier.findFirstOrThrow({ where: { name: "Acme Wholesale" } });
+    await prisma.supplier.update({ where: { id }, data: { name: "Acme Inc" } });
+    // A copy an import made under the old name, deleted by the merchant since.
+    const copied = await prisma.purchasingEvent.findFirstOrThrow({
+      where: { subjectId: id, action: "supplier.imported" },
+    });
+    await prisma.purchasingEvent.create({
+      data: {
+        shopId: copied.shopId,
+        subjectType: copied.subjectType,
+        subjectId: "deleted-copy",
+        action: copied.action,
+        actorType: copied.actorType,
+        actorId: copied.actorId,
+        details: copied.details!,
+      },
+    });
+    const count = await prisma.supplier.count();
+    const again = await applyStockyImport(dbA, BUYER, stockyExport(), "CAD");
+    expect(again.suppliers).toMatchObject({ created: 0 });
+    expect(await prisma.supplier.count()).toBe(count);
+  });
+
+  it("keeps a supplier's measured lead time when its last delivery is more than 90 days ago", async () => {
+    const data = stockyExport({ orders: orderRows() });
+    await applyStockyImport(dbA, BUYER, data, "CAD");
+    const measured = () => prisma.supplier.findFirstOrThrow({ where: { name: "Acme Wholesale" } });
+    const before = (await measured()).leadTimeDays;
+    expect(before).not.toBeNull();
+    await prisma.leadTimeSnapshot.updateMany({ data: { recordedAt: new Date(Date.now() - 100 * DAY) } });
+    await applyStockyImport(dbA, BUYER, data, "CAD");
+    expect((await measured()).leadTimeDays).toBe(before);
+  });
+
+  it("says which orders a later part leaves out because their supplier was deleted meanwhile", async () => {
+    const data = stockyExport({ orders: orderRows() });
+    await applyStockyImport(dbA, BUYER, data, "CAD");
+    const { id } = await prisma.supplier.findFirstOrThrow({ where: { name: "Acme Wholesale" } });
+    await prisma.leadTimeSnapshot.deleteMany({ where: { supplierId: id } });
+    await prisma.purchaseOrder.deleteMany({ where: { supplierId: id } });
+    await prisma.supplier.delete({ where: { id } });
+    const part = await continueStockyImport(dbA, BUYER, data, "CAD");
+    expect(part.problems.map((problem) => problem.message)).toContain(
+      "Purchase order 1001 was left out because its supplier was deleted in ProPo while the import ran. Import the file again to add both.",
+    );
+  });
+
   it("makes one supplier of two with the same name, says so, and counts it the same beforehand", async () => {
     const data = exportWith({
       "suppliers.csv": stockyCsv(SUPPLIER_COLUMNS, [

@@ -106,7 +106,8 @@ function separatorOf(csv: string): string {
  * rows than that after the header (the first record), so a file of millions
  * of tiny or empty lines costs no more than the limit allows.
  * With `refuseRunOn`, a quoted value of several lines that goes on after its
- * closing quote is refused: a stray quote mark ran rows together.
+ * closing quote is refused, and so is one that holds the rest of its row and
+ * the start of a later one: a stray quote mark ran rows together.
  */
 export function parseCsvRecords(
   text: string,
@@ -121,6 +122,16 @@ export function parseCsvRecords(
   let field = "";
   let quoted = false;
   let index = 0;
+  const endRecord = () => {
+    record.push(field);
+    if (records.length >= maxRecords) throw tooManyRows(maxRows);
+    if (refuseRunOn && runsRowsTogether(record, records[0]?.length ?? 0, separator)) {
+      throw strayQuote(records.length + 1);
+    }
+    records.push(record);
+    record = [];
+    field = "";
+  };
 
   while (index < source.length) {
     const char = source[index]!;
@@ -139,9 +150,7 @@ export function parseCsvRecords(
           next !== undefined &&
           ![separator, "\r", "\n"].includes(next)
         ) {
-          throw invalidInput(
-            `Row ${records.length + 1}: a stray quote mark (") runs this row into the next ones. Remove it and try again.`,
-          );
+          throw strayQuote(records.length + 1);
         }
       } else {
         field += char;
@@ -155,11 +164,7 @@ export function parseCsvRecords(
       record.push(field);
       field = "";
     } else if (char === "\n" || char === "\r") {
-      record.push(field);
-      if (records.length >= maxRecords) throw tooManyRows(maxRows);
-      records.push(record);
-      record = [];
-      field = "";
+      endRecord();
       if (char === "\r" && source[index + 1] === "\n") index++;
     } else {
       field += char;
@@ -169,12 +174,34 @@ export function parseCsvRecords(
   if (quoted) {
     throw invalidInput("The file has a quoted value that never ends.");
   }
-  if (field !== "" || record.length > 0) {
-    record.push(field);
-    if (records.length >= maxRecords) throw tooManyRows(maxRows);
-    records.push(record);
-  }
+  if (field !== "" || record.length > 0) endRecord();
   return records;
+}
+
+function strayQuote(row: number) {
+  return invalidInput(
+    `Row ${row}: a stray quote mark (") runs this row into the next ones. Remove it and try again.`,
+  );
+}
+
+/**
+ * Whether a value of several lines begins with exactly the rest of its own row
+ * and ends with exactly the start of a later one. Two columns are too few to
+ * tell that from a note with a comma in it.
+ */
+function runsRowsTogether(record: readonly string[], columns: number, separator: string): boolean {
+  if (columns < 3) return false;
+  // Prose has a space after its commas; columns do not.
+  const separators = (text: string) =>
+    text.split(separator).filter((part, index) => index > 0 && !part.startsWith(" ")).length;
+  return record.some((value, index) => {
+    const lines = value.split(/\r\n|\r|\n/);
+    return (
+      lines.length > 1 &&
+      index + separators(lines[0]!) === columns - 1 &&
+      separators(lines.at(-1)!) + record.length - 1 - index === columns - 1
+    );
+  });
 }
 
 function tooManyRows(maxRows: number) {
@@ -236,7 +263,9 @@ const COST_OR_THOUSANDS = /^[1-9]\d{0,2}[.,]\d{3}$/;
  * Reads the costs of one file: a cell's cost up to `max`, or the row's
  * problem. A sign that may separate thousands is refused, unless it is a
  * point in a file that shows no other use of it: no semicolons between its
- * columns and no comma in any cost.
+ * columns and no comma in any cost. Of a cost such as 3,50 written without
+ * quote marks between commas, only the 3 is left in the cell; the row then has
+ * a value too many.
  */
 export function costReader(
   csv: string,
@@ -245,11 +274,28 @@ export function costReader(
   max: Prisma.Decimal.Value,
   rule: string,
 ): (line: number, text: string) => Prisma.Decimal | string {
-  const { cost: column } = columnIndexes(records[0] ?? [], { cost: names });
+  const header = records[0] ?? [];
+  const { cost: columns } = indexesByName(header, { cost: names });
+  const separator = separatorOf(csv);
   const commaDecimals =
-    separatorOf(csv) === ";" ||
-    (column !== undefined && records.slice(1).some((record) => record[column]?.includes(",")));
+    separator === ";" ||
+    records.slice(1).some((record) => columns.some((column) => record[column]?.includes(",")));
+  const cutAtComma = (record: readonly string[], text: string) =>
+    separator === "," &&
+    /^\d+$/.test(text) &&
+    columns.some((column) => {
+      const next = (record[column + 1] ?? "").trim();
+      const noHeading = (header[column + 1] ?? "").trim() === "";
+      return (
+        record[column]?.trim() === text &&
+        /^\d{1,4}$/.test(next) &&
+        (noHeading || record.length > header.length)
+      );
+    });
   return (line, text) => {
+    if (cutAtComma(records[line - 1] ?? [], text)) {
+      return `Row ${line}: there are more values than headings. A value with a comma in it, such as 3,50, needs quote marks around it.`;
+    }
     if (commaDecimals && COST_OR_THOUSANDS.test(text)) {
       const [whole, rest] = text.split(/[.,]/);
       return `Row ${line}: the cost ${text} can be read as ${whole}.${rest} or as ${whole}${rest}. Write ${whole}.${rest}0 or ${whole}${rest}.`;
@@ -260,7 +306,16 @@ export function costReader(
 }
 
 /** The column that says which currency a row's cost is in. */
-export const CURRENCY_COLUMN = { currency: ["currency", "currency code"] } as const;
+export const CURRENCY_COLUMN = {
+  currency: [
+    "currency",
+    "currency code",
+    "cost currency",
+    "unit cost currency",
+    // As the replenishment worksheet's download calls it.
+    "supplier cost currency",
+  ],
+} as const;
 
 /** The problem with a cost given in another currency than the one it is kept in. */
 export function currencyProblem(
@@ -307,8 +362,12 @@ export function unreadLineColumnsNotice(csv: string): string | null {
   return `${names.length > 0 ? `${names.join(", ")} and ${last} were` : `${last} was`} in the file but not read. Enter ${names.length > 0 ? "them" : "it"} on the lines.`;
 }
 
-/** What a spreadsheet leaves of a long number, or of a formula that failed. */
-const SPREADSHEET_DAMAGE = /^(?:\d(?:\.\d+)?E\+\d+|#(?:N\/A|REF!|VALUE!|NAME\?|DIV\/0!|NUM!|NULL!))$/;
+/**
+ * What a spreadsheet leaves of a long number, or of a formula that failed, in
+ * whichever language it speaks: #REF!, #WERT!, #¿NOMBRE?, #NV.
+ */
+const SPREADSHEET_DAMAGE =
+  /^(?:\d(?:[.,]\d+)?E\+\d+|#(?:[¡¿]?[\p{Lu}\d/.]+[!?]|N\/[ABD]|NV))$/u;
 
 type Cell<Column extends string> = (column: Column) => string | null;
 

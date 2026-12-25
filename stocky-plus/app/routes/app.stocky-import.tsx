@@ -447,6 +447,25 @@ function Summary({ result }: { result: Success }) {
   );
 }
 
+function Notes({ result, on }: { result: Success; on: string }) {
+  if (result.problemCount === 0) return null;
+  return (
+    <s-stack direction="block" gap="small-200">
+      <s-heading>
+        {plural(result.problemCount, "note", "notes")} {on}
+      </s-heading>
+      <s-unordered-list>
+        {result.problems.map((problem, index) => (
+          <s-list-item key={index}>
+            {problem.where}: {problem.message}
+          </s-list-item>
+        ))}
+      </s-unordered-list>
+      {result.problemList !== null && <MoreNotes result={result} list={result.problemList} />}
+    </s-stack>
+  );
+}
+
 /** The notes the page does not show, as a file to go through. */
 function MoreNotes({ result, list }: { result: Success; list: string }) {
   const more = result.problemCount - result.problems.length;
@@ -520,6 +539,8 @@ type Run = {
   last: ActionResult | undefined;
   /** All turns together. */
   total: Success | null;
+  /** The last part after the first one. Its notes hold those of the parts before it. */
+  later: Success | null;
   /** Why the last turn did nothing. */
   failure: Failure | null;
   /** Refusals in a row. */
@@ -564,6 +585,7 @@ const FROM_ANOTHER_PAGE: Run = {
   answered: undefined,
   last: undefined,
   total: null,
+  later: null,
   failure: null,
   retries: 0,
 };
@@ -590,6 +612,7 @@ function afterAnswer(run: Run, answer: ActionResult): Run {
   return {
     ...next,
     total,
+    later: run.total ? answer : null,
     failure: null,
     retries: 0,
     intent: more ? "continue" : run.intent,
@@ -643,7 +666,8 @@ function LastImportNote({ last, timeZone }: { last: LastImport; timeZone: string
       <s-stack direction="block" gap="small-200">
         <s-text>
           {orders
-            ? `On ${at}, ${ordersIn(orders.done, orders.left)} ${missingOrders(orders)}`
+            ? // A part that was cut off, or that is still waited for, is not counted.
+              `On ${at}, at least ${ordersIn(orders.done, orders.left)}`
             : `It started on ${at} and stopped partway. What it added is in ProPo.`}
         </s-text>
         <s-text>{IMPORT_THE_REST}</s-text>
@@ -901,22 +925,11 @@ export default function StockyImport() {
               </s-banner>
             )}
             <Summary result={total} />
-            {total.problemCount > 0 && (
-              <s-stack direction="block" gap="small-200">
-                <s-heading>
-                  {plural(total.problemCount, "note", "notes")} on what{" "}
-                  {total.intent === "check" ? "will be" : "was"} left out or changed
-                </s-heading>
-                <s-unordered-list>
-                  {total.problems.map((problem, index) => (
-                    <s-list-item key={index}>
-                      {problem.where}: {problem.message}
-                    </s-list-item>
-                  ))}
-                </s-unordered-list>
-                {total.problemList !== null && <MoreNotes result={total} list={total.problemList} />}
-              </s-stack>
-            )}
+            <Notes
+              result={total}
+              on={`on what ${total.intent === "check" ? "will be" : "was"} left out or changed`}
+            />
+            {run.later && <Notes result={run.later} on="from the later parts of the import" />}
           </s-stack>
         </s-section>
       )}

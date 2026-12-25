@@ -99,7 +99,7 @@ describe("Stocky import page action", () => {
     expect(stopped).toContain(whatToDo);
     const some = await shown({ finished: false, orders: { done: 3_000, left: 4_375, next: "3107" } });
     expect(some).toContain(
-      "3,000 of 7,375 purchase orders are in ProPo. 4,375 are missing, from purchase order 3107 in the file on.",
+      "at least 3,000 of 7,375 purchase orders are in ProPo.",
     );
     expect(some).toContain(whatToDo);
   });

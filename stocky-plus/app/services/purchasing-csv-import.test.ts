@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   columnIndexes,
   costReader,
+  CURRENCY_COLUMN,
   parseCsvRecords,
   PRODUCT_COLUMN_NAMES,
   readCsvRecords,
@@ -72,6 +73,44 @@ describe("purchasing CSV imports", () => {
     expect(costsOf(";", ["1.5000", "1500", "12.50"])).toEqual(["1.5", "1500", "12.5"]);
   });
 
+  it("looks for decimal commas in every cost column", () => {
+    const csv = 'SKU,Cost,Unit cost\nA,12.50,\nB,,"1,234"\nC,1.500,\n';
+    const read = costReader(csv, readCsvRecords(csv), ["unit cost", "cost"], 99_999, "not a cost.");
+    expect(read(3, "1,234")).toContain("can be read as 1.234 or as 1234");
+    expect(read(4, "1.500")).toContain("can be read as 1.500 or as 1500");
+    expect(read(2, "12.50").toString()).toBe("12.5");
+  });
+
+  it("refuses a cost that a comma without quote marks cut in two", () => {
+    const read = (csv: string, text: string) =>
+      costReader(csv, readCsvRecords(csv), ["cost"], 99_999, "not a cost.")(2, text).toString();
+    const refusal =
+      "Row 2: there are more values than headings. A value with a comma in it, such as 3,50, needs quote marks around it.";
+    // The row's last column is blank, so nothing with a value is left over.
+    expect(read("SKU,Cost,Notes\nA,3,50,\n", "3")).toBe(refusal);
+    expect(read("SKU,Quantity,Cost,,\nA,2,3,50\n", "3")).toBe(refusal);
+    expect(read("SKU,Cost,Quantity\nA,3,50\n", "3")).toBe("3");
+    expect(read("SKU,Cost,Notes\nA,3.50,2,\n", "3.50")).toBe("3.5");
+    expect(read("SKU,Cost\nA,3,,\n", "3")).toBe("3");
+    expect(read("SKU;Cost;Quantity\nA;3;50;\n", "3")).toBe("3");
+  });
+
+  it("reads the currency column of ProPo's own worksheet download", () => {
+    expect(columnIndexes(["SKU", "Price currency", "Supplier cost currency"], CURRENCY_COLUMN)).toEqual({ currency: 2 });
+  });
+
+  it("refuses codes a spreadsheet damaged, in whichever language it speaks", () => {
+    const problems = (value: string) => {
+      const csv = `SKU\tSupplier SKU\nA\t${value}\n`;
+      const names = { ...PRODUCT_COLUMN_NAMES, code: ["supplier sku"] } as const;
+      return readProductRows(readCsvRecords(csv), names, () => ({})).problems;
+    };
+    for (const value of ["1.23E+11", "1,23457E+11", "#REF!", "#ERROR!", "#WERT!", "#¿NOMBRE?", "#DIV/0!", "#N/A", "#N/D", "#NV"]) {
+      expect(problems(value)).toEqual([expect.stringContaining(`Row 2: ${value} is a number or formula`)]);
+    }
+    for (const value of ["1E10", "#12", "#A-7", "NV", "#NV-3"]) expect(problems(value)).toEqual([]);
+  });
+
   it("refuses a file saved in an older encoding instead of importing broken letters", () => {
     // "Café" as Windows-1252 writes it.
     const bytes = new Uint8Array([...new TextEncoder().encode("SKU,Notes\nA,Caf"), 0xe9]);
@@ -91,6 +130,11 @@ describe("purchasing CSV imports", () => {
     expect(() => readCsvRecords('SKU,Name,Cost\nA,x,1\nB,"Mug,5\nC,"Cup,4\n')).toThrow(
       "Row 3: a stray quote mark",
     );
+    // Two marks that pair up: row 3 would vanish into row 2.
+    expect(() => readCsvRecords('SKU,Name,Cost\nA,"Mug,5\nB,Cup 2",4\n')).toThrow("Row 2: a stray quote mark");
+    expect(() => readCsvRecords('SKU,Qty,Name\nA,1,"Mug\nB,2,Cup"\nC,3,Jar\n')).toThrow("Row 2: a stray quote mark");
+    expect(readCsvRecords('SKU,Notes,Qty\nA,"one, two\nthree, four",4\nB,"5\n6",7\n')).toHaveLength(3);
+    expect(readCsvRecords('SKU,Qty,Notes\nA,4,"call first\nbring keys, cash"\n')).toHaveLength(2);
   });
 
   it("takes the column that is filled when two have the same meaning", () => {
