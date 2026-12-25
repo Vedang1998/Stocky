@@ -39,10 +39,16 @@ import {
   ORDER_FACTS_SCRATCH_QUOTA_LOCK,
   ORDER_FACTS_SCRATCH_RESERVATION,
   ORDER_FACTS_SCRATCH_RESOURCE_REASON,
+  ORDER_FACTS_SCRATCH_WAIT_LIMIT_MS,
   ORDER_FACTS_SOURCE_MANIFEST_VERSION,
   ORDER_GID_PREFIX,
 } from "./constants";
-import { OrderFactsJsonlError } from "./errors";
+import { OrderFactsJsonlError, OrderFactsScratchBusyError } from "./errors";
+import {
+  readDScratchOwners,
+  removeDScratchOwnerSocket,
+  type DScratchOwnerState,
+} from "./scratch-owner";
 import {
   decideReservedBytes,
   emptyDScratchLedger,
@@ -477,6 +483,73 @@ async function writeNamespaceMarker(
   }
 }
 
+/**
+ * Frees what a process that is proven gone left behind: its attempt
+ * directories, their reservations and its socket file. A directory that is not
+ * a marked D directory, or whose owner may still run, is left alone, and so
+ * keeps its space reserved. The caller holds the quota lock. Returns the state
+ * of every owner it found.
+ */
+async function releaseScratchOfGoneProcesses(
+  root: string,
+): Promise<Map<string, DScratchOwnerState>> {
+  const owners = await readDScratchOwners(root);
+  const gone = new Set(
+    [...owners.keys()].filter((name) => owners.get(name) === "gone"),
+  );
+  const file = await readDScratchReservationFile(root);
+  if (gone.size === 0 || file.kind !== "ok") return owners;
+  const { reservations } = file.ledger;
+  let released = 0;
+  for (const [name, { owner }] of Object.entries(reservations)) {
+    if (!owner || !gone.has(owner)) continue;
+    const dir = path.join(root, name);
+    if (!(await isMarkedAttemptOrAbsent(dir))) continue;
+    await rm(dir, { recursive: true, force: true });
+    delete reservations[name];
+    released += 1;
+  }
+  if (released > 0) {
+    await saveDScratchReservations(root, file.ledger);
+    console.warn(
+      `Order import scratch: freed ${released} reservation(s) of a stopped process`,
+    );
+  }
+  const stillNamed = new Set(Object.values(reservations).map((row) => row.owner));
+  for (const name of gone) {
+    if (!stillNamed.has(name)) await removeDScratchOwnerSocket(root, name);
+  }
+  return owners;
+}
+
+/** Whether every reservation belongs to a process that is known to run. */
+function heldByRunningImports(
+  ledger: DScratchReservationLedger,
+  owners: Map<string, DScratchOwnerState>,
+): boolean {
+  const rows = Object.values(ledger.reservations);
+  const oldestAllowed = Date.now() - ORDER_FACTS_SCRATCH_WAIT_LIMIT_MS;
+  return (
+    rows.length > 0 &&
+    rows.every(
+      ({ owner, createdAt }) =>
+        owner !== undefined &&
+        owners.get(owner) === "alive" &&
+        Date.parse(createdAt) > oldestAllowed,
+    )
+  );
+}
+
+async function isMarkedAttemptOrAbsent(dir: string): Promise<boolean> {
+  try {
+    await assertOwnedDirectory(dir);
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ENOENT";
+  }
+  const marker = await readScratchMarker(dir);
+  return marker?.owned === true && marker.prefix === ORDER_FACTS_SCRATCH_PREFIX;
+}
+
 export async function createOwnedScratchDir(input: {
   shopId?: string;
   syncRunId?: string;
@@ -498,6 +571,7 @@ export async function createOwnedScratchDir(input: {
   await assertOwnedDirectory(root);
   return withDScratchQuotaLock(root, async () => {
     const markerState = await writeNamespaceMarker(root);
+    const owners = await releaseScratchOfGoneProcesses(root);
     const inspection = await inspectDScratchNamespace(root);
     if (inspection.leftoverAttemptCount >= maxScratchAttempts) {
       throw new OrderFactsJsonlError(
@@ -530,11 +604,22 @@ export async function createOwnedScratchDir(input: {
       stats.unknownAttemptCount,
       inspection.orphanMetadataPresent,
     );
-    const reservedBytes = decideReservedBytes({
-      occupied: stats.occupied,
-      maxScratchBytes,
-      requested: input.reservedBytes,
-    });
+    let reservedBytes: number;
+    try {
+      reservedBytes = decideReservedBytes({
+        occupied: stats.occupied,
+        maxScratchBytes,
+        requested: input.reservedBytes,
+      });
+    } catch (error) {
+      if (
+        error instanceof OrderFactsJsonlError &&
+        heldByRunningImports(ledger, owners)
+      ) {
+        throw new OrderFactsScratchBusyError(error.message);
+      }
+      throw error;
+    }
     const dir = await mkdtemp(
       path.join(root, `${ORDER_FACTS_SCRATCH_ATTEMPT_PREFIX}${shop}-${run}-`),
     );
@@ -1348,10 +1433,15 @@ export async function stageOrderFactsJsonl(
       error instanceof OrderFactsJsonlError &&
       error.code === "scratch_resource_exhausted"
     ) {
-      return fail(
-        "SCRATCH_RESOURCE",
-        `${ORDER_FACTS_SCRATCH_RESOURCE_REASON}: ${error.message}`,
-      );
+      return {
+        ...fail(
+          "SCRATCH_RESOURCE",
+          `${ORDER_FACTS_SCRATCH_RESOURCE_REASON}: ${error.message}`,
+        ),
+        ...(error instanceof OrderFactsScratchBusyError
+          ? { waitsForScratch: true as const }
+          : {}),
+      };
     }
     if (
       error instanceof OrderFactsJsonlError &&

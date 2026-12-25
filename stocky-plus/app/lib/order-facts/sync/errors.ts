@@ -29,6 +29,14 @@ export class OrderFactsJsonlError extends OrderFactsSyncError {
   }
 }
 
+/** The scratch space is in use by an import that still runs, so it comes free. */
+export class OrderFactsScratchBusyError extends OrderFactsJsonlError {
+  constructor(message: string) {
+    super("scratch_resource_exhausted", message);
+    this.name = "OrderFactsScratchBusyError";
+  }
+}
+
 export class OrderFactsScopeError extends OrderFactsSyncError {
   constructor(message: string) {
     super("order_facts_scope_untrusted", message);

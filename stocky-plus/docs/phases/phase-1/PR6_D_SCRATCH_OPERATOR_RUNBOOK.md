@@ -3,8 +3,25 @@
 **Authority:** D-054 / C3.7. This is not a production execution order. Do not run these
 steps against production hosts, merchant data, or live Shopify stores.
 
-Automatic reclamation is not authorized. Age, missing PID, or TTL is not
-permission to delete. Unknown leftovers are not proven orphaned.
+Age, missing PID, or TTL is not permission to delete. Unknown leftovers are not
+proven orphaned. Automatic reclamation is limited to one case, set out in
+`PR6_D_EXECUTION_BRIEF.md` section 9: space whose reservation names an owner
+socket that refuses a connection. The next import frees that space by itself.
+Everything else below still needs an operator.
+
+## 0. What still needs an operator
+
+- A reservation without an `owner`: written by an earlier release, or by a
+  process that logged `cannot listen in the scratch folder`.
+- A leftover whose `owner-*.sock` file is missing or is not a socket.
+- A crash in the short step that writes the reservation itself. It leaves
+  `quota.lock`, and sometimes `quota.reservation.tmp.*` or an `att-*` directory
+  that no reservation names.
+- A reservation older than 24 hours of a process that still runs. Restart that
+  worker; the next import then frees the space.
+
+The scratch root must be on the machine's own disk. On a disk that several
+machines share, a refused connection says nothing about the other machines.
 
 ## 1. Quiescence
 
@@ -27,7 +44,8 @@ permission to delete. Unknown leftovers are not proven orphaned.
 
 1. List only `att-*` attempt directories under the namespace root using
    `lstat` (do not follow symlinks).
-2. Leave markerless files, foreign directories, and non-`att-*` names untouched.
+2. Leave `owner-*.sock` files alone: a running process listens on its own.
+   Leave markerless files, foreign directories, and non-`att-*` names untouched.
 3. Do not print or copy marker tokens, pathnames, or shop identifiers into
    merchant-visible diagnostics.
 
