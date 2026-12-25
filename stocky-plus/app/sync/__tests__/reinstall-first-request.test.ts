@@ -72,13 +72,18 @@ describe("first request after a reinstall (#123)", () => {
     await prisma.$disconnect();
   });
 
+  /** A store ProPo has never seen. */
+  async function removeShop() {
+    await prisma.supplier.deleteMany({ where: { shop: SHOP } });
+    await prisma.shopSettings.deleteMany({ where: { shop: SHOP } });
+    await prisma.shop.deleteMany({ where: { myshopifyDomain: SHOP } });
+  }
+
   /** An installed shop with settings and a supplier, then uninstalled. */
   async function uninstalledShop(
     reason: "UNINSTALLED" | "REDACTED" | "MANUAL" = "UNINSTALLED",
   ) {
-    await prisma.supplier.deleteMany({ where: { shop: SHOP } });
-    await prisma.shopSettings.deleteMany({ where: { shop: SHOP } });
-    await prisma.shop.deleteMany({ where: { myshopifyDomain: SHOP } });
+    await removeShop();
     const shop = await prisma.shop.create({ data: { myshopifyDomain: SHOP } });
     await prisma.shopSettings.create({ data: { shop: SHOP, shopId: shop.id } });
     await prisma.supplier.create({
@@ -126,6 +131,20 @@ describe("first request after a reinstall (#123)", () => {
       expect(layout.suppliers).toEqual(["North Mill"]);
       expect(home.suppliers).toEqual(["North Mill"]);
     }
+  });
+
+  it("waits for the afterAuth hook of a first install (#487)", async () => {
+    await removeShop();
+
+    const loading = homeLoader();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    await runAfterAuthTenantBootstrap(session());
+
+    expect((await loading).suppliers).toEqual([]);
+    const shop = await prisma.shop.findUniqueOrThrow({
+      where: { myshopifyDomain: SHOP },
+    });
+    expect(shop.processingEnabled).toBe(true);
   });
 
   it("asks for a reload, and does not switch an uninstalled shop back on, when the wait runs out", async () => {
