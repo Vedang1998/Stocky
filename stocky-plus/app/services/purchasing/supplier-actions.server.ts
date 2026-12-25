@@ -12,7 +12,7 @@ import {
 } from "./action-result.server";
 import type { PurchasingContext } from "./actor.server";
 import { readCsvFile } from "./csv-import.server";
-import { importSupplierCatalog } from "./supplier-catalog-import.server";
+import { importSupplierCatalog, type SupplierCatalogImportResult } from "./supplier-catalog-import.server";
 import {
   addPriceTier,
   addSupplierProducts,
@@ -58,13 +58,13 @@ function addedNotice(result: {
   return `${parts.join("; ")}.`;
 }
 
-function catalogNotice(result: { added: number; updated: number; unchanged: number }): string {
+function catalogNotice(result: SupplierCatalogImportResult): string {
   const parts = [
     `${plural(result.added, "product", "products")} added`,
     `${plural(result.updated, "product", "products")} updated`,
   ];
   if (result.unchanged > 0) parts.push(`${result.unchanged} already up to date`);
-  return `Catalog imported: ${parts.join(", ")}.`;
+  return [`Catalog imported: ${parts.join(", ")}.`, result.unreadCost].filter(Boolean).join(" ");
 }
 
 /** The new-supplier form: creates the supplier and opens its page. */

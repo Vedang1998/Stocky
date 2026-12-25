@@ -1358,6 +1358,21 @@ describe("purchase-order pages", () => {
       expect((await current(po.id)).version).toBe(String(Number(po.version) + 1));
     });
 
+    it("imports a semicolon file with decimal commas at the right cost (R335-5)", async () => {
+      const po = await purchaseOrder();
+      succeeded(
+        await importLines(po.id, po.version, "SKU;Quantity;Unit cost;Size (1,5 kg)\nW-RED;2;12,50;x\n"),
+      );
+      expect(await linesOf(po.id)).toContainEqual({ variant: RED, qty: 2, cost: "12.5000", manual: true });
+
+      for (const cost of ["1,234", "1.234"]) {
+        const result = failed(
+          await importLines(po.id, (await current(po.id)).version, `SKU;Quantity;Unit cost\nW-RED;1;${cost}\n`),
+        );
+        expect(result.error).toContain(`the cost ${cost} can be read as 1.234 or as 1234.`);
+      }
+    });
+
     it("imports a lines file exported from another purchase order", async () => {
       const source = await purchaseOrder();
       succeeded(
@@ -1388,6 +1403,19 @@ describe("purchase-order pages", () => {
       succeeded(await importLines(target.id, "1", exported));
 
       expect(await linesOf(target.id)).toEqual(await linesOf(source.id));
+    });
+
+    it("says which filled columns of a lines file were not read", async () => {
+      const po = await purchaseOrder();
+      const file = (values: string) => `SKU,Quantity,Unit cost,Discount %,Tax %,Tax amount,Note\nW-RED,1,2,${values}\n`;
+      const all = succeeded(await importLines(po.id, po.version, file('2.5,8.875,0.18,"fragile, top"')));
+      expect(all.notice).toBe(
+        "1 row imported: 1 product added. Discount %, Tax % and Note were in the file but not read. Enter them on the lines.",
+      );
+      const again = async (values: string) =>
+        succeeded(await importLines(po.id, (await current(po.id)).version, file(values))).notice;
+      expect(await again("0,0.00,0,")).not.toContain("not read");
+      expect(await again("0,0,0,fragile")).toContain("Note was in the file but not read. Enter it on the lines.");
     });
 
     it("adds nothing when any row has a problem, and says which rows", async () => {
@@ -1435,10 +1463,59 @@ describe("purchase-order pages", () => {
         ),
       );
       expect(lookups.error).toBe(
-        "Nothing was imported. Row 2: no product has SKU NOPE. Row 3: no product in this store has that variant ID.",
+        "Nothing was imported. Row 2: no product has SKU NOPE. Row 3: no product in this store has variant ID 901.",
       );
       expect(await linesOf(po.id)).toEqual(before);
       expect((await current(po.id)).version).toBe(po.version);
+    });
+
+    it.each([
+      [
+        "a cost cut in two by its decimal comma",
+        "SKU,Quantity,Unit cost\nW-RED,2,3,50\n",
+        "Row 2: there are more values than headings.",
+      ],
+      [
+        "costs in another currency than the order",
+        "SKU,Quantity,Currency,Unit cost\nW-RED,2,EUR,12.50\n",
+        "Row 2: the cost is in EUR, but USD is used here.",
+      ],
+      [
+        "a cost per case beside a cost per unit",
+        "SKU,Quantity,Cost,Unit cost\nW-RED,2,48.00,4.00\n",
+        'Row 2: "Cost" says 48.00 and "Unit cost" says 4.00.',
+      ],
+      [
+        "SKUs sorted apart from their barcodes",
+        "SKU,Barcode,Quantity\nW-RED,0123456789012,2\n",
+        "Row 2: barcode 0123456789012 and SKU W-RED are different products.",
+      ],
+      [
+        "SKUs sorted apart from their variant IDs",
+        "SKU,Variant ID,Quantity\nW-RED,201,2\n",
+        "Row 2: variant ID 201 and SKU W-RED are different products.",
+      ],
+      [
+        "a stray quote mark that runs rows together",
+        'SKU,Product,Quantity\nW-BLUE,"Mug,5\nW-RED,"Cup,4\n',
+        'Row 2: a stray quote mark (") runs this row into the next ones.',
+      ],
+    ])("refuses %s", async (_, csv, problem) => {
+      const po = await purchaseOrder();
+      const before = await linesOf(po.id);
+      const result = await importLines(po.id, po.version, csv);
+      expect([result, await linesOf(po.id)]).toMatchObject([
+        { ok: false, error: expect.stringContaining(problem) },
+        before,
+      ]);
+    });
+
+    it("says that a price column under another name was not read", async () => {
+      const po = await purchaseOrder();
+      const result = await importLines(po.id, po.version, "SKU,Quantity,Wholesale price\nW-RED,2,9.99\n");
+      expect(succeeded(result).notice).toContain(
+        'No Cost column was found, so "Wholesale price" was not read. Enter the unit costs on the lines.',
+      );
     });
 
     it("asks for the variant ID when a SKU belongs to several products", async () => {
@@ -1752,6 +1829,18 @@ describe("purchase-order pages", () => {
         "A-1,Acme Supply,,,202,4,,,",
         "A-2,Acme Supply,Warehouse,W-RED,,3,1.10,,",
       ].join("\n");
+
+      it.each([
+        ["PO number,Supplier,Destination,SKU,Quantity\n1E+05,Acme Supply,Warehouse,W-RED,1\n", "Row 2: 1E+05 is a number"],
+        [
+          "PO number,Supplier,Destination,SKU,Quantity,Currency,Cost\nA-1,Acme Supply,Warehouse,W-RED,1,EUR,2\n",
+          "Row 2: the cost is in EUR, but USD is used here.",
+        ],
+      ])("creates nothing from a file with a shortened PO number or costs in another currency", async (csv, problem) => {
+        await createSupplier(dbA, BUYER, supplierProfile("Acme Supply"));
+        expect(await importFile(csv)).toMatchObject({ ok: false, error: expect.stringContaining(problem) });
+        expect(await prisma.purchaseOrder.count()).toBe(0);
+      });
 
       it("creates one draft per PO number, and none twice from the same file", async () => {
         await createSupplier(dbA, BUYER, supplierProfile("Acme Supply"));
