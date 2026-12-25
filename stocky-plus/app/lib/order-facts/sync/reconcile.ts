@@ -30,7 +30,7 @@ import {
   recordOrderFactsDataIssue,
   resolveOrderFactsDataIssue,
 } from "./control-plane";
-import { historyWindowQuery } from "./window-listing";
+import { changedSinceQuery, historyWindowQuery } from "./window-listing";
 import { readOrderFactsWindowPage } from "./window-read";
 import type { CoverageRecord } from "./types";
 
@@ -151,14 +151,14 @@ export async function runOrderFactsReconcileStep(input: {
         input.durableJobId,
       )
     : null;
+  const changedSince = ignoreIncrementalWatermark
+    ? null
+    : (input.updatedAtGte ?? overlappedWatermark);
   const query =
     resume?.query ??
-    historyWindowQuery({
-      windowStartIso: windowStartIso(now),
-      updatedAtGte: ignoreIncrementalWatermark
-        ? null
-        : (input.updatedAtGte ?? overlappedWatermark),
-    });
+    (changedSince
+      ? changedSinceQuery(changedSince)
+      : historyWindowQuery({ windowStartIso: windowStartIso(now) }));
 
   let after = input.pageAfter ?? resume?.after ?? null;
   let scanned = 0;

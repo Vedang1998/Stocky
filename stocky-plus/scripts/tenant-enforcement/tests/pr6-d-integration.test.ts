@@ -17,7 +17,10 @@ import { processOrderFactsWebhookJob } from "../../../app/lib/order-facts/sync/w
 import { runOrderFactsImportStep } from "../../../app/lib/order-facts/sync/import";
 import { runOrderFactsReconcileStep } from "../../../app/lib/order-facts/sync/reconcile";
 import { orderFactsBulkProblems } from "../../../app/lib/order-facts/sync/bulk-gates";
-import { ORDER_FACTS_WINDOW_LISTING_QUERY } from "../../../app/lib/order-facts/sync/window-listing";
+import {
+  ORDER_FACTS_ORDERS_COUNT_QUERY,
+  ORDER_FACTS_WINDOW_LISTING_QUERY,
+} from "../../../app/lib/order-facts/sync/window-listing";
 import {
   OrderFactsIdentityError,
   OrderFactsSchemaDispatchError,
@@ -105,6 +108,11 @@ describe("PR6-D complete webhook/import/reconciliation integration", () => {
       schema,
       ORDER_FACTS_WINDOW_LISTING_QUERY,
       "OrderFactsWindowListing",
+    );
+    assertQuerySchemaValid(
+      schema,
+      ORDER_FACTS_ORDERS_COUNT_QUERY,
+      "OrderFactsOrdersCount",
     );
     expect(
       orderFactsBulkProblems(ORDER_FACTS_BULK_C_AGREEMENTS_SALES_ILLEGAL),
