@@ -183,6 +183,21 @@ describe("buildPurchaseOrdersReport", () => {
     expect(t["Units outstanding"]?.value).toBe("6");
   });
 
+  it("shows nothing outstanding on an order nobody is waiting for", () => {
+    const data = report([
+      order("partly", { status: "PARTIAL" }),
+      order("closed", { status: "CLOSED" }),
+      order("cancelled", { status: "CANCELLED" }),
+      order("draft", { status: "DRAFT" }),
+    ]);
+    const rows = rowsByKey(data);
+    expect(rows.get("partly")?.remaining).toBe(6);
+    expect(rows.get("closed")).toMatchObject({ ordered: 10, remaining: 0 });
+    expect(rows.get("cancelled")?.remaining).toBe(0);
+    expect(rows.get("draft")?.remaining).toBe(0);
+    expect(tiles(data)["Units outstanding"]?.value).toBe("6");
+  });
+
   it("is live data", () => {
     expect(report([]).dataAsOf).toBe("live");
   });
@@ -239,6 +254,13 @@ describe("buildPurchaseOrderItemsReport", () => {
       cancelled: 3,
       remaining: 7,
     });
+  });
+
+  it("shows nothing outstanding on the lines of a closed order", () => {
+    const data = items([order("open"), order("closed", { status: "CLOSED" })]);
+    expect(rowsByKey(data).get("open-l1")?.remaining).toBe(6);
+    expect(rowsByKey(data).get("closed-l1")?.remaining).toBe(0);
+    expect(tiles(data)["Units outstanding"]?.value).toBe("6");
   });
 
   it("converts line costs and blanks them when there is no rate", () => {
