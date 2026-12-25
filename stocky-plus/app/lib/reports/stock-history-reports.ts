@@ -238,11 +238,10 @@ export type StockOnDateRow = {
   vendor: string | null;
   locationGid: string;
   location: string;
-  level: HistoricalStockLevel;
+  available: number | null;
+  onHand: number | null;
   unitCost: Decimal | null;
-  costValue: Decimal | null;
   price: Decimal | null;
-  retailValue: Decimal | null;
 };
 
 export type StockOnDateInput = {
@@ -282,6 +281,9 @@ function notCapturedNotice(input: StockOnDateInput): ReportNotice {
   };
 }
 
+const costValue = (row: StockOnDateRow) => valueOf(row.onHand, row.unitCost);
+const retailValue = (row: StockOnDateRow) => valueOf(row.onHand, row.price);
+
 /** One row per saved variant and location for one past day. */
 export function buildStockOnDateReport(
   input: StockOnDateInput,
@@ -306,18 +308,17 @@ export function buildStockOnDateReport(
       const price =
         level.priceCurrencyCode === currencyCode ? level.price : null;
       rows.push({
-        variantGid: level.variantGid,
+        variantGid: info.variantGid,
         product: info.product,
         variant: info.variant,
         sku: info.sku,
         vendor: info.vendor,
         locationGid: level.locationGid,
         location: locationNames.get(level.locationGid) ?? "Unknown location",
-        level,
+        available: level.available,
+        onHand: level.onHand,
         unitCost,
-        costValue: valueOf(level.onHand, unitCost),
         price,
-        retailValue: valueOf(level.onHand, price),
       });
     }
   }
@@ -334,7 +335,7 @@ export function buildStockOnDateReport(
     }
     const uncosted = new Set(
       rows
-        .filter((row) => (row.level.onHand ?? 0) > 0 && row.unitCost === null)
+        .filter((row) => (row.onHand ?? 0) > 0 && row.unitCost === null)
         .map((row) => row.variantGid),
     ).size;
     if (uncosted > 0) {
@@ -391,7 +392,7 @@ export function buildStockOnDateReport(
         label: "Available",
         kind: "integer",
         definition: "Units that could be sold at the end of the day.",
-        value: (r) => r.level.available,
+        value: (r) => r.available,
       },
       {
         key: "onHand",
@@ -399,7 +400,7 @@ export function buildStockOnDateReport(
         kind: "integer",
         definition:
           "Units at the location at the end of the day, as Shopify reported them.",
-        value: (r) => r.level.onHand,
+        value: (r) => r.onHand,
       },
       {
         key: "unitCost",
@@ -415,7 +416,7 @@ export function buildStockOnDateReport(
         kind: "money",
         definition:
           "On hand × that day's cost per item. Blank without a cost. Negative on-hand counts as zero.",
-        value: (r) => r.costValue,
+        value: costValue,
       },
       {
         key: "price",
@@ -430,7 +431,7 @@ export function buildStockOnDateReport(
         kind: "money",
         definition:
           "On hand × that day's price. Negative on-hand counts as zero.",
-        value: (r) => r.retailValue,
+        value: retailValue,
       },
     ],
     rows,
@@ -447,14 +448,14 @@ export function buildStockOnDateReport(
             {
               label: "Units on hand",
               value: count(
-                shown.reduce((n, r) => n + (r.level.onHand ?? 0), 0),
+                shown.reduce((n, r) => n + (r.onHand ?? 0), 0),
               ),
               detail: input.date,
             },
             {
               label: "Cost value",
               value: money(
-                sumValues(shown.map((r) => r.costValue)),
+                sumValues(shown.map(costValue)),
                 currencyCode,
               ),
               detail: "Variants without a cost are not included",
@@ -462,7 +463,7 @@ export function buildStockOnDateReport(
             {
               label: "Retail value",
               value: money(
-                sumValues(shown.map((r) => r.retailValue)),
+                sumValues(shown.map(retailValue)),
                 currencyCode,
               ),
             },

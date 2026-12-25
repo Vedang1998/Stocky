@@ -4,13 +4,13 @@
  * Only LIVE facts are returned. Identity is always the Shopify GID; SKU,
  * barcode and titles are attributes, never join keys.
  */
+import { Prisma } from "@prisma/client";
 import type { TenantDb } from "../../tenant/tenant-db.server";
 import { toDecimalOrNull, type Decimal } from "./money";
 import { localDateOf, type LocalDate } from "./shop-calendar";
+import { readShopRows } from "./tenant-read.server";
 
-const LIVE = "LIVE";
-const PAGE_SIZE = 1000;
-const IN_LIST_SIZE = 500;
+const PAGE_SIZE = 10_000;
 
 export type CatalogVariant = {
   variantGid: string;
@@ -40,178 +40,115 @@ export type CatalogVariant = {
   imageUrl?: string | null;
 };
 
-type VariantRow = {
-  id: string;
-  shopifyGid: string;
-  shopifyProductGid: string;
-  title: string;
+type CatalogRow = {
+  variantGid: string;
+  productGid: string;
+  productTitle: string;
+  variantTitle: string;
   displayName: string | null;
   sku: string | null;
   barcode: string | null;
-  priceAmount: Decimal;
-  currencyCode: string;
-  shopifyCreatedAt: Date | null;
-  shopifyUpdatedAt: Date | null;
-};
-
-type ProductRow = {
-  shopifyGid: string;
-  title: string;
   vendor: string | null;
   productType: string | null;
-  status: string;
-  featuredMediaUrl: string | null;
-};
-
-type InventoryItemRow = {
-  shopifyGid: string;
-  shopifyVariantGid: string | null;
-  tracked: boolean;
-  unitCostAmount: Decimal | null;
+  productStatus: string;
+  priceAmount: Decimal;
+  priceCurrencyCode: string;
+  shopifyCreatedAt: Date | null;
+  shopifyUpdatedAt: Date | null;
+  inventoryItemGid: string | null;
+  tracked: boolean | null;
+  unitCost: Decimal | null;
   unitCostCurrencyCode: string | null;
-  unitCostAccess: string;
+  unitCostAccess: string | null;
+  imageUrl: string | null;
 };
 
-function chunk<T>(items: readonly T[], size: number): T[][] {
-  const chunks: T[][] = [];
-  for (let i = 0; i < items.length; i += size) chunks.push(items.slice(i, i + size));
-  return chunks;
-}
-
-async function loadVariantRows(
+/** The LIVE variants after `afterGid`, limited to `variantGids` when given. */
+function readCatalogPage(
   db: TenantDb,
-  variantGids: readonly string[] | undefined,
-): Promise<VariantRow[]> {
-  const select = {
-    id: true,
-    shopifyGid: true,
-    shopifyProductGid: true,
-    title: true,
-    displayName: true,
-    sku: true,
-    barcode: true,
-    priceAmount: true,
-    currencyCode: true,
-    shopifyCreatedAt: true,
-    shopifyUpdatedAt: true,
-  } as const;
-
-  if (variantGids) {
-    const rows: VariantRow[] = [];
-    for (const batch of chunk([...new Set(variantGids)], IN_LIST_SIZE)) {
-      rows.push(
-        ...(await db.shopifyVariantFact.findMany({
-          where: { existenceState: LIVE, shopifyGid: { in: batch } },
-          select,
-        })),
-      );
-    }
-    return rows;
-  }
-
-  const rows: VariantRow[] = [];
-  let afterId: string | null = null;
-  for (;;) {
-    const page: VariantRow[] = await db.shopifyVariantFact.findMany({
-      where: {
-        existenceState: LIVE,
-        ...(afterId ? { id: { gt: afterId } } : {}),
-      },
-      select,
-      orderBy: { id: "asc" },
-      take: PAGE_SIZE,
-    });
-    rows.push(...page);
-    if (page.length < PAGE_SIZE) break;
-    afterId = page[page.length - 1].id;
-  }
-  return rows;
+  afterGid: string,
+  variantGids: readonly string[] | null,
+): Promise<CatalogRow[]> {
+  const only = variantGids
+    ? Prisma.sql`AND variant."shopifyGid" = ANY(${variantGids}::text[])`
+    : Prisma.empty;
+  return readShopRows<CatalogRow>(
+    db,
+    (reader, shopId) => reader.$queryRaw`
+      SELECT
+        variant."shopifyGid" AS "variantGid",
+        variant."shopifyProductGid" AS "productGid",
+        product."title" AS "productTitle",
+        variant."title" AS "variantTitle",
+        variant."displayName",
+        variant."sku",
+        variant."barcode",
+        product."vendor",
+        product."productType",
+        product."status"::text AS "productStatus",
+        variant."priceAmount",
+        variant."currencyCode" AS "priceCurrencyCode",
+        variant."shopifyCreatedAt",
+        variant."shopifyUpdatedAt",
+        item."shopifyGid" AS "inventoryItemGid",
+        item."tracked",
+        item."unitCostAmount" AS "unitCost",
+        item."unitCostCurrencyCode",
+        item."unitCostAccess"::text AS "unitCostAccess",
+        product."featuredMediaUrl" AS "imageUrl"
+      FROM "ShopifyVariantFact" variant
+      JOIN "ShopifyProductFact" product
+        ON product."shopId" = variant."shopId"
+       AND product."shopifyGid" = variant."shopifyProductGid"
+       AND product."existenceState" = 'LIVE'
+      LEFT JOIN "ShopifyInventoryItemFact" item
+        ON item."shopId" = variant."shopId"
+       AND item."shopifyVariantGid" = variant."shopifyGid"
+       AND item."existenceState" = 'LIVE'
+      WHERE variant."shopId" = ${shopId}
+        AND variant."existenceState" = 'LIVE'
+        AND variant."shopifyGid" > ${afterGid}
+        ${only}
+      ORDER BY variant."shopifyGid", item."shopifyGid"
+      LIMIT ${PAGE_SIZE}
+    `,
+  );
 }
 
 /**
- * LIVE variants with their product and inventory-item attributes. Pass
- * `variantGids` to restrict the lookup; omit it to load the whole catalog.
- * Variants whose product fact is not LIVE are omitted.
+ * LIVE variants with their product and inventory-item attributes, sorted by
+ * variant GID. Pass `variantGids` to restrict the lookup; omit it to load the
+ * whole catalog. Variants whose product fact is not LIVE are omitted.
  */
 export async function loadCatalogVariants(
   db: TenantDb,
   input: { timeZone: string; variantGids?: readonly string[] },
 ): Promise<CatalogVariant[]> {
-  const variants = await loadVariantRows(db, input.variantGids);
-  if (variants.length === 0) return [];
+  const wanted = input.variantGids ? [...new Set(input.variantGids)] : null;
+  if (wanted?.length === 0) return [];
 
-  const products = new Map<string, ProductRow>();
-  const productGids = [...new Set(variants.map((v) => v.shopifyProductGid))];
-  for (const batch of chunk(productGids, IN_LIST_SIZE)) {
-    const rows: ProductRow[] = await db.shopifyProductFact.findMany({
-      where: { existenceState: LIVE, shopifyGid: { in: batch } },
-      select: {
-        shopifyGid: true,
-        title: true,
-        vendor: true,
-        productType: true,
-        status: true,
-        featuredMediaUrl: true,
-      },
-    });
-    for (const row of rows) products.set(row.shopifyGid, row);
-  }
-
-  const items = new Map<string, InventoryItemRow>();
-  for (const batch of chunk(
-    variants.map((v) => v.shopifyGid),
-    IN_LIST_SIZE,
-  )) {
-    const rows: InventoryItemRow[] = await db.shopifyInventoryItemFact.findMany({
-      where: { existenceState: LIVE, shopifyVariantGid: { in: batch } },
-      select: {
-        shopifyGid: true,
-        shopifyVariantGid: true,
-        tracked: true,
-        unitCostAmount: true,
-        unitCostCurrencyCode: true,
-        unitCostAccess: true,
-      },
-    });
-    for (const row of rows) {
-      if (row.shopifyVariantGid) items.set(row.shopifyVariantGid, row);
+  const variants = new Map<string, CatalogVariant>();
+  let afterGid = "";
+  for (;;) {
+    const page = await readCatalogPage(db, afterGid, wanted);
+    for (const { shopifyCreatedAt, unitCost, ...row } of page) {
+      // Should the facts ever hold two live items for one variant, the first
+      // is taken, the same one every time.
+      if (variants.has(row.variantGid)) continue;
+      variants.set(row.variantGid, {
+        ...row,
+        createdLocalDate: shopifyCreatedAt
+          ? localDateOf(shopifyCreatedAt, input.timeZone)
+          : null,
+        unitCost: toDecimalOrNull(unitCost),
+      });
     }
+    if (page.length < PAGE_SIZE) break;
+    afterGid = page[page.length - 1].variantGid;
   }
-
-  const result: CatalogVariant[] = [];
-  for (const variant of variants) {
-    const product = products.get(variant.shopifyProductGid);
-    if (!product) continue;
-    const item = items.get(variant.shopifyGid);
-    result.push({
-      variantGid: variant.shopifyGid,
-      productGid: variant.shopifyProductGid,
-      productTitle: product.title,
-      variantTitle: variant.title,
-      displayName: variant.displayName,
-      sku: variant.sku,
-      barcode: variant.barcode,
-      vendor: product.vendor,
-      productType: product.productType,
-      productStatus: product.status,
-      priceAmount: variant.priceAmount,
-      priceCurrencyCode: variant.currencyCode,
-      createdLocalDate: variant.shopifyCreatedAt
-        ? localDateOf(variant.shopifyCreatedAt, input.timeZone)
-        : null,
-      inventoryItemGid: item?.shopifyGid ?? null,
-      tracked: item?.tracked ?? null,
-      unitCost: toDecimalOrNull(item?.unitCostAmount ?? null),
-      unitCostCurrencyCode: item?.unitCostCurrencyCode ?? null,
-      unitCostAccess: item?.unitCostAccess ?? null,
-      shopifyUpdatedAt: variant.shopifyUpdatedAt,
-      imageUrl: product.featuredMediaUrl,
-    });
-  }
-  result.sort((a, b) =>
+  return [...variants.values()].sort((a, b) =>
     a.variantGid < b.variantGid ? -1 : a.variantGid > b.variantGid ? 1 : 0,
   );
-  return result;
 }
 
 /**

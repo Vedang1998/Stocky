@@ -3,11 +3,14 @@
  * canonical PR5 catalog facts. Shopify is the authority for every quantity
  * here; a null means Shopify has not reported that quantity, never zero.
  */
+import { Prisma } from "@prisma/client";
 import type { TenantDb } from "../../tenant/tenant-db.server";
+import { sharedText } from "./shared-text";
+import { readShopRows } from "./tenant-read.server";
 
 const LIVE = "LIVE";
-const PAGE_SIZE = 2000;
-const IN_LIST_SIZE = 500;
+/** Levels per page; a Pro shop can have 750,000. */
+const LEVEL_PAGE_SIZE = 50_000;
 
 export type StockLocation = {
   locationGid: string;
@@ -22,43 +25,16 @@ export type StockLevel = {
   onHand: number | null;
   committed: number | null;
   incoming: number | null;
-  /** When Shopify last changed the level. */
-  shopifyUpdatedAt: Date | null;
 };
 
-type LevelRow = {
-  id: string;
+/** What one inventory item has on hand across every location. */
+export type StockTotal = {
   inventoryItemGid: string;
-  locationGid: string;
-  availableQuantity: number | null;
-  onHandQuantity: number | null;
-  committedQuantity: number | null;
-  incomingQuantity: number | null;
+  /** Null when Shopify has not reported a quantity at any location. */
+  onHand: number | null;
+  /** When Shopify last changed one of the item's levels. */
   shopifyUpdatedAt: Date | null;
 };
-
-const LEVEL_SELECT = {
-  id: true,
-  inventoryItemGid: true,
-  locationGid: true,
-  availableQuantity: true,
-  onHandQuantity: true,
-  committedQuantity: true,
-  incomingQuantity: true,
-  shopifyUpdatedAt: true,
-} as const;
-
-function toLevel(row: LevelRow): StockLevel {
-  return {
-    inventoryItemGid: row.inventoryItemGid,
-    locationGid: row.locationGid,
-    available: row.availableQuantity,
-    onHand: row.onHandQuantity,
-    committed: row.committedQuantity,
-    incoming: row.incomingQuantity,
-    shopifyUpdatedAt: row.shopifyUpdatedAt,
-  };
-}
 
 /** Every LIVE location, active or not, sorted by name. */
 export async function loadStockLocations(
@@ -82,50 +58,56 @@ export async function loadStockLocations(
     );
 }
 
-/**
- * LIVE, active inventory levels. Pass `inventoryItemGids` to restrict the
- * lookup, or `locationGid` to read one location; omit both for every level.
- */
+/** The shop's LIVE, active inventory levels, of `inventoryItemGids` when given. */
 export async function loadStockLevels(
   db: TenantDb,
-  input: { inventoryItemGids?: readonly string[]; locationGid?: string } = {},
+  input: { inventoryItemGids?: readonly string[] } = {},
 ): Promise<StockLevel[]> {
-  const base = {
-    existenceState: LIVE,
-    isActive: true,
-    ...(input.locationGid ? { locationGid: input.locationGid } : {}),
-  };
-
-  if (input.inventoryItemGids) {
-    const levels: StockLevel[] = [];
-    const unique = [...new Set(input.inventoryItemGids)];
-    for (let i = 0; i < unique.length; i += IN_LIST_SIZE) {
-      const rows: LevelRow[] = await db.shopifyInventoryLevelFact.findMany({
-        where: {
-          ...base,
-          inventoryItemGid: { in: unique.slice(i, i + IN_LIST_SIZE) },
-        },
-        select: LEVEL_SELECT,
-      });
-      levels.push(...rows.map(toLevel));
-    }
-    return levels;
-  }
-
+  const wanted = input.inventoryItemGids
+    ? [...new Set(input.inventoryItemGids)]
+    : null;
+  if (wanted?.length === 0) return [];
+  const only = wanted
+    ? Prisma.sql`AND "inventoryItemGid" = ANY(${wanted}::text[])`
+    : Prisma.empty;
   const levels: StockLevel[] = [];
-  let afterId: string | null = null;
+  const shared = sharedText();
+  let afterId = "";
   for (;;) {
-    const page: LevelRow[] = await db.shopifyInventoryLevelFact.findMany({
-      where: { ...base, ...(afterId ? { id: { gt: afterId } } : {}) },
-      select: LEVEL_SELECT,
-      orderBy: { id: "asc" },
-      take: PAGE_SIZE,
-    });
-    levels.push(...page.map(toLevel));
-    if (page.length < PAGE_SIZE) break;
+    const page = await readShopRows<StockLevel & { id: string }>(
+      db,
+      (reader, shopId) => reader.$queryRaw`
+        SELECT
+          "id",
+          "inventoryItemGid",
+          "locationGid",
+          "availableQuantity" AS "available",
+          "onHandQuantity" AS "onHand",
+          "committedQuantity" AS "committed",
+          "incomingQuantity" AS "incoming"
+        FROM "ShopifyInventoryLevelFact"
+        WHERE "shopId" = ${shopId}
+          AND "existenceState" = 'LIVE'
+          AND "isActive"
+          AND "id" > ${afterId}
+          ${only}
+        ORDER BY "id"
+        LIMIT ${LEVEL_PAGE_SIZE}
+      `,
+    );
+    for (const row of page) {
+      levels.push({
+        inventoryItemGid: shared(row.inventoryItemGid),
+        locationGid: shared(row.locationGid),
+        available: row.available,
+        onHand: row.onHand,
+        committed: row.committed,
+        incoming: row.incoming,
+      });
+    }
+    if (page.length < LEVEL_PAGE_SIZE) return levels;
     afterId = page[page.length - 1].id;
   }
-  return levels;
 }
 
 /**
@@ -141,29 +123,34 @@ export function addQuantity(
 }
 
 /**
- * Orders Shopify no longer reports. Their line facts stay LIVE, so anything
- * read from lines alone has to leave them out. Shopify only lets a merchant
- * delete cancelled, archived or test orders, which keeps this list short.
+ * Units on hand per inventory item, over its LIVE, active levels. Added up in
+ * the database: a report by variant never needs the levels themselves.
  */
-async function loadAbsentOrderGids(db: TenantDb): Promise<string[]> {
-  const gids: string[] = [];
-  let afterId: string | null = null;
-  for (;;) {
-    const page: Array<{ id: string; shopifyGid: string }> =
-      await db.shopifyOrderFact.findMany({
-        where: {
-          existenceState: { not: LIVE },
-          ...(afterId ? { id: { gt: afterId } } : {}),
-        },
-        select: { id: true, shopifyGid: true },
-        orderBy: { id: "asc" },
-        take: PAGE_SIZE,
-      });
-    for (const row of page) gids.push(row.shopifyGid);
-    if (page.length < PAGE_SIZE) break;
-    afterId = page[page.length - 1].id;
-  }
-  return gids;
+export async function loadStockTotals(db: TenantDb): Promise<StockTotal[]> {
+  return readShopRows<StockTotal>(
+    db,
+    (reader, shopId) => reader.$queryRaw`
+      SELECT
+        "inventoryItemGid",
+        sum("onHandQuantity")::float8 AS "onHand",
+        max("shopifyUpdatedAt") AS "shopifyUpdatedAt"
+      FROM "ShopifyInventoryLevelFact"
+      WHERE "shopId" = ${shopId}
+        AND "existenceState" = 'LIVE'
+        AND "isActive"
+      GROUP BY "inventoryItemGid"
+    `,
+  );
+}
+
+/** When Shopify last changed one of the shop's LIVE, active levels. */
+export async function loadStockChangedAt(db: TenantDb): Promise<Date | null> {
+  const latest: { _max: { shopifyUpdatedAt: Date | null } } =
+    await db.shopifyInventoryLevelFact.aggregate({
+      where: { existenceState: LIVE, isActive: true },
+      _max: { shopifyUpdatedAt: true },
+    });
+  return latest._max.shopifyUpdatedAt;
 }
 
 /**
@@ -171,40 +158,41 @@ async function loadAbsentOrderGids(db: TenantDb): Promise<string[]> {
  * excluded. Refunds and edits do not move it: it answers "when was this last
  * ordered", not "when did it last have net sales". Variants never ordered are
  * absent.
+ *
+ * An order Shopify no longer reports keeps its LIVE lines, so it is left out
+ * by the order itself.
  */
 export async function loadLastOrderedAt(
   db: TenantDb,
   variantGids: readonly string[],
 ): Promise<Map<string, Date>> {
-  const lastOrdered = new Map<string, Date>();
-  const unique = [...new Set(variantGids)];
-  if (unique.length === 0) return lastOrdered;
-  const absentOrderGids = await loadAbsentOrderGids(db);
-
-  for (let i = 0; i < unique.length; i += IN_LIST_SIZE) {
-    const groups: Array<{
-      variantGidAtSale: string | null;
-      _max: { orderProcessedAt: Date | null };
-    }> = await db.shopifyOrderLineFact.groupBy({
-      by: ["variantGidAtSale"],
-      where: {
-        existenceState: LIVE,
-        orderTest: false,
-        orderCancelledAt: null,
-        isGiftCard: false,
-        orderProcessedAt: { not: null },
-        variantGidAtSale: { in: unique.slice(i, i + IN_LIST_SIZE) },
-        ...(absentOrderGids.length > 0
-          ? { shopifyOrderGid: { notIn: absentOrderGids } }
-          : {}),
-      },
-      _max: { orderProcessedAt: true },
-    });
-    for (const group of groups) {
-      if (group.variantGidAtSale && group._max.orderProcessedAt) {
-        lastOrdered.set(group.variantGidAtSale, group._max.orderProcessedAt);
-      }
-    }
-  }
-  return lastOrdered;
+  if (variantGids.length === 0) return new Map();
+  const wanted = [...new Set(variantGids)];
+  const rows = await readShopRows<{ variantGid: string; orderedAt: Date }>(
+    db,
+    (reader, shopId) => reader.$queryRaw`
+      WITH absent AS MATERIALIZED (
+        SELECT "shopifyGid"
+        FROM "ShopifyOrderFact"
+        WHERE "shopId" = ${shopId}
+          AND "existenceState" <> 'LIVE'
+      )
+      SELECT
+        line."variantGidAtSale" AS "variantGid",
+        max(line."orderProcessedAt") AS "orderedAt"
+      FROM "ShopifyOrderLineFact" line
+      WHERE line."shopId" = ${shopId}
+        AND line."existenceState" = 'LIVE'
+        AND NOT line."orderTest"
+        AND line."orderCancelledAt" IS NULL
+        AND NOT line."isGiftCard"
+        AND line."orderProcessedAt" IS NOT NULL
+        AND line."variantGidAtSale" = ANY(${wanted}::text[])
+        AND NOT EXISTS (
+          SELECT 1 FROM absent WHERE absent."shopifyGid" = line."shopifyOrderGid"
+        )
+      GROUP BY line."variantGidAtSale"
+    `,
+  );
+  return new Map(rows.map((row) => [row.variantGid, row.orderedAt]));
 }

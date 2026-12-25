@@ -434,6 +434,18 @@ describe("buildStatisticsReport", () => {
     });
   });
 
+  it("takes the later of two best days, whichever way the table is sorted", () => {
+    const event = (order: number, localDate: string) =>
+      unitEvent({ variant: 1, order, localDate, units: 2 });
+    const data = buildStatisticsReport(
+      salesInput(
+        salesHistory({ events: [event(1, "2026-11-01"), event(2, "2026-11-02")] }),
+        [],
+      ),
+    );
+    expect(tiles(data)).toMatchObject({ "Best day": "2026-11-02" });
+  });
+
   it("shows dashes rather than dividing by zero on an empty range", () => {
     const data = buildStatisticsReport(
       salesInput(salesHistory({ events: [] }), []),
