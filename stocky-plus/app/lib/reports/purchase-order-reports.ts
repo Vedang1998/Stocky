@@ -12,15 +12,13 @@ import type {
   PurchaseOrderLineFact,
 } from "../analytics/purchase-orders.server";
 import { localDateOf, type LocalDate } from "../analytics/shop-calendar";
-import { STATUS_LABELS } from "../purchasing/status";
+import { isIncoming, STATUS_LABELS } from "../purchasing/status";
 import { toShopCurrency } from "../purchasing/totals";
 import { countOf, formatCell } from "./present";
 import { IDENTITY_SEARCH_KEYS, identityColumns } from "./sales-reports";
 import type { ReportData, ReportNotice } from "./types";
 import type { VariantDirectory, VariantInfo } from "./variant-directory";
 
-/** Orders that are still waiting on a delivery. */
-const INCOMING = new Set(["SENT", "ORDERED", "PARTIAL"]);
 /** Orders that are not commitments: nothing is owed on them. */
 const NOT_COMMITTED = new Set(["DRAFT", "CANCELLED"]);
 
@@ -57,13 +55,21 @@ function inShopCurrency(
   );
 }
 
+/** Units still to come: none on an order nobody is waiting for any more. */
+function outstanding(
+  order: Pick<PurchaseOrderFact, "status">,
+  remaining: number,
+): number {
+  return isIncoming(order.status) ? remaining : 0;
+}
+
 export function isOverdue(
   order: Pick<PurchaseOrderFact, "status" | "archived" | "expectedOn">,
   today: LocalDate,
 ): boolean {
   return (
     !order.archived &&
-    INCOMING.has(order.status) &&
+    isIncoming(order.status) &&
     order.expectedOn !== null &&
     order.expectedOn.toISOString().slice(0, 10) < today
   );
@@ -98,6 +104,9 @@ const SHARED_METHOD_NOTES = [
   "Drafts and cancelled orders are listed but are not counted in the value ordered.",
 ];
 
+const OUTSTANDING_DEFINITION =
+  "Units ordered, less cancelled, less received. Zero on a draft and on a closed or cancelled order.";
+
 const OVERDUE_DEFINITION =
   "Yes for an order that is sent, ordered or partly received, not archived, and expected before today.";
 
@@ -110,6 +119,7 @@ export type PurchaseOrderRow = {
   expectedDate: LocalDate | null;
   overdue: boolean;
   receivedDate: LocalDate | null;
+  outstanding: number;
   /** Null when the order cannot be converted to the shop currency. */
   merchandise: Decimal | null;
   total: Decimal | null;
@@ -127,6 +137,7 @@ export function buildPurchaseOrdersReport(
     receivedDate: order.fullyReceivedAt
       ? localDateOf(order.fullyReceivedAt, input.timeZone)
       : null,
+    outstanding: outstanding(order, order.remainingUnits),
     merchandise: inShopCurrency(
       order.merchandiseAmount,
       order,
@@ -192,8 +203,8 @@ export function buildPurchaseOrdersReport(
         key: "remaining",
         label: "Units outstanding",
         kind: "integer",
-        definition: "Units ordered, less cancelled, less received.",
-        value: (r) => r.order.remainingUnits,
+        definition: OUTSTANDING_DEFINITION,
+        value: (r) => r.outstanding,
       },
       {
         key: "merchandise",
@@ -243,8 +254,8 @@ export function buildPurchaseOrdersReport(
           label: "Units outstanding",
           value: count(
             sumOf(
-              committed.filter((r) => !r.order.archived),
-              (r) => r.order.remainingUnits,
+              shown.filter((r) => !r.order.archived),
+              (r) => r.outstanding,
             ),
           ),
         },
@@ -266,7 +277,7 @@ export function buildPurchaseOrdersReport(
     dataAsOf: "live",
     methodNotes: [
       ...SHARED_METHOD_NOTES,
-      "Units outstanding count orders that are not archived and not cancelled. Cancelled quantities are never outstanding.",
+      "Units outstanding count orders that are sent, ordered or partly received and not archived. Cancelled quantities are never outstanding.",
     ],
   };
 }
@@ -281,6 +292,7 @@ export type PurchaseOrderItemRow = {
   createdDate: LocalDate;
   expectedDate: LocalDate | null;
   overdue: boolean;
+  outstanding: number;
   unitCost: Decimal | null;
   landedUnitCost: Decimal | null;
   netAmount: Decimal | null;
@@ -321,6 +333,7 @@ export function buildPurchaseOrderItemsReport(
       createdDate: localDateOf(order.createdAt, input.timeZone),
       expectedDate: expectedDate(order),
       overdue: isOverdue(order, input.today),
+      outstanding: outstanding(order, line.remainingQty),
       unitCost: inShopCurrency(line.unitCost, order, input.currencyCode),
       landedUnitCost: inShopCurrency(
         line.landedUnitCost,
@@ -389,8 +402,8 @@ export function buildPurchaseOrderItemsReport(
         key: "remaining",
         label: "Outstanding",
         kind: "integer",
-        definition: "Units ordered, less cancelled, less received.",
-        value: (r) => r.line.remainingQty,
+        definition: OUTSTANDING_DEFINITION,
+        value: (r) => r.outstanding,
       },
       {
         key: "unitCost",
@@ -455,8 +468,8 @@ export function buildPurchaseOrderItemsReport(
           label: "Units outstanding",
           value: count(
             sumOf(
-              committed.filter((r) => !r.order.archived),
-              (r) => r.line.remainingQty,
+              shown.filter((r) => !r.order.archived),
+              (r) => r.outstanding,
             ),
           ),
         },
