@@ -162,18 +162,6 @@ export async function persistOrderFactsCoverageHealth(input: {
   void prisma;
 }
 
-/**
- * Failures that end a run's export. Reading it again gives the same answer, so
- * the job's next attempt asks Shopify for a new one. After any other failure
- * the next attempt continues the run where it stopped.
- */
-const EXPORT_LOST_CODES: ReadonlySet<string> = new Set([
-  "ORDER_FACTS_BULK_FAILED",
-  "ORDER_FACTS_BULK_PARTIAL_URL",
-  "ORDER_FACTS_JSONL_EMPTY_NONEMPTY",
-  "order_facts_bulk_poll_missing",
-]);
-
 export async function createOrderFactsSyncRun(input: {
   shopId: string;
   source: string;
@@ -193,8 +181,7 @@ export async function createOrderFactsSyncRun(input: {
     latest &&
     (latest.status === "PENDING" ||
       latest.status === "RUNNING" ||
-      (latest.status === "PARTIAL_FAILURE" &&
-        !EXPORT_LOST_CODES.has(latest.errorCode ?? "")))
+      latest.status === "PARTIAL_FAILURE")
   ) {
     return latest;
   }

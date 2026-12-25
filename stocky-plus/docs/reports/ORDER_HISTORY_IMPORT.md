@@ -12,8 +12,6 @@ worksheet's sales period can be, and it holds two of every season.
    store can work with ProPo as soon as this is in. It waits for Shopify's
    export as long as that keeps growing, without using up its attempts, and
    gives up after about an hour without growth.
-   When Shopify reports the export as failed, or no longer knows it, the job's
-   next attempt asks for a new one.
 2. **Older orders behind it.** The worker's ten-minute pass over the shops
    (`STOCKY_ORDER_RECONCILE_CHECK_INTERVAL_MS`) then creates one
    `order-facts-history` job per shop. It reads back from the recent orders,
