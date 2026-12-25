@@ -1135,6 +1135,27 @@ describe("supplier pages", () => {
       expect(blue).toMatchObject({ vendorSku: "OLD", moq: 5, packSize: 10, leadTimeDaysOverride: 7, orderUnit: "box" });
     });
 
+    it.each([
+      ["SKU,Cost\nW-BLUE,3,50\n", "Row 2: there are more values than headings."],
+      ["SKU,Currency,Cost\nW-BLUE,EUR,3.50\n", "Row 2: the cost is in EUR, but USD is used here."],
+      ["SKU,Supplier SKU\nW-BLUE,#N/A\n", "Row 2: #N/A is a number or formula"],
+      ["SKU,Supplier SKU\nW-BLUE,1.23457E+11\n", "Row 2: 1.23457E+11 is a number or formula"],
+    ])("adds nothing when a spreadsheet spoiled the file: %j", async (csv, problem) => {
+      const id = await supplier();
+      expect(failed(await importCatalog(id, csv)).error).toContain(problem);
+      expect(await mappings(id)).toEqual([]);
+    });
+
+    it("says that a price column under another name was not read, but not a retail price", async () => {
+      const id = await supplier();
+      const unread = succeeded(await importCatalog(id, "SKU,Retail price,Wholesale price\nW-BLUE,9,4\n"));
+      expect(unread.notice).toBe(
+        'Catalog imported: 1 product added, 0 products updated. No Cost column was found, so "Wholesale price" was not read. Name it Cost to import it.',
+      );
+      const read = succeeded(await importCatalog(id, "SKU,Retail price,Currency,Cost\nW-BLUE,9,usd,4\n"));
+      expect(read.notice).toBe("Catalog imported: 0 products added, 1 product updated.");
+    });
+
     it("moves the preferred mark from another supplier", async () => {
       const other = await supplier("Other Supply");
       await saveSupplierProduct(dbA, BUYER, other, {
