@@ -1138,9 +1138,19 @@ export function variantAttributesEqual(
   attrs: VariantAttributes,
 ): boolean {
   return (
+    (stored.displayName ?? null) === attrs.displayName &&
+    variantOwnAttributesEqual(stored, attrs)
+  );
+}
+
+/** All but the display name, which holds the product's title. */
+export function variantOwnAttributesEqual(
+  stored: FactSnapshot,
+  attrs: VariantAttributes,
+): boolean {
+  return (
     (stored.shopifyProductGid ?? null) === attrs.shopifyProductGid &&
     stored.title === attrs.title &&
-    (stored.displayName ?? null) === attrs.displayName &&
     selectedOptionsSemanticallyEqual(
       stored.selectedOptions,
       attrs.selectedOptions,
