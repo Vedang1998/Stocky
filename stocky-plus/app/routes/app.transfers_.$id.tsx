@@ -1213,7 +1213,7 @@ export default function TransferDetail() {
                 <s-table-header format="numeric">Received</s-table-header>
                 <s-table-header>Counted in</s-table-header>
                 <s-table-header>Rejected</s-table-header>
-                <s-table-header format="numeric" listSlot="secondary">
+                <s-table-header format="numeric">
                   Still to come
                 </s-table-header>
               </s-table-header-row>
@@ -1313,7 +1313,7 @@ export default function TransferDetail() {
               <s-table-header-row>
                 <s-table-header listSlot="primary">Item</s-table-header>
                 <s-table-header>SKU</s-table-header>
-                <s-table-header format="numeric" listSlot="secondary">
+                <s-table-header format="numeric">
                   Requested
                 </s-table-header>
               </s-table-header-row>
@@ -1335,7 +1335,7 @@ export default function TransferDetail() {
                 <s-table-header listSlot="primary">Item</s-table-header>
                 <s-table-header>SKU</s-table-header>
                 <s-table-header format="numeric">Shipped</s-table-header>
-                <s-table-header format="numeric" listSlot="secondary">
+                <s-table-header format="numeric">
                   Received
                 </s-table-header>
                 <s-table-header>Rejected</s-table-header>
