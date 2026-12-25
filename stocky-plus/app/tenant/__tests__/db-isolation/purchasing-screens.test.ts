@@ -2835,7 +2835,7 @@ describe("purchase-order pages", () => {
       );
       const rows = (await csv.text()).split("\r\n");
       expect(rows[0]).toBe(
-        "PO number,Product,Variant ID,SKU,Supplier SKU,Barcode,Ordered,Cancelled,Received,Still expected,Currency,Unit cost,Discount %,Tax %,Net amount,Tax amount,Landed unit cost,Retail price,Note",
+        "PO number,Product,Variant ID,SKU,Supplier SKU,Barcode,Ordered,Cancelled,Received,Still expected,Not delivered,Currency,Unit cost,Discount %,Tax %,Net amount,Tax amount,Landed unit cost,Retail price,Note",
       );
       expect(rows[1]).toMatch(
         new RegExp(
@@ -3038,7 +3038,7 @@ describe("purchase-order pages", () => {
       );
       expect(rows).toHaveLength(2);
       expect(rows[1]).toMatch(
-        /^PO-1001,Ordered,No,Acme Supply,Warehouse,,No,10,0,10,USD,25\.00,/,
+        /^PO-1001,Ordered,No,Acme Supply,Warehouse,,No,10,0,10,0,USD,25\.00,/,
       );
       expect(otherShop.trimEnd().split("\r\n")).toHaveLength(1);
     });

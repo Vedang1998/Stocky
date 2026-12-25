@@ -3,6 +3,7 @@ import {
   FormReader,
   formatCalendarDate,
   parseCalendarDate,
+  minuteInTimeZone,
   todayInTimeZone,
 } from "./form-input";
 
@@ -232,5 +233,23 @@ describe("calendar helpers", () => {
   it("does not guess when the time zone is missing or invalid", () => {
     expect(todayInTimeZone(null)).toBeNull();
     expect(todayInTimeZone("Mars/Olympus")).toBeNull();
+  });
+});
+
+describe("minuteInTimeZone", () => {
+  it("gives the store's own day and minute", () => {
+    const instant = new Date("2026-12-25T05:03:55Z");
+    expect(minuteInTimeZone("America/New_York", instant)).toBe(
+      "2026-12-25 00:03",
+    );
+    expect(minuteInTimeZone("Pacific/Auckland", instant)).toBe(
+      "2026-12-25 18:03",
+    );
+  });
+
+  it("does not guess when the time zone is missing or invalid", () => {
+    const instant = new Date("2026-12-25T05:03:55Z");
+    expect(minuteInTimeZone(null, instant)).toBeNull();
+    expect(minuteInTimeZone("Mars/Olympus", instant)).toBeNull();
   });
 });

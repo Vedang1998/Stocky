@@ -26,7 +26,12 @@ import {
 import { paperSizeForCountry, type PaperSize } from "../../lib/pdf/paper-size";
 import { toFixed, UNIT_COST_SCALE } from "../../lib/purchasing/decimal";
 import { formatDay } from "../../lib/purchasing/display";
-import { STATUS_LABELS } from "../../lib/purchasing/status";
+import { minuteInTimeZone } from "../../lib/purchasing/form-input";
+import { isEnded } from "../../lib/purchasing/order-page";
+import {
+  STATUS_LABELS,
+  type PurchaseOrderStatus,
+} from "../../lib/purchasing/status";
 import {
   CHARGE_KIND_LABELS,
   signedChargeAmount,
@@ -49,6 +54,18 @@ function paperSize(order: PurchaseOrderView): PaperSize {
 /** Units the supplier is asked to ship: ordered less cancelled. */
 function orderedUnits(line: PurchaseOrderLineView): number {
   return Math.max(0, line.orderedQty - line.cancelledQty);
+}
+
+function count(units: number): string {
+  return units.toLocaleString("en-US");
+}
+
+/** The units left as the columns "Still expected" and "Not delivered". */
+function unitsLeft(
+  status: PurchaseOrderStatus,
+  units: number,
+): [expected: number, notDelivered: number] {
+  return isEnded(status) ? [0, units] : [units, 0];
 }
 
 function isZero(amount: string): boolean {
@@ -226,7 +243,7 @@ export function purchaseOrderDocument(
               : null,
             line.note ? h(Text, { style: PDF_STYLES.detail }, line.note) : null,
           ),
-          h(Text, { style: columns.qty }, String(orderedUnits(line))),
+          h(Text, { style: columns.qty }, count(orderedUnits(line))),
           h(Text, { style: columns.cost }, unitCost(line.unitCost)),
           h(
             Text,
@@ -243,7 +260,7 @@ export function purchaseOrderDocument(
             View,
             { style: PDF_STYLES.totals, wrap: false },
             totalRow(
-              `Subtotal (${order.totals.units} ${order.totals.units === 1 ? "unit" : "units"})`,
+              `Subtotal (${count(order.totals.units)} ${order.totals.units === 1 ? "unit" : "units"})`,
               order.totals.merchandiseAmount,
             ),
             isZero(order.totals.taxAmount)
@@ -316,12 +333,13 @@ export function receivingSheetDocument(
       : shopCurrency
         ? formatMoney(amount, shopCurrency)
         : formatDecimal(amount, { maximumFractionDigits: 2 });
+  const ended = isEnded(order.status);
   const columns = {
     product: { width: "34%" },
     barcode: { width: "20%" },
     ordered: { width: "9%", ...PDF_STYLES.number },
     received: { width: "9%", ...PDF_STYLES.number },
-    expected: { width: "9%", ...PDF_STYLES.number },
+    expected: { width: ended ? "18%" : "9%", ...PDF_STYLES.number },
     retail: { width: "10%", ...PDF_STYLES.number },
     counted: { width: "9%", alignItems: "flex-end" as const },
   };
@@ -338,7 +356,7 @@ export function receivingSheetDocument(
         { style: PDF_STYLES.subtitle },
         present(
           STATUS_LABELS[order.status],
-          `${order.totals.remainingUnits} of ${order.totals.units} units still expected`,
+          `${count(order.totals.remainingUnits)} of ${count(order.totals.units)} units ${ended ? "not delivered" : "still expected"}`,
           partRange(shown, "Lines"),
         ),
       ),
@@ -365,13 +383,19 @@ export function receivingSheetDocument(
         h(Text, { style: columns.barcode }, "Barcode / SKU"),
         h(Text, { style: columns.ordered }, "Ordered"),
         h(Text, { style: columns.received }, "Received"),
-        h(Text, { style: columns.expected }, "Expected"),
-        h(Text, { style: columns.retail }, "Retail"),
         h(
           Text,
-          { style: { ...columns.counted, textAlign: "right" as const } },
-          "Counted",
+          { style: columns.expected },
+          ended ? "Not delivered" : "Expected",
         ),
+        h(Text, { style: columns.retail }, "Retail"),
+        ended
+          ? null
+          : h(
+              Text,
+              { style: { ...columns.counted, textAlign: "right" as const } },
+              "Counted",
+            ),
       ),
       ...shown.lines.map((line) =>
         h(
@@ -397,22 +421,24 @@ export function receivingSheetDocument(
               ? h(Text, { style: PDF_STYLES.detail }, `SKU ${line.sku}`)
               : null,
           ),
-          h(Text, { style: columns.ordered }, String(orderedUnits(line))),
-          h(Text, { style: columns.received }, String(line.receivedQty)),
-          h(Text, { style: columns.expected }, String(line.remainingQty)),
+          h(Text, { style: columns.ordered }, count(orderedUnits(line))),
+          h(Text, { style: columns.received }, count(line.receivedQty)),
+          h(Text, { style: columns.expected }, count(line.remainingQty)),
           h(Text, { style: columns.retail }, retail(line.retailPrice)),
-          h(
-            View,
-            { style: columns.counted },
-            h(View, {
-              style: {
-                width: 34,
-                height: 14,
-                borderWidth: 0.75,
-                borderColor: "#111",
-              },
-            }),
-          ),
+          ended
+            ? null
+            : h(
+                View,
+                { style: columns.counted },
+                h(View, {
+                  style: {
+                    width: 34,
+                    height: 14,
+                    borderWidth: 0.75,
+                    borderColor: "#111",
+                  },
+                }),
+              ),
         ),
       ),
       pageFooter(pdf, title),
@@ -445,6 +471,7 @@ const LINE_COLUMNS = [
   "Cancelled",
   "Received",
   "Still expected",
+  "Not delivered",
   "Currency",
   "Unit cost",
   "Discount %",
@@ -470,7 +497,7 @@ export function purchaseOrderLinesCsv(order: PurchaseOrderView): Response {
       line.orderedQty,
       line.cancelledQty,
       line.receivedQty,
-      line.remainingQty,
+      ...unitsLeft(order.status, line.remainingQty),
       order.currency,
       line.unitCost,
       line.discountPercentInput || "0",
@@ -499,6 +526,7 @@ const LIST_COLUMNS = [
   "Ordered units",
   "Received units",
   "Still expected",
+  "Not delivered",
   "Currency",
   "Total",
   "Updated",
@@ -508,6 +536,7 @@ export function purchaseOrderListCsv(
   list: PurchaseOrderExport,
   locationNames: ReadonlyMap<string, string>,
   filename: string,
+  timeZone: string | null,
 ): Response {
   const csv = toCsv(
     LIST_COLUMNS,
@@ -521,10 +550,10 @@ export function purchaseOrderListCsv(
       po.overdue ? "Yes" : "No",
       po.orderedUnits,
       po.receivedUnits,
-      po.remainingUnits,
+      ...unitsLeft(po.status, po.remainingUnits),
       po.currency,
       po.total,
-      po.updatedAt,
+      minuteInTimeZone(timeZone, new Date(po.updatedAt)) ?? po.updatedAt,
     ]),
   );
   return csvDownloadResponse(csv, filename);

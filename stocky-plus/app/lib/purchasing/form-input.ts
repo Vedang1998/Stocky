@@ -257,6 +257,25 @@ export function formatCalendarDate(value: Date | string | null | undefined): str
   return date.toISOString().slice(0, 10);
 }
 
+/**
+ * An instant on the merchant's clock as YYYY-MM-DD HH:MM, which a spreadsheet
+ * reads as a date; null when the time zone is unknown.
+ */
+export function minuteInTimeZone(
+  timeZone: string | null | undefined,
+  instant: Date,
+): string | null {
+  const day = todayInTimeZone(timeZone, instant);
+  if (!timeZone || !day) return null;
+  const time = new Intl.DateTimeFormat("en-GB", {
+    timeZone,
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).format(instant);
+  return `${day} ${time}`;
+}
+
 /** Today's calendar date in the merchant's IANA time zone, or null when unknown. */
 export function todayInTimeZone(
   timeZone: string | null | undefined,

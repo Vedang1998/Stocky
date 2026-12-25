@@ -24,6 +24,7 @@ describe("what creating purchase orders says", () => {
   it("names the draft that was created", () => {
     const html = render([order()]);
     expect(html).toContain("Draft purchase order PO-1001 created");
+    expect(html).toContain('<s-link href="/app/purchase-orders/po_1">PO-1001</s-link>');
     expect(html).not.toContain("cancelled or deleted");
   });
 

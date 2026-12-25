@@ -31,5 +31,6 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     list,
     new Map(locations.map((location) => [location.gid, location.name])),
     `purchase-orders-${view}-${date}${list.truncated ? "-newest" : ""}.csv`,
+    profile.ianaTimezone,
   );
 };

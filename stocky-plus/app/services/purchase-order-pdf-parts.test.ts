@@ -63,6 +63,8 @@ import { loader as receivingLoader } from "../routes/app.purchase-orders_.$id_.r
 import {
   purchaseOrderDocument,
   purchaseOrderFilename,
+  purchaseOrderLinesCsv,
+  purchaseOrderListCsv,
   purchaseOrderPdfParts,
   receivingSheetDocument,
   supplierEmailHref,
@@ -412,7 +414,7 @@ describe("Purchase order PDF in parts", () => {
     expect(names(text).at(-1)).toBe("Widget 600");
     expect(text).toEqual(
       expect.arrayContaining([
-        "Subtotal (6000 units)",
+        "Subtotal (6,000 units)",
         "Shipping",
         "$10.05",
         "Total (USD)",
@@ -449,7 +451,7 @@ describe("Purchase order PDF in parts", () => {
     expect(names(second)).toHaveLength(50);
     // Units still expected are for the whole order on every part.
     for (const text of [first, second]) {
-      expect(text.join("\n")).toContain("3000 of 3000 units still expected");
+      expect(text.join("\n")).toContain("3,000 of 3,000 units still expected");
       expect(text.join("\n")).not.toMatch(/\$2\.50|\$25\.00|15,010/);
     }
     expect(sheetText(order(manyLines(3))).join("\n")).not.toMatch(
@@ -589,6 +591,101 @@ describe("Purchase order papers follow the country of the location the order is 
         pageSize(receivingSheetDocument(reactPdf, long, "EUR", part)),
       ).toBe("A4");
     }
+  });
+});
+
+describe("What did not arrive on an order that is over", () => {
+  const short = (status: PurchaseOrderView["status"]) => {
+    const subject = order([
+      line({ orderedQty: 1_500, receivedQty: 200, remainingQty: 1_300 }),
+    ]);
+    return {
+      ...subject,
+      status,
+      totals: {
+        ...subject.totals,
+        units: 1_500,
+        receivedUnits: 200,
+        remainingUnits: 1_300,
+      },
+    };
+  };
+  const sheet = (status: PurchaseOrderView["status"]) =>
+    documentText(receivingSheetDocument(reactPdf, short(status), "USD"));
+  /** A row by its column names. */
+  const firstRow = async (response: Response) => {
+    const [names, values] = (await response.text())
+      .replace("\ufeff", "")
+      .split("\r\n")
+      .map((row) => row.split(","));
+    return Object.fromEntries(names.map((name, i) => [name, values[i]]));
+  };
+  const list = (status: PurchaseOrderView["status"]) =>
+    purchaseOrderListCsv(
+      {
+        view: "all",
+        items: [
+          {
+            id: ID,
+            poNumber: "PO-1001",
+            status,
+            archived: false,
+            supplierId: "supplier-1",
+            supplierName: "Acme Supply",
+            locationGid: "gid://shopify/Location/1",
+            currency: "USD",
+            total: "15010.05",
+            orderedUnits: 1_500,
+            receivedUnits: 200,
+            remainingUnits: 1_300,
+            expectedOn: null,
+            overdue: false,
+            updatedAt: "2026-12-25T00:43:55.000Z",
+          },
+        ],
+        truncated: false,
+      },
+      new Map(),
+      "orders.csv",
+      "America/New_York",
+    );
+
+  it.each(["CLOSED", "CANCELLED"] as const)(
+    "a receiving sheet of a %s order says so and has nothing to count in",
+    (status) => {
+      const text = sheet(status);
+      expect(text.join("\n")).toContain("1,300 of 1,500 units not delivered");
+      expect(text).toContain("Not delivered");
+      expect(text).not.toContain("Counted");
+    },
+  );
+
+  it("a receiving sheet of an order on its way is still for counting", () => {
+    const text = sheet("PARTIAL");
+    expect(text.join("\n")).toContain("1,300 of 1,500 units still expected");
+    expect(text).toContain("Expected");
+    expect(text).toContain("Counted");
+  });
+
+  it("the spreadsheets keep units that will not come apart from those that will", async () => {
+    for (const status of ["CLOSED", "CANCELLED"] as const) {
+      const left = { "Still expected": "0", "Not delivered": "1300" };
+      expect(await firstRow(purchaseOrderLinesCsv(short(status)))).toMatchObject(
+        left,
+      );
+      expect(await firstRow(list(status))).toMatchObject(left);
+    }
+    const left = { "Still expected": "1300", "Not delivered": "0" };
+    expect(
+      await firstRow(purchaseOrderLinesCsv(short("PARTIAL"))),
+    ).toMatchObject(left);
+    expect(await firstRow(list("PARTIAL"))).toMatchObject(left);
+  });
+
+  it("the list gives the last change in the store's time", async () => {
+    expect(await firstRow(list("ORDERED"))).toMatchObject({
+      Updated: "2026-12-24 19:43",
+    });
   });
 });
 
