@@ -71,6 +71,28 @@ describe("PR5-F2A bulkOperation(id:) contract", () => {
     expect(classified.partialDataUrlIsNotCanonicalSuccess).toBe(true);
   });
 
+  it.each([
+    ["nothing", "0", "0", true],
+    ["something", "4", "1", false],
+    ["an unknown number of objects", null, null, false],
+  ])(
+    "without a url, counts COMPLETED as success only when it found nothing: %s",
+    (_found, objectCount, rootObjectCount, eligible) => {
+      const classified = classifyBulkOperationSnapshot({
+        id: parseBulkOperationGid("gid://shopify/BulkOperation/3"),
+        status: "COMPLETED",
+        errorCode: null,
+        objectCount,
+        rootObjectCount,
+        url: null,
+        partialDataUrl: null,
+        createdAt: null,
+        completedAt: null,
+      });
+      expect(classified.canonicalSuccessEligible).toBe(eligible);
+    },
+  );
+
   it("classifies FAILED partialDataUrl as not canonical success", () => {
     const classified = classifyBulkOperationSnapshot({
       id: parseBulkOperationGid("gid://shopify/BulkOperation/2"),

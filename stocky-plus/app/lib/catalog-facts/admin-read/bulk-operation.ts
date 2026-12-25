@@ -58,13 +58,17 @@ export function consumeBulkOperationGid(
   return parseBulkOperationGid(contract.gid);
 }
 
+/** Shopify writes no file, and gives no url, when the query found nothing. */
+function foundNothing(snapshot: BulkOperationSnapshot): boolean {
+  return snapshot.objectCount === "0" && snapshot.rootObjectCount === "0";
+}
+
 export function classifyBulkOperationSnapshot(
   snapshot: BulkOperationSnapshot,
 ): BulkOperationReadClassification {
   const canonicalSuccessEligible =
     snapshot.status === "COMPLETED" &&
-    snapshot.url != null &&
-    snapshot.url !== "" &&
+    (Boolean(snapshot.url) || foundNothing(snapshot)) &&
     snapshot.partialDataUrl == null;
   return {
     snapshot,

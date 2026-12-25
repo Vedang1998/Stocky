@@ -395,7 +395,7 @@ describe("freshnessNote", () => {
 
   it("says so when nothing has been synced", () => {
     expect(freshnessNote(null, "America/New_York")).toBe(
-      "No Shopify data has been synced for this report yet.",
+      "No data has reached this report yet.",
     );
   });
 

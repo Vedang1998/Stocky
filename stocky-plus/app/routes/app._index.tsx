@@ -32,7 +32,10 @@ import {
 import { SetupGuide } from "../components/SetupGuide";
 import { AppTour, CLOSE_TOUR_INTENT, useAppTour } from "../components/AppTour";
 import { SyncAttentionBanner, SyncStatus } from "../components/SyncStatus";
-import { buildSyncStatusView } from "../lib/sync-status";
+import {
+  buildSyncStatusView,
+  catalogSyncFinished,
+} from "../lib/sync-status";
 import { useRevalidateWhile } from "../lib/use-revalidate-while";
 import { readOrderHistoryState } from "../lib/order-facts/sync/history-state";
 import { orderHistoryNote } from "../lib/order-history-note";
@@ -257,6 +260,10 @@ export default function Dashboard() {
   // A first sync takes from seconds to several minutes; follow it so the
   // status and the setup guide update on their own.
   useRevalidateWhile(syncStatus.inProgress, SYNC_REFRESH);
+  // Zero products after a finished sync is a store without products; during
+  // the first sync it only means they have not arrived.
+  const firstSync = syncStatus.inProgress && cachedVariants === 0;
+  const emptyStore = cachedVariants === 0 && catalogSyncFinished(syncStatus);
 
   return (
     <s-page heading="Home">
@@ -281,7 +288,13 @@ export default function Dashboard() {
       )}
       {appTour.open && <AppTour stops={tour.stops} onClose={appTour.close} />}
       {!setupGuide.complete && (
-        <SetupGuide guide={setupGuide} syncing={syncing} locked={!planActive} />
+        <SetupGuide
+          guide={setupGuide}
+          syncing={syncing}
+          inProgress={syncStatus.inProgress}
+          emptyStore={emptyStore}
+          locked={!planActive}
+        />
       )}
 
       <StockHealth
@@ -311,7 +324,7 @@ export default function Dashboard() {
               <s-paragraph>Open purchase orders</s-paragraph>
             </s-box>
             <s-box padding="base" borderWidth="base" borderRadius="base">
-              <s-heading>{cachedVariants}</s-heading>
+              <s-heading>{firstSync ? "Syncing…" : cachedVariants}</s-heading>
               <s-paragraph>Variants synced</s-paragraph>
             </s-box>
           </s-grid>
@@ -424,7 +437,7 @@ export default function Dashboard() {
                 {order.poNumber}
               </s-link>{" "}
               from {order.supplierName} arrived in full ({order.unitsReceived}{" "}
-              units).
+              {order.unitsReceived === 1 ? "unit" : "units"}).
             </s-paragraph>
           ))}
           {smallWins.receivedOrders.count >

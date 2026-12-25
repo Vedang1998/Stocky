@@ -41,7 +41,7 @@ import {
   startSuggestedTransfer,
 } from "../services/transfers/transfer-suggestions.server";
 
-const LEVELS_PATH = "/app/replenishment/levels";
+const REPLENISHMENT_PATH = "/app/replenishment/live";
 /** The draft form's word for "the list was shown for one source". */
 const ONE_SOURCE = "one";
 
@@ -229,7 +229,8 @@ export default function TransferSuggestions() {
               one location to take stock from, the list is everything that
               location can give. Minimums and shelf limits per location are set
               on the{" "}
-              <s-link href={LEVELS_PATH}>replenishment levels page</s-link>.
+              <s-link href={REPLENISHMENT_PATH}>Replenishment page</s-link>,
+              with Set levels.
             </s-paragraph>
             <Form method="get">
               <s-stack direction="inline" gap="base" alignItems="end">
@@ -279,9 +280,14 @@ export default function TransferSuggestions() {
                 <s-paragraph>
                   No item has a Minimum set for {read.destination.name}. Set one
                   on the{" "}
-                  <s-link href={LEVELS_PATH}>replenishment levels page</s-link>{" "}
-                  for each item this location should always hold, and the items
-                  that fall below it are listed here.
+                  <s-link
+                    href={`${REPLENISHMENT_PATH}?scope=${encodeURIComponent(read.destination.id)}`}
+                  >
+                    Replenishment page
+                  </s-link>{" "}
+                  for each item this location should always hold: run a forecast
+                  for it there, then use Set levels. The items that fall below
+                  it are listed here.
                 </s-paragraph>
               ) : read.suggestions.length === 0 ? (
                 <s-paragraph>
