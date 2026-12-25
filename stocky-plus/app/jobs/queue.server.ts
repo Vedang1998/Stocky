@@ -649,7 +649,7 @@ export function createCronWorker(
 }
 
 export function createOrderWorker(
-  processor: (job: Job, token?: string) => Promise<void>,
+  processor: (job: Job, token?: string) => Promise<FailedPass | void>,
 ) {
   return new Worker(ORDER_FACTS_CRON_QUEUE, processor, {
     connection: getConnection(),
