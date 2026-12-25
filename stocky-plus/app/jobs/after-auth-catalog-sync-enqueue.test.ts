@@ -172,6 +172,21 @@ describe("enqueueAfterAuthCatalogSync", () => {
     expect(keys[0]).toMatch(/^after-auth-catalog-sync:shop-a:\d+$/);
   });
 
+  it("uses a new idempotency key after a reinstall in the same minute (#496)", async () => {
+    await enqueueAfterAuthCatalogSync(authority("auth-1"));
+    findShop.mockResolvedValue({ reinstalledAt: new Date(NOW + 5_000) });
+    vi.setSystemTime(NOW + 6_000);
+    await enqueueAfterAuthCatalogSync(authority("auth-2"));
+    vi.setSystemTime(NOW + 7_000);
+    await enqueueAfterAuthCatalogSync(authority("auth-3"));
+
+    const [install, reinstall, again] = createDurableJob.mock.calls.map(
+      ([input]) => (input as { idempotencyKey: string }).idempotencyKey,
+    );
+    expect(reinstall).not.toBe(install);
+    expect(again).toBe(reinstall);
+  });
+
   it("uses a new idempotency key a minute later, so a later request is not taken for the same one", async () => {
     await enqueueAfterAuthCatalogSync(authority("auth-1"));
     vi.setSystemTime(NOW + 60_000);

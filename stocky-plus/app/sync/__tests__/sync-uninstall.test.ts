@@ -14,6 +14,10 @@ import { PrismaClient } from "@prisma/client";
 import { Session } from "@shopify/shopify-api";
 import { runAfterAuthTenantBootstrap } from "../../tenant/after-auth.server";
 import { ingestAuthenticatedWebhook } from "../intake.server";
+import {
+  enqueueAfterAuthCatalogSync,
+  enqueueOrderFactsSync,
+} from "../../jobs/queue.server";
 import { processUninstall } from "../uninstall.server";
 import { reactivateShopAfterVerifiedReinstall } from "../reinstall.server";
 import {
@@ -134,6 +138,55 @@ describe("test:sync-uninstall", () => {
   async function shopRow() {
     return prisma.shop.findUniqueOrThrow({ where: { myshopifyDomain: SHOP } });
   }
+
+  /** Signing in makes a settings row; the shop cannot be deleted while it is there. */
+  async function deleteSettings() {
+    await prisma.shopSettings.deleteMany({ where: { shop: SHOP } });
+  }
+
+  // Issue #496: the uninstall cancelled the first jobs, but their keys were
+  // still taken for that minute, so the reinstall got no sync and no import.
+  it("a reinstall in the same minute gets a product sync and an order import of its own", async () => {
+    const minuteStart = Math.floor(Date.now() / 60_000) * 60_000;
+    const clock = vi.spyOn(Date, "now").mockReturnValue(minuteStart);
+    try {
+      const install = async () => {
+        const { tenant } = await runAfterAuthTenantBootstrap(
+          new Session({
+            id: `offline_${SHOP}`,
+            shop: SHOP,
+            state: "state",
+            isOnline: false,
+            accessToken: "fixture-access-token",
+          }),
+        );
+        await enqueueAfterAuthCatalogSync(tenant);
+        await enqueueOrderFactsSync(tenant, "install");
+      };
+      for (const visit of [1, 2, 3]) {
+        await install();
+        // The hook runs again within the minute: no second pair of jobs.
+        await install();
+        const open = await prisma.durableJob.findMany({
+          where: { shop: { myshopifyDomain: SHOP }, state: { not: "CANCELLED" } },
+          select: { jobType: true },
+          orderBy: { jobType: "asc" },
+        });
+        expect(open.map((job) => job.jobType)).toEqual([
+          "catalog-sync",
+          "order-facts-sync",
+        ]);
+        await processUninstall({
+          verifiedShop: SHOP,
+          webhookId: `uninstall-same-minute-${visit}`,
+          apiVersion: "2026-07",
+        });
+      }
+    } finally {
+      clock.mockRestore();
+      await deleteSettings();
+    }
+  });
 
   // Attack round 8 (SEC-23): Shopify can deliver app/uninstalled late, or
   // again, after the merchant has installed the app again. Either used to
@@ -481,7 +534,7 @@ describe("test:sync-uninstall", () => {
           expect(late.ignored).toBe(true);
           expect((await shopRow()).processingEnabled).toBe(true);
         } finally {
-          await prisma.shopSettings.deleteMany({ where: { shop: SHOP } });
+          await deleteSettings();
         }
       });
 
