@@ -542,7 +542,7 @@ Shopify is not listed.
 - **Received** is the units in stock at the destination, blank until the first
   units are received.
 - **In transit** is, on a transfer that is in transit, the shipped quantity less
-  the units received, refused at the destination or put back at the source, and
+  the units received, rejected at the destination or put back at the source, and
   zero otherwise. Units counted in on a receipt that is not posted yet are still
   in transit.
 
