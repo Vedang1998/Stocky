@@ -481,6 +481,10 @@ export function AddSupplierProducts({
                   name="catalogFile"
                   accept=".csv,text/csv"
                   aria-label="Catalog file"
+                  aria-invalid={fieldErrors.catalogFile ? true : undefined}
+                  aria-describedby={
+                    fieldErrors.catalogFile ? "catalog-file-error" : undefined
+                  }
                   required
                 />
                 <s-button type="submit" variant="secondary">
@@ -488,7 +492,9 @@ export function AddSupplierProducts({
                 </s-button>
               </s-stack>
               {fieldErrors.catalogFile && (
-                <s-text tone="critical">{fieldErrors.catalogFile}</s-text>
+                <span id="catalog-file-error">
+                  <s-text tone="critical">{fieldErrors.catalogFile}</s-text>
+                </span>
               )}
             </s-stack>
           </Form>
