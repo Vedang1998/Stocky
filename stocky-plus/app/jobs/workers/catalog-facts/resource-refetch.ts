@@ -461,8 +461,8 @@ export function catalogRefetchRetryDelayMs(attemptNumber: number): number {
 /**
  * What Shopify returned was not stored: an older read of the same resource is
  * still in flight, a live resource got no fact because another read finished
- * while this one was running or the response was incomplete, or a deletion ran
- * into such a read. Nothing is recorded as applied, so the job runs again with
+ * while this one was running or the response was incomplete, a deletion ran
+ * into such a read, or the read took longer than its lease. Nothing is recorded as applied, so the job runs again with
  * a fresh read.
  */
 export class CatalogFactNotStoredError extends Error {
@@ -683,6 +683,7 @@ async function applyChunkWithReceipt(
                 // is a real second attempt and not an "already applied" no-op.
                 if (
                   row.outcome === "blocked" ||
+                  row.outcome === "lease_invalid" ||
                   (item.existenceKind === "LIVE_REFETCH"
                     ? row.factId == null
                     : row.outcome === "conflict" && row.factId != null)
@@ -901,6 +902,19 @@ async function refetchAndApply(
     return applied;
   };
 
+  /** Brings the lists and the sync health up to date with what was stored. */
+  const finish = async () => {
+    await clearNominations(db, stored);
+    await projectAppliedCanonicalFacts({
+      authority: input.authority,
+      canonicalIdentities: stored,
+    });
+    await refreshDiagnostics(
+      input.authority,
+      healthDomainForIdentity(identity),
+    );
+  };
+
   // A chunk is keyed by the variants in it: a retry may find others in the
   // product.
   const applyVariants = async (
@@ -957,10 +971,8 @@ async function refetchAndApply(
         async () => ({ unconfirmed: true as const }),
       ),
     );
-    await refreshDiagnostics(
-      input.authority,
-      healthDomainForIdentity(identity),
-    );
+    // Its variants may have been removed all the same.
+    await finish();
     return { applicationStatus: "tombstone_held" };
   }
 
@@ -1016,12 +1028,7 @@ async function refetchAndApply(
     });
   }
 
-  await clearNominations(db, stored);
-  await projectAppliedCanonicalFacts({
-    authority: input.authority,
-    canonicalIdentities: stored,
-  });
-  await refreshDiagnostics(input.authority, healthDomainForIdentity(identity));
+  await finish();
   return {
     applicationStatus,
     canonicalOutcome: applied.results[0]?.outcome,

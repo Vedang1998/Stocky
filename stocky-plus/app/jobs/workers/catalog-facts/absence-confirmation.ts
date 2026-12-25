@@ -1,6 +1,7 @@
 import type { TenantAuthority } from "../../../tenant/authority.server";
 import { createTenantDb } from "../../../tenant/tenant-db.server";
 import {
+  CanonicalAdminReadError,
   EXISTENCE_IDS_PER_READ,
   readExistence,
   type CatalogAdminReadClient,
@@ -49,6 +50,8 @@ export type SettleInput = {
   canonicalConcurrency: number;
   assertMayGoOn: () => Promise<void>;
   deadline: number;
+  /** As given to `nominateAbsenceCandidates` for this sync. */
+  breakerAbsoluteCount?: number;
 };
 
 /**
@@ -83,7 +86,7 @@ export async function settleExistence(
   const outOfTime = () => started && Date.now() >= input.deadline;
 
   if (featureFlags.pr5AbsenceTombstone()) {
-    await releaseHeldAbsences(input, db);
+    await unlessRefused(releaseHeldAbsences(input, db));
     for (const descriptor of descriptors) {
       let lastWitness = "";
       for await (const page of candidatePages(input, db, descriptor)) {
@@ -91,7 +94,11 @@ export async function settleExistence(
         started = true;
         const witness = await findWitness(input, db, page, lastWitness);
         lastWitness = witness?.key ?? "";
-        const outcome = witness && (await confirmPage(input, page, witness));
+        const removable = await withoutListedVariants(db, page);
+        const outcome =
+          witness &&
+          removable.identities.length > 0 &&
+          (await unlessRefused(confirmPage(input, removable, witness)));
         if (outcome === "access_withdrawn") {
           // It would be the same for every other page.
           await leaveForNextSync(input, db, descriptors);
@@ -115,6 +122,21 @@ export async function settleExistence(
     }
   }
   return { finished: true };
+}
+
+/**
+ * An answer that Shopify refuses, or that cannot be read, settles nothing: what
+ * it was about waits for the next sync. The same answer may come every time,
+ * and it must not keep the sync from reading the stock.
+ */
+async function unlessRefused<T>(read: Promise<T>): Promise<T | undefined> {
+  try {
+    return await read;
+  } catch (error) {
+    if (!(error instanceof CanonicalAdminReadError)) throw error;
+    console.warn("Deletions wait for the next sync:", error.message);
+    return undefined;
+  }
 }
 
 /** What this sync did not see and has not asked for yet. */
@@ -171,6 +193,33 @@ async function* candidatePages(
       }
     }
   }
+}
+
+/**
+ * The products of the page that ProPo lists no variant of any more. A variant
+ * whose own page settled nothing would otherwise be left without its product.
+ */
+async function withoutListedVariants(
+  db: TenantDb,
+  page: CandidatePage,
+): Promise<CandidatePage> {
+  if (page.descriptor.resourceKind !== "Product") return page;
+  const gidOf = (identity: CanonicalFactIdentity) =>
+    "shopifyGid" in identity ? identity.shopifyGid : "";
+  const listed: Array<{ shopifyProductGid: string }> =
+    await db.shopifyVariantFact.findMany({
+      where: {
+        shopifyProductGid: { in: page.identities.map(gidOf) },
+        existenceState: "LIVE",
+      },
+      distinct: ["shopifyProductGid"],
+      select: { shopifyProductGid: true },
+    });
+  const kept = new Set(listed.map((variant) => variant.shopifyProductGid));
+  return {
+    ...page,
+    identities: page.identities.filter((item) => !kept.has(gidOf(item))),
+  };
 }
 
 /** Removes what Shopify no longer has, unless its answers do not count. */
@@ -376,8 +425,8 @@ async function restore(
     [],
   );
   for (let confirmation = 1; confirmation <= 2; confirmation += 1) {
-    const observation = await reader.read(identity);
-    if ("unconfirmed" in observation) break;
+    const observation = await unlessRefused(reader.read(identity));
+    if (!observation || "unconfirmed" in observation) break;
     await applyCanonicalObservationBatches({
       authority: input.authority,
       observations: [observation],

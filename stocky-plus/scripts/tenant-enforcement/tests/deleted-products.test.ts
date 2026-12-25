@@ -34,6 +34,7 @@ const SWITCH = "FEATURE_PR5_ABSENCE_TOMBSTONE";
 
 const gid = (kind: string, id: number | string) =>
   `gid://shopify/${kind}/${id}`;
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const numberOf = (id: unknown) => Number(String(id).split("/").pop());
 
 type Answer = Record<string, unknown>;
@@ -55,10 +56,21 @@ class FakeShopify implements CatalogAdminReadClient {
   levelsLeft: unknown[] = [];
   /** Replaces the answer to the queries whose name contains the key. */
   readonly answers = new Map<string, () => Answer>();
+  /** Runs before a query is answered, with its name and what it asks for. */
+  before?: (name: string, ids: string[]) => Promise<void> | void;
+  /** The queries that are answered with an error. */
+  refuses: (name: string, ids: string[]) => boolean = () => false;
 
   async graphql(query: string, options?: { variables?: unknown }) {
     const name = /(?:query|mutation) (\w+)/.exec(query)![1];
     this.queries.push(name);
+    const ids = ((options?.variables as Answer)?.ids ?? []) as string[];
+    await this.before?.(name, ids);
+    if (this.refuses(name, ids)) {
+      return {
+        json: async () => ({ errors: [{ message: "Internal error" }] }),
+      };
+    }
     for (const [part, answer] of this.answers) {
       if (name.includes(part)) return { json: async () => answer() };
     }
@@ -319,6 +331,7 @@ describe("something deleted in Shopify", () => {
   function webhook(
     topic: CatalogFactAtomicWebhookTopic,
     payload: Record<string, unknown>,
+    leaseDurationMs = 60_000,
   ) {
     deliveries += 1;
     return applyCatalogFactWebhookRefetch({
@@ -333,7 +346,7 @@ describe("something deleted in Shopify", () => {
       signalDeliveryId: `delivery-${deliveries}`,
       signalReceivedAt: new Date(),
       applicationKey: `delivery-${deliveries}`,
-      leaseDurationMs: 60_000,
+      leaseDurationMs,
       canonicalBatchSize: 32,
       configuredWorstCaseConcurrentCanonicalTransactions: 50,
     });
@@ -487,6 +500,45 @@ describe("something deleted in Shopify", () => {
     });
   });
 
+  describe("when something gets in the way of its webhook", () => {
+    it("runs again when the read took longer than its lease", async () => {
+      await product(1, [11]);
+      shopify.variants.delete(1);
+      shopify.before = async (name) => {
+        if (name === "CatalogFactProduct") await sleep(1_200);
+      };
+      await expect(
+        webhook("products/delete", { id: 1 }, 1_000),
+      ).rejects.toMatchObject({
+        code: "catalog_fact_not_stored",
+        outcome: "lease_invalid",
+      });
+
+      shopify.before = undefined;
+      await webhook("products/delete", { id: 1 });
+      expect(
+        (await prisma.shopifyProductFact.findFirstOrThrow()).existenceState,
+      ).toBe("ABSENT");
+    });
+
+    it("takes its variants off the lists when the permission goes before the product is read", async () => {
+      await product(1, [11, 12]);
+      await product(2, [21]);
+      shopify.variants.delete(1);
+      shopify.before = (name) => {
+        if (name === "CatalogFactProduct") shopify.scopes = [];
+      };
+      await webhook("products/delete", { id: 1 });
+      expect(await listed(11, 12, 21)).toEqual([21]);
+      expect(
+        await prisma.shopifyProductFact.count({
+          where: { existenceState: "ABSENT" },
+        }),
+      ).toBe(0);
+      expect(await healthCode()).toBe("deletions_unsettled");
+    });
+  });
+
   describe("without anything else that says so", () => {
     it("is not taken for deleted because one read of an update found nothing", async () => {
       await product(1, [11]);
@@ -542,6 +594,9 @@ describe("something deleted in Shopify", () => {
   });
 
   describe("when only a full sync finds out", () => {
+    /** The limit that the last sync was given. */
+    let breakerAbsoluteCount: number | undefined;
+
     /**
      * A complete sync that saw what Shopify has, up to the settling. It began
      * at the hour and took five minutes.
@@ -555,6 +610,7 @@ describe("something deleted in Shopify", () => {
       } = {},
     ) {
       const domain = options.domain ?? "catalog";
+      breakerAbsoluteCount = options.breakerAbsoluteCount;
       const [{ fenceGeneration }] = await prisma.$queryRaw<
         Array<{ fenceGeneration: bigint }>
       >`SELECT nextval('stocky_catalog_observation_gen_seq')
@@ -648,6 +704,7 @@ describe("something deleted in Shopify", () => {
         canonicalConcurrency: 50,
         assertMayGoOn: async () => undefined,
         deadline,
+        breakerAbsoluteCount,
       });
       if (result.finished) {
         await recoverPendingCompatibilityProjection({
@@ -657,6 +714,17 @@ describe("something deleted in Shopify", () => {
         });
       }
       return result;
+    }
+
+    async function healthCodeAfterCheck() {
+      await reconcileCatalogDiagnostics(authority, "catalog");
+      return healthCode();
+    }
+
+    /** Deletes a product in Shopify and in ProPo. */
+    async function webhookRemoves(id: number) {
+      shopify.variants.delete(id);
+      await webhook("products/delete", { id });
     }
 
     const states = async (state: "LIVE" | "ABSENT") => ({
@@ -775,8 +843,9 @@ describe("something deleted in Shopify", () => {
       expect(shopify.asked("Existence")).toBe(1);
       await settle("run-1");
       await settle("run-1");
-      // Two pages of variants, one product, two pages of items.
-      expect(shopify.asked("Existence")).toBe(5);
+      // Two pages of variants and two of items. The product waits for its
+      // variants.
+      expect(shopify.asked("Existence")).toBe(4);
       expect((await states("ABSENT")).variants).toBe(0);
     });
 
@@ -874,14 +943,60 @@ describe("something deleted in Shopify", () => {
           data: { ...shopify.installation(), ...answer },
           errors,
         }));
-        await expect(settle("run-1")).rejects.toThrow();
+        // The same answer may come every time: the sync goes on without it.
+        expect(await settle("run-1")).toEqual({ finished: true });
         expect((await states("ABSENT")).variants).toBe(0);
-        // The reads were given back, so the next attempt is not blocked.
+        expect(await healthCodeAfterCheck()).toBe("deletions_unsettled");
+        // The reads were given back, so the next sync is not blocked.
         shopify.answers.clear();
-        await settle("run-1");
+        await sync("run-2");
+        await settle("run-2");
         expect(await listed(11, 21)).toEqual([21]);
       },
     );
+
+    it("holds up neither the sync nor the other pages when Shopify refuses one page every time", async () => {
+      const [first, second] = [1100, 1200].map((from) =>
+        Array.from({ length: 50 }, (_, i) => from + i),
+      );
+      await product(1, first);
+      await product(3, second);
+      await product(2, [21]);
+      shopify.variants.delete(1);
+      shopify.variants.delete(3);
+      await sync("run-1");
+      shopify.refuses = (_name, ids) =>
+        ids.includes(gid("ProductVariant", 1100));
+
+      expect(await settle("run-1")).toEqual({ finished: true });
+      expect(await listed(1100, 1200, 21)).toEqual([1100, 21]);
+      // The product stays with the variants that are still listed.
+      expect(await states("ABSENT")).toMatchObject({
+        products: 1,
+        variants: 50,
+        items: 100,
+      });
+
+      shopify.refuses = () => false;
+      await sync("run-2");
+      await settle("run-2");
+      expect(await states("LIVE")).toMatchObject({ products: 1, variants: 1 });
+    });
+
+    it("passes over something to bring back that Shopify refuses to read", async () => {
+      await product(1, [11]);
+      await webhookRemoves(1);
+      shopify.variants.set(1, [11]);
+      await sync("run-1");
+      shopify.refuses = (name) => name.startsWith("CatalogFactProduct");
+      expect(await settle("run-1")).toEqual({ finished: true });
+      expect((await states("ABSENT")).products).toBe(1);
+
+      shopify.refuses = () => false;
+      await sync("run-2");
+      await settle("run-2");
+      expect(await listed(11)).toEqual([11]);
+    });
 
     it("leaves a store that has nothing else, once Shopify counts none either", async () => {
       await product(1, [11]);
@@ -1012,6 +1127,25 @@ describe("something deleted in Shopify", () => {
         expect(await listed(11, 12, 13, 21)).toEqual([11, 12, 21]);
         expect(await states("LIVE")).toMatchObject({ products: 2 });
         expect(await prisma.dataIssue.count()).toBe(1);
+      });
+
+      it("goes by its id alone once only a few of them are left", async () => {
+        await missedOnce();
+        shopify.variants.set(1, [11, 12]);
+        await sync("run-2", { ...LIMIT, hour: 2 });
+        // A busy store: Shopify's count is never quite the same.
+        shopify.uncounted = 5;
+        await settle("run-2");
+        expect(await listed(11, 12, 13, 21)).toEqual([11, 12, 21]);
+        expect(shopify.asked("Counts")).toBe(0);
+      });
+
+      it("stays held, and the sync goes on, when Shopify refuses to count", async () => {
+        await missedOnce();
+        await sync("run-2", { ...LIMIT, hour: 2 });
+        shopify.refuses = (name) => name === "CatalogFactCounts";
+        expect(await settle("run-2")).toEqual({ finished: true });
+        expect(await listed(11, 12, 13, 21)).toEqual([11, 12, 13, 21]);
       });
 
       it("counts from the next sync when the first one never succeeded", async () => {
