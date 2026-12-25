@@ -95,7 +95,11 @@ export function QuantityCell({ line }: { line: WorksheetLine }) {
         step={1}
         value={String(line.orderQuantity)}
         {...(locked ? { disabled: true } : {})}
-        error={result && !result.ok ? result.message : undefined}
+        error={
+          result && !result.ok
+            ? `${result.message} Until then this row orders ${quantity(line.orderQuantity)}.`
+            : undefined
+        }
         onChange={(event) => {
           const value = event.currentTarget.value.trim();
           if (value !== String(line.orderQuantity)) save(value);

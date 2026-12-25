@@ -39,7 +39,10 @@ export function OrderResult({ result }: { result: CreateOrdersResult | null }) {
             <s-unordered-list>
               {orders.map((order) => (
                 <s-list-item key={order.purchaseOrderId}>
-                  {order.purchaseOrderNumber} for {order.supplierName},{" "}
+                  <s-link href={`/app/purchase-orders/${order.purchaseOrderId}`}>
+                    {order.purchaseOrderNumber}
+                  </s-link>{" "}
+                  for {order.supplierName},{" "}
                   {plural(order.lines, "row", "rows")}
                 </s-list-item>
               ))}

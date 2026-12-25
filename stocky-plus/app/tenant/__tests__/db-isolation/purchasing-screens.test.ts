@@ -2835,11 +2835,11 @@ describe("purchase-order pages", () => {
       );
       const rows = (await csv.text()).split("\r\n");
       expect(rows[0]).toBe(
-        "PO number,Product,Variant ID,SKU,Supplier SKU,Barcode,Ordered,Cancelled,Received,Still expected,Currency,Unit cost,Discount %,Tax %,Net amount,Tax amount,Landed unit cost,Retail price,Note",
+        "PO number,Product,Variant ID,SKU,Supplier SKU,Barcode,Ordered,Cancelled,Received,Still expected,Not delivered,Currency,Unit cost,Discount %,Tax %,Net amount,Tax amount,Landed unit cost,Retail price,Note",
       );
       expect(rows[1]).toMatch(
         new RegExp(
-          `^PO-1001,Widget - Blue,${BLUE},W-BLUE,,0123456789012,10,0,0,10,USD,2\\.5000,0,0,25\\.00,0\\.00,2\\.5000,`,
+          `^PO-1001,Widget - Blue,${BLUE},W-BLUE,,0123456789012,10,0,0,10,0,USD,2\\.5000,0,0,25\\.00,0\\.00,2\\.5000,`,
         ),
       );
 
@@ -2924,7 +2924,7 @@ describe("purchase-order pages", () => {
       expect(url.searchParams.get("body")).toContain("- 10 × Widget - Blue");
       expect(url.searchParams.get("body")).toContain("Total: $25.00");
       expect(url.searchParams.get("body")).toMatch(/Thank you,\nCellar & Co$/);
-      expect(manyBody.length).toBeLessThanOrEqual(1_800);
+      expect(many.length).toBeLessThanOrEqual(2_000);
       expect(manyBody).toMatch(/- and \d+ more lines; see the attached PDF/);
       expect(manyBody).toContain("Total: $");
       expect(
@@ -3038,7 +3038,7 @@ describe("purchase-order pages", () => {
       );
       expect(rows).toHaveLength(2);
       expect(rows[1]).toMatch(
-        /^PO-1001,Ordered,No,Acme Supply,Warehouse,,No,10,0,10,USD,25\.00,/,
+        /^PO-1001,Ordered,No,Acme Supply,Warehouse,,No,10,0,10,0,USD,25\.00,/,
       );
       expect(otherShop.trimEnd().split("\r\n")).toHaveLength(1);
     });

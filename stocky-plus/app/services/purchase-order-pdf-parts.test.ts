@@ -5,7 +5,7 @@
  * prints is covered against PostgreSQL in
  * app/tenant/__tests__/db-isolation/purchasing-screens.test.ts.
  */
-import { isValidElement } from "react";
+import { isValidElement, type ReactElement } from "react";
 import * as reactPdf from "@react-pdf/renderer";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { LoaderFunctionArgs } from "react-router";
@@ -63,6 +63,8 @@ import { loader as receivingLoader } from "../routes/app.purchase-orders_.$id_.r
 import {
   purchaseOrderDocument,
   purchaseOrderFilename,
+  purchaseOrderLinesCsv,
+  purchaseOrderListCsv,
   purchaseOrderPdfParts,
   receivingSheetDocument,
   supplierEmailHref,
@@ -310,6 +312,71 @@ describe("Purchase order PDF in parts", () => {
     );
   });
 
+  it("prints unit costs in full and takes a discount off, so the figures add up", () => {
+    const subject = order(
+      [
+        line({ orderedQty: 6, unitCost: "4.4450", netAmount: "26.67" }),
+        line({
+          id: "line-2",
+          orderedQty: 1000,
+          unitCost: "0.0125",
+          netAmount: "12.50",
+        }),
+        line({ id: "line-3", unitCost: "9.9900", netAmount: "99.90" }),
+      ],
+      {
+        charges: [
+          { kind: "DISCOUNT", description: null, amount: "5.00", allocate: true },
+          {
+            kind: "DISCOUNT",
+            description: "Spring offer",
+            amount: "2.00",
+            allocate: false,
+          },
+          { kind: "DUTY", description: null, amount: "10.01", allocate: true },
+        ],
+      },
+    );
+
+    const text = supplierText(subject);
+    // The last one: "Discount" is a column too.
+    const after = (label: string) => text[text.lastIndexOf(label) + 1];
+
+    expect(text).toEqual(expect.arrayContaining(["$4.445", "$0.0125", "$9.99"]));
+    expect(after("Discount")).toBe("-$5.00");
+    expect(after("Spring offer")).toBe("-$2.00");
+    expect(after("Duties and customs")).toBe("$10.01");
+  });
+
+  it("never divides a SKU with a hyphen, which would read as part of the code", () => {
+    const code = "TSHIRT-CRANBERRY-XL-2026";
+    const divide = () => ["TSHIRT-CRAN", "BERRY-XL-2026"];
+    const details = `Supplier SKU M2041-CRANBERRY-XL · SKU ${code}`;
+    const find = (node: unknown): ReactElement | undefined => {
+      if (Array.isArray(node)) {
+        return node.map(find).find((found) => found !== undefined);
+      }
+      if (!isValidElement(node)) return undefined;
+      const { children } = node.props as { children?: unknown };
+      return children === details ? node : find(children);
+    };
+
+    const text = find(
+      purchaseOrderDocument(
+        reactPdf,
+        order([line({ vendorSku: "M2041-CRANBERRY-XL", sku: code })]),
+        "Cellar & Co",
+      ),
+    );
+    const { hyphenationCallback } = text!.props as {
+      hyphenationCallback(word: string, divide: () => string[]): string[];
+    };
+
+    expect(hyphenationCallback(code, divide)).toEqual([code]);
+    // Wider than the column: divided as before, not printed over the quantity.
+    expect(hyphenationCallback(code.repeat(2), divide)).toEqual(divide());
+  });
+
   it("prints 250 lines to a part and says where the totals are", () => {
     const subject = order(manyLines(600));
 
@@ -347,7 +414,7 @@ describe("Purchase order PDF in parts", () => {
     expect(names(text).at(-1)).toBe("Widget 600");
     expect(text).toEqual(
       expect.arrayContaining([
-        "Subtotal (6000 units)",
+        "Subtotal (6,000 units)",
         "Shipping",
         "$10.05",
         "Total (USD)",
@@ -384,7 +451,7 @@ describe("Purchase order PDF in parts", () => {
     expect(names(second)).toHaveLength(50);
     // Units still expected are for the whole order on every part.
     for (const text of [first, second]) {
-      expect(text.join("\n")).toContain("3000 of 3000 units still expected");
+      expect(text.join("\n")).toContain("3,000 of 3,000 units still expected");
       expect(text.join("\n")).not.toMatch(/\$2\.50|\$25\.00|15,010/);
     }
     expect(sheetText(order(manyLines(3))).join("\n")).not.toMatch(
@@ -419,7 +486,52 @@ describe("Purchase order PDF in parts", () => {
     expect(body(order(manyLines(600)))).toContain(
       "Please find our purchase order PO-1001 (version 2) attached in 3 parts.\n",
     );
-    expect(body(order(manyLines(600))).length).toBeLessThanOrEqual(1_800);
+  });
+
+  it("keeps the email link short enough to open in Chrome on Windows", () => {
+    const href = (
+      name: string,
+      count: number,
+      header: Partial<PurchaseOrderView["header"]> = {},
+    ) => {
+      const subject = order(
+        Array.from({ length: count }, (_, index) =>
+          line({ id: `line-${index}`, name: `${name} ${index + 1}` }),
+        ),
+      );
+      return supplierEmailHref(
+        { ...subject, header: { ...subject.header, ...header } },
+        "Cellar & Co",
+      )!;
+    };
+    const body = (link: string) => new URL(link).searchParams.get("body")!;
+
+    const short = href("Household product, natural finish", 10);
+    expect(short.length).toBeLessThanOrEqual(2_000);
+    expect(body(short)).toContain("- 10 × Household product, natural finish 10\n");
+    expect(body(short)).toContain("Deliver to the back door.");
+    expect(body(short)).not.toContain("more line");
+
+    for (const long of [
+      href("Household product, natural finish", 30),
+      href("Свеча соевая «Зимний лес»", 12),
+      href("Widget", 600),
+    ]) {
+      expect(long.length).toBeLessThanOrEqual(2_000);
+      expect(body(long)).toMatch(/- and \d+ more lines; see the attached PDF/);
+      expect(body(long)).toContain("Total: $15,010.05");
+      expect(body(long)).toContain("Deliver to the back door.");
+    }
+
+    // Notes and an address alone can be longer than a link may be.
+    const wordy = href("Widget", 2, {
+      supplierNotes: "Please pack each piece on its own. ".repeat(80),
+      shipToAddress: "Zweite Straße, ".repeat(120),
+    });
+    expect(wordy.length).toBeLessThanOrEqual(2_000);
+    expect(body(wordy)).toContain("- 10 × Widget 2\n");
+    expect(body(wordy)).toContain("Our notes are in the attached PDF.");
+    expect(body(wordy)).toContain("Ship to: see the attached PDF");
   });
 });
 
@@ -479,6 +591,101 @@ describe("Purchase order papers follow the country of the location the order is 
         pageSize(receivingSheetDocument(reactPdf, long, "EUR", part)),
       ).toBe("A4");
     }
+  });
+});
+
+describe("What did not arrive on an order that is over", () => {
+  const short = (status: PurchaseOrderView["status"]) => {
+    const subject = order([
+      line({ orderedQty: 1_500, receivedQty: 200, remainingQty: 1_300 }),
+    ]);
+    return {
+      ...subject,
+      status,
+      totals: {
+        ...subject.totals,
+        units: 1_500,
+        receivedUnits: 200,
+        remainingUnits: 1_300,
+      },
+    };
+  };
+  const sheet = (status: PurchaseOrderView["status"]) =>
+    documentText(receivingSheetDocument(reactPdf, short(status), "USD"));
+  /** A row by its column names. */
+  const firstRow = async (response: Response) => {
+    const [names, values] = (await response.text())
+      .replace("\ufeff", "")
+      .split("\r\n")
+      .map((row) => row.split(","));
+    return Object.fromEntries(names.map((name, i) => [name, values[i]]));
+  };
+  const list = (status: PurchaseOrderView["status"]) =>
+    purchaseOrderListCsv(
+      {
+        view: "all",
+        items: [
+          {
+            id: ID,
+            poNumber: "PO-1001",
+            status,
+            archived: false,
+            supplierId: "supplier-1",
+            supplierName: "Acme Supply",
+            locationGid: "gid://shopify/Location/1",
+            currency: "USD",
+            total: "15010.05",
+            orderedUnits: 1_500,
+            receivedUnits: 200,
+            remainingUnits: 1_300,
+            expectedOn: null,
+            overdue: false,
+            updatedAt: "2026-12-25T00:43:55.000Z",
+          },
+        ],
+        truncated: false,
+      },
+      new Map(),
+      "orders.csv",
+      "America/New_York",
+    );
+
+  it.each(["CLOSED", "CANCELLED"] as const)(
+    "a receiving sheet of a %s order says so and has nothing to count in",
+    (status) => {
+      const text = sheet(status);
+      expect(text.join("\n")).toContain("1,300 of 1,500 units not delivered");
+      expect(text).toContain("Not delivered");
+      expect(text).not.toContain("Counted");
+    },
+  );
+
+  it("a receiving sheet of an order on its way is still for counting", () => {
+    const text = sheet("PARTIAL");
+    expect(text.join("\n")).toContain("1,300 of 1,500 units still expected");
+    expect(text).toContain("Expected");
+    expect(text).toContain("Counted");
+  });
+
+  it("the spreadsheets keep units that will not come apart from those that will", async () => {
+    for (const status of ["CLOSED", "CANCELLED"] as const) {
+      const left = { "Still expected": "0", "Not delivered": "1300" };
+      expect(await firstRow(purchaseOrderLinesCsv(short(status)))).toMatchObject(
+        left,
+      );
+      expect(await firstRow(list(status))).toMatchObject(left);
+    }
+    const left = { "Still expected": "1300", "Not delivered": "0" };
+    expect(
+      await firstRow(purchaseOrderLinesCsv(short("PARTIAL"))),
+    ).toMatchObject(left);
+    expect(await firstRow(list("PARTIAL"))).toMatchObject(left);
+  });
+
+  it("the list gives the last change in the store's time", async () => {
+    expect(await firstRow(list("ORDERED"))).toMatchObject({
+      "Updated (America/New_York)": "2026-12-24 19:43",
+    });
   });
 });
 

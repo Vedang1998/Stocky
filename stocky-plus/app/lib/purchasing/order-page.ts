@@ -58,14 +58,17 @@ export function awaitsApproval<Approval extends { approved: boolean }>(order: {
   return order.approval !== null && !order.approval.approved;
 }
 
+/** Nothing more is delivered on a closed or cancelled order. */
+export function isEnded(status: PurchaseOrderStatus): boolean {
+  return status === "CLOSED" || status === "CANCELLED";
+}
+
 /** Units left on a closed or cancelled order, which will not be delivered. */
 export function undeliveredUnits(order: {
   status: PurchaseOrderStatus;
   totals: { remainingUnits: number };
 }): number {
-  return order.status === "CLOSED" || order.status === "CANCELLED"
-    ? order.totals.remainingUnits
-    : 0;
+  return isEnded(order.status) ? order.totals.remainingUnits : 0;
 }
 
 /** After the first send, "Mark as sent" is offered only for an order changed since. */
