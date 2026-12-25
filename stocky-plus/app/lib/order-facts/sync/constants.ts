@@ -195,7 +195,12 @@ export const ORDER_FACTS_WINDOW_PAGE_SIZE = 50;
 export const ORDER_FACTS_MAX_WINDOW_PAGES = 200;
 export const ORDER_FACTS_RECONCILE_COALESCE_MS = 15 * 60 * 1000;
 export const ORDER_LINE_IMPORT_ENVELOPE = 1_000_000;
-export const ORDER_FACTS_CRON_QUEUE = "stocky-cron" as const;
+/**
+ * Order jobs have a queue and a worker slot of their own: an import or a
+ * nightly reading of one store can run for a long time, and the product and
+ * stock syncs of all stores must not wait for it (#362).
+ */
+export const ORDER_FACTS_CRON_QUEUE = "stocky-orders" as const;
 export const ORDER_FACTS_SYNC_DOMAIN = "order_facts" as const;
 
 export const ORDER_FACTS_BULK_SUBMITTER_MODULE =

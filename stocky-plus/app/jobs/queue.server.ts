@@ -7,6 +7,7 @@ import type { TenantJobEnvelopeV1 } from "../tenant/job-envelope.server";
 import type { TenantJobEnvelopeV2 } from "../sync/envelope-v2.server";
 import { TenantAuthorityError } from "../tenant/errors";
 import {
+  ORDER_FACTS_CRON_QUEUE,
   ORDER_FACTS_HISTORY_JOB_TYPE,
   ORDER_FACTS_HISTORY_SCHEMA_VERSION,
   ORDER_FACTS_HISTORY_SOURCE,
@@ -17,6 +18,7 @@ import { lastInstalledAt } from "../sync/last-installed";
 import type { FailedPass } from "./workers/job-log";
 import {
   CRON_WORKER_CONCURRENCY,
+  ORDER_WORKER_CONCURRENCY,
   WEBHOOK_WORKER_CONCURRENCY,
 } from "./worker-concurrency";
 
@@ -127,6 +129,7 @@ export type AbcShopJobData = {
 
 let webhookQueue: Queue<WebhookJobData> | null = null;
 let cronQueue: Queue | null = null;
+let orderQueue: Queue | null = null;
 
 function requireAuthority(
   tenant: TenantAuthority,
@@ -156,17 +159,24 @@ export function getWebhookQueue(): Queue<WebhookJobData> {
   return webhookQueue;
 }
 
+function createScheduledQueue(name: string): Queue {
+  return new Queue(name, {
+    connection: getConnection(),
+    defaultJobOptions: {
+      attempts: 3,
+      backoff: { type: "exponential", delay: 2000 },
+    },
+  });
+}
+
 export function getCronQueue(): Queue {
-  if (!cronQueue) {
-    cronQueue = new Queue(CRON_QUEUE, {
-      connection: getConnection(),
-      defaultJobOptions: {
-        attempts: 3,
-        backoff: { type: "exponential", delay: 2000 },
-      },
-    });
-  }
+  cronQueue ??= createScheduledQueue(CRON_QUEUE);
   return cronQueue;
+}
+
+export function getOrderQueue(): Queue {
+  orderQueue ??= createScheduledQueue(ORDER_FACTS_CRON_QUEUE);
+  return orderQueue;
 }
 
 /**
@@ -463,7 +473,7 @@ export async function enqueueOrderFactsSync(
     shopId: auth.shopId,
     jobType: "order-facts-sync",
     source: "order_facts_sync",
-    queueName: CRON_QUEUE,
+    queueName: ORDER_FACTS_CRON_QUEUE,
     payloadSchemaVersion: "order-facts-sync-v1",
     sanitizedPayload: { shopId: auth.shopId },
     idempotencyKey: `order-facts-sync:${auth.shopId}:${bucket}`,
@@ -530,7 +540,7 @@ export async function enqueueOrderFactsReconcile(
     shopId: auth.shopId,
     jobType: "order-facts-reconcile",
     source: "order_facts_reconcile",
-    queueName: CRON_QUEUE,
+    queueName: ORDER_FACTS_CRON_QUEUE,
     payloadSchemaVersion: "order-facts-reconcile-v1",
     sanitizedPayload: {
       shopId: auth.shopId,
@@ -604,7 +614,7 @@ export async function enqueueOrderFactsHistory(
     shopId: auth.shopId,
     jobType: ORDER_FACTS_HISTORY_JOB_TYPE,
     source: ORDER_FACTS_HISTORY_SOURCE,
-    queueName: CRON_QUEUE,
+    queueName: ORDER_FACTS_CRON_QUEUE,
     payloadSchemaVersion: ORDER_FACTS_HISTORY_SCHEMA_VERSION,
     sanitizedPayload: { shopId: auth.shopId },
     idempotencyKey: options.idempotencyKey,
@@ -638,6 +648,15 @@ export function createCronWorker(
   });
 }
 
+export function createOrderWorker(
+  processor: (job: Job, token?: string) => Promise<void>,
+) {
+  return new Worker(ORDER_FACTS_CRON_QUEUE, processor, {
+    connection: getConnection(),
+    concurrency: ORDER_WORKER_CONCURRENCY,
+  });
+}
+
 /**
  * Test-only: close shared BullMQ clients so a subsequent REDIS_URL change
  * (e.g. outage simulation) creates fresh connections.
@@ -650,6 +669,10 @@ export async function resetQueueClientsForTests(): Promise<void> {
   if (cronQueue) {
     await cronQueue.close().catch(() => undefined);
     cronQueue = null;
+  }
+  if (orderQueue) {
+    await orderQueue.close().catch(() => undefined);
+    orderQueue = null;
   }
   if (connection) {
     await connection.quit().catch(() => undefined);

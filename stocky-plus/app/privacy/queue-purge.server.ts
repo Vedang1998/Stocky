@@ -3,7 +3,11 @@
  * webhook payloads, so it is part of what a shop erasure must remove.
  */
 import type { Queue } from "bullmq";
-import { getCronQueue, getWebhookQueue } from "../jobs/queue.server";
+import {
+  getCronQueue,
+  getOrderQueue,
+  getWebhookQueue,
+} from "../jobs/queue.server";
 
 const JOB_STATES = [
   "waiting",
@@ -63,6 +67,7 @@ export async function purgeQueuedJobsForShop(shopId: string): Promise<number> {
   const removed = await Promise.all([
     purgeQueue(getWebhookQueue(), shopId),
     purgeQueue(getCronQueue(), shopId),
+    purgeQueue(getOrderQueue(), shopId),
   ]);
-  return removed[0] + removed[1];
+  return removed.reduce((sum, count) => sum + count, 0);
 }

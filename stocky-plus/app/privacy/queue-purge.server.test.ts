@@ -3,11 +3,13 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const queues = vi.hoisted(() => ({
   webhook: null as unknown,
   cron: null as unknown,
+  orders: null as unknown,
 }));
 
 vi.mock("../jobs/queue.server", () => ({
   getWebhookQueue: () => queues.webhook,
   getCronQueue: () => queues.cron,
+  getOrderQueue: () => queues.orders,
 }));
 
 import { purgeQueuedJobsForShop } from "./queue-purge.server";
@@ -45,9 +47,10 @@ describe("purgeQueuedJobsForShop", () => {
   beforeEach(() => {
     queues.webhook = fakeQueue({});
     queues.cron = fakeQueue({});
+    queues.orders = fakeQueue({});
   });
 
-  it("removes the shop's jobs in every state of both queues and nothing else", async () => {
+  it("removes the shop's jobs in every state of all queues and nothing else", async () => {
     const webhook = fakeQueue({
       waiting: [job("shop-a"), job("shop-b")],
       delayed: [job("shop-a")],
@@ -58,15 +61,18 @@ describe("purgeQueuedJobsForShop", () => {
       waiting: [{ kind: "abc-analysis-fanout" }, job("shop-a")],
     });
     queues.webhook = webhook;
+    const orders = fakeQueue({ prioritized: [job("shop-a"), job("shop-b")] });
     queues.cron = cron;
+    queues.orders = orders;
 
-    expect(await purgeQueuedJobsForShop("shop-a")).toBe(5);
+    expect(await purgeQueuedJobsForShop("shop-a")).toBe(6);
 
     expect(webhook.remaining("waiting")).toEqual([job("shop-b")]);
     expect(webhook.remaining("delayed")).toEqual([]);
     expect(webhook.remaining("completed")).toEqual([job("shop-b")]);
     expect(webhook.remaining("failed")).toEqual([]);
     expect(cron.remaining("waiting")).toEqual([{ kind: "abc-analysis-fanout" }]);
+    expect(orders.remaining("prioritized")).toEqual([job("shop-b")]);
   });
 
   it("walks past the first page without skipping jobs that shift down", async () => {
