@@ -175,7 +175,7 @@ describe("replenishment settings page", () => {
       sampleDays: "30",
       suggestDays: "30",
       targetQuantity: "40",
-      incomingSource: "SHOPIFY_INCOMING",
+      incomingSource: "APP_PURCHASE_ORDERS",
       defaultLeadTimeDays: "10",
       applyMinimumOrderQuantity: true,
       roundUpToPackSize: false,

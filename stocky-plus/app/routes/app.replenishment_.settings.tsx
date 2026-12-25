@@ -19,6 +19,7 @@ import {
 } from "../lib/replenishment/settings.server";
 import {
   INCOMING_SOURCES,
+  INCOMING_SOURCE_HELP,
   INCOMING_SOURCE_LABELS,
   MAX_QUANTITY,
   MAX_SAMPLE_DAYS,
@@ -148,6 +149,7 @@ export default function ReplenishmentSettings() {
                 <s-select
                   label="Incoming stock"
                   name="incomingSource"
+                  details={INCOMING_SOURCE_HELP}
                   value={form.incomingSource}
                   error={errors.incomingSource}
                 >
