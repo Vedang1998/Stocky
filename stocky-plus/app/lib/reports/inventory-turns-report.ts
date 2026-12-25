@@ -240,6 +240,7 @@ function buildData(
         key: "average",
         label: "Average units",
         kind: "text",
+        decimal: true,
         definition: "(Opening units + closing units) ÷ 2, to one decimal.",
         value: (r) => dec(r.averageUnits, 1),
       },
@@ -247,6 +248,7 @@ function buildData(
         key: "turns",
         label: "Turns",
         kind: "text",
+        decimal: true,
         definition:
           "Net units sold ÷ average units, over the measured days, to two decimals. Blank when the average is zero.",
         value: (r) => dec(r.turns, 2),
@@ -255,6 +257,7 @@ function buildData(
         key: "yearlyTurns",
         label: "Turns per year",
         kind: "text",
+        decimal: true,
         definition:
           "Turns × 365 ÷ measured days, to one decimal. A short range makes this a rough guide.",
         value: (r) => dec(r.yearlyTurns, 1),
@@ -263,6 +266,7 @@ function buildData(
         key: "daysOfStock",
         label: "Days of stock",
         kind: "text",
+        decimal: true,
         definition:
           "Average units × measured days ÷ net units sold, to one decimal. Blank when nothing sold.",
         value: (r) => dec(r.daysOfStock, 1),
@@ -303,6 +307,7 @@ function buildData(
         key: "gmroi",
         label: "GMROI",
         kind: "text",
+        decimal: true,
         definition:
           "Gross profit ÷ average stock at cost, to two decimals: the gross profit earned per unit of money held in stock over the measured days. Blank when gross profit is unknown or average stock is zero.",
         value: (r) => dec(r.gmroi, 2),

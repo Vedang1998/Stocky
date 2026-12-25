@@ -18,6 +18,11 @@ export type ReportColumn<Row> = {
   key: string;
   label: string;
   kind: ColumnKind;
+  /**
+   * The value is a decimal written as text, such as "3.40". It shows and sorts
+   * as text, and an Excel file writes it with the decimal sign of the region.
+   */
+  decimal?: true;
   /** How the value is produced, shown under "How these numbers are calculated". */
   definition?: string;
   value: (row: Row) => CellValue;

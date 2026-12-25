@@ -257,6 +257,7 @@ export function exportCell(
   kind: ColumnKind,
   value: CellValue,
   currencyCode: string,
+  decimal = false,
 ): ExportCell {
   if (isBlank(value)) return null;
   switch (kind) {
@@ -269,7 +270,7 @@ export function exportCell(
     case "percent":
       return csvNumber(percentText(value));
     default:
-      return String(value);
+      return decimal ? csvNumber(String(value)) : String(value);
   }
 }
 
@@ -347,7 +348,12 @@ export function exportTable<Row>(
       .slice(0, rowLimit)
       .map((row) =>
         data.columns.map((column) =>
-          exportCell(column.kind, column.value(row), currencyCode),
+          exportCell(
+            column.kind,
+            column.value(row),
+            currencyCode,
+            column.decimal,
+          ),
         ),
       ),
     truncated: sorted.length > rowLimit,

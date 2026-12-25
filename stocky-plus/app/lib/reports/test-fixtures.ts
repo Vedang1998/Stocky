@@ -16,7 +16,11 @@ import type {
   SalesHistoryCoverage,
 } from "../analytics/sales-history.server";
 import type { StockLevel } from "../analytics/stock-levels.server";
+import { csvRow } from "../csv.server";
+import type { ReportViewRequest } from "./params";
+import { exportTable } from "./present";
 import type { SalesReportInput } from "./sales-reports";
+import type { ReportData } from "./types";
 import { buildVariantDirectory } from "./variant-directory";
 
 export const variantGid = (n: number) => `gid://shopify/ProductVariant/${n}`;
@@ -176,6 +180,38 @@ export function cellsByColumn<Row>(
     data.columns.map((column) => {
       const value = column.value(row);
       return [column.key, Decimal.isDecimal(value) ? value.toFixed(2) : value];
+    }),
+  );
+}
+
+/**
+ * The decimal columns of a report as an Excel file writes them: for each key,
+ * the text of every filled cell in a row of that file. A column that is not
+ * marked as a decimal, or has no filled cell, gives an empty list.
+ */
+export function excelDecimalCells<Row>(
+  data: ReportData<Row>,
+  keys: readonly string[],
+): Record<string, string[]> {
+  const view: ReportViewRequest = {
+    search: "",
+    facets: {},
+    sortKey: null,
+    sortDirection: null,
+    page: 1,
+  };
+  const exported = exportTable(data, view, "USD");
+  return Object.fromEntries(
+    keys.map((key) => {
+      const at = data.columns.findIndex((column) => column.key === key);
+      const marked = at >= 0 && data.columns[at].decimal === true;
+      const cells = marked
+        ? exported.rows
+            .map((row) => row[at])
+            .filter((cell) => cell !== null)
+            .map((cell) => csvRow([cell], "excel"))
+        : [];
+      return [key, cells];
     }),
   );
 }

@@ -146,6 +146,7 @@ export function buildOverstockReport(
         key: "unitsPerDay",
         label: "Units per day",
         kind: "text",
+        decimal: true,
         definition:
           "Net units sold ÷ days in the range that the order history covers, to two decimals.",
         value: (r) => dec(r.unitsPerDay, 2),
@@ -154,6 +155,7 @@ export function buildOverstockReport(
         key: "daysOfCover",
         label: "Days of cover",
         kind: "text",
+        decimal: true,
         definition:
           "Units on hand ÷ units per day, to one decimal: how long the stock lasts at the pace of the range.",
         value: (r) => dec(r.daysOfCover, 1),
