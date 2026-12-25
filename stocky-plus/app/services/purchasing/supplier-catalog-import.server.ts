@@ -14,12 +14,15 @@ import type { AdminGraphQLClient } from "../shopify-gql.server";
 import type { PurchasingActor } from "./actor.server";
 import {
   costReader,
+  CURRENCY_COLUMN,
+  currencyProblem,
   matchVariants,
   parseWholeNumber,
   problemMessage,
   PRODUCT_COLUMN_NAMES,
   readCsvRecords,
   readProductRows,
+  unreadCostNotice,
   type ProductRef,
 } from "./csv-import.server";
 import { invalidInput } from "./errors";
@@ -48,10 +51,11 @@ const COLUMN_NAMES = {
   leadTimeDaysOverride: ["lead time", "lead time days", "lead time (days)"],
   orderUnit: ["order unit", "unit"],
   isPreferred: ["preferred", "preferred supplier"],
+  ...CURRENCY_COLUMN,
 } as const;
 
 type Column = keyof typeof COLUMN_NAMES;
-type TermColumn = Exclude<Column, keyof typeof PRODUCT_COLUMN_NAMES>;
+type TermColumn = Exclude<Column, keyof typeof PRODUCT_COLUMN_NAMES | "currency">;
 const TERM_COLUMNS: TermColumn[] = [
   "vendorSku",
   "supplierCost",
@@ -73,13 +77,16 @@ type Terms = {
   isPreferred?: boolean;
 };
 
-type CatalogRow = ProductRef & { terms: Terms };
+/** `currency` is the one the row gives for its cost. */
+type CatalogRow = ProductRef & { terms: Terms; currency: string | null };
 
 export type SupplierCatalogImportResult = {
   rows: number;
   added: number;
   updated: number;
   unchanged: number;
+  /** Says that a price column was not read; null when there is none. */
+  unreadCost: string | null;
 };
 
 const YES = new Set(["yes", "y", "true", "1"]);
@@ -149,7 +156,8 @@ function parseRows(csv: string): { rows: CatalogRow[]; problems: string[] } {
   );
   return readProductRows(records, COLUMN_NAMES, (line, cell) => {
     const terms = readTerms(line, cell, readCost);
-    return typeof terms === "string" ? terms : { terms };
+    if (typeof terms === "string") return terms;
+    return { terms, currency: terms.supplierCost ? cell("currency") : null };
   });
 }
 
@@ -202,7 +210,8 @@ export async function importSupplierCatalog(
   }
 
   // An unknown or archived supplier is reported before the product lookup.
-  await requireActiveSupplier(db, supplierId);
+  const { currency } = await requireActiveSupplier(db, supplierId);
+  problems.push(...rows.flatMap((row) => currencyProblem(row, currency) ?? []));
   const variants = await matchVariants(db, rows, problems, options);
   const lineOf = new Map<string, number>();
   for (const row of rows) {
@@ -291,6 +300,12 @@ export async function importSupplierCatalog(
       actor,
       details: { rows: rows.length, added, updated },
     });
-    return { rows: rows.length, added, updated, unchanged: rows.length - added - updated };
+    return {
+      rows: rows.length,
+      added,
+      updated,
+      unchanged: rows.length - added - updated,
+      unreadCost: unreadCostNotice(csv, COLUMN_NAMES.supplierCost),
+    };
   }, IMPORT_TRANSACTION);
 }

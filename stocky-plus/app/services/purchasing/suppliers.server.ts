@@ -226,10 +226,10 @@ export async function lockActiveSupplier(tx: TenantDb, supplierId: string): Prom
 }
 
 /** Outside a transaction: an early check before slower work, without a lock. */
-export async function requireActiveSupplier(db: TenantDb, supplierId: string): Promise<void> {
+export async function requireActiveSupplier(db: TenantDb, supplierId: string): Promise<Supplier> {
   const supplier: Supplier | null = await db.supplier.findFirst({ where: { id: supplierId } });
   if (!supplier) throw notFound("Supplier");
-  assertActive(supplier);
+  return assertActive(supplier);
 }
 
 function assertActive(supplier: Supplier): Supplier {
