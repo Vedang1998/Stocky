@@ -187,14 +187,14 @@ describe("bundles action", () => {
 });
 
 describe("bundles page", () => {
-  it("does not promise that a sold bundle counts its components", async () => {
+  it("says where a sold bundle counts its components", async () => {
     const loaderData = await load();
     const Stub = createRoutesStub([{ id: "bundles", path: "/", Component: Bundles }]);
     const html = renderToStaticMarkup(
       createElement(Stub, { hydrationData: { loaderData: { bundles: loaderData } } }),
     ).replace(/\s+/g, " ");
 
-    expect(html).toContain("ProPo counts the bundle as sold, but not its components.");
+    expect(html).toContain("each component counts as sold in forecasts");
     expect(html).toContain("Bundles made in the Shopify Bundles app need no list.");
   });
 });

@@ -161,6 +161,8 @@ export type VariantPlanningInput = {
   incomingSource: IncomingSource;
   /** Net units sold in the method's sample window; null when not loaded. */
   netUnitsInWindow: number | null;
+  /** How many of those units were sold as part of a bundle. */
+  soldInBundles?: number;
   /** The stock is one location's, while the sales are always the whole store's. */
   oneLocation?: boolean;
   coverage: HistoryCoverage;

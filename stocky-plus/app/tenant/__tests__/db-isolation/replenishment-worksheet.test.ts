@@ -8,6 +8,8 @@ import { Prisma, type PrismaClient } from "@prisma/client";
 import { issueTenantAuthority } from "../../authority.server";
 import { TENANT_DB_CONTEXT_VERSION } from "../../db-context.server";
 import { createTenantDb, type TenantDb } from "../../tenant-db.server";
+import { loadRecentVariantSales } from "../../../lib/analytics/recent-sales.server";
+import { loadDemandHistories } from "../../../lib/smart-forecast/history.server";
 import { saveVariantRule } from "../../../lib/replenishment/rules.server";
 import { INITIAL_DEFAULTS } from "../../../lib/replenishment/settings.server";
 import {
@@ -456,6 +458,97 @@ describe("replenishment worksheets", () => {
 
   afterAll(async () => {
     await migrationPrisma?.$disconnect();
+  });
+
+  describe("a listed bundle", () => {
+    // Shop A sold 6 stout in the window; here stout is a bundle of two large
+    // Merlots and half a small one, which also sold 30 on its own.
+    beforeAll(async () => {
+      for (const [componentVariantId, quantity] of [[MERLOT_1500, 2], [MERLOT_750, 0.5]] as const) {
+        await migrationPrisma.bomComponent.create({
+          data: { shop: SHOP_A_DOMAIN, shopId: shopAId, bundleVariantId: STOUT_CAN, componentVariantId, quantity },
+        });
+      }
+    });
+    afterAll(async () => {
+      await migrationPrisma.bomComponent.deleteMany({ where: { shopId: shopAId } });
+    });
+
+    it("counts its parts as sold in the forecast, and says how many", async () => {
+      const { id } = await generateWorksheet(dbA(), fakeSources(), input());
+      const lines = await linesOf(dbA(), id);
+      const large = bySku(lines, "MER-1500");
+      expect(large).toMatchObject({ netUnits: 12, distinctOrders: 1, revenueAmount: "0" });
+      const small = bySku(lines, "MER-750");
+      expect(small).toMatchObject({ netUnits: 33, revenueAmount: "600" });
+      expect(small.detail.trace.map((step) => step.text)).toContain(
+        "Sold in bundles listed on the Bundles page: 3 of them.",
+      );
+      // The bundle itself is counted as before.
+      expect(bySku(lines, "STOUT-CAN")).toMatchObject({ netUnits: 6, revenueAmount: "24" });
+    });
+
+    it("gives a part the same figure when the worksheet leaves the bundle out", async () => {
+      const { id } = await generateWorksheet(
+        dbA(),
+        fakeSources(),
+        input({ selection: { vendor: "Acme", productType: null, supplierId: null } }),
+      );
+      const lines = await linesOf(dbA(), id);
+      expect(lines.map((line) => line.sku).sort()).toEqual(["MER-1500", "MER-750"]);
+      expect(bySku(lines, "MER-1500").netUnits).toBe(12);
+    });
+
+    it("gives a part the same figure in a preview, on an order and in Smart Forecast", async () => {
+      const db = dbA();
+      const { id } = await generateWorksheet(db, fakeSources(), input());
+      const line = bySku(await linesOf(db, id), "MER-750");
+      const worksheet = (await getWorksheet(db, id))!;
+      const shop = { timeZone: TZ, installedAt: null };
+      const preview = await previewLineSuggestion(db, {
+        worksheet: { ...worksheet, settings: worksheet.settings!, currencyCode: "USD" },
+        line,
+        params: { method: "LAST_X_DAYS", sampleDays: 30, suggestDays: 30 },
+        installedAt: null,
+      });
+      expect(preview.parityQuantity).toBe(line.parityQuantity);
+      expect(preview.trace).toEqual(line.detail.trace);
+
+      const recent = await loadRecentVariantSales(db, { ...shop, variantGids: [MERLOT_1500], now: NOW });
+      expect(recent.byVariant.get(MERLOT_1500)?.[30]).toBe(12);
+
+      const { byVariant } = await loadDemandHistories(db, {
+        ...shop,
+        variantGids: [MERLOT_1500],
+        endLocalDate: "2026-11-09",
+        horizonDays: 30,
+        averageDays: 30,
+        currencyCode: "USD",
+      });
+      const sold = (byVariant.get(MERLOT_1500) ?? []).filter((day) => day.units !== 0);
+      // One bundle was sold in September, six in November.
+      expect(sold.map(({ date, units }) => [date, units])).toEqual([
+        ["2026-09-01", 2],
+        ["2026-11-05", 12],
+      ]);
+    });
+
+    it("counts the orders of the bundle when an order page asks how much it must read", async () => {
+      await expect(
+        loadRecentVariantSales(dbA(), {
+          timeZone: TZ,
+          installedAt: null,
+          variantGids: [MERLOT_1500],
+          now: NOW,
+          maxOrders: 1,
+        }),
+      ).rejects.toThrow("on 2 orders");
+    });
+
+    it("does not reach another shop with the same products", async () => {
+      const { id } = await generateWorksheet(dbB(), fakeSources(), input());
+      expect(bySku(await linesOf(dbB(), id), "MER-1500").netUnits).toBe(0);
+    });
   });
 
   describe("generation", () => {

@@ -83,6 +83,8 @@ export type StockPosition = {
 
 export type LineSales = {
   netUnits: number;
+  /** How many of `netUnits` were sold as part of a bundle. */
+  soldInBundles?: number;
   distinctOrders: number;
   revenue: Decimal;
 };
@@ -236,6 +238,7 @@ export function buildWorksheetLine(
       incoming,
       incomingSource: context.incomingSource,
       netUnitsInWindow: netUnits,
+      soldInBundles: facts.sales?.soldInBundles,
       oneLocation: context.oneLocation,
       coverage,
       minimumQuantity: rule?.minimumQuantity ?? null,

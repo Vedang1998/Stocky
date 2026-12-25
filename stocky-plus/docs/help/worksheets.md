@@ -33,6 +33,10 @@ ProPo does not split sales by location. When you choose one location, the three 
 
 You can choose a sales period of up to two years. ProPo imports the last 60 days of orders first when you install it, then older ones up to two years back, so a longer period fills up over the first hours or days. A worksheet you already generated keeps its numbers; generate a new one to use the longer history. When part of the period has no history, the suggestion carries a warning.
 
+## Products sold in bundles
+
+When a bundle on the **Bundles** page sells, each of its components counts as sold too, in the quantity listed there. **View** on a row says how many of the units were sold in bundles. Bundles made in the Shopify Bundles app need no list: Shopify already puts their components on the order.
+
 ## When the average does not fit
 
 Units per day is a plain average: every day of the sales period counts. ProPo does not correct it, so look at these products yourself:

@@ -11,7 +11,7 @@ import { loadAbcParityRun } from "../../analytics/abc-parity.server";
 import { loadCatalogVariants, type CatalogVariant } from "../../analytics/catalog.server";
 import { requireShopCurrency } from "../../analytics/errors";
 import { aggregateVariantWindow } from "../../analytics/net-units";
-import { loadSalesHistory } from "../../analytics/sales-history.server";
+import { loadSalesWithBundleParts } from "../../analytics/sales-with-bundle-parts.server";
 import { localDateOf, requireShopTimeZone } from "../../analytics/shop-calendar";
 import type { TenantDb } from "../../../tenant/tenant-db.server";
 import { addDays, type LocalDate } from "../local-date";
@@ -366,7 +366,7 @@ export async function generateWorksheet(
     end: addDays(asOf, -1),
     days: defaults.sampleDays,
   };
-  const history = await loadSalesHistory(db, {
+  const history = await loadSalesWithBundleParts(db, {
     startLocalDate: salesWindow.start,
     endLocalDate: salesWindow.end,
     timeZone,
@@ -426,6 +426,7 @@ export async function generateWorksheet(
       sales: variantSales
         ? {
             netUnits: variantSales.netUnits,
+            soldInBundles: history.soldInBundles.get(variant.variantGid) ?? 0,
             distinctOrders: variantSales.distinctOrders,
             revenue: variantSales.revenue,
           }
