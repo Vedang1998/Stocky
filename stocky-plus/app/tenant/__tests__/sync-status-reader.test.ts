@@ -4,6 +4,7 @@ import type { PrismaClient } from "@prisma/client";
 import { resetControlPlanePrismaForTests } from "../../sync/control-plane-db.server";
 import {
   readCatalogSyncStatus,
+  readFirstCatalogSync,
   readOrderHistoryStatus,
 } from "../../sync/sync-status.server";
 import { issueTenantAuthority } from "../authority.server";
@@ -105,6 +106,47 @@ describe("catalog sync status reader", () => {
       },
     });
   }
+
+  describe("the first sync of locations and products", () => {
+    const first = () => readFirstCatalogSync(authority(shopAId, SHOP_A_DOMAIN));
+
+    beforeEach(async () => {
+      await prisma.shop.updateMany({ data: { createdAt: new Date("2026-11-10T08:00:00Z") } });
+    });
+
+    it("is under way until both are in, and does not wait for stock levels", async () => {
+      expect(await first()).toBe("stopped");
+      await seedJob(shopAId, "catalog-sync", "2026-11-10T08:01:00Z");
+      expect(await first()).toBe("under_way");
+      await seedRun(shopAId, "locations", "SUCCEEDED", "2026-11-10T08:02:00Z");
+      await seedRun(shopAId, "catalog", "RUNNING", "2026-11-10T08:02:00Z");
+      expect(await first()).toBe("under_way");
+      await seedRun(shopBId, "catalog", "SUCCEEDED", "2026-11-10T08:03:00Z");
+      expect(await first()).toBe("under_way");
+      await seedRun(shopAId, "catalog", "SUCCEEDED", "2026-11-10T08:04:00Z");
+      expect(await first()).toBe("done");
+    });
+
+    it("has stopped when the sync gave up, until a new one is asked for", async () => {
+      await seedGivenUpSync(shopAId, "2026-11-10T08:01:00Z", "2026-11-10T08:30:00Z");
+      await seedRun(shopAId, "locations", "SUCCEEDED", "2026-11-10T08:02:00Z");
+      expect(await first()).toBe("stopped");
+      await seedJob(shopAId, "catalog-sync", "2026-11-10T09:00:00Z");
+      expect(await first()).toBe("under_way");
+    });
+
+    it("stays done through later syncs, but not through a reinstall", async () => {
+      await seedRun(shopAId, "locations", "SUCCEEDED", "2026-11-10T08:02:00Z");
+      await seedRun(shopAId, "catalog", "SUCCEEDED", "2026-11-10T08:04:00Z");
+      await seedJob(shopAId, "catalog-sync", "2026-11-11T08:00:00Z");
+      expect(await first()).toBe("done");
+      await prisma.shop.update({
+        where: { id: shopAId },
+        data: { reinstalledAt: new Date("2026-11-12T08:00:00Z") },
+      });
+      expect(await first()).toBe("under_way");
+    });
+  });
 
   it("reports every catalog domain as not started for a shop with no history", async () => {
     expect(await readCatalogSyncStatus(authority(shopAId, SHOP_A_DOMAIN))).toEqual([

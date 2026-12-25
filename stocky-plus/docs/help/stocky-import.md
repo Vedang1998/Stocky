@@ -14,7 +14,11 @@ The data export Stocky emailed you: a ZIP file. Upload the ZIP as it is. If your
 2. Choose the ZIP file and click **Check file**. This reads the file and shows what would be imported. It changes nothing.
 3. Check the summary under **What the import will do**, then click **Import**.
 
+Just installed ProPo? **Import** is available once ProPo has read your products and locations from Shopify, so that nothing in your file is left out. The page says when it is still waiting. If that sync stopped, choose **Sync catalog** on Home.
+
 Nothing is written to Shopify. Importing the same file again adds nothing new.
+
+Go through the open purchase orders right after the import. Stocky may still call an order open although its goods arrived long ago. If you already have the goods, or they will never come, open the order and choose **Cancel order**, or **Close order** when part of it was received. Do not receive it: receiving adds the units to your stock in Shopify, a second time if you already counted them.
 
 ## What comes over
 
