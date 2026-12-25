@@ -39,6 +39,8 @@ export type StockyPurchaseOrderCounts = {
   deleted: number;
   /** Not added yet: more than one part of an import takes. */
   left: number;
+  /** The Stocky number of the first of those, in the file's order. */
+  next: string | null;
   /** Added orders in another currency with units to come and no exchange rate. */
   withoutRate: number;
   /** Added orders whose receive location is not in this store. */
@@ -176,6 +178,7 @@ export async function previewStockyPurchaseOrders(
       open: plan.orders.filter((order) => stockyOrderOutcome(order).open).length,
       deleted,
       left: 0,
+      next: null,
       withoutRate: 0,
       relocated: 0,
       relocatedTo: null,
@@ -270,6 +273,7 @@ export async function applyStockyPurchaseOrders(
     open: 0,
     deleted,
     left: Math.max(0, plan.orders.length - MAX_ORDERS_PER_PART),
+    next: plan.orders[MAX_ORDERS_PER_PART]?.number ?? null,
     withoutRate: 0,
     relocated: 0,
     relocatedTo: null,
@@ -290,7 +294,7 @@ export async function applyStockyPurchaseOrders(
       line: 0,
       message: "Purchase orders were left out because the store's locations have not synced yet. Import the file again later.",
     });
-    return { ...counts, left: 0 };
+    return { ...counts, left: 0, next: null };
   }
   const known = new Set(locations.map((location) => location.gid));
 
