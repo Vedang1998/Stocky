@@ -270,10 +270,10 @@ export async function runPurchaseOrderIntent(
           `${result.rows} ${result.rows === 1 ? "row" : "rows"} imported:`,
           result.added === 1 ? "1 product added" : `${result.added} products added`,
         ];
-        const summary =
-          result.merged > 0
-            ? `${parts.join(" ")} and ${result.merged} already on the order increased.`
-            : `${parts.join(" ")}.`;
+        if (result.merged > 0) parts.push(`and ${result.merged} already on the order increased`);
+        const summary = [`${parts.join(" ")}.`, result.unreadCost, result.unreadColumns]
+          .filter(Boolean)
+          .join(" ");
         const missing = result.missingCostVariantGids.length;
         return missing > 0
           ? `${summary} ${missing === 1 ? "1 line has" : `${missing} lines have`} no cost on file; enter the unit cost on the line.`

@@ -16,7 +16,9 @@ import { Prisma, type PrismaClient } from "@prisma/client";
 import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
 import type { PurchasingActionResult } from "../../../services/purchasing/action-result.server";
 import type { PurchasingActor } from "../../../services/purchasing/actor.server";
+import { parseCsvRecords } from "../../../services/purchasing/csv-import.server";
 import { PurchasingError } from "../../../services/purchasing/errors";
+import { exportSupplierProducts } from "../../../services/purchasing/supplier-export.server";
 import { createPurchaseOrderDraft } from "../../../services/purchasing/purchase-orders.server";
 import {
   createSupplierFromForm,
@@ -1133,6 +1135,27 @@ describe("supplier pages", () => {
       expect(blue).toMatchObject({ vendorSku: "OLD", moq: 5, packSize: 10, leadTimeDaysOverride: 7, orderUnit: "box" });
     });
 
+    it.each([
+      ["SKU,Cost\nW-BLUE,3,50\n", "Row 2: there are more values than headings."],
+      ["SKU,Currency,Cost\nW-BLUE,EUR,3.50\n", "Row 2: the cost is in EUR, but USD is used here."],
+      ["SKU,Supplier SKU\nW-BLUE,#N/A\n", "Row 2: #N/A is a number or formula"],
+      ["SKU,Supplier SKU\nW-BLUE,1.23457E+11\n", "Row 2: 1.23457E+11 is a number or formula"],
+    ])("adds nothing when a spreadsheet spoiled the file: %j", async (csv, problem) => {
+      const id = await supplier();
+      expect(failed(await importCatalog(id, csv)).error).toContain(problem);
+      expect(await mappings(id)).toEqual([]);
+    });
+
+    it("says that a price column under another name was not read, but not a retail price", async () => {
+      const id = await supplier();
+      const unread = succeeded(await importCatalog(id, "SKU,Retail price,Wholesale price\nW-BLUE,9,4\n"));
+      expect(unread.notice).toBe(
+        'Catalog imported: 1 product added, 0 products updated. No Cost column was found, so "Wholesale price" was not read. If it is what you pay, name it Cost and import the file again.',
+      );
+      const read = succeeded(await importCatalog(id, "SKU,Retail price,Currency,Cost\nW-BLUE,9,usd,4\n"));
+      expect(read.notice).toBe("Catalog imported: 0 products added, 1 product updated.");
+    });
+
     it("moves the preferred mark from another supplier", async () => {
       const other = await supplier("Other Supply");
       await saveSupplierProduct(dbA, BUYER, other, {
@@ -1201,6 +1224,17 @@ describe("supplier pages", () => {
       expect(await mappings(id)).toHaveLength(0);
     });
 
+    it("refuses a file with the products of several suppliers", async () => {
+      const id = await supplier();
+      const several = await importCatalog(id, "Supplier,SKU\nAcme Supply,W-BLUE\nOther,W-RED\n");
+      expect(failed(several).error).toBe(
+        "The file has the products of more than one supplier. Keep only this supplier's rows and try again.",
+      );
+      expect(await mappings(id)).toEqual([]);
+      succeeded(await importCatalog(id, "Supplier,SKU\nAcme Supply,W-BLUE\nACME SUPPLY,W-RED\n"));
+      expect(await mappings(id)).toHaveLength(2);
+    });
+
     it("cannot import into another shop's supplier", async () => {
       const id = await supplier();
 
@@ -1208,6 +1242,137 @@ describe("supplier pages", () => {
 
       expect(result.error).toMatch(/not found|no longer/i);
       expect(await mappings(id)).toHaveLength(0);
+    });
+  });
+
+  describe("downloads", () => {
+    const download = async (query = "", db = dbA) => {
+      requireAdminTenant.mockResolvedValue({ db, tenant: db.authority });
+      const { loader } = await import("../../../routes/app.suppliers_.export");
+      const response = await loader({
+        request: new Request(`https://app.example.test/app/suppliers/export${query}`),
+        params: {},
+        context: {},
+      } as unknown as LoaderFunctionArgs);
+      return { response, csv: await response.text() };
+    };
+    const odd = {
+      vendorSku: "-A,1 \"é\"",
+      moq: 12,
+      packSize: 6,
+      supplierCost: new Prisma.Decimal("0.1234"),
+      leadTimeDaysOverride: 0,
+      orderUnit: "=case",
+      isPreferred: true,
+    };
+
+    it("brings a supplier's products back the same after a download and an import", async () => {
+      const id = await supplier();
+      await saveSupplierProduct(dbA, BUYER, id, { variantGid: BLUE, ...odd });
+      await saveSupplierProduct(dbA, BUYER, id, {
+        ...odd,
+        variantGid: RED,
+        vendorSku: "007",
+        supplierCost: new Prisma.Decimal("999999"),
+        orderUnit: null,
+        isPreferred: false,
+      });
+      const strip = async (of: string) =>
+        (await mappings(of)).map((row) => ({
+          ...row,
+          id: null,
+          supplierId: null,
+          supplierCost: String(row.supplierCost),
+        }));
+      const before = await strip(id);
+
+      const { response, csv } = await download(`?file=products&supplier=${id}`);
+      const copy = await supplier("Copy");
+      const form = formData({ intent: "importCatalog" });
+      form.set("catalogFile", new Blob([csv], { type: "text/csv" }), "products.csv");
+      succeeded(await runSupplierIntent(shopA(), copy, form));
+
+      expect(await strip(copy)).toEqual(before);
+      expect(response.headers.get("Content-Disposition")).toMatch(/supplier-products-\d{4}-\d\d-\d\d\.csv/);
+      expect(response.headers.get("Cache-Control")).toBe("private, no-store");
+      expect(response.headers.has("X-Report-Truncated")).toBe(false);
+    });
+
+    it("holds every supplier, active and archived, with everything typed about them", async () => {
+      await createSupplier(dbA, BUYER, {
+        ...profileInput("Älta, \"Sons\""),
+        accountNumber: "0012",
+        contactPhone: "+1 555 0100",
+        preferredContactMethod: "PHONE",
+        minimumOrderValue: new Prisma.Decimal("250.50"),
+        vendorNotes: "Closed in July,\ncall first",
+      });
+      const archived = await supplier("Zed");
+      await setSupplierArchived(dbA, BUYER, archived, true);
+
+      const { csv } = await download();
+      const [header, ...rows] = parseCsvRecords(csv);
+      const cells = Object.fromEntries(
+        header!.map((name, index) => [name, rows.find((row) => row[0]!.startsWith("Ä"))![index]]),
+      );
+
+      expect(rows).toHaveLength(2);
+      expect(rows.find((row) => row[0] === "Zed")![1]).toBe("Archived");
+      expect(cells).toMatchObject({
+        Supplier: "Älta, \"Sons\"",
+        Status: "Active",
+        "Account number": "0012",
+        Phone: "'+1 555 0100",
+        "Preferred contact method": "Phone",
+        "Minimum order value": "250.5",
+        Notes: "Closed in July,\ncall first",
+      });
+    });
+
+    it("lists the products of every supplier, also one that Shopify no longer has", async () => {
+      const id = await supplier();
+      await addSupplierProducts(dbA, BUYER, id, [BLUE]);
+      await prisma.supplierSkuMapping.create({
+        data: { shopId: dbA.authority.shopId, supplierId: id, shopifyVariantId: "gid://shopify/ProductVariant/77" },
+      });
+      await addSupplierProducts(dbA, BUYER, await supplier("Other Supply"), [RED]);
+
+      const rows = parseCsvRecords((await download("?file=products")).csv).slice(1);
+
+      expect(rows.map((row) => row[0])).toEqual(["Acme Supply", "Acme Supply", "Other Supply"]);
+      expect(rows.find((row) => row[2]!.endsWith("/77"))![1]).toBe("Product no longer in Shopify");
+    });
+
+    it("reads past one batch, and says when the file is cut", async () => {
+      const id = await supplier();
+      await prisma.supplierSkuMapping.createMany({
+        data: Array.from({ length: 2_001 }, (_, index) => ({
+          shopId: dbA.authority.shopId,
+          supplierId: id,
+          shopifyVariantId: `gid://shopify/ProductVariant/${5_000 + index}`,
+        })),
+      });
+      const all = await exportSupplierProducts(dbA, null);
+      const ids = parseCsvRecords(all.csv).slice(1).map((row) => row[2]);
+      expect(new Set(ids).size).toBe(2_001);
+      expect(all.truncated).toBe(false);
+
+      const cut = await exportSupplierProducts(dbA, null, 2_000);
+      expect(parseCsvRecords(cut.csv)).toHaveLength(2_001);
+      expect(cut.truncated).toBe(true);
+      expect((await exportSupplierProducts(dbA, null, 2_001)).truncated).toBe(false);
+    });
+
+    it("still opens for a store whose plan has ended, and never shows another store's records", async () => {
+      const id = await supplier();
+      await addSupplierProducts(dbA, BUYER, id, [BLUE]);
+      await withoutPlan(prisma, SHOP_A_DOMAIN, async () => {
+        expect((await download()).csv).toContain("Acme Supply");
+        expect((await download("?file=products")).csv).toContain(BLUE);
+      });
+      for (const query of ["", "?file=products", `?file=products&supplier=${id}`]) {
+        expect(parseCsvRecords((await download(query, shopB().db)).csv)).toHaveLength(1);
+      }
     });
   });
 
@@ -1341,6 +1506,9 @@ describe("supplier pages", () => {
       expect(archivedList).toContain("Old Supply");
       expect(archivedList).not.toContain("Acme Supply");
       expect(none).toContain("No active suppliers match “nothing-here”.");
+      expect(active).toContain("Download suppliers");
+      expect(active).toContain("Download supplier products");
+      expect(active).toContain("Price tiers are not in the files.");
     });
 
     it("shows a supplier's products, terms, tiers and history", async () => {
@@ -1383,6 +1551,7 @@ describe("supplier pages", () => {
       expect(html).toContain("Widget - Red");
       expect(html).toContain("Acme Goods");
       expect(html).toContain("Supplier created.");
+      expect(html).toContain("Download products");
       // The way to order sits in the page header, the rarely used forms are
       // folded away, and one line says who the supplier is.
       expect(html).toMatch(

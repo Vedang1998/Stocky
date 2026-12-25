@@ -191,6 +191,7 @@ export default function AdjustmentReasons() {
       {!planActive && (
         <PlanRequiredBanner
           records="Adjustment reasons"
+          exportable={false}
           ended={planEnded}
           overLimit={overLimit}
         />

@@ -3,6 +3,7 @@ import { Form, useLoaderData } from "react-router";
 import { boundary } from "@shopify/shopify-app-react-router/server";
 import { submitOnEnter } from "../lib/submit-on-enter";
 import { EmptyState } from "../components/EmptyState";
+import { CsvDownloadButton } from "../components/reports/CsvDownloadButton";
 import { listSuppliers } from "../services/purchasing/suppliers.server";
 import { requireAdminTenant } from "../tenant/require-admin-tenant.server";
 
@@ -171,6 +172,34 @@ export default function Suppliers() {
           )}
         </s-stack>
       </s-section>
+
+      {!firstUse && (
+        <s-section heading="Download your suppliers">
+          <s-stack direction="block" gap="base">
+            <s-paragraph>
+              Two CSV files with every supplier, active and archived: their
+              details, and the products they supply with costs, supplier SKUs,
+              pack sizes and minimum orders. Price tiers are not in the files.
+            </s-paragraph>
+            <s-stack direction="inline" gap="small-200">
+              <CsvDownloadButton
+                href="/app/suppliers/export"
+                fallbackFilename="suppliers.csv"
+                label="Download suppliers"
+                whole="list"
+                rest=""
+              />
+              <CsvDownloadButton
+                href="/app/suppliers/export?file=products"
+                fallbackFilename="supplier-products.csv"
+                label="Download supplier products"
+                whole="list"
+                rest="Download the products of one supplier on its own page."
+              />
+            </s-stack>
+          </s-stack>
+        </s-section>
+      )}
     </s-page>
   );
 }
