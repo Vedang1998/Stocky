@@ -16,6 +16,8 @@ import {
   ACCESS_EXCEPTIONS,
   exceptionForPath,
   MAINTENANCE_MODULE_PREFIXES,
+  RAW_SQL_GATEWAYS,
+  rawSqlGatewayForPath,
 } from "./allowlist";
 import { createHash } from "node:crypto";
 
@@ -60,6 +62,8 @@ export type AccessFinding = {
     | "merchant_delegate_call"
     | "computed_delegate_access"
     | "raw_sql"
+    | "raw_sql_without_shop"
+    | "raw_sql_gateway_list"
     | "transaction"
     | "bootstrap_merchant_access"
     | "issue_authority_outside_tenant"
@@ -89,9 +93,172 @@ const DELEGATE_TO_MODEL: Record<string, string> = Object.assign(
 const RAW_SQL_METHODS = [
   "$queryRaw",
   "$queryRawUnsafe",
+  "$queryRawTyped",
   "$executeRaw",
   "$executeRawUnsafe",
 ];
+
+/**
+ * The raw SQL method a node reaches, however it is used afterwards: called
+ * (`db.$queryRaw(sql)`), tagged (`db.$queryRaw`...``), bound or handed on
+ * (`const run = db.$queryRaw.bind(db)`), read through a key (`db["$queryRaw"]`,
+ * also `as const`, in brackets, held in a constant or joined from constants),
+ * taken by destructuring (`const { $queryRaw } = db`, `({ $queryRaw } = db)`)
+ * or through `Reflect.get(db, "$queryRaw")`. Undefined for every other node.
+ *
+ * It reads one file's source. A key that is computed at run time or imported
+ * from another file is not seen.
+ */
+function rawSqlMethodOf(
+  node: ts.Node,
+  consts: Map<string, string>,
+): string | undefined {
+  const name = memberNameRead(node, consts);
+  return name != null && RAW_SQL_METHODS.includes(name) ? name : undefined;
+}
+
+/** The member a node reads from an object, where the source says which. */
+function memberNameRead(
+  node: ts.Node,
+  consts: Map<string, string>,
+): string | null {
+  if (ts.isPropertyAccessExpression(node)) return node.name.text;
+  if (ts.isElementAccessExpression(node)) {
+    return constantFoldString(node.argumentExpression, consts);
+  }
+  if (ts.isBindingElement(node) && ts.isObjectBindingPattern(node.parent)) {
+    return propertyNameText(node.propertyName ?? node.name, consts);
+  }
+  if (
+    (ts.isPropertyAssignment(node) || ts.isShorthandPropertyAssignment(node)) &&
+    isDestructuringTarget(node.parent)
+  ) {
+    return propertyNameText(node.name, consts);
+  }
+  if (
+    ts.isCallExpression(node) &&
+    ts.isPropertyAccessExpression(node.expression) &&
+    ts.isIdentifier(node.expression.expression) &&
+    node.expression.expression.text === "Reflect" &&
+    node.expression.name.text === "get"
+  ) {
+    return constantFoldString(node.arguments[1], consts);
+  }
+  return null;
+}
+
+/** A property's name: `a` in `{ a }`, `{ a: b }`, `{ "a": b }` and `{ ["a"]: b }`. */
+function propertyNameText(
+  name: ts.PropertyName | ts.BindingName,
+  consts: Map<string, string>,
+): string | null {
+  if (ts.isIdentifier(name) || ts.isStringLiteralLike(name)) return name.text;
+  if (ts.isComputedPropertyName(name)) {
+    return constantFoldString(name.expression, consts);
+  }
+  return null;
+}
+
+/**
+ * Whether an object or array literal is what an assignment takes apart:
+ * `({ a } = x)`, also nested (`({ b: { a } } = x)`, `[{ a }] = x`) and as the
+ * variable of a `for (… of …)`.
+ */
+function isDestructuringTarget(literal: ts.Node): boolean {
+  const parent = literal.parent;
+  if (ts.isBinaryExpression(parent)) {
+    return (
+      parent.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+      parent.left === literal
+    );
+  }
+  if (ts.isForOfStatement(parent)) return parent.initializer === literal;
+  if (ts.isPropertyAssignment(parent)) {
+    return (
+      parent.initializer === literal && isDestructuringTarget(parent.parent)
+    );
+  }
+  return ts.isArrayLiteralExpression(parent) && isDestructuringTarget(parent);
+}
+
+/** authoritySource of raw SQL that a RAW_SQL_GATEWAYS entry permits. */
+const RAW_SQL_GATEWAY_AUTHORITY = "raw_sql_gateway";
+
+/** Where a RAW_SQL_GATEWAYS entry can permit raw SQL: never a route or a service. */
+function isRawSqlGatewaySurface(exec: ExecutionCategory): boolean {
+  return exec !== "route" && exec !== "service" && exec !== "export";
+}
+
+/** App code that runs in production: not a test, a test helper or a script. */
+function isRuntimeSource(rel: string, exec: ExecutionCategory): boolean {
+  return (
+    rel.startsWith("app/") &&
+    exec !== "test" &&
+    !rel.startsWith("app/test-utils/")
+  );
+}
+
+const MERCHANT_TABLES: ReadonlySet<string> = new Set(MERCHANT_OWNED_MODELS);
+const SQL_STATEMENT =
+  /\b(?:SELECT|INSERT\s+INTO|UPDATE|DELETE\s+FROM|MERGE\s+INTO|TRUNCATE)\b/i;
+const SQL_COMMENT = /--[^\n]*|\/\*[\s\S]*?\*\//g;
+const QUOTED_NAME = /"([A-Z][A-Za-z0-9]*)"/g;
+/** A bound value, as `sqlWithHoles` writes it. */
+const HOLE = String.raw`\$\{\}`;
+const SHOP_COLUMN = String.raw`(?:(?:[A-Za-z_][A-Za-z0-9_]*|"[A-Za-z0-9_]+")\.)?"shopId"`;
+/**
+ * shopId compared with a bound value inside a condition: `"shopId" = ${x}`,
+ * `${x} = t."shopId"`, `"shopId" IN (${x})` or `"shopId" = ANY(${x})`, straight
+ * after WHERE, AND, ON or an opening bracket. Two columns compared with each
+ * other (`a."shopId" = b."shopId"`) join tables without keeping either to one
+ * shop, `SET "shopId" = ${x}` is an assignment, and a comparison that only
+ * follows OR widens the statement; none of these counts.
+ */
+const SHOP_BOUND = new RegExp(
+  String.raw`(?:\b(?:WHERE|AND|ON)|\()\s*(?:${SHOP_COLUMN}\s*(?:=\s*(?:ANY\s*\(\s*)?|IN\s*\(\s*)${HOLE}|${HOLE}\s*=\s*${SHOP_COLUMN})`,
+  "i",
+);
+/** The table an INSERT writes and its column list. */
+const INSERT_TARGET =
+  /\bINSERT\s+INTO\s+"([A-Za-z0-9_]+)"\s*(?:AS\s+[A-Za-z_][A-Za-z0-9_]*\s*)?\(([^)]*)\)/i;
+
+/** A tagged template's text with every `${...}` written as `${}`. */
+function sqlWithHoles(template: ts.TemplateLiteral): string {
+  if (ts.isNoSubstitutionTemplateLiteral(template)) return template.text;
+  return (
+    template.head.text +
+    template.templateSpans.map((span) => "${}" + span.literal.text).join("")
+  );
+}
+
+/**
+ * The merchant tables a tagged SQL statement names, when the statement is not
+ * kept to one shop; empty otherwise. A statement is kept to one shop when it
+ * compares shopId with a bound value, or when it is an INSERT that writes
+ * shopId and names no other merchant table. It reads the statement's own
+ * text and does not parse it: it does not prove that every table of a join is
+ * kept to the shop or that brackets leave the comparison binding, and it does
+ * not see a table whose name is built at run time.
+ */
+function merchantTablesWithoutShop(template: ts.TemplateLiteral): string[] {
+  const sql = sqlWithHoles(template).replace(SQL_COMMENT, " ");
+  if (!SQL_STATEMENT.test(sql)) return [];
+  const tables = [
+    ...new Set(
+      [...sql.matchAll(QUOTED_NAME)]
+        .map((match) => match[1])
+        .filter((name) => MERCHANT_TABLES.has(name)),
+    ),
+  ];
+  if (tables.length === 0 || SHOP_BOUND.test(sql)) return [];
+  const insert = INSERT_TARGET.exec(sql);
+  const writesOwnShop =
+    insert !== null &&
+    tables.length === 1 &&
+    tables[0] === insert[1] &&
+    insert[2].includes('"shopId"');
+  return writesOwnShop ? [] : tables;
+}
 
 function toPosix(p: string): string {
   return p.split(path.sep).join("/");
@@ -693,51 +860,92 @@ function collectFindings(
       void allowed;
     }
 
-    // raw SQL / $transaction on identifiers that look like prisma clients
+    // A statement on a merchant table that never compares shopId.
+    if (isRuntimeSource(rel, exec) && ts.isTaggedTemplateExpression(node)) {
+      const unfenced = merchantTablesWithoutShop(node.template);
+      if (unfenced.length > 0) {
+        findings.push({
+          file: rel,
+          line:
+            source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1,
+          symbol: unfenced.join(","),
+          executionCategory: exec,
+          modelsTouched: unfenced,
+          oldAccessMethod: "raw SQL statement",
+          newAccessMethod:
+            "raw SQL on a merchant table must compare shopId with a bound value",
+          authoritySource: "none",
+          conversionStatus: "violation",
+          testEvidence: "tenant:access:audit",
+          kind: "raw_sql_without_shop",
+        });
+      }
+    }
+
+    // Raw SQL: every read of a raw method, whatever is done with it next.
+    const rawSqlMethod = rawSqlMethodOf(node, constStrings);
+    if (rawSqlMethod) {
+      const prop = rawSqlMethod;
+      const line =
+        source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
+      const allowed =
+        Boolean(exception) &&
+        (exception!.category === "pr1_maintenance_backfill" ||
+          exception!.category === "pr1_compatibility_indexes" ||
+          exception!.category === "pr3_database_enforcement" ||
+          exception!.category === "pr4_sync_control_plane" ||
+          exception!.category === "tenant_bound_access" ||
+          exception!.category === "raw_prisma_construction" ||
+          exception!.category === "migration_tests");
+      // Runtime app code (routes/services/workers/jobs) must never use raw
+      // SQL on the strength of a file's general exception. A worker, job,
+      // privacy or reconciliation file needs its own reviewed entry in
+      // RAW_SQL_GATEWAYS; a route (an export route too) or a service can have
+      // none.
+      const runtimeSurface =
+        exec === "route" ||
+        exec === "service" ||
+        exec === "worker" ||
+        exec === "job" ||
+        exec === "export" ||
+        exec === "privacy" ||
+        exec === "reconciliation";
+      const byException = allowed && !runtimeSurface;
+      const gateway = isRawSqlGatewaySurface(exec)
+        ? rawSqlGatewayForPath(rel)
+        : undefined;
+      const ok = byException || Boolean(gateway);
+      findings.push({
+        file: rel,
+        line,
+        symbol: prop,
+        executionCategory: exec,
+        modelsTouched: MERCHANT_OWNED_MODELS.slice() as string[],
+        oldAccessMethod: `raw SQL ${prop}`,
+        newAccessMethod: byException
+          ? `approved exception ${exception!.id}`
+          : gateway
+            ? "reviewed raw SQL gateway"
+            : "forbidden unauthorized raw SQL",
+        authoritySource: byException
+          ? exception!.category
+          : gateway
+            ? RAW_SQL_GATEWAY_AUTHORITY
+            : "none",
+        conversionStatus: ok ? "approved_exception" : "violation",
+        testEvidence: "tenant:access:audit",
+        exceptionId: byException ? exception!.id : undefined,
+        exceptionJustification: byException
+          ? exception!.reason
+          : (gateway?.reason ?? exception?.reason),
+        kind: "raw_sql",
+      });
+    }
+
+    // $transaction on identifiers that look like prisma clients
     if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
       const prop = node.expression.name.text;
       const target = node.expression.expression;
-
-      if (RAW_SQL_METHODS.includes(prop)) {
-        const line =
-          source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
-        const allowed =
-          Boolean(exception) &&
-          (exception!.category === "pr1_maintenance_backfill" ||
-            exception!.category === "pr1_compatibility_indexes" ||
-            exception!.category === "pr3_database_enforcement" ||
-            exception!.category === "pr4_sync_control_plane" ||
-            exception!.category === "tenant_bound_access" ||
-            exception!.category === "raw_prisma_construction" ||
-            exception!.category === "migration_tests");
-        // Runtime app code (routes/services/workers/jobs) must never use raw SQL
-        const runtimeSurface =
-          exec === "route" ||
-          exec === "service" ||
-          exec === "worker" ||
-          exec === "job" ||
-          exec === "export" ||
-          exec === "privacy" ||
-          exec === "reconciliation";
-        const ok = allowed && !runtimeSurface;
-        findings.push({
-          file: rel,
-          line,
-          symbol: prop,
-          executionCategory: exec,
-          modelsTouched: MERCHANT_OWNED_MODELS.slice() as string[],
-          oldAccessMethod: `raw SQL ${prop}`,
-          newAccessMethod: ok
-            ? `approved exception ${exception!.id}`
-            : "forbidden unauthorized raw SQL",
-          authoritySource: ok ? exception!.category : "none",
-          conversionStatus: ok ? "approved_exception" : "violation",
-          testEvidence: "tenant:access:audit",
-          exceptionId: ok ? exception!.id : undefined,
-          exceptionJustification: exception?.reason,
-          kind: "raw_sql",
-        });
-      }
 
       if (prop === "$transaction") {
         const line =
@@ -1302,6 +1510,28 @@ function fixAndCollect(fileAbs: string, relPath?: string): AccessFinding[] {
   return collectFindings(fileAbs, relPath);
 }
 
+/** What is wrong with a RAW_SQL_GATEWAYS entry, if anything. */
+function rawSqlGatewayFault(
+  gatewayPath: string,
+  findings: AccessFinding[],
+  checkFiles: boolean,
+): string | undefined {
+  if (/[*?]/.test(gatewayPath) || gatewayPath.endsWith("/")) {
+    return "wildcard/directory raw SQL gateway forbidden";
+  }
+  if (!isRawSqlGatewaySurface(classifyExecution(gatewayPath))) {
+    return "a route or a service cannot be a raw SQL gateway";
+  }
+  if (!checkFiles) return undefined;
+  if (!fs.existsSync(path.join(APP_ROOT, gatewayPath))) {
+    return "stale raw SQL gateway path";
+  }
+  const used = findings.some(
+    (f) => f.file === gatewayPath && f.authoritySource === RAW_SQL_GATEWAY_AUTHORITY,
+  );
+  return used ? undefined : "raw SQL gateway entry is not needed any more";
+}
+
 export type ScanResult = {
   appRoot: string;
   scannedFiles: string[];
@@ -1382,6 +1612,27 @@ export function scanRepository(options?: {
           kind: "db_server_import",
         });
       }
+    }
+  }
+
+  // The raw SQL gateway list: exact paths of files that exist, are not
+  // routes, services or exports, and still read a raw method.
+  for (const gateway of RAW_SQL_GATEWAYS) {
+    const fault = rawSqlGatewayFault(gateway.path, findings, checkAllowlistPaths);
+    if (fault) {
+      findings.push({
+        file: gateway.path,
+        line: 0,
+        symbol: "RAW_SQL_GATEWAYS",
+        executionCategory: "other",
+        modelsTouched: [],
+        oldAccessMethod: "raw SQL gateway entry",
+        newAccessMethod: fault,
+        authoritySource: "n/a",
+        conversionStatus: "violation",
+        testEvidence: "tenant:access:audit",
+        kind: "raw_sql_gateway_list",
+      });
     }
   }
 
