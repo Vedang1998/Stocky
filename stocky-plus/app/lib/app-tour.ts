@@ -82,7 +82,7 @@ export function buildAppTour(writes: TourWrites): TourStop[] {
     {
       id: "done",
       title: "You're ready",
-      body: "Start with the setup steps on Home: sync your catalog, add a supplier and create your first purchase order.",
+      body: "Home shows the setup steps you have left, what is running low and which orders are late. You can open this tour again from Quick links.",
       link: null,
     },
   ];

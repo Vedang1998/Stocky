@@ -4,23 +4,24 @@ import type { TourStop } from "../lib/app-tour";
 import { useStoredString } from "../lib/use-stored-value";
 
 /** Browser-remembered stop, so a merchant who opens a screen comes back to it. */
-const STOP_KEY = "propo:app-tour-stop";
+const stopKey = (shop: string) => `propo:app-tour-stop:${shop}`;
 
 /** Set while a tour opened again from Quick links is showing, so it survives a visit to another screen. */
-const REOPENED_KEY = "propo:app-tour-reopened";
+const reopenedKey = (shop: string) => `propo:app-tour-reopened:${shop}`;
 
 export const CLOSE_TOUR_INTENT = "closeTour";
 
 /**
  * Whether Home shows the tour, and the two ways to change it. Closing hides
  * it at once and records it for the store; opening it again from Quick links
- * starts from the first stop and is remembered in this browser only.
+ * starts from the first stop and is remembered in this browser only, for this
+ * store: one browser can have several stores open.
  */
-export function useAppTour(closed: boolean) {
+export function useAppTour(shop: string, closed: boolean) {
   const fetcher = useFetcher();
   const [closedHere, setClosedHere] = useState(false);
-  const [reopened, setReopened] = useStoredString(REOPENED_KEY);
-  const [, setStop] = useStoredString(STOP_KEY);
+  const [reopened, setReopened] = useStoredString(reopenedKey(shop));
+  const [, setStop] = useStoredString(stopKey(shop));
   return {
     open: reopened === "1" || (!closed && !closedHere),
     close: () => {
@@ -44,13 +45,15 @@ function clampStop(stored: string | null, count: number): number {
 
 /** The tour card on Home. A card, not an overlay: the page stays usable. */
 export function AppTour({
+  shop,
   stops,
   onClose,
 }: {
+  shop: string;
   stops: TourStop[];
   onClose: () => void;
 }) {
-  const [stored, setStored] = useStoredString(STOP_KEY);
+  const [stored, setStored] = useStoredString(stopKey(shop));
   const index = clampStop(stored, stops.length);
   const stop = stops[index];
   const last = index === stops.length - 1;
