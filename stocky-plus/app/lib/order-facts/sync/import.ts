@@ -14,6 +14,11 @@ import {
   persistBulkCounts,
   persistBulkSubmitIntentAndFence,
 } from "../../catalog-facts/ingest/checkpoint";
+import {
+  assertExportAllowed,
+  describeExport,
+  ExportUnavailableError,
+} from "../../catalog-facts/ingest/export-unavailable";
 import { validateUnsignedCountToken } from "../../catalog-facts/ingest/counts";
 import {
   applyBulkAssembledOrder,
@@ -36,6 +41,8 @@ import { recentOrdersBulkAQuery } from "./bulk-a-query";
 import {
   BULK_OPERATION_GID_PREFIX,
   ORDER_FACTS_D_API_VERSION,
+  ORDER_FACTS_MAX_EXPORTS,
+  ORDER_FACTS_NEXT_EXPORT_MS,
   ORDER_FACTS_OBSERVATION_WAIT_EXHAUSTED_CODE,
   ORDER_FACTS_OBSERVATION_WAIT_EXHAUSTED_REASON,
   ORDER_FACTS_OBSERVATION_WAIT_REASON,
@@ -52,6 +59,7 @@ import {
 } from "./source-stage";
 import {
   assertShopProcessingEnabled,
+  closeOrderFactsSyncRun,
   createOrderFactsSyncRun,
   persistOrderFactsCoverageHealth,
   recordOrderFactsDataIssue,
@@ -105,7 +113,7 @@ export type OrderFactsImportStepResult =
       /** Shopify is still writing the export, so the wait costs no attempt. */
       waitsForExport?: true;
     }
-  | { status: "PARTIAL_FAILURE"; reason: string };
+  | { status: "PARTIAL_FAILURE"; reason: string; backoffMs?: number };
 
 async function defaultFetchJsonl(url: string): Promise<JsonlByteSource> {
   const response = await fetch(url);
@@ -186,6 +194,38 @@ async function failImport(input: {
     },
   });
   return { status: "PARTIAL_FAILURE", reason: input.reason };
+}
+
+/**
+ * The export ended without a file and will never have one. Its run is closed,
+ * so that the job's next pass starts a new run and asks for a new export. After
+ * a few of those the import stops.
+ */
+async function endRunOfFailedExport(input: {
+  shopId: string;
+  syncRunId: string;
+  correlationId: string;
+  scratchRoot?: string;
+  ended: string;
+}): Promise<OrderFactsImportStepResult> {
+  const errorCode = "ORDER_FACTS_BULK_FAILED";
+  const asked = await closeOrderFactsSyncRun({
+    ...input,
+    errorCode,
+    failureSummary: input.ended,
+  });
+  if (asked >= ORDER_FACTS_MAX_EXPORTS) {
+    await failImport({ ...input, errorCode, reason: input.ended });
+    throw new ExportUnavailableError(
+      "export_failed_repeatedly",
+      `Shopify ended ${asked} order exports without a file, the last one as ${input.ended}`,
+    );
+  }
+  return {
+    status: "PARTIAL_FAILURE",
+    reason: `order_export_ended: ${input.ended}`,
+    backoffMs: ORDER_FACTS_NEXT_EXPORT_MS,
+  };
 }
 
 export async function runOrderFactsImportStep(input: {
@@ -348,12 +388,16 @@ export async function runOrderFactsImportStep(input: {
       polled.snapshot.status === "CANCELED" ||
       polled.snapshot.status === "EXPIRED"
     ) {
-      return failImport({
+      const ended = describeExport(polled.snapshot);
+      assertExportAllowed([
+        { code: polled.snapshot.errorCode, message: ended },
+      ]);
+      return endRunOfFailedExport({
         shopId: input.shopId,
-        scratchRoot: input.scratchRoot,
         syncRunId: syncRun.id,
-        errorCode: "ORDER_FACTS_BULK_FAILED",
-        reason: polled.snapshot.status,
+        correlationId: input.correlationId,
+        scratchRoot: input.scratchRoot,
+        ended,
       });
     } else {
       const backoffMs = await nextPollDelay(
