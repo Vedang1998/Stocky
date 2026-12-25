@@ -278,42 +278,31 @@ export async function enqueueCatalogSync(
 }
 
 /**
- * Shortest gap between the end of a catalog sync and the next one the
- * afterAuth hook may queue for the same shop.
+ * Shortest gap between the end of a catalog sync and the next one queued for
+ * the same shop without a merchant asking for it.
  */
-export const AFTER_AUTH_CATALOG_SYNC_MIN_INTERVAL_MS = 6 * 60 * 60 * 1000;
+export const UNATTENDED_CATALOG_SYNC_MIN_INTERVAL_MS = 6 * 60 * 60 * 1000;
 
 /**
- * Dedicated producer for afterAuth catalog sync (approved source).
- *
- * afterAuth runs on every token exchange, not only at install: with expiring
- * offline tokens that is about once an hour for a shop in use. Every run used
- * to create its own job with many attempts, so a request is now skipped
- * while a catalog sync for the shop is queued or running, or when one ended
- * within AFTER_AUTH_CATALOG_SYNC_MIN_INTERVAL_MS. One that gave up counts too:
+ * Whether the shop has a catalog sync queued or running, or one that ended
+ * within UNATTENDED_CATALOG_SYNC_MIN_INTERVAL_MS. One that gave up counts too:
  * it has had its tries, and a shop whose sync always fails would otherwise run
- * one after the other all day (#352). The merchant can still ask for one at
- * any time. A sync from before the shop's latest reinstall does not count,
- * because the catalog was not followed while the app was uninstalled. The
- * minute-bucketed idempotency key collapses hook runs that pass the check
- * together.
+ * one after the other all day (#352). A sync from before the shop's latest
+ * reinstall does not count, because the catalog was not followed while the app
+ * was uninstalled.
  */
-export async function enqueueAfterAuthCatalogSync(
-  tenant: TenantAuthority,
-): Promise<{ enqueued: boolean; reason?: string }> {
-  const auth = requireAuthority(tenant, "enqueueAfterAuthCatalogSync");
+async function hasCurrentCatalogSync(shopId: string): Promise<boolean> {
   const prisma = getControlPlanePrisma();
-  const now = Date.now();
   const shop = await prisma.shop.findUnique({
-    where: { id: auth.shopId },
+    where: { id: shopId },
     select: { reinstalledAt: true },
   });
   const recently = {
-    gte: new Date(now - AFTER_AUTH_CATALOG_SYNC_MIN_INTERVAL_MS),
+    gte: new Date(Date.now() - UNATTENDED_CATALOG_SYNC_MIN_INTERVAL_MS),
   };
   const existing = await prisma.durableJob.findFirst({
     where: {
-      shopId: auth.shopId,
+      shopId,
       jobType: "catalog-sync",
       OR: [
         {
@@ -335,10 +324,27 @@ export async function enqueueAfterAuthCatalogSync(
     },
     select: { id: true },
   });
-  if (existing) {
+  return existing !== null;
+}
+
+/**
+ * Dedicated producer for afterAuth catalog sync (approved source).
+ *
+ * afterAuth runs on every token exchange, not only at install: with expiring
+ * offline tokens that can be about once an hour for a shop in use. Every run
+ * used to create its own job with many attempts, so a request is now skipped
+ * while the shop has a current sync. The merchant can still ask for one at any
+ * time. The minute-bucketed idempotency key collapses hook runs that pass the
+ * check together.
+ */
+export async function enqueueAfterAuthCatalogSync(
+  tenant: TenantAuthority,
+): Promise<{ enqueued: boolean; reason?: string }> {
+  const auth = requireAuthority(tenant, "enqueueAfterAuthCatalogSync");
+  if (await hasCurrentCatalogSync(auth.shopId)) {
     return { enqueued: false, reason: "already_requested" };
   }
-  const bucket = Math.floor(now / CATALOG_SYNC_MIN_ENQUEUE_INTERVAL_MS);
+  const bucket = Math.floor(Date.now() / CATALOG_SYNC_MIN_ENQUEUE_INTERVAL_MS);
   await createDurableJob({
     shopId: auth.shopId,
     jobType: "catalog-sync",
@@ -347,6 +353,40 @@ export async function enqueueAfterAuthCatalogSync(
     payloadSchemaVersion: "catalog-facts-v1",
     sanitizedPayload: { shopId: auth.shopId, reason: "after_auth" },
     idempotencyKey: `after-auth-catalog-sync:${auth.shopId}:${bucket}`,
+    correlationId: auth.correlationId,
+    causationId: auth.causationId,
+    maxAttempts: CATALOG_SYNC_MAX_ATTEMPTS,
+  });
+  await kickDispatcher();
+  return { enqueued: true };
+}
+
+/**
+ * The catalog sync of one night (see catalog-sync-nightly.ts). `localDate` is
+ * the shop's own date: its key lets one sync a night through.
+ */
+export async function enqueueNightlyCatalogSync(
+  tenant: TenantAuthority,
+  localDate: string,
+): Promise<{ enqueued: boolean; reason?: string }> {
+  const auth = requireAuthority(tenant, "enqueueNightlyCatalogSync");
+  const idempotencyKey = `nightly-catalog-sync:${auth.shopId}:${localDate}`;
+  const created = await getControlPlanePrisma().durableJob.findUnique({
+    where: { shopId_idempotencyKey: { shopId: auth.shopId, idempotencyKey } },
+    select: { id: true },
+  });
+  if (created) return { enqueued: false, reason: "already_created" };
+  if (await hasCurrentCatalogSync(auth.shopId)) {
+    return { enqueued: false, reason: "already_requested" };
+  }
+  await createDurableJob({
+    shopId: auth.shopId,
+    jobType: "catalog-sync",
+    source: "catalog_sync",
+    queueName: CRON_QUEUE,
+    payloadSchemaVersion: "catalog-facts-v1",
+    sanitizedPayload: { shopId: auth.shopId, reason: "nightly" },
+    idempotencyKey,
     correlationId: auth.correlationId,
     causationId: auth.causationId,
     maxAttempts: CATALOG_SYNC_MAX_ATTEMPTS,

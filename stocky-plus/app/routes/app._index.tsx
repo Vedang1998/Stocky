@@ -196,6 +196,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
         ...domain,
         lastSucceededAt: domain.lastSucceededAt?.toISOString() ?? null,
       })),
+      now,
     ),
     // Without a forecast yet, a store that never synced has the setup guide.
     importingOrders: orderImport === "importing",
