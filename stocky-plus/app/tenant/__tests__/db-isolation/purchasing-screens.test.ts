@@ -67,6 +67,7 @@ import { importPurchaseOrders } from "../../../services/purchasing/purchase-orde
 import { exportPurchaseOrders } from "../../../services/purchasing/purchase-order-list.server";
 import { getPurchaseOrderView } from "../../../services/purchasing/purchase-order-view.server";
 import { getPurchasingProgress } from "../../../services/purchasing/progress.server";
+import { loadSetupGuide } from "../../../services/setup-guide.server";
 import {
   createPurchaseOrderDraft,
   transitionPurchaseOrder,
@@ -2840,6 +2841,9 @@ describe("purchase-order pages", () => {
   });
 
   describe("purchasing progress", () => {
+    const orderStep = async (db: typeof dbA) =>
+      (await loadSetupGuide(db)).steps.find((step) => step.id === "purchase_order");
+
     it("starts empty for a new shop", async () => {
       expect(await getPurchasingProgress(dbA)).toEqual({
         activeSuppliers: 0,
@@ -2852,6 +2856,10 @@ describe("purchase-order pages", () => {
     it("tracks the first order placed and the first delivery received", async () => {
       const draft = await purchaseOrder();
       const drafted = await getPurchasingProgress(dbA);
+      expect(await orderStep(dbA)).toMatchObject({
+        done: false,
+        action: { href: `/app/purchase-orders/${draft.id}` },
+      });
       expect(drafted).toMatchObject({
         activeSuppliers: 1,
         latestDraftId: draft.id,
@@ -2864,6 +2872,7 @@ describe("purchase-order pages", () => {
       expect(sent.latestDraftId).toBeNull();
       expect(sent.firstOrderPlaced?.purchaseOrderId).toBe(draft.id);
       expect(sent.firstOrderPlaced?.at).toBeInstanceOf(Date);
+      expect(await orderStep(dbA)).toMatchObject({ done: true, action: null });
 
       const receipt = await receive(draft.id, {
         idempotencyKey: "progress-received-1",
@@ -2909,6 +2918,11 @@ describe("purchase-order pages", () => {
         latestDraftId: null,
         firstOrderPlaced: null,
       });
+      expect(await orderStep(dbA)).toMatchObject({
+        done: false,
+        action: { href: "/app/purchase-orders/new" },
+      });
+      expect(await orderStep(dbB)).toMatchObject({ done: true });
       expect((await getPurchasingProgress(dbB)).firstOrderPlaced?.purchaseOrderId).toBe(draftB.id);
     });
   });

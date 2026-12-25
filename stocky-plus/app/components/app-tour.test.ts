@@ -4,9 +4,15 @@
  */
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildAppTour } from "../lib/app-tour";
 import { AppTour } from "./AppTour";
+
+const remembered = vi.hoisted(() => new Map<string, string>());
+vi.mock("../lib/use-stored-value", () => ({
+  useStoredString: (key: string) => [remembered.get(key) ?? null, vi.fn()],
+}));
+afterEach(() => remembered.clear());
 
 const stops = buildAppTour({
   receipts: true,
@@ -14,8 +20,10 @@ const stops = buildAppTour({
   transfers: true,
 });
 
-const render = () =>
-  renderToStaticMarkup(createElement(AppTour, { stops, onClose: vi.fn() }));
+const render = (shop = "a.myshopify.com") =>
+  renderToStaticMarkup(
+    createElement(AppTour, { shop, stops, onClose: vi.fn() }),
+  );
 
 describe("AppTour", () => {
   it("opens on the first stop as a Home section with a close action", () => {
@@ -36,6 +44,12 @@ describe("AppTour", () => {
     expect(html).toContain('<s-button variant="primary">Next</s-button>');
     expect(html).not.toContain(">Back<");
     expect(html).not.toContain(">Done<");
+  });
+
+  it("remembers the stop for each store apart (R265-5)", () => {
+    remembered.set("propo:app-tour-stop:a.myshopify.com", "3");
+    expect(render("a.myshopify.com")).toContain(`Stop 4 of ${stops.length}`);
+    expect(render("b.myshopify.com")).toContain(`Stop 1 of ${stops.length}`);
   });
 
   it("is not a modal or overlay", () => {
