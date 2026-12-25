@@ -20,7 +20,7 @@ import {
   OrderTotals,
 } from "../components/purchasing/OrderPanels";
 import { PurchaseOrderDetailsPanel } from "../components/purchasing/PurchaseOrderDetailsForm";
-import { PurchaseOrderLineEditor } from "../components/purchasing/PurchaseOrderLineEditor";
+import { PurchaseOrderLinePanel } from "../components/purchasing/PurchaseOrderLineEditor";
 import { ReceiptsSection } from "../components/purchasing/ReceiptsSection";
 import { pageActions, pendingConfirmation } from "../lib/purchasing/order-page";
 import { finishingWithoutPlan } from "../lib/purchasing/status";
@@ -118,14 +118,11 @@ export default function PurchaseOrderDetail() {
       </OrderHeader>
 
       {editedLine && (
-        <PurchaseOrderLineEditor
-          key={`${editedLine.id}-${order.version}`}
+        <PurchaseOrderLinePanel
+          key={editedLine.id}
           order={order}
           line={editedLine}
-          fieldErrors={{
-            ...errorsFor("saveLine"),
-            ...errorsFor("cancelUnits"),
-          }}
+          result={actionData}
         />
       )}
 
