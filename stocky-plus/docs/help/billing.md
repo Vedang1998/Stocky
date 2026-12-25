@@ -30,8 +30,11 @@ You can download these files while ProPo is installed, also without an active pl
 - **Transfers:** each transfer (CSV), its pick list and its transfer document (PDF).
 - **Replenishment worksheets:** each worksheet (CSV).
 - **Reports:** every report (CSV).
+- **Suppliers:** two files under **Download your suppliers** on the **Suppliers** page: your suppliers with their details, and the products they sell you with costs, supplier SKUs, pack sizes and minimum orders (CSV). Price tiers are not in the files.
 
-These have no download: suppliers and the products they sell you, planning levels, average costs, and bundles. A purchase order's charges and its notes for the supplier are only on its PDF, and its internal notes are in no download. `Move suppliers and supplier products to the list above once their download is on main.`
+A file of suppliers or their products holds up to 50,000 rows. If yours is cut there, the page says so. You can also download the products of one supplier on that supplier's page.
+
+These have no download: planning levels, average costs, bundles, and suppliers' price tiers. A purchase order's charges and its notes for the supplier are only on its PDF, and its internal notes are in no download.
 
 ## Over your plan's limits
 
