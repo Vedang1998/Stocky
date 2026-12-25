@@ -313,7 +313,11 @@ export async function importSupplierCatalog(
       added,
       updated,
       unchanged: rows.length - added - updated,
-      unreadCost: unreadCostNotice(csv, COLUMN_NAMES.supplierCost),
+      unreadCost: unreadCostNotice(
+        csv,
+        COLUMN_NAMES.supplierCost,
+        "If it is what you pay, name it Cost and import the file again.",
+      ),
     };
   }, IMPORT_TRANSACTION);
 }

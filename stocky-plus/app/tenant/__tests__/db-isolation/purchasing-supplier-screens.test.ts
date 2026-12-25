@@ -1150,7 +1150,7 @@ describe("supplier pages", () => {
       const id = await supplier();
       const unread = succeeded(await importCatalog(id, "SKU,Retail price,Wholesale price\nW-BLUE,9,4\n"));
       expect(unread.notice).toBe(
-        'Catalog imported: 1 product added, 0 products updated. No Cost column was found, so "Wholesale price" was not read. Name it Cost to import it.',
+        'Catalog imported: 1 product added, 0 products updated. No Cost column was found, so "Wholesale price" was not read. If it is what you pay, name it Cost and import the file again.',
       );
       const read = succeeded(await importCatalog(id, "SKU,Retail price,Currency,Cost\nW-BLUE,9,usd,4\n"));
       expect(read.notice).toBe("Catalog imported: 0 products added, 1 product updated.");

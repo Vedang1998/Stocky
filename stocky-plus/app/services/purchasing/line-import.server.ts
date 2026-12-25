@@ -132,7 +132,7 @@ export async function importPurchaseOrderLines(
   return {
     rows: rows.length,
     ...result,
-    unreadCost: unreadCostNotice(csv, COLUMN_NAMES.unitCost),
+    unreadCost: unreadCostNotice(csv, COLUMN_NAMES.unitCost, "Enter the unit costs on the lines."),
     unreadColumns: unreadLineColumnsNotice(csv),
   };
 }

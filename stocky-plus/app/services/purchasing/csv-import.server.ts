@@ -273,15 +273,21 @@ export function currencyProblem(
 
 /**
  * What to tell the merchant when the file has a price of some kind but no
- * column read as the cost; null when there is nothing to tell.
+ * column read as the cost; null when there is nothing to tell. `next` is what
+ * to do now that the rest of the file is in: importing it once more would add
+ * an order's quantities a second time.
  */
-export function unreadCostNotice(csv: string, names: readonly string[]): string | null {
+export function unreadCostNotice(
+  csv: string,
+  names: readonly string[],
+  next: string,
+): string | null {
   const header = readCsvRecords(csv)[0] ?? [];
   if (columnIndexes(header, { cost: names }).cost !== undefined) return null;
   const price = header.find((cell) => /\b(?:cost|price)\b/i.test(cell) && !/retail|landed/i.test(cell));
   return price === undefined
     ? null
-    : `No Cost column was found, so "${price.trim()}" was not read. Name it Cost to import it.`;
+    : `No Cost column was found, so "${price.trim()}" was not read. ${next}`;
 }
 
 /** Columns of our own lines file that an import of lines does not read. */

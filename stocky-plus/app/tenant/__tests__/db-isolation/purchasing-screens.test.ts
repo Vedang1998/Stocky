@@ -1514,7 +1514,7 @@ describe("purchase-order pages", () => {
       const po = await purchaseOrder();
       const result = await importLines(po.id, po.version, "SKU,Quantity,Wholesale price\nW-RED,2,9.99\n");
       expect(succeeded(result).notice).toContain(
-        'No Cost column was found, so "Wholesale price" was not read.',
+        'No Cost column was found, so "Wholesale price" was not read. Enter the unit costs on the lines.',
       );
     });
 
