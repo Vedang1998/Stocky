@@ -58,7 +58,9 @@ export function ReportTable({
         <s-paragraph>
           {empty?.text ??
             (usesDateRange
-              ? "No records match these dates. Try a longer date range."
+              ? canWiden
+                ? "No records match these dates. Try a longer date range."
+                : "There is nothing to report yet."
               : "No records match these settings. Change the options above, or check back after your next sync.")}
         </s-paragraph>
         {canWiden && (

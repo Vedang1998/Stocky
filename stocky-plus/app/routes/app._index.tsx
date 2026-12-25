@@ -321,10 +321,8 @@ export default function Dashboard() {
       <s-section heading="Low stock">
         {!lowStock.hasWorksheet ? (
           <s-paragraph>
-            Nothing to show yet. Low stock comes from the replenishment
-            forecast, so{" "}
-            <s-link href="/app/replenishment/live">run a forecast</s-link> to see
-            which variants are low or out of stock.
+            Nothing is listed until a forecast has been run. See Stock health
+            above.
           </s-paragraph>
         ) : lowStock.lines.length === 0 ? (
           <s-paragraph>

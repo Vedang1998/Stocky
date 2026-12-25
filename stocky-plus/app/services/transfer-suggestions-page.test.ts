@@ -469,7 +469,8 @@ describe("Suggested transfers: what the page shows", () => {
   it("says so when fewer than two active locations are synced", () => {
     const html = render({ locations: [LOCATIONS[0]] });
 
-    expect(html).toContain("fewer than two");
+    expect(html).toContain("only one active location is synced");
+    expect(html).toContain("check your plan in Billing before adding a second location");
     expect(html).not.toContain('name="to"');
   });
 
