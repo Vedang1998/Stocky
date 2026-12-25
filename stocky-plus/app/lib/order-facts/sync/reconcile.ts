@@ -3,6 +3,7 @@ import type { OrderAdminReadClient, TrustedShopIdentity } from "../admin-read";
 import {
   applyNominatedOrderGid,
   nominatedReceipt,
+  type OrderShopReads,
 } from "./apply-nominated";
 import {
   OrderObservationInFlightError,
@@ -30,6 +31,10 @@ import {
   recordOrderFactsDataIssue,
   resolveOrderFactsDataIssue,
 } from "./control-plane";
+import {
+  readGrantedAccessScopes,
+  readShopTimezoneCurrencyOrThrow,
+} from "./refetch";
 import { historyWindowQuery } from "./window-listing";
 import { readOrderFactsWindowPage } from "./window-read";
 import type { CoverageRecord } from "./types";
@@ -172,6 +177,8 @@ export async function runOrderFactsReconcileStep(input: {
   let maxExaminedUpdatedAt: string | null = resume?.newest ?? null;
   let hasNextPage = true;
   const heldBack: Array<{ id: string; updatedAt: string }> = [];
+  // Read again with every page of orders, not with every order.
+  let shopReads: OrderShopReads | undefined;
 
   /**
    * "held" is an order another job is still reading; "stale" is one whose
@@ -215,6 +222,7 @@ export async function runOrderFactsReconcileStep(input: {
         listedUpdatedAt: listed.updatedAt,
         durableJobId: input.durableJobId,
         correlationId: input.correlationId,
+        shopReads,
         requestedCanonicalIdentitiesPerTransaction:
           input.requestedCanonicalIdentitiesPerTransaction,
         configuredWorstCaseConcurrentCanonicalTransactions:
@@ -250,6 +258,13 @@ export async function runOrderFactsReconcileStep(input: {
     hasNextPage = page.hasNextPage && input.mode !== "sample";
     after = page.endCursor;
     lastGraphQlCursor = page.endCursor;
+    if (page.orders.length > 0) {
+      const context = { admin: input.admin, shop: input.shop };
+      shopReads = {
+        scopes: await readGrantedAccessScopes(context),
+        shopMetadata: await readShopTimezoneCurrencyOrThrow(context),
+      };
+    }
     for (const listed of page.orders) {
       scanned += 1;
       if (
