@@ -18,6 +18,7 @@ import {
   PurchaseOrderLines,
 } from "../components/purchasing/PurchaseOrderLines";
 import { ReceiptsSection } from "../components/purchasing/ReceiptsSection";
+import { EXCEL_CSV_LABEL, excelCsvHref } from "../lib/csv-number";
 import { formatMoney } from "../lib/decimal-format";
 import { isInventoryWriteEnabled } from "../lib/feature-flags.server";
 import { partLabel, partQuery } from "../lib/pdf/parts";
@@ -580,6 +581,9 @@ export default function PurchaseOrderDetail() {
           ))}
           <s-link href={`${orderHref}/csv`} target="_blank">
             Lines (CSV)
+          </s-link>
+          <s-link href={excelCsvHref(`${orderHref}/csv`)} target="_blank">
+            {EXCEL_CSV_LABEL}
           </s-link>
         </s-stack>
       </s-section>

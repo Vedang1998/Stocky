@@ -7,6 +7,7 @@ import { Form, useActionData, useLoaderData } from "react-router";
 import { boundary } from "@shopify/shopify-app-react-router/server";
 import { requireActivePlanSnapshot } from "../billing/entitlements.server";
 import { ActionFeedback } from "../components/ActionFeedback";
+import { EXCEL_CSV_LABEL, excelCsvHref } from "../lib/csv-number";
 import { formatMoney } from "../lib/decimal-format";
 import { formatDay } from "../lib/purchasing/display";
 import { STATUS_LABELS, STATUS_TONES } from "../lib/purchasing/status";
@@ -153,6 +154,7 @@ export default function PurchaseOrders() {
   const actionData = useActionData<typeof action>();
   const exportParams = new URLSearchParams({ view: list.view });
   if (search) exportParams.set("q", search);
+  const exportHref = `/app/purchase-orders/export?${exportParams.toString()}`;
 
   return (
     <s-page heading="Purchase orders">
@@ -236,11 +238,11 @@ export default function PurchaseOrders() {
 
           {list.items.length > 0 && (
             <s-stack direction="inline" gap="small-200" alignItems="center">
-              <s-link
-                href={`/app/purchase-orders/export?${exportParams.toString()}`}
-                target="_blank"
-              >
+              <s-link href={exportHref} target="_blank">
                 Export {search ? "matching" : viewLabel} purchase orders (CSV)
+              </s-link>
+              <s-link href={excelCsvHref(exportHref)} target="_blank">
+                {EXCEL_CSV_LABEL}
               </s-link>
               {list.counts[list.view] > exportLimit && (
                 <s-text color="subdued">

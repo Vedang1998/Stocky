@@ -2658,6 +2658,14 @@ describe("purchase-order pages", () => {
         ),
       );
 
+      const excel = await routes.csv.loader(args("csv?format=excel"));
+      expect(excel.headers.get("Content-Disposition")).toBe(
+        'attachment; filename="PO-1001-lines-v1-excel.csv"',
+      );
+      expect((await excel.text()).split("\r\n")[1]).toContain(
+        ";0123456789012;10;0;0;10;USD;2,5000;0;0;25,00;0,00;2,5000;",
+      );
+
       requireAdminTenant.mockResolvedValue({ admin, db: dbB });
       for (const [name, loader] of [
         ["pdf", routes.pdf.loader],
@@ -2771,12 +2779,18 @@ describe("purchase-order pages", () => {
       expect(page).toContain("Receiving sheet (PDF, no costs)");
       expect(page).toContain("Attach the PDF");
       expect(page).toContain(`href="/app/purchase-orders/${po.id}/csv"`);
+      expect(page).toContain(
+        `href="/app/purchase-orders/${po.id}/csv?format=excel"`,
+      );
       expect(page).toContain('href="mailto:orders@acme.example?subject=');
       expect(page).toContain("Email to Acme Supply");
       expect(listPage).toContain(
         'href="/app/purchase-orders/export?view=open&amp;q=acme"',
       );
       expect(listPage).toContain("Export matching purchase orders (CSV)");
+      expect(listPage).toContain(
+        'href="/app/purchase-orders/export?view=open&amp;q=acme&amp;format=excel"',
+      );
 
       // An order too long for one PDF gets a link for each part.
       const longPage = await renderRoute(detail.default, {
