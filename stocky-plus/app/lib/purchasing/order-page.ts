@@ -31,7 +31,7 @@ export const CONFIRMATIONS: Partial<
   },
   close: {
     heading: "Close this purchase order?",
-    body: "Units that have not arrived stop counting as incoming stock, and its receipts can no longer be reversed. A closed order cannot be reopened; duplicate it to order the rest.",
+    body: "Units that have not arrived stop counting as incoming stock, and its receipts can no longer be reversed. A closed order cannot be reopened. To order the rest, duplicate it and take off the units that have arrived.",
   },
   delete: {
     heading: "Delete this draft?",
