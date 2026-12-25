@@ -312,13 +312,18 @@ export default function StockyImport() {
                 required
               />
               <s-stack direction="inline" gap="small-200">
-                <s-button onClick={() => send("check")} disabled={locked}>
+                {/* React writes disabled={false} into the page as "false", and a
+                    Polaris element takes that for disabled. */}
+                <s-button
+                  onClick={() => send("check")}
+                  {...(locked ? { disabled: true } : {})}
+                >
                   Check file
                 </s-button>
                 <s-button
                   onClick={() => send("import")}
                   variant="primary"
-                  disabled={locked || !planActive}
+                  {...(locked || !planActive ? { disabled: true } : {})}
                 >
                   Import
                 </s-button>
