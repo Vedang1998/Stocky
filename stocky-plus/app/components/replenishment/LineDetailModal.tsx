@@ -26,6 +26,7 @@ import {
   CHOOSE_SUPPLIER_REFUSALS,
   supplierChoice,
 } from "../../lib/replenishment/worksheet/supplier-choice";
+import { SHOWN_FIELD, shownValues } from "../../lib/shown-values";
 import { variantLabel } from "../../lib/replenishment/worksheet/labels";
 import type { WorksheetLine } from "../../lib/replenishment/worksheet/store.server";
 import { MethodPeriodFields } from "./MethodPeriodFields";
@@ -291,6 +292,7 @@ function LevelsForm({
     <save.Form method="post" action={LEVELS_PATH}>
       <input type="hidden" name="variantGid" value={variantGid} />
       <input type="hidden" name="scopeKey" value={scopeKey} />
+      <input type="hidden" name={SHOWN_FIELD} value={shownValues(values)} />
       <s-stack direction="block" gap="base">
         <s-grid gridTemplateColumns="repeat(auto-fit, minmax(150px, 1fr))" gap="base">
           {QUANTITY_LEVELS.map((level) => (
