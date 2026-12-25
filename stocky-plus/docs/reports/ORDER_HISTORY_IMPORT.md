@@ -43,8 +43,8 @@ in a connection.
 - Orders left out are read again by a new job on the next UTC day, and once a
   day after that, until they are stored. The data issue then closes
   (`skipped-orders.ts`).
-- A first import that is running when a release changes its export query cannot
-  go on with the old export: its next attempt starts again with a new one.
+- Do not deploy a change to the first import's export query while an import is
+  running: that import cannot go on with the new query and fails.
 
 ## What counts as covered
 

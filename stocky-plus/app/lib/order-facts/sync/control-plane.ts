@@ -168,7 +168,6 @@ export async function persistOrderFactsCoverageHealth(input: {
  */
 const EXPORT_LOST_CODES: ReadonlySet<string> = new Set([
   "ORDER_FACTS_BULK_FAILED",
-  "ORDER_FACTS_BULK_FINGERPRINT_MISMATCH",
   "ORDER_FACTS_BULK_PARTIAL_URL",
   "ORDER_FACTS_JSONL_EMPTY_NONEMPTY",
   "order_facts_bulk_poll_missing",
