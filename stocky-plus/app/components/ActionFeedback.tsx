@@ -12,6 +12,8 @@ export interface ActionFeedbackData {
   problems?: ActionProblem[];
   /** Plain explanations, one per item, e.g. the input lines that could not be read. */
   details?: string[];
+  /** The plan rule refused it: the message links to Billing. */
+  needsPlan?: boolean;
 }
 
 /** A long paste can be wrong on every line; the first screenful is enough to act on. */
@@ -20,7 +22,10 @@ const MAX_DETAILS_SHOWN = 20;
 /** The outcome of a route action, read defensively from whatever the action returned. */
 export function readActionFeedback(data: unknown): ActionFeedbackData {
   if (!data || typeof data !== "object") return {};
-  const { error, notice, problems, details } = data as Record<string, unknown>;
+  const { error, notice, problems, details, needsPlan } = data as Record<
+    string,
+    unknown
+  >;
   return {
     error: typeof error === "string" && error ? error : undefined,
     notice: typeof notice === "string" && notice ? notice : undefined,
@@ -28,6 +33,7 @@ export function readActionFeedback(data: unknown): ActionFeedbackData {
     details: Array.isArray(details)
       ? details.filter((detail): detail is string => typeof detail === "string")
       : [],
+    needsPlan: needsPlan === true || undefined,
   };
 }
 
@@ -85,6 +91,7 @@ export function ActionFeedback({
     notice,
     problems = [],
     details = [],
+    needsPlan,
   } = readActionFeedback(data);
   const errorBox = useRef<HTMLDivElement>(null);
 
@@ -110,7 +117,15 @@ export function ActionFeedback({
         style={{ outline: "none", paddingBlockEnd: "16px" }}
       >
         <s-banner tone="critical" heading={errorHeading}>
-          <s-paragraph>{error}</s-paragraph>
+          <s-paragraph>
+            {error}
+            {needsPlan && (
+              <>
+                {" "}
+                <s-link href="/app/billing">Open Billing</s-link>
+              </>
+            )}
+          </s-paragraph>
           {(problems.length > 0 || details.length > 0) && (
             <s-unordered-list>
               {problems.map((problem, index) => (
