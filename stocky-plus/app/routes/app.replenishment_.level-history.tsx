@@ -15,6 +15,7 @@ import {
   listLevelSaves,
   type LevelSave,
 } from "../lib/replenishment/level-history.server";
+import { LEVEL_SAVE_NOT_FOUND } from "../lib/merchant-messages";
 import type { VariantRuleValues } from "../lib/replenishment/rules.server";
 import { formatInstant } from "../lib/replenishment/worksheet/describe";
 import { readShopReportingProfile } from "../tenant/bootstrap.server";
@@ -76,7 +77,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
       batchId,
       Number.isSafeInteger(page) ? page : 1,
     );
-    if (!found) throw new Response("Not found", { status: 404 });
+    if (!found) throw new Response(LEVEL_SAVE_NOT_FOUND, { status: 404 });
     return {
       kind: "save" as const,
       save: describeSave(found.save, timeZone),

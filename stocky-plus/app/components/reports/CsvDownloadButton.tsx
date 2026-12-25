@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { downloadFailureMessage } from "../../lib/merchant-messages";
 import { saveBlob } from "../../lib/save-blob";
 
 type Props = {
@@ -23,13 +24,6 @@ function filenameFrom(response: Response, fallback: string): string {
   return match?.[1] ?? fallback;
 }
 
-/** The export route answers 409 while the shop's reporting profile is missing. */
-function failureMessage(status: number): string {
-  return status === 409
-    ? "This report is not ready yet. Your store's time zone and currency are still being imported."
-    : "The download could not be prepared. Try again in a moment.";
-}
-
 /**
  * Downloads a CSV through `fetch`, which App Bridge signs with the session
  * token. A plain link or a new tab would reach the server unauthenticated.
@@ -50,7 +44,7 @@ export function CsvDownloadButton({
       if (!response.ok) {
         setState({
           status: "failed",
-          message: failureMessage(response.status),
+          message: downloadFailureMessage(response.status),
         });
         return;
       }
@@ -72,8 +66,9 @@ export function CsvDownloadButton({
     <s-stack direction="block" gap="small">
       <s-button
         variant="secondary"
-        loading={state.status === "working"}
-        disabled={state.status === "working"}
+        {...(state.status === "working"
+          ? { loading: true, disabled: true }
+          : {})}
         onClick={download}
       >
         {label}
