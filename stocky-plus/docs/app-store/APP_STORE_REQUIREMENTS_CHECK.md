@@ -4,7 +4,7 @@ ProPo against every numbered requirement on Shopify's [App Store requirements](h
 
 Shopify's own app review skill for Claude did not load in this workspace, so the check follows the page itself. Nothing was submitted, and no setting, scope or switch was changed for it.
 
-**Result: 59 of 69 general requirements are met, 5 are not met yet, and 5 cannot be checked yet.** Of the 59, 22 ask about something ProPo does not have. None of the category requirements in section 5 applies.
+**Result: 60 of 69 general requirements are met, 4 are not met yet, and 5 cannot be checked yet.** Of the 60, 22 ask about something ProPo does not have. None of the category requirements in section 5 applies.
 
 "Rehearsal" is the launch rehearsal on the test store of 2026-12-24 ([issue 74](https://github.com/Vedang1998/Stocky/issues/74#issuecomment-8046085760)). It ran `main` on a computer connected to the test store, not the app at `app.propohq.com`.
 
@@ -17,14 +17,13 @@ Shopify's own app review skill for Claude did not load in this workspace, so the
 | 1.1.1 Works without cookies or browser storage | On `main`, the stock count and transfer pages crash when a browser blocks site data (`app/lib/use-scan-queue.ts`). Everything else already copes. With the launch pull requests joined, 16 pages opened with storage and cookies refused (reviewer walk) | #433 |
 | 2.1.2 No minor errors | The rehearsal found R1 to R5. R1 is the important one: a forecast run while the first orders are still arriving suggests too little and does not say so. The reviewer walk found two more: a store without products never finishes its first sync, and Adjustments stands in the menu although its switch stays off | R1: purchasing thread. R2 to R5: lists thread. #520 and #522 |
 | 2.1.4 Data matches Shopify | A product deleted in Shopify stays in ProPo's lists (#394). Stock read during a sync can be out of date (#374), and an order import can stop when a worker restarts (#421) | #373 and #422. For deleted products: #398, then #489 items 1 and 2, then the switch with the owner's yes. The switch stays off at the launch release, and is turned on before Submit, so this part stays open until then |
-| 3.1.3 IP allowlist | The allowlist is on, but with a temporary list. The live server's own addresses are not saved in it yet | Owner: save them with the passkey |
-| 4.5.3 Demo screencast | Not recorded | Testing thread, once #419 is on `main` |
+| 4.5.3 Demo screencast | Not recorded | Testing thread, once #419 is on `main`. The owner has a device with Shopify POS and films that shot shortly before Submit |
 
 ## Not checkable yet
 
 | Requirement | Why | What makes it checkable |
 |---|---|---|
-| 1.2.2 Billing works: accept, decline, ask again after a reinstall | No one has approved a plan on Shopify's plan page. In the rehearsal the page opened and showed all three plans at $0 | The steps in `PLAN_TEST.md` on the live app after the launch release. The owner agreed on 2026-12-24, as long as every amount is $0.00 |
+| 1.2.2 Billing works: accept, decline, ask again after a reinstall | No one has approved a plan on Shopify's plan page. In the rehearsal the page opened and showed all three plans at $0. Since 2026-12-25 the plans carry the mark "Free for partners and developers"; `PLAN_TEST.md` covers both ways Shopify may treat the test store | The steps in `PLAN_TEST.md` on the live app after the launch release. The owner agreed on 2026-12-24, as long as every amount is $0.00 |
 | 1.2.3 Plans can be changed | Same: "Change plan" opens Shopify's page, but no change has been made there | Same test: choose, move up, move down, cancel |
 | 2.1.1 No error that stops the review | No page crashed in the rehearsal (53 pages, two screen sizes). The app a reviewer opens is the one at `app.propohq.com`, which runs older code with receiving, counts and transfers switched off | The launch release, then the reviewer steps once more on the live app |
 | 4.1.2 Unique name | `apps.shopify.com/propo` was unused on 2026-12-24. Whether the name is too close to another app or brand is a judgement | The owner chose "ProPo Purchase Orders & Stock" on 2026-12-25. Search the App Store for "ProPo" once more on the day of submission |
@@ -87,7 +86,7 @@ Shopify's own app review skill for Claude did not load in this workspace, so the
 |---|---|---|---|
 | 3.1.1 | Valid TLS certificate | Met | `https://app.propohq.com`, 2026-12-24: valid certificate, plain http redirects to https |
 | 3.1.2 | Expiring offline tokens | Met | `expiringOfflineAccessTokens: true` in `app/shopify.server.ts` |
-| 3.1.3 | IP allowlist | **Not met** | See above |
+| 3.1.3 | IP allowlist | Met | On since 2026-12-20. The live server's five outbound addresses are saved in it since 2026-12-25, seen on the settings page that day. That a request from another address is refused has not been tried |
 | 3.2.1 | `read_all_orders` only if needed | Met | Needed for sales periods up to two years and "same period last year" (#353). Shopify approved it. The text for the form is in `PROTECTED_CUSTOMER_DATA_ANSWERS.md` |
 | 3.2.2 | `write_payment_mandate` | Does not apply | Not requested |
 | 3.2.3 | `write_checkout_extensions_apis` | Does not apply | Not requested |

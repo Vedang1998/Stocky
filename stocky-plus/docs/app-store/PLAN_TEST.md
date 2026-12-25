@@ -34,6 +34,51 @@ A normal price that is crossed out beside $0.00 is fine.
 
 Take a picture of every approval page, also when it is right.
 
+## Two possible starts
+
+All three plans carry the mark "Free for partners and developers" since 2026-12-25 (the owner's yes; prices unchanged). Shopify describes it in two ways:
+
+- **The store still chooses a plan, at $0.** Shopify's documentation says so, and so does a member of its App Pricing team ([9 July 2026](https://community.shopify.dev/t/app-pricing-update-more-plans-no-charge-plan-testing-and-expanded-app-events/35932)): the plans appear on the plan page at $0, choosing one creates a subscription at $0, and a store of the app's own Partner organization needs no mark at all. This is what to expect.
+- **The store is not asked at all.** The box in the Partner Dashboard reads "Lets them test your app on development stores without subscribing".
+
+Step 1 tells which one it is. The rehearsal of 2026-12-24 saw all three plans at $0, but the mark was off then.
+
+**Look early, without choosing.** On the test store with the development app, open "Plans and billing" and click "Choose plan". Take a picture of what Shopify shows, then leave the page. This approves nothing and can be done before the launch release.
+
+### Start A: Shopify asks for a plan
+
+Shopify's plan page lists Essentials, Growth and Pro, each with $0 to pay. Follow the steps below as they are written. The mark can stay on, during the test and afterwards.
+
+### Start B: Shopify does not ask
+
+Shopify's page offers nothing to choose, or sends the store straight back to ProPo. Then open Billing in ProPo. It reads the plan from Shopify on every visit, so it shows which of two cases this is.
+
+**Billing names a plan.** Shopify made a subscription by itself. Write down the plan and the price, go on with step 5, and compare with that plan's limits. Steps 1 to 4 are NOT RUN.
+
+**Billing says "This store does not have an active ProPo plan".** ProPo has no exception for development stores: without a subscription it treats them like any store that never chose a plan.
+
+| Where | What ProPo shows |
+|---|---|
+| Opening ProPo | It sends the store to Shopify's plan page, at most once in two minutes. In between, Home opens |
+| Home | The banner "An active ProPo plan is needed to make changes", and on the Plan card "No active plan. An active plan is needed to make changes." |
+| Billing | "This store does not have an active ProPo plan. Choose a plan to get started", with the button "Choose plan" |
+| Other pages | They open, and records can be read and exported. Forms are closed, and starting anything new is refused with "An active ProPo plan is required for this feature. You can choose a plan from Billing." |
+
+A store in this state cannot use ProPo. That is a **FAILED** result and matters beyond this test, because reviewers and other Partners could end up in the same place. Take pictures, stop, and report it the same day.
+
+### When the mark has to go off again
+
+Only in the last case, no plan offered and no subscription. The owner says yes first, because it is a setting in the Partner Dashboard:
+
+1. Take the mark off all three plans, and change nothing else there.
+2. Uninstall ProPo from the test store, install it again and start with step 1. Shopify decides whether a plan is free when it is approved, so do this before any plan is approved.
+3. Leave the mark off for Submit as well. Reviewers can choose any plan at no charge without it ([changelog, 9 July 2026](https://shopify.dev/changelog/posts/app-pricing-more-plans-no-charge-plan-testing-and-negative-and-fractional-app-events)), and step 2 of the reviewer instructions needs the plan page.
+4. Put it back only after ProPo itself lets development stores in without a subscription. That is a change to billing code, with its own security reading.
+
+If the plans show their normal prices instead of $0, the mark is not the reason: the stop rule above applies.
+
+**Not covered by this test:** what a development store of another Partner sees. The test store belongs to our own organization.
+
 ## Steps
 
 The test store has two active locations that count and about 850 active variants.
@@ -42,7 +87,7 @@ The test store has two active locations that count and about 850 active variants
 
 | # | Do | ProPo and Shopify should show |
 |---|---|---|
-| 1 | Install ProPo from its install link and approve the permissions | Shopify's plan page for ProPo, with Essentials, Growth and Pro at $0. No page asks for a store address |
+| 1 | Install ProPo from its install link and approve the permissions | Shopify's plan page for ProPo, with Essentials, Growth and Pro at $0. No page asks for a store address. If no plan is offered, go to "Start B" above |
 | 2 | Without choosing, open ProPo from the Apps menu within two minutes | Home, with "An active ProPo plan is needed to make changes". Purchase orders opens, and a new order cannot be created |
 | 3 | On Home's Plan card, click "Manage billing", then "Choose plan". Choose Growth, monthly, and decline or leave on the approval page | No error page. "Plans & Billing" says "This store does not have an active ProPo plan" |
 | 4 | Click "Choose plan", choose Growth, monthly. Do the $0 check, then approve | ProPo opens in the admin. Home has no plan banner, and the Plan card says "Growth plan" |
@@ -86,4 +131,4 @@ Leave the store on Growth. The hosted stock test (`docs/phases/phase-5/HOSTED_ST
 
 Write PASSED, FAILED or NOT RUN with a picture for each step on issue 74. Judge each step as it is written here. Then update 1.2.2 and 1.2.3 in `APP_STORE_REQUIREMENTS_CHECK.md`, R-195 and R-207 in the risk register, and step 2 of the reviewer instructions if a screen reads differently.
 
-Sources, read 2026-12-24: [Shopify App Pricing](https://shopify.dev/docs/apps/launch/billing/shopify-app-pricing) (testing, plan changes, cancellations, reinstall) and [free trials](https://shopify.dev/docs/apps/launch/billing/shopify-app-pricing/subscription-billing/offer-free-trials).
+Sources, read 2026-12-24 and 2026-12-25: [Shopify App Pricing](https://shopify.dev/docs/apps/launch/billing/shopify-app-pricing) (testing, plan changes, cancellations, reinstall) and [free trials](https://shopify.dev/docs/apps/launch/billing/shopify-app-pricing/subscription-billing/offer-free-trials).
