@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
-import { isValidElement, type ReactElement } from "react";
+import { inflateSync } from "node:zlib";
+import { createElement as h, isValidElement, type ReactElement } from "react";
 import * as reactPdf from "@react-pdf/renderer";
 import type { DocumentProps } from "@react-pdf/renderer";
 import { describe, expect, it } from "vitest";
@@ -27,16 +28,40 @@ function texts(node: unknown): string[] {
 
 function paper(...names: string[]): ReactElement<DocumentProps> {
   const { Document, Page, Text } = reactPdf;
-  return (
-    <Document>
-      <Page style={PDF_STYLES.page}>
-        {names.map((name) => (
-          <Text key={name}>{name}</Text>
-        ))}
-        {pageFooter(reactPdf, "Purchase order PO-1")}
-      </Page>
-    </Document>
+  return h(
+    Document,
+    null,
+    h(
+      Page,
+      { style: PDF_STYLES.page },
+      ...names.map((name) => h(Text, { key: name }, name)),
+      pageFooter(reactPdf, "Purchase order PO-1"),
+    ),
   );
+}
+
+/**
+ * The letters a PDF viewer can copy or search: every letter the file maps
+ * back from a glyph, read from its ToUnicode tables.
+ */
+function copyableLetters(pdf: Uint8Array): Set<string> {
+  const letters = new Set<string>();
+  const raw = Buffer.from(pdf).toString("latin1");
+  for (const match of raw.matchAll(/stream\r?\n([\s\S]*?)\r?\nendstream/g)) {
+    let table: string;
+    try {
+      table = inflateSync(Buffer.from(match[1], "latin1")).toString("latin1");
+    } catch {
+      continue;
+    }
+    if (!table.includes("begincmap")) continue;
+    for (const [, , code] of table.matchAll(
+      /<([0-9a-f]+)>\s*<([0-9a-f]+)>/gi,
+    )) {
+      letters.add(String.fromCodePoint(Number.parseInt(code, 16)));
+    }
+  }
+  return letters;
 }
 
 describe("the fonts of the printed papers", () => {
@@ -63,7 +88,19 @@ describe("the fonts of the printed papers", () => {
   });
 
   it("are the only fonts the papers use, not the built-in Helvetica", async () => {
-    const bytes = await renderPdf(() => paper("Café"));
+    const { Document, Page, Text } = reactPdf;
+    const bytes = await renderPdf(() =>
+      h(
+        Document,
+        null,
+        h(
+          Page,
+          { style: PDF_STYLES.page },
+          h(Text, null, "Café"),
+          h(Text, { style: { fontFamily: "NotoSans-Bold" } }, "Total"),
+        ),
+      ),
+    );
     const pdf = Buffer.from(bytes).toString("latin1");
     expect(pdf).toMatch(/\+NotoSans-Regular/);
     expect(pdf).toMatch(/\+NotoSans-Bold/);
@@ -92,16 +129,18 @@ describe("the fonts of the printed papers", () => {
 
   it("mark letters they lack in the page footer too", () => {
     const { Document, Page } = reactPdf;
-    const built = buildPrintable(reactPdf, () => (
-      <Document>
-        <Page>{pageFooter(reactPdf, "Purchase order 日本")}</Page>
-      </Document>
-    ));
+    const built = buildPrintable(reactPdf, () =>
+      h(
+        Document,
+        null,
+        h(Page, null, pageFooter(reactPdf, "Purchase order 日本")),
+      ),
+    );
     expect(texts(built)).toContain(MISSING_LETTERS_NOTICE);
     const page = (
       built.props as { children: ReactElement<{ children: unknown }> }
     ).children;
-    const footer = page.props.children as ReactElement<{
+    const footer = [page.props.children].flat()[0] as ReactElement<{
       render: (page: { pageNumber: number; totalPages: number }) => string;
     }>;
     expect(footer.props.render({ pageNumber: 1, totalPages: 2 })).toBe(
@@ -112,5 +151,35 @@ describe("the fonts of the printed papers", () => {
   it("lay out a name with marks without failing", async () => {
     const bytes = await renderPdf(() => paper("日本語 منتج 🧢", "Łódź"));
     expect(Buffer.from(bytes).subarray(0, 5).toString()).toBe("%PDF-");
+  });
+
+  it("keep every letter copyable after an earlier paper used composed letters", async () => {
+    await renderPdf(() => paper("źródło Österreich Übung"));
+    const second = "Size zone SKU-OUZ1 zebra";
+    const letters = copyableLetters(await renderPdf(() => paper(second)));
+    const missing = [...second.replace(/\s/g, "")].filter(
+      (letter) => !letters.has(letter),
+    );
+    expect(missing).toEqual([]);
+  });
+
+  it("keep every letter copyable in the bold font too", async () => {
+    const { Document, Page, Text } = reactPdf;
+    const bold = (text: string) =>
+      h(
+        Document,
+        null,
+        h(
+          Page,
+          { style: PDF_STYLES.page },
+          h(Text, { style: { fontFamily: "NotoSans-Bold" } }, text),
+        ),
+      );
+    await renderPdf(() => bold("źródło Österreich Übung"));
+    const second = "Size zone SKU-OUZ1 zebra";
+    const letters = copyableLetters(await renderPdf(() => bold(second)));
+    expect(
+      [...second.replace(/\s/g, "")].filter((l) => !letters.has(l)),
+    ).toEqual([]);
   });
 });

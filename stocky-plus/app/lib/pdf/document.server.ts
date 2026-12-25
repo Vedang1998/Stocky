@@ -43,6 +43,38 @@ function registerFonts({ Font }: ReactPdf) {
   fontsRegistered = true;
 }
 
+type LoadedFont = {
+  characterSet: number[];
+  glyphForCodePoint(codePoint: number): unknown;
+};
+
+let fontsWarmed = false;
+
+/**
+ * fontkit caches each letter as it is first drawn, and drawing a composed
+ * letter (ź, Ö) caches its base letter without the code that PDF viewers
+ * need to copy or search it. The font object is shared by every paper, so
+ * one such paper would make "z" copy as a gap in all later ones. Reading
+ * every letter once, before any paper is laid out, caches each with its code.
+ */
+async function warmFonts({ Font }: ReactPdf): Promise<void> {
+  if (fontsWarmed) return;
+  for (const fontWeight of [400, 700] as const) {
+    const descriptor = {
+      fontFamily: fontWeight === 400 ? REGULAR : BOLD,
+      fontWeight,
+      fontStyle: "normal",
+    } as const;
+    await Font.load(descriptor);
+    const font = Font.getFont(descriptor)?.data as unknown as
+      LoadedFont | undefined;
+    for (const codePoint of font?.characterSet ?? []) {
+      font?.glyphForCodePoint(codePoint);
+    }
+  }
+  fontsWarmed = true;
+}
+
 /** Set while one document is being built, so a footer can report its text. */
 let building: { replaced: boolean } | null = null;
 
@@ -195,6 +227,7 @@ export function renderPdf(
   const document = layoutQueue.then(afterWaitingRequests).then(async () => {
     const pdf = await import("@react-pdf/renderer");
     registerFonts(pdf);
+    await warmFonts(pdf);
     return new Uint8Array(await pdf.renderToBuffer(buildPrintable(pdf, build)));
   });
   // A document that fails must not stop the ones behind it.
