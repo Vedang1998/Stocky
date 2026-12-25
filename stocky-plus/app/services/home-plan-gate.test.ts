@@ -820,6 +820,7 @@ describe("Home during and after a store's first sync", () => {
     setupGuide: ReturnType<typeof buildSetupGuide>;
     smallWins: unknown;
     syncStatus: {
+      attention: { tone: string; heading: string; message: string } | null;
       inProgress: boolean;
       rows: Record<string, unknown>[];
     };
@@ -912,6 +913,29 @@ describe("Home during and after a store's first sync", () => {
 
     expect(html).toContain("Your store has no products yet.");
     expect(html).toContain("Add products in Shopify");
+  });
+
+  it("does not call a store empty while the last sync reports a problem", async () => {
+    const html = await render((data) => {
+      data.cachedVariants = 0;
+      data.setupGuide = buildSetupGuide({
+        catalogSynced: false,
+        locationNames: [],
+        supplierCount: 0,
+        orderPlaced: false,
+        draftOrderId: null,
+      } as unknown as Parameters<typeof buildSetupGuide>[0]);
+      syncedCatalog(data, false);
+      data.syncStatus.attention = {
+        tone: "critical",
+        heading: "The last sync did not finish",
+        message: "Sync again.",
+      };
+    });
+
+    expect(html).not.toContain("Your store has no products yet.");
+    expect(html).toContain("The last sync did not finish");
+    expect(html).toContain("Sync catalog");
   });
 
   it("says one unit, not 1 units, for a delivery received in full", async () => {
