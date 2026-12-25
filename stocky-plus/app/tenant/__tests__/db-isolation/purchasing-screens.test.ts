@@ -2739,7 +2739,7 @@ describe("purchase-order pages", () => {
       expect(url.searchParams.get("body")).toContain("- 10 × Widget - Blue");
       expect(url.searchParams.get("body")).toContain("Total: $25.00");
       expect(url.searchParams.get("body")).toMatch(/Thank you,\nCellar & Co$/);
-      expect(manyBody.length).toBeLessThanOrEqual(1_800);
+      expect(many.length).toBeLessThanOrEqual(2_000);
       expect(manyBody).toMatch(/- and \d+ more lines; see the attached PDF/);
       expect(manyBody).toContain("Total: $");
       expect(

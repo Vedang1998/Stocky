@@ -147,7 +147,7 @@ describe("buildSuppliersReport", () => {
     expect(rows.get("s2")?.spend).toBe("100.00");
     expect(data.notices).toHaveLength(1);
     const tiles = tablePage(data, VIEW, "USD").tiles;
-    expect(tiles.find((t) => t.label === "Spend")?.detail).toBe(
+    expect(tiles.find((t) => t.label === "Value ordered")?.detail).toBe(
       "Without 1 supplier that cannot be converted",
     );
   });

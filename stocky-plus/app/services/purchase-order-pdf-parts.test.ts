@@ -5,7 +5,7 @@
  * prints is covered against PostgreSQL in
  * app/tenant/__tests__/db-isolation/purchasing-screens.test.ts.
  */
-import { isValidElement } from "react";
+import { isValidElement, type ReactElement } from "react";
 import * as reactPdf from "@react-pdf/renderer";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { LoaderFunctionArgs } from "react-router";
@@ -302,6 +302,71 @@ describe("Purchase order PDF in parts", () => {
     );
   });
 
+  it("prints unit costs in full and takes a discount off, so the figures add up", () => {
+    const subject = order(
+      [
+        line({ orderedQty: 6, unitCost: "4.4450", netAmount: "26.67" }),
+        line({
+          id: "line-2",
+          orderedQty: 1000,
+          unitCost: "0.0125",
+          netAmount: "12.50",
+        }),
+        line({ id: "line-3", unitCost: "9.9900", netAmount: "99.90" }),
+      ],
+      {
+        charges: [
+          { kind: "DISCOUNT", description: null, amount: "5.00", allocate: true },
+          {
+            kind: "DISCOUNT",
+            description: "Spring offer",
+            amount: "2.00",
+            allocate: false,
+          },
+          { kind: "DUTY", description: null, amount: "10.01", allocate: true },
+        ],
+      },
+    );
+
+    const text = supplierText(subject);
+    // The last one: "Discount" is a column too.
+    const after = (label: string) => text[text.lastIndexOf(label) + 1];
+
+    expect(text).toEqual(expect.arrayContaining(["$4.445", "$0.0125", "$9.99"]));
+    expect(after("Discount")).toBe("-$5.00");
+    expect(after("Spring offer")).toBe("-$2.00");
+    expect(after("Duties and customs")).toBe("$10.01");
+  });
+
+  it("never divides a SKU with a hyphen, which would read as part of the code", () => {
+    const code = "TSHIRT-CRANBERRY-XL-2026";
+    const divide = () => ["TSHIRT-CRAN", "BERRY-XL-2026"];
+    const details = `Supplier SKU M2041-CRANBERRY-XL · SKU ${code}`;
+    const find = (node: unknown): ReactElement | undefined => {
+      if (Array.isArray(node)) {
+        return node.map(find).find((found) => found !== undefined);
+      }
+      if (!isValidElement(node)) return undefined;
+      const { children } = node.props as { children?: unknown };
+      return children === details ? node : find(children);
+    };
+
+    const text = find(
+      purchaseOrderDocument(
+        reactPdf,
+        order([line({ vendorSku: "M2041-CRANBERRY-XL", sku: code })]),
+        "Cellar & Co",
+      ),
+    );
+    const { hyphenationCallback } = text!.props as {
+      hyphenationCallback(word: string, divide: () => string[]): string[];
+    };
+
+    expect(hyphenationCallback(code, divide)).toEqual([code]);
+    // Wider than the column: divided as before, not printed over the quantity.
+    expect(hyphenationCallback(code.repeat(2), divide)).toEqual(divide());
+  });
+
   it("prints 250 lines to a part and says where the totals are", () => {
     const subject = order(manyLines(600));
 
@@ -411,7 +476,52 @@ describe("Purchase order PDF in parts", () => {
     expect(body(order(manyLines(600)))).toContain(
       "Please find our purchase order PO-1001 (version 2) attached in 3 parts.\n",
     );
-    expect(body(order(manyLines(600))).length).toBeLessThanOrEqual(1_800);
+  });
+
+  it("keeps the email link short enough to open in Chrome on Windows", () => {
+    const href = (
+      name: string,
+      count: number,
+      header: Partial<PurchaseOrderView["header"]> = {},
+    ) => {
+      const subject = order(
+        Array.from({ length: count }, (_, index) =>
+          line({ id: `line-${index}`, name: `${name} ${index + 1}` }),
+        ),
+      );
+      return supplierEmailHref(
+        { ...subject, header: { ...subject.header, ...header } },
+        "Cellar & Co",
+      )!;
+    };
+    const body = (link: string) => new URL(link).searchParams.get("body")!;
+
+    const short = href("Household product, natural finish", 10);
+    expect(short.length).toBeLessThanOrEqual(2_000);
+    expect(body(short)).toContain("- 10 × Household product, natural finish 10\n");
+    expect(body(short)).toContain("Deliver to the back door.");
+    expect(body(short)).not.toContain("more line");
+
+    for (const long of [
+      href("Household product, natural finish", 30),
+      href("Свеча соевая «Зимний лес»", 12),
+      href("Widget", 600),
+    ]) {
+      expect(long.length).toBeLessThanOrEqual(2_000);
+      expect(body(long)).toMatch(/- and \d+ more lines; see the attached PDF/);
+      expect(body(long)).toContain("Total: $15,010.05");
+      expect(body(long)).toContain("Deliver to the back door.");
+    }
+
+    // Notes and an address alone can be longer than a link may be.
+    const wordy = href("Widget", 2, {
+      supplierNotes: "Please pack each piece on its own. ".repeat(80),
+      shipToAddress: "Zweite Straße, ".repeat(120),
+    });
+    expect(wordy.length).toBeLessThanOrEqual(2_000);
+    expect(body(wordy)).toContain("- 10 × Widget 2\n");
+    expect(body(wordy)).toContain("Our notes are in the attached PDF.");
+    expect(body(wordy)).toContain("Ship to: see the attached PDF");
   });
 });
 
