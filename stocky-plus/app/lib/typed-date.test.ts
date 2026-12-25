@@ -19,6 +19,21 @@ class Field {
     return this.edit(this.selected[0], text, "insertFromPaste");
   }
 
+  /** As a phone's keyboard does: the whole word again with every key. */
+  compose(word: string) {
+    const start = this.selected[0];
+    for (let end = 1; end <= word.length; end++) {
+      this.edit(start, word.slice(0, end), "insertCompositionText");
+      // The browser ends the word when the text is changed under it.
+      if (this.text === word.slice(0, end)) {
+        this.typedDate.finishWord();
+        return this.type(word.slice(end));
+      }
+    }
+    this.typedDate.finishWord();
+    return this;
+  }
+
   backspace() {
     return this.edit(this.selected[0] - 1, null, "deleteContentBackward");
   }
@@ -70,6 +85,13 @@ describe("TypedDate", () => {
   it("lets the day be typed again after a whole date", () => {
     const field = new Field("", [0, 0]).type("2027-02-20").select(...DAY);
     expect(field.type("21").text).toBe("2027-02-21");
+  });
+
+  it("follows a phone's keyboard that sends the word again with every key", () => {
+    expect(new Field("2027-01-15", DAY).compose("20").text).toBe("2027-01-20");
+    expect(new Field("2027-01-15", DAY).compose("2027-02-20").text).toBe(
+      "2027-02-20",
+    );
   });
 
   it("takes a pasted date without the spaces around it", () => {

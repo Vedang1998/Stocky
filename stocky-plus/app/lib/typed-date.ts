@@ -14,6 +14,16 @@ const digitsOf = (text: string) => text.replace(/\D/g, "");
 /** What was typed into one date field without a break. */
 export class TypedDate {
   text = "";
+  /** The text without the word a phone's keyboard is still composing. */
+  private finished = "";
+
+  startAnew() {
+    this.text = this.finished = "";
+  }
+
+  finishWord() {
+    this.finished = this.text;
+  }
 
   /**
    * The text for the field after a change. Typing one part of the date after
@@ -26,12 +36,13 @@ export class TypedDate {
     { inputType, data }: Pick<InputEvent, "inputType" | "data">,
   ): string {
     if (data === null) {
-      this.text = "";
+      this.startAnew();
       return shown;
     }
-    if (this.text.length >= DATE_LENGTH) this.text = "";
+    if (this.finished.length >= DATE_LENGTH) this.finished = "";
     this.text =
-      inputType === "insertFromPaste" ? data.trim() : this.text + data;
+      inputType === "insertFromPaste" ? data.trim() : this.finished + data;
+    if (inputType !== "insertCompositionText") this.finishWord();
     const beforeCursor = digitsOf(shown.slice(0, cursor ?? undefined));
     const fits =
       shown.length <= DATE_LENGTH && beforeCursor.endsWith(digitsOf(this.text));
@@ -51,7 +62,7 @@ export function readDatesAsTyped(): () => void {
   const typedDate = new TypedDate();
 
   const startAnew = (event: Event) => {
-    if (dateField(event)) typedDate.text = "";
+    if (dateField(event)) typedDate.startAnew();
   };
   // The field handles a key itself when it moves to another part of the date.
   const startAnewInNextPart = (event: KeyboardEvent) => {
@@ -82,11 +93,14 @@ export function readDatesAsTyped(): () => void {
     }
   };
 
+  const finishWord = () => typedDate.finishWord();
+
   const listeners = new AbortController();
   const { signal } = listeners;
   document.addEventListener("focusin", startAnew, { signal });
   document.addEventListener("pointerdown", startAnew, { signal });
   document.addEventListener("keydown", startAnewInNextPart, { signal });
+  document.addEventListener("compositionend", finishWord, { signal });
   document.addEventListener("input", follow, { capture: true, signal });
   document.addEventListener("blur", keepUnread, { capture: true, signal });
   return () => listeners.abort();
