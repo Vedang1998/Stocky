@@ -5,6 +5,11 @@ Stocky emails a merchant: a ZIP with `manifest.json` (export schema version 1)
 and CSV files. The merchant checks the file first ("Check file" changes
 nothing), then imports. Nothing is written to Shopify.
 
+Import waits until the store's locations and products have been read from
+Shopify once since the install (`readFirstCatalogSync`), because it leaves out
+what ProPo does not know. The page and the server both hold it back and say
+what to do when that sync stopped. Later syncs do not.
+
 ## Files that are not as Stocky sent them
 
 Macs unpack a downloaded ZIP by themselves, so merchants zip the folder again,

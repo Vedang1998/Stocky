@@ -51,7 +51,7 @@ const page = {
   loader: () => clientLoader({ serverLoader: async () => {
     asked++;
     reach(online && state !== "unreachable");
-    return { planActive: true, planEnded: false, overLimit: null, run: null, last: null, timeZone: "UTC", ...state };
+    return { planActive: true, planEnded: false, overLimit: null, run: null, last: null, timeZone: "UTC", firstSync: "done", ...state };
   } }),
   action: ({ request }) => clientAction({ serverAction: async () => {
     if (!online) failed++;
@@ -354,6 +354,51 @@ const ANSWER_LOST = PARTS + `
   await until(() => banner() === "Import finished");
   return { intents: sent.map(({ intents }) => intents[0]), added: text().match(/[0-9,]+ purchase orders added/)[0] };
 }`;
+
+const FIRST_SYNC = PARTS + `
+  await until(() => banner());
+  const page = () => ({
+    banner: banner(),
+    off: ["Check file", "Import"].map((label) => button(label).getAttribute("disabled")),
+  });
+  const reading = page();
+  answers.push({ intent: "check" });
+  press("Check file");
+  await until(() => sent.length === 1);
+  state = { firstSync: "stopped" };
+  await until(() => banner() !== reading.banner);
+  const stopped = { ...page(), whatToDo: text().includes("Choose Sync catalog on the Home page") };
+  return { reading, stopped, sent: sent.map(({ intents }) => intents[0]) };
+}`;
+
+const FIRST_SYNC_ENDS = PARTS + `
+  await until(() => banner());
+  const before = banner();
+  state = {};
+  await until(() => !banner());
+  press("Import");
+  await until(() => sent.length === 1);
+  return { before, sent: sent.map(({ intents }) => intents[0]) };
+}`;
+
+it("keeps Import off until the store's products are read, and says what to do when that stopped", async () => {
+  expect(await runInBrowser(page({ firstSync: "under_way" }) + FIRST_SYNC, __dirname)).toEqual({
+    reading: { banner: "ProPo is still reading your products from Shopify", off: [null, "true"] },
+    stopped: {
+      banner: "Your products have not been read from Shopify yet",
+      off: [null, "true"],
+      whatToDo: true,
+    },
+    sent: ["check"],
+  });
+}, 90_000);
+
+it("switches Import on by itself once the products are read", async () => {
+  expect(await runInBrowser(page({ firstSync: "under_way" }) + FIRST_SYNC_ENDS, __dirname)).toEqual({
+    before: "ProPo is still reading your products from Shopify",
+    sent: ["import"],
+  });
+}, 90_000);
 
 it("keeps the file and counts every order when answers are lost on the way", async () => {
   expect(await runInBrowser(page() + ANSWER_LOST, __dirname)).toEqual({

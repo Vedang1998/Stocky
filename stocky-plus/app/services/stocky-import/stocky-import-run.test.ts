@@ -49,6 +49,7 @@ vi.mock("../../billing/entitlements.server", async (original) => ({
   ...(await original<object>()),
   requireActivePlanSnapshot: async () => ({}),
 }));
+vi.mock("../../sync/sync-status.server", () => ({ readFirstCatalogSync: async () => "done" }));
 vi.mock("./stocky-import.server", () => ({
   applyStockyImport: mocks.apply,
   continueStockyImport: mocks.proceed,
