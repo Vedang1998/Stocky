@@ -30,7 +30,10 @@ import {
   transferLedgerStanding,
 } from "../../../app/services/transfers/transfer-read.server";
 import { readTransferLabelRun } from "../../../app/services/transfers/transfer-labels.server";
-import { transferAttention } from "../../../app/services/transfers/transfer-quantities";
+import {
+  MAX_TRANSFER_LINES,
+  transferAttention,
+} from "../../../app/services/transfers/transfer-quantities";
 import {
   closeTransfer,
   countInOutstandingUnits,
@@ -358,6 +361,95 @@ describe("transfer workflow", () => {
 
   afterAll(async () => {
     await prisma?.$disconnect();
+  });
+
+  describe("a transfer of the most lines a transfer may carry", () => {
+    const numbers = Array.from({ length: MAX_TRANSFER_LINES }, (_, i) => 5000 + i);
+
+    beforeAll(async () => {
+      const { id: shopId } = await prisma.shop.findUniqueOrThrow({
+        where: { myshopifyDomain: SHOP_A },
+      });
+      await prisma.shopifyInventoryItemFact.createMany({
+        data: numbers.map((n) => ({
+          ...completeInventoryItemData({ id: String(n), shopId }),
+          shopifyVariantGid: null,
+        })),
+      });
+      await prisma.shopifyVariantCache.createMany({
+        data: numbers.map((n) => ({
+          shop: SHOP_A,
+          shopId,
+          shopifyVariantId: variant(n),
+          title: `Item ${n}`,
+          sku: `BULK-${n}`,
+          barcode: null,
+          inventoryItemId: item(n),
+        })),
+      });
+      // A database under load: every statement that updates lines waits. Lines
+      // updated one at a time then outlast the transaction they are in.
+      await prisma.$executeRawUnsafe(
+        `CREATE FUNCTION slow_line_update() RETURNS trigger LANGUAGE plpgsql
+           AS $$ BEGIN PERFORM pg_sleep(0.02); RETURN NULL; END $$`,
+      );
+      await prisma.$executeRawUnsafe(
+        `CREATE TRIGGER slow_line_update AFTER UPDATE ON "TransferLineItem"
+           FOR EACH STATEMENT EXECUTE FUNCTION slow_line_update()`,
+      );
+    });
+
+    afterAll(async () => {
+      await prisma.$executeRawUnsafe(
+        `DROP FUNCTION slow_line_update() CASCADE`,
+      );
+      const ids = numbers.map(variant);
+      await prisma.shopifyVariantCache.deleteMany({
+        where: { shopifyVariantId: { in: ids } },
+      });
+      await prisma.shopifyInventoryItemFact.deleteMany({
+        where: { shopifyGid: { in: numbers.map(item) } },
+      });
+    });
+
+    it("ships and is received in one go, each line with its own quantity", async () => {
+      const id = await draftTransfer([]);
+      const { shopId } = await load(id);
+      const quantityOf = (n: number) => 1 + (n % 5);
+      await prisma.transferLineItem.createMany({
+        data: numbers.map((n) => ({
+          shopId,
+          transferOrderId: id,
+          shopifyVariantId: variant(n),
+          quantity: quantityOf(n),
+        })),
+      });
+      for (const n of numbers) shopify.setLevel(n, 10, 11);
+
+      expect(await shipTransfer(dbA, null, STAFF, id, enabled())).toMatchObject({
+        ok: true,
+      });
+
+      const shipped = await load(id);
+      expect(shipped.status).toBe("IN_TRANSIT");
+      expect(shipped.lineItems.map((line) => line.shippedQty)).toEqual(
+        shipped.lineItems.map((line) => line.quantity),
+      );
+
+      expect(
+        await receiveTransfer(dbA, null, RECEIVER, id, enabled()),
+      ).toMatchObject({ ok: true });
+
+      const received = await load(id);
+      expect(received.status).toBe("RECEIVED");
+      expect(received.lineItems.map((line) => line.receivedQty)).toEqual(
+        received.lineItems.map((line) => line.quantity),
+      );
+      for (const n of numbers) {
+        expect(shopify.level(n, 11)).toBe(10 - quantityOf(n));
+        expect(shopify.level(n, 12)).toBe(quantityOf(n));
+      }
+    }, 120_000);
   });
 
   describe("building a draft", () => {
