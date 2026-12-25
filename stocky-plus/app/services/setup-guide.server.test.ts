@@ -12,7 +12,9 @@ function fakeDb(locationNames: string[]) {
     },
     shopifyLocationFact: { findMany: findManyLocations },
     supplier: { count: vi.fn().mockResolvedValue(0) },
-    purchaseOrder: { count: vi.fn().mockResolvedValue(0) },
+    purchaseOrder: { findFirst: vi.fn().mockResolvedValue(null) },
+    purchasingEvent: { findFirst: vi.fn().mockResolvedValue(null) },
+    purchaseOrderReceipt: { findFirst: vi.fn().mockResolvedValue(null) },
   };
   return { db: db as unknown as TenantDb, findManyLocations };
 }
