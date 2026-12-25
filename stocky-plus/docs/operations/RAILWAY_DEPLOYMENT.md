@@ -98,7 +98,7 @@ Before adding web replicas or raising worker concurrency, redo the sum: every re
 
 A deploy is these steps in this order, at one commit. The order is the owner's decision of 2026-11-25 (OPEN-16, risk R-204): the release step takes runtime database access away for a second or more, so the app is stopped while it runs.
 
-1. Stop `web` and `worker` (see "Stopping web and worker").
+1. Check that no import from Stocky is running, then stop `web` and `worker` (see "Stopping web and worker"). Stopping `web` ends a running import partway; the merchant is told and can import the same file again.
 2. Deploy `release` at the commit and wait for it to finish. It must end with `{"event":"release_finished","steps":13}` and exit 0.
 3. Deploy `worker`, wait for `Workers running`, then deploy `web`, at the same commit.
 4. Check `https://app.propohq.com/` answers 200, the worker log shows `Workers running`, and neither log shows an error.
@@ -128,7 +128,11 @@ With the second way the site showed the one-line page for 21 minutes on 2026-12-
 
 ### One worker
 
-`worker` runs as one replica, always. The connection pools are sized for one worker process (see "Connection pools"), and `STOCKY_DISPATCHER_PROCESS_COUNT=1` tells the dispatcher the same. Railway starts a new deployment before it stops the old one, so redeploying `worker` in place runs two workers for a few seconds; the deploy order above does not, because the worker is stopped first. To redeploy the worker alone, with no release (a changed variable or setting), stop it with the stand-in start command first, wait until the old deployment shows as removed, then put `npm run worker` back and deploy; on 2026-12-24 that left the app without a worker for about four minutes. `web` may be redeployed in place: two web processes for a few seconds fit the connection budget. Do not stop, restart or redeploy the worker in any other way than these two. No store is installed yet, so no job can be running when it stops; once stores are installed, a job cut off by a stop is taken back by the next worker when its 60-second lease has run out (the expired-attempt recovery that came with #366).
+`worker` runs as one replica, always. The connection pools are sized for one worker process (see "Connection pools"), and `STOCKY_DISPATCHER_PROCESS_COUNT=1` tells the dispatcher the same. Railway starts a new deployment before it stops the old one, so redeploying `worker` in place runs two workers for a few seconds; the deploy order above does not, because the worker is stopped first. To redeploy the worker alone, with no release (a changed variable or setting), stop it with the stand-in start command first, wait until the old deployment shows as removed, then put `npm run worker` back and deploy; on 2026-12-24 that left the app without a worker for about four minutes. `web` may be redeployed in place when no import from Stocky is running: two web processes for a few seconds fit the connection budget. Do not stop, restart or redeploy the worker in any other way than these two. No store is installed yet, so no job can be running when it stops; once stores are installed, a job cut off by a stop is taken back by the next worker when its 60-second lease has run out (the expired-attempt recovery that came with #366).
+
+### One web process
+
+`web` stays at one replica for now, although the connection budget has room for a second one. Two things are kept in the memory of the web process: the turns that let one large upload be read at a time (#327), and which import from Stocky is running (#488). With two replicas, two large uploads could be read at once, and a page could say that an import stopped while the other replica is still working on it. For the same reason, check that no import is running before `web` is restarted or redeployed. One is running when a shop's latest `stocky_import.*` purchasing event is `stocky_import.started` and only minutes old. A second replica first needs both kept in the database or Redis.
 
 ### What the release step does
 
