@@ -49,6 +49,7 @@ A service reads a shared variable through a reference, `${{shared.NAME}}`, eithe
 | `TENANT_JOB_ENVELOPE_SECRET` | At least 32 bytes. Reference to the shared variable. |
 | `SESSION_TOKEN_ENCRYPTION_KEY` | Exactly 32 bytes in canonical base64 (44 characters). Reference to the shared variable. |
 | `SHOPIFY_API_KEY`, `SHOPIFY_API_SECRET` | The ProPo app's client credentials (Dev Dashboard). References to the shared variables. |
+| `PRIVACY_POLICY_URL`, `TERMS_OF_SERVICE_URL` | `web` only. The https addresses of the published privacy policy and terms. Leave each one empty until its page is online: Settings then does not link to it. No new release is needed to set them. |
 | `SCOPES`, `SHOPIFY_APP_HANDLE` | As in the deployed app configuration. |
 | `SHOPIFY_APP_URL` | `https://app.propohq.com` |
 | `FEATURE_*` | All six are entered as `false` on both services, and were set so again before the second deploy. Railway does not show a variable's value once it is set, so this rests on those set calls having succeeded; the six names are in both services' variable lists. `FEATURE_RECEIPT_WRITES`, `FEATURE_STOCKTAKE_INVENTORY_WRITES` and `FEATURE_TRANSFER_WRITES` go on for the App Store review build (owner's decision of 2026-12-11). `FEATURE_COST_SYNC` stays off. `FEATURE_PR5_ABSENCE_TOMBSTONE` is **undecided**: while it is `false`, which is also the app's default, a product deleted in Shopify stays in ProPo's lists (issue #394). Leave it as it is until that issue records a decision. |
