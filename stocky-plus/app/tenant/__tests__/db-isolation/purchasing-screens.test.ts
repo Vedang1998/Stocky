@@ -2259,6 +2259,32 @@ describe("purchase-order pages", () => {
       expect(costed).not.toMatch(/>No cost</);
     });
 
+    it("says units were not delivered once an order is closed short", async () => {
+      const po = await purchaseOrder({ ordered: true });
+      await receive(po.id, {
+        idempotencyKey: "screens-short",
+        [`accepted-${po.blueLineId}`]: "6",
+      });
+      const route = await import("../../../routes/app.purchase-orders_.$id");
+      const path = `/app/purchase-orders/${po.id}`;
+      const load = () => route.loader(loaderArgs(path, { id: po.id }));
+      const open = await load();
+      const closed = await route.action(
+        actionArgs(path, { id: po.id }, { intent: "close", version: String(open.order.version) }),
+      );
+
+      const before = await renderRoute(route.default, open);
+      const after = await renderRoute(route.default, await load());
+
+      expect(closed).toMatchObject({ ok: true });
+      expect(before).toContain("6 of 10 units received, 4 still to come.");
+      expect(before).not.toContain("Total ordered");
+      expect(after).toContain("6 of 10 units received, 4 not delivered.");
+      expect(after).not.toContain("till to come on this order");
+      expect(after).toContain("Total ordered");
+      expect(after).toContain("The value of everything ordered, including 4 units not delivered.");
+    });
+
     it("asks before cancelling, and shows a refused action in a critical banner", async () => {
       const po = await purchaseOrder();
       const route = await import("../../../routes/app.purchase-orders_.$id");

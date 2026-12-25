@@ -9,7 +9,7 @@ import { boundary } from "@shopify/shopify-app-react-router/server";
 import { ActionFeedback } from "../components/ActionFeedback";
 import { PlanRequiredBanner } from "../components/PlanRequiredBanner";
 import { AddProducts } from "../components/purchasing/AddProducts";
-import { ChargesEditor } from "../components/purchasing/ChargesEditor";
+import { ChargesPanel } from "../components/purchasing/ChargesEditor";
 import { OrderHeader } from "../components/purchasing/OrderHeader";
 import { OpenedPanel } from "../components/OpenedPanel";
 import {
@@ -86,9 +86,6 @@ export default function PurchaseOrderDetail() {
   const [search] = useSearchParams();
   const confirm = search.get("confirm");
   const sales = useLineSales(order);
-  const failure = actionData && !actionData.ok ? actionData : null;
-  const errorsFor = (intent: string) =>
-    failure?.intent === intent ? failure.fieldErrors : {};
 
   const { editLines } = order.permissions;
   const editedLine = editLines
@@ -155,12 +152,11 @@ export default function PurchaseOrderDetail() {
         >
           <s-stack direction="block" gap="base">
             {editLines && <AddProducts order={order} search={productSearch} />}
-            <ChargesEditor
-              key={order.version}
+            <ChargesPanel
               order={order}
               chargeKinds={chargeKinds}
               allocationMethods={allocationMethods}
-              fieldErrors={errorsFor("saveCharges")}
+              result={actionData}
             />
             <ReceiptsSection
               order={order}
