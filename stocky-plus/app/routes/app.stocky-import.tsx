@@ -469,8 +469,15 @@ export default function StockyImport() {
     data.set("intent", next.intent);
     data.set("export", next.file);
     setRun({ ...next, phase: "sending" });
-    // At once, so the buttons are off before the second half of a double click.
-    void fetcher.submit(data, { method: "post", encType: "multipart/form-data", flushSync });
+    void fetcher.submit(data, {
+      method: "post",
+      encType: "multipart/form-data",
+      // At once, so the buttons are off before the second half of a double click.
+      flushSync,
+      // Nothing the app shows here changes with a part, and a reload that finds
+      // no connection would replace this page, and its file, with an error.
+      defaultShouldRevalidate: false,
+    });
   };
   const due = run?.phase === "waiting" && fetcher.state === "idle" && waitLeft === 0;
   useEffect(() => {

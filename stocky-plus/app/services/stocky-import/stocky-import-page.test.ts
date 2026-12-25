@@ -12,7 +12,7 @@ const PAGE = `
 import { createRoot } from "react-dom/client";
 import { createMemoryRouter } from "react-router";
 import { RouterProvider } from "react-router/dom";
-import StockyImport from "../../routes/app.stocky-import";
+import StockyImport, { clientAction } from "../../routes/app.stocky-import";
 
 const counts = {
   suppliers: { created: 1, reused: 0, archived: 0, fromVendors: 0 },
@@ -26,17 +26,26 @@ const sent = [];
 let answer = {};
 // Answers to come first, one a turn.
 const answers = [];
-const router = createMemoryRouter([{
-  path: "/",
+// Without a connection every request fails, also those of the app around the page.
+let online = true;
+let failed = 0;
+const reach = () => {
+  if (!online) throw new TypeError("Failed to fetch");
+};
+const page = {
+  index: true,
   Component: StockyImport,
-  loader: () => ({ planActive: true, planEnded: false, overLimit: null }),
-  action: async ({ request }) => {
+  loader: () => (reach(), { planActive: true, planEnded: false, overLimit: null }),
+  action: ({ request }) => clientAction({ serverAction: async () => {
+    if (!online) failed++;
+    reach();
     const form = await request.formData();
     const file = form.get("export");
     sent.push({ intents: form.getAll("intent"), file: file.name, text: await file.text() });
     return { ok: true, intent: form.get("intent"), counts, problems: [], problemCount: 0, problemList: null, waitMs: 0, ...answer, ...answers.shift() };
-  },
-}]);
+  } }),
+};
+const router = createMemoryRouter([{ path: "/", loader: () => (reach(), null), children: [page] }]);
 createRoot(document.getElementById("root")).render(<RouterProvider router={router} />);
 
 const until = async (ready) => {
@@ -205,6 +214,33 @@ const STOPS = PARTS + `
     added: text().includes("1,500 purchase orders added"),
   };
 }`;
+
+const OFFLINE = PARTS + `
+  answers.push(part(0, 1_000, 500), part(1_000, 500, 0));
+  press("Import");
+  await until(progress);
+  online = false;
+  const shown = [];
+  for (const failure of [1, 2]) {
+    await until(() => failed === failure && text().includes("follow in 15 seconds"));
+    shown.push(banner() + ": " + progress());
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    online = failure === 2;
+    skipped += 15_000;
+  }
+  await until(() => banner() === "Import finished");
+  return { shown, sent, added: text().includes("1,500 purchase orders added") };
+}`;
+
+it("stays on the page while there is no connection, and goes on by itself when it is back", async () => {
+  const file = { file: "stocky.zip", text: "made-up export" };
+  const running = "The import is running: 1,000 of 1,500 purchase orders are in ProPo";
+  expect(await runInBrowser(PAGE + OFFLINE, __dirname)).toEqual({
+    shown: [running, running],
+    sent: ["import", "continue"].map((intent) => ({ intents: [intent], ...file })),
+    added: true,
+  });
+}, 90_000);
 
 it("adds a long history part by part after one press, with the same file, and sums it up", async () => {
   const file = { file: "stocky.zip", text: "made-up export" };
