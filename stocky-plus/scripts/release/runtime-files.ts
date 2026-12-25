@@ -11,6 +11,8 @@ import { build } from "esbuild";
 
 /** Reached modules that use the disk or their own location, with the reason. */
 export const DISK_USERS: Readonly<Record<string, string>> = {
+  "app/lib/pdf/document.server.ts":
+    "reads the printed papers' fonts from app/assets/fonts",
   "app/lib/order-facts/sync/ordinal-ack.ts": "temporary import files",
   "app/lib/order-facts/sync/scratch-quota.ts": "temporary import files",
   "app/lib/order-facts/sync/source-digest.ts": "temporary import files",
