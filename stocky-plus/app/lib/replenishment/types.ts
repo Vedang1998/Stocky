@@ -91,6 +91,15 @@ export const INCOMING_SOURCE_LABELS: Record<IncomingSource, string> = {
   NONE: "Not counted",
 };
 
+export const INCOMING_SOURCE_HELP =
+  "Shopify incoming holds transfers and purchase orders made in Shopify. It does not hold orders made in ProPo.";
+
+/** Units on their way that a forecast left out, and where they are recorded. */
+export type IncomingNotCounted = {
+  source: "SHOPIFY_INCOMING" | "APP_PURCHASE_ORDERS" | "APP_TRANSFERS";
+  units: number;
+};
+
 export const LEAD_TIME_SOURCES = [
   "VARIANT_RULE",
   "SUPPLIER_VARIANT",

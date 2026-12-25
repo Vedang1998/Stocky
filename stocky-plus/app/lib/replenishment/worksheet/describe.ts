@@ -6,7 +6,13 @@ import type { AbcClass } from "../../analytics/abc-parity";
 import type { LocalDate } from "../local-date";
 import { div, mul, rational, sign, sub, toFixed, type Rational } from "../rational";
 import type { StockStatus } from "../stock-health";
-import type { MethodParameters, WarningCode } from "../types";
+import {
+  INCOMING_SOURCE_LABELS,
+  type IncomingNotCounted,
+  type IncomingSource,
+  type MethodParameters,
+  type WarningCode,
+} from "../types";
 
 const DATE_FORMAT = new Intl.DateTimeFormat("en-US", {
   dateStyle: "medium",
@@ -45,6 +51,26 @@ export function describeMethod(params: MethodParameters): string {
     case "TARGET_STOCK_LEVEL":
       return `Bring every variant to ${params.targetQuantity.toLocaleString("en-US")} in stock`;
   }
+}
+
+const NOT_COUNTED_LABELS: Record<IncomingNotCounted["source"], string> = {
+  SHOPIFY_INCOMING: "in Shopify incoming",
+  APP_PURCHASE_ORDERS: "on open ProPo purchase orders",
+  APP_TRANSFERS: "on ProPo transfers",
+};
+
+/** The incoming stock a worksheet counted, and what else is on its way. */
+export function describeIncoming(
+  source: IncomingSource,
+  notCounted: readonly IncomingNotCounted[] = [],
+): string {
+  const label = INCOMING_SOURCE_LABELS[source];
+  if (notCounted.length === 0) return label;
+  const parts = notCounted.map(
+    ({ source: other, units }) =>
+      `${units.toLocaleString("en-US")} ${units === 1 ? "unit" : "units"} ${NOT_COUNTED_LABELS[other]}`,
+  );
+  return `${label} (not counted: ${parts.join(", ")})`;
 }
 
 export function describeSelection(

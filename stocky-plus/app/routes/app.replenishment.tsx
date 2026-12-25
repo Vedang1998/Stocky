@@ -23,6 +23,7 @@ import type { FieldErrors } from "../lib/replenishment/form";
 import { getReplenishmentDefaults } from "../lib/replenishment/settings.server";
 import {
   INCOMING_SOURCES,
+  INCOMING_SOURCE_HELP,
   INCOMING_SOURCE_LABELS,
   PARITY_METHODS,
   PARITY_METHOD_LABELS,
@@ -243,6 +244,7 @@ export default function Replenishment() {
               <s-select
                 label="Incoming stock"
                 name="incomingSource"
+                details={INCOMING_SOURCE_HELP}
                 value={form.incomingSource}
                 error={errors.incomingSource}
               >
