@@ -7,10 +7,12 @@ import { Form, useActionData, useLoaderData } from "react-router";
 import { boundary } from "@shopify/shopify-app-react-router/server";
 import { requireActivePlanSnapshot } from "../billing/entitlements.server";
 import { ActionFeedback } from "../components/ActionFeedback";
+import { OpenedPanel } from "../components/OpenedPanel";
 import { PlanRequiredBanner } from "../components/PlanRequiredBanner";
 import { FoldedSection } from "../components/purchasing/FoldedSection";
 import {
   AddSupplierProducts,
+  editLinkId,
   SupplierProductEditor,
   SupplierProducts,
 } from "../components/purchasing/SupplierProducts";
@@ -247,16 +249,20 @@ export default function SupplierDetail() {
       />
 
       {editedProduct && (
-        <SupplierProductEditor
+        <OpenedPanel
           key={editedProduct.id}
-          supplier={supplier}
-          product={editedProduct}
-          fieldErrors={{
-            ...errorsFor("saveProduct"),
-            ...errorsFor("removeProduct"),
-          }}
-          tierErrors={{ ...errorsFor("addTier"), ...errorsFor("removeTier") }}
-        />
+          openerId={editLinkId(editedProduct.id)}
+        >
+          <SupplierProductEditor
+            supplier={supplier}
+            product={editedProduct}
+            fieldErrors={{
+              ...errorsFor("saveProduct"),
+              ...errorsFor("removeProduct"),
+            }}
+            tierErrors={{ ...errorsFor("addTier"), ...errorsFor("removeTier") }}
+          />
+        </OpenedPanel>
       )}
 
       {active && (

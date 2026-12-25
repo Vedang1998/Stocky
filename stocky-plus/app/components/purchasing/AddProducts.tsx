@@ -106,7 +106,15 @@ export function AddProducts({
                           min={0}
                           step={0.0001}
                         />
-                        <s-button type="submit" variant="secondary">
+                        <s-button
+                          type="submit"
+                          variant="secondary"
+                          accessibilityLabel={
+                            result.onOrder
+                              ? `Add more ${result.name}`
+                              : `Add ${result.name}`
+                          }
+                        >
                           {result.onOrder ? "Add more" : "Add"}
                         </s-button>
                       </s-stack>
