@@ -291,6 +291,17 @@ class Shop {
       .sort((a, b) => (JSON.stringify(a) < JSON.stringify(b) ? -1 : 1));
   }
 
+  /** Says of all facts that their copy for the rest of the app is up to date. */
+  async finishCopies(kind: Kind) {
+    await this.inTransaction(() =>
+      this.client.query(
+        `UPDATE "${FACT_TABLE[kind]}"
+         SET "compatibilityProjectionState" = 'HEALTHY' WHERE "shopId" = $1`,
+        [this.id],
+      ),
+    );
+  }
+
   async reads() {
     const { rows } = await this.client.query<Record<string, unknown>>(
       `SELECT id, "lifecycleState", "observationResponseGen"
@@ -361,7 +372,7 @@ describe("A full sync stored a batch at a time", () => {
             if (round === 1 && kind !== "InventoryLevel") continue;
             if (!random.chance(0.35)) continue;
             const token = `read-${(reads += 1)}`;
-            const requestGen = fence + BigInt(random.pick([-4, -3, 2]));
+            const requestGen = fence + BigInt(random.pick([-5, -4, -3, 2]));
             const responseGen = requestGen + BigInt(random.pick([1, 5]));
             const fate = random.pick([
               ...["done", "done", "done", "done", "done"],
@@ -446,6 +457,7 @@ describe("A full sync stored a batch at a time", () => {
             seen.add("renamed");
           }
           await both((shop) => shop.reads());
+          await both((shop) => shop.finishCopies(kind));
         }
       }
       // The history went through more than the easy cases.
@@ -457,30 +469,47 @@ describe("A full sync stored a batch at a time", () => {
     120_000,
   );
 
-  it("stores text that PostgreSQL has no character for", async () => {
-    const shop = await openShop("full-sync-text", false);
-    const target = targetsOf("Product")[0]!;
-    const attributes = {
-      ...attributesOf("Product", target, randomFrom(1)),
-      title: "Half an emoji \ud83e",
-    };
-    const { results } = await shop.apply([
-      {
-        observationKind: "full_sync",
-        fenceGeneration: 1n,
-        epochId: "epoch",
-        target,
-        existenceKind: "LIVE_FULL_SYNC_PRESENT",
-        existenceObservedAt: TIMES[1]!,
-        sourceKind: "FULL_SYNC",
-        attributes,
-      } as Seen,
-    ]);
-    expect(results).toMatchObject([{ outcome: "applied", stored: true }]);
-    expect(await shop.facts("Product")).toMatchObject([
-      { title: "Half an emoji \ufffd" },
-    ]);
-  });
+  it.each([
+    ["a batch", false],
+    ["one by one", true],
+  ])(
+    "stores text that PostgreSQL has no character for, and knows it again (%s)",
+    async (_way, rowByRow) => {
+      const shop = await openShop(`full-sync-text-${rowByRow}`, rowByRow);
+      const target = targetsOf("Product")[0]!;
+      const attributes = {
+        ...attributesOf("Product", target, randomFrom(1)),
+        title: "Half an emoji \ud83e",
+        tags: ["Whole 🧵", "Half \ud83e"],
+      };
+      const sync = (epoch: number) =>
+        shop.apply([
+          {
+            observationKind: "full_sync",
+            fenceGeneration: BigInt(epoch),
+            epochId: `epoch-${epoch}`,
+            target,
+            existenceKind: "LIVE_FULL_SYNC_PRESENT",
+            existenceObservedAt: TIMES[1]!,
+            shopifyUpdatedAt: TIMES[1]!,
+            sourceKind: "FULL_SYNC",
+            attributes,
+          } as Seen,
+        ]);
+      for (const epoch of [1, 2]) {
+        expect((await sync(epoch)).results).toMatchObject([
+          { outcome: "applied", diagnosticState: null, stored: true },
+        ]);
+        expect(await shop.facts("Product")).toMatchObject([
+          {
+            title: "Half an emoji \ufffd",
+            tags: ["Whole 🧵", "Half \ufffd"],
+            attributeFreshnessState: "ORDERED",
+          },
+        ]);
+      }
+    },
+  );
 
   it("asks the database as often for 18 stock levels as for 2", async () => {
     const shop = await openShop("full-sync-queries", false);

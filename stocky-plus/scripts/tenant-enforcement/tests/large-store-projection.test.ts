@@ -137,6 +137,19 @@ describe("copying synced facts for a store of any size", () => {
     return { variants, locationIds };
   }
 
+  /** The rows these variants are copied to belong to another shop. */
+  async function damageCopies(...variantIds: number[]): Promise<void> {
+    await prisma.shopifyVariantCache.createMany({
+      data: variantIds.map((id) => ({
+        shop: authority.myshopifyDomain,
+        shopId: shopBId,
+        shopifyVariantId: `gid://shopify/ProductVariant/${id}`,
+        shopifyProductId: "gid://shopify/Product/1",
+        title: "Of the other shop",
+      })),
+    });
+  }
+
   function countLevels(state: State): Promise<number> {
     return prisma.shopifyInventoryLevelFact.count({
       where: { compatibilityProjectionState: state },
@@ -267,18 +280,13 @@ describe("copying synced facts for a store of any size", () => {
 
   it("sets aside only the row the database refuses, however large its page", async () => {
     await seedStore({ products: 2, variantsPerProduct: 300, locations: 1 });
-    // Damaged data: the row this variant is copied to belongs to another shop.
-    await prisma.shopifyVariantCache.create({
-      data: {
-        shop: authority.myshopifyDomain,
-        shopId: shopBId,
-        shopifyVariantId: "gid://shopify/ProductVariant/10007",
-        shopifyProductId: "gid://shopify/Product/1",
-        title: "Of the other shop",
-      },
-    });
+    await damageCopies(10007);
+    vi.mocked(projectVariantPage).mockClear();
 
     const result = await recoverPendingCompatibilityProjection({ authority });
+
+    // About ten halvings, and then pages that grow again.
+    expect(vi.mocked(projectVariantPage).mock.calls.length).toBeLessThan(40);
 
     expect(result).toMatchObject({
       projected: 599 + 600,
@@ -302,6 +310,64 @@ describe("copying synced facts for a store of any size", () => {
     expect(
       await prisma.shopifyVariantCache.findMany({ where: { shopId: shopBId } }),
     ).toMatchObject([{ title: "Of the other shop" }]);
+  });
+
+  it("sets aside the refused row, not one that is queued before it meanwhile", async () => {
+    await seedStore({ products: 1, variantsPerProduct: 3, locations: 1 });
+    await damageCopies(10001);
+    const copied = { compatibilityProjectionState: "HEALTHY" } as const;
+    await prisma.shopifyProductFact.updateMany({ data: copied });
+    await prisma.shopifyInventoryItemFact.updateMany({ data: copied });
+    await prisma.shopifyVariantFact.updateMany({
+      where: { shopifyGid: "gid://shopify/ProductVariant/10000" },
+      data: copied,
+    });
+    const copyPage = vi.mocked(projectVariantPage).getMockImplementation()!;
+    let queued = false;
+    vi.mocked(projectVariantPage).mockImplementation(async (tx, keys) => {
+      const page = copyPage(tx, keys);
+      if (keys.length === 1 && !queued) {
+        await page.catch(() => undefined);
+        queued = true;
+        await prisma.shopifyVariantFact.updateMany({
+          where: { shopifyGid: "gid://shopify/ProductVariant/10000" },
+          data: { compatibilityProjectionState: "PROJECTION_PENDING" },
+        });
+      }
+      return page;
+    });
+    try {
+      await recoverPendingCompatibilityProjection({ authority });
+    } finally {
+      vi.mocked(projectVariantPage).mockImplementation(copyPage);
+    }
+
+    expect(queued).toBe(true);
+    expect(
+      await prisma.shopifyVariantFact.findMany({
+        orderBy: { shopifyGid: "asc" },
+        select: { compatibilityProjectionState: true },
+      }),
+    ).toEqual(
+      ["HEALTHY", "DEGRADED", "HEALTHY"].map((state) => ({
+        compatibilityProjectionState: state,
+      })),
+    );
+  });
+
+  it("stops when the database refuses one row after another", async () => {
+    await seedStore({ products: 1, variantsPerProduct: 150, locations: 1 });
+    await damageCopies(...range(10_000, 150).map(Number));
+
+    await expect(
+      recoverPendingCompatibilityProjection({ authority }),
+    ).rejects.toThrow("row-level security");
+
+    expect(
+      await prisma.shopifyVariantFact.count({
+        where: { compatibilityProjectionState: "PROJECTION_PENDING" },
+      }),
+    ).toBe(50);
   });
 
   it("sets no row aside for a failure that is not about a row", async () => {

@@ -1378,7 +1378,12 @@ describe("PR5-F2B canonical applicator PostgreSQL races", () => {
   describe("a stock change whose on-hand number still has its old date (#374)", () => {
     const BEFORE = new Date("2026-08-01T00:00:00.000Z");
     const AFTER = new Date("2026-08-01T00:06:00.000Z");
-    type Stock = { value: number; available: Date; onHand: Date };
+    type Stock = {
+      value: number | null;
+      available: Date;
+      onHand: Date;
+      onlyDated?: true;
+    };
 
     /** A stored level with 18 of both, and ways to observe it again. */
     async function stockedLevel(client: Client, db: CanonicalApplyDb, id: string) {
@@ -1403,7 +1408,9 @@ describe("PR5-F2B canonical applicator PostgreSQL races", () => {
           shopifyUpdatedAt: stock.onHand,
         },
         // Shopify has no date for a number that never changed.
-        { name: "incoming", quantity: 0, shopifyUpdatedAt: null },
+        ...(stock.onlyDated
+          ? []
+          : [{ name: "incoming" as const, quantity: 0, shopifyUpdatedAt: null }]),
       ];
       const apply = async (observation: CanonicalObservation) => {
         const { results } = await applyCanonicalFacts(db, {
@@ -1437,11 +1444,15 @@ describe("PR5-F2B canonical applicator PostgreSQL races", () => {
           ),
         );
       };
-      const fullSync = (fence: bigint, stock: Stock) =>
+      const fullSync = (
+        fence: bigint,
+        stock: Stock,
+        updatedAt: Date | null = BEFORE,
+      ) =>
         apply(
           levelFullSync(shopAId, itemGid, locGid, fence, `epoch-${fence}`, {
             quantities: quantities(stock),
-            updatedAt: BEFORE,
+            updatedAt,
           }),
         );
       const stored = async () => {
@@ -1455,7 +1466,16 @@ describe("PR5-F2B canonical applicator PostgreSQL races", () => {
         return rows[0];
       };
       await webhook({ value: 18, available: BEFORE, onHand: BEFORE });
-      return { webhook, fullSync, stored };
+      /** What an earlier observation left on the row. */
+      const mark = (diagnostic: string) =>
+        client.query(
+          `UPDATE "ShopifyInventoryLevelFact"
+           SET "attributeFreshnessState" = 'DEGRADED',
+               "existenceDiagnosticState" = $2
+           WHERE "inventoryItemGid" = $1`,
+          [itemGid, diagnostic],
+        );
+      return { webhook, fullSync, stored, mark };
     }
 
     const settled = (value: number) => ({
@@ -1510,6 +1530,80 @@ describe("PR5-F2B canonical applicator PostgreSQL races", () => {
           onHand: BEFORE,
         });
         expect(await level.stored()).toEqual(settled(15));
+      });
+    });
+
+    it("is followed by an export that caught it although a read came in between (R373-1)", async () => {
+      await withTenant(async (client, db) => {
+        const level = await stockedLevel(client, db, "lag-between");
+        const fence = await allocateCatalogObservationGeneration(db);
+        await level.webhook({ value: 18, available: BEFORE, onHand: BEFORE });
+        await level.fullSync(fence, {
+          value: 15,
+          available: AFTER,
+          onHand: BEFORE,
+        });
+        expect(await level.stored()).toMatchObject({
+          available: 15,
+          onHand: 15,
+          diagnostic: null,
+        });
+      });
+    });
+
+    it.each([
+      ["a read came in between", "EQUAL_VERSION_CONFLICT", 18, "between"],
+      ["a number still differs", "EQUAL_VERSION_CONFLICT", null, "before"],
+      ["it is about something else", "STALE_DISCONNECT_SIGNAL", 18, "before"],
+    ])(
+      "keeps the mark on a level when %s",
+      async (_when, diagnostic, value, read) => {
+        await withTenant(async (client, db) => {
+          const level = await stockedLevel(
+            client,
+            db,
+            `lag-mark-${diagnostic}-${value}-${read}`,
+          );
+          const seen = {
+            available: BEFORE,
+            onHand: BEFORE,
+            onlyDated: true,
+          } as const;
+          let fence = await allocateCatalogObservationGeneration(db);
+          await level.webhook({ value: 18, ...seen });
+          if (read === "before") {
+            fence = await allocateCatalogObservationGeneration(db);
+          }
+          await level.mark(diagnostic);
+          await level.fullSync(fence, { value, ...seen });
+          expect(await level.stored()).toMatchObject({
+            available: 18,
+            onHand: 18,
+            freshness: "DEGRADED",
+            diagnostic,
+          });
+        });
+      },
+    );
+
+    it("keeps the mark on a level while Shopify gives it no date", async () => {
+      await withTenant(async (client, db) => {
+        const level = await stockedLevel(client, db, "lag-undated");
+        await level.mark("EQUAL_VERSION_CONFLICT");
+        await client.query(
+          `UPDATE "ShopifyInventoryLevelFact" SET "shopifyUpdatedAt" = NULL
+           WHERE "inventoryItemGid" = 'gid://shopify/InventoryItem/lag-undated'`,
+        );
+        const fence = await allocateCatalogObservationGeneration(db);
+        await level.fullSync(
+          fence,
+          { value: 18, available: BEFORE, onHand: BEFORE },
+          null,
+        );
+        expect(await level.stored()).toMatchObject({
+          freshness: "DEGRADED",
+          diagnostic: "EQUAL_VERSION_CONFLICT",
+        });
       });
     });
 
