@@ -63,6 +63,10 @@ function browserField(decimalSign: "." | ",") {
   };
 }
 
+const read = (value: string) => ({ value, validity: { badInput: false } });
+/** Firefox shows a comma, and then reads no number. */
+const unread = { value: "", validity: { badInput: true } };
+
 describe("TypedAmount", () => {
   it("corrects a decimal comma that a browser in English dropped", () => {
     const field = browserField(".");
@@ -94,11 +98,10 @@ describe("TypedAmount", () => {
 
   it("starts anew when a stored amount is typed over", () => {
     const amount = new TypedAmount();
-    const at = (value: string) => ({ value, validity: { badInput: false } });
-    amount.change(at("500"), "insertText", "9"); // all of it was selected
-    amount.change(at("9"), "insertText", ",");
-    amount.change(at("9"), "insertText", "5");
-    expect(amount.correction(at("95"))).toBe("9.5");
+    amount.change(read("500"), "insertText", "9"); // all of it was selected
+    amount.change(read("9"), "insertText", ",");
+    amount.change(read("9"), "insertText", "5");
+    expect(amount.correction(read("95"))).toBe("9.5");
   });
 
   it("does not bring back an amount that was cleared", () => {
@@ -109,32 +112,41 @@ describe("TypedAmount", () => {
     expect(field.correction()).toBeNull();
   });
 
-  it("reads an amount the browser shows but cannot read", () => {
-    const amount = new TypedAmount();
-    const unread = { value: "", validity: { badInput: true } };
-    amount.change(
-      { value: "", validity: { badInput: false } },
-      "insertText",
-      "7",
-    );
-    amount.change(
-      { value: "7", validity: { badInput: false } },
-      "insertText",
-      ",",
-    );
-    amount.change(unread, "insertText", "5");
-    expect(amount.correction(unread)).toBe("7.5");
-  });
-
   it("keeps out of a value changed by something else", () => {
     const amount = new TypedAmount();
-    amount.change(
-      { value: "12", validity: { badInput: false } },
-      "insertText",
-      ",",
-    );
-    expect(
-      amount.correction({ value: "40", validity: { badInput: false } }),
-    ).toBeNull();
+    amount.change(read("12"), "insertText", ",");
+    expect(amount.correction(read("40"))).toBeNull();
+  });
+
+  describe("in Firefox", () => {
+    it.each([
+      ["1,234", "1234"],
+      ["1,234,567", "1234567"],
+      ["12,", "12"],
+      ["12,50", "12.50"],
+    ])("reads %s as %s", (typed, meant) => {
+      const amount = new TypedAmount();
+      [...typed].forEach((character, index) => {
+        const before = typed.slice(0, index);
+        amount.change(
+          before.includes(",") ? unread : read(before),
+          "insertText",
+          character,
+        );
+      });
+      expect(amount.correction(unread)).toBe(meant);
+    });
+
+    it("replaces a stored amount with the pasted one", () => {
+      const amount = new TypedAmount();
+      amount.change(read("12.50"), "insertFromPaste", "1.234,5");
+      expect(amount.correction(unread)).toBe("1234.5");
+    });
+
+    it("does not guess at other characters", () => {
+      const amount = new TypedAmount();
+      amount.change(read(""), "insertFromPaste", "1.2.3");
+      expect(amount.correction(unread)).toBeNull();
+    });
   });
 });
