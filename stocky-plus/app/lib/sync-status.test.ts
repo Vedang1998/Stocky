@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { buildSyncStatusView, type SyncStatusInput } from "./sync-status";
+import {
+  buildSyncStatusView,
+  catalogSyncFinished,
+  type SyncStatusInput,
+} from "./sync-status";
 
 function input(
   domain: string,
@@ -164,5 +168,28 @@ describe("buildSyncStatusView", () => {
     ]);
     expect(view.rows[0].badge.text).toBe("Paused");
     expect(view.inProgress).toBe(false);
+  });
+});
+
+describe("catalogSyncFinished", () => {
+  const finished = (inputs: SyncStatusInput[]) =>
+    catalogSyncFinished(buildSyncStatusView(inputs));
+
+  it("is true once the catalog sync has finished and none is running", () => {
+    expect(finished([input("catalog", "HEALTHY")])).toBe(true);
+  });
+
+  it("is false while a sync runs, even after an earlier one finished", () => {
+    expect(finished([input("catalog", "RUNNING", null, { syncing: true })])).toBe(false);
+  });
+
+  it("is false before the first sync has finished", () => {
+    expect(
+      finished([input("catalog", "NEVER_STARTED", null, { lastSucceededAt: null })]),
+    ).toBe(false);
+  });
+
+  it("looks only at the catalog, not at locations", () => {
+    expect(finished([input("locations", "HEALTHY")])).toBe(false);
   });
 });
