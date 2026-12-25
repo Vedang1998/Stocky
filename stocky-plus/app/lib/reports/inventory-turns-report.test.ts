@@ -286,10 +286,10 @@ describe("buildInventoryTurnsReport", () => {
     expect(stockOlder.dataAsOf).toEqual(new Date("2026-11-08T03:00:00Z"));
   });
 
-  it("has no freshness date when no stock was saved", () => {
+  it("has no freshness date when fewer than two days of stock were saved", () => {
     const report = build({ window: null });
     expect(report.dataAsOf).toBeNull();
-    expect(report.noDataNote).toBe("No stock was saved for this range.");
+    expect(report.noDataNote).toBe("Fewer than two days of stock are saved for this range.");
   });
 
   it("warns that stock is read shortly after midnight", () => {
