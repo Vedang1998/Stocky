@@ -34,8 +34,13 @@ const CATALOG = [
   catalogVariant(6, { productTitle: "Edge" }),
 ];
 
-function sale(variant: number, order: number, units: number) {
-  return unitEvent({ variant, order, localDate: "2026-11-05", units });
+function sale(
+  variant: number,
+  order: number,
+  units: number,
+  localDate = "2026-11-08",
+) {
+  return unitEvent({ variant, order, localDate, units });
 }
 
 function build(
@@ -45,6 +50,7 @@ function build(
     coverDays?: number;
     historyStartLocalDate?: string | null;
     bundleParts?: BundlePart[];
+    earlierSale?: ReturnType<typeof sale>;
   } = {},
 ) {
   return buildOverstockReport({
@@ -64,6 +70,7 @@ function build(
           }),
           sale(5, 4, 5),
           sale(6, 5, 10),
+          ...(overrides.earlierSale ? [overrides.earlierSale] : []),
         ],
         startLocalDate: "2026-11-01",
         endLocalDate: overrides.endLocalDate ?? "2026-11-10",
@@ -162,6 +169,26 @@ describe("buildOverstockReport", () => {
         "Trail Shoe",
       ),
     ).toMatchObject({ unitsPerDay: "1.00" });
+  });
+
+  it("leaves out units of a day before the order history begins", () => {
+    // An order of 2 November is stored because it changed after the 6th.
+    const rows = cells(
+      build({
+        historyStartLocalDate: "2026-11-06",
+        coverDays: 60,
+        earlierSale: sale(1, 9, 90, "2026-11-02"),
+      }),
+    );
+    expect(rows.get("Trail Shoe")).toMatchObject({
+      netUnits: 10,
+      unitsPerDay: "2.00",
+      daysOfCover: "100.0",
+    });
+  });
+
+  it("dates its figures by the newest stock change", () => {
+    expect(build().dataAsOf).toEqual(new Date("2026-11-08T10:00:00Z"));
   });
 
   it("warns that stock is today's when the range ended earlier", () => {

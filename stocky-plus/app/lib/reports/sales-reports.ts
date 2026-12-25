@@ -38,6 +38,7 @@ export const SALES_METHOD_NOTES = [
   "Refunds, returns and items removed by an order edit are subtracted on the day of the original order. Items added by an edit count on the day they were added.",
   "Test orders, cancelled orders, gift cards and custom items without a variant are left out.",
   "Revenue is net units × the unit price after all discounts. It excludes shipping and duties, and includes tax only if your prices include tax.",
+  "Money refunded without returning or removing an item, for example as a goodwill gesture, is not subtracted from revenue. Shopify rounds the unit price after discounts, so revenue can differ from Shopify's own figures by small amounts.",
 ];
 
 function money(value: Decimal, currencyCode: string): string {

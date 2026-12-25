@@ -90,7 +90,9 @@ function coverageOf(
 
 /**
  * Sums daily net units into the three windows. `daily` may hold any variant
- * and any day; only the asked variants and days inside the 90-day range count.
+ * and any day; only the asked variants and the days a window's coverage counts
+ * are added. An older order that changed after the history began is stored too,
+ * and its units would raise a pace that does not divide by its day.
  */
 export function summariseRecentSales(input: {
   asOf: LocalDate;
@@ -101,6 +103,11 @@ export function summariseRecentSales(input: {
   latestOrderChangeAt: Date | null;
 }): RecentSales {
   const { startLocalDate, endLocalDate } = recentSalesRange(input.asOf);
+  const historyStart = input.historyStartLocalDate;
+  const firstDay =
+    historyStart && compareLocalDates(historyStart, startLocalDate) > 0
+      ? historyStart
+      : startLocalDate;
   const windows = Object.fromEntries(
     RECENT_SALES_WINDOWS.map((days) => [
       days,
@@ -113,7 +120,7 @@ export function summariseRecentSales(input: {
   for (const day of input.daily) {
     const totals = net.get(day.variantGid);
     if (!totals) continue;
-    if (compareLocalDates(day.localDate, startLocalDate) < 0) continue;
+    if (compareLocalDates(day.localDate, firstDay) < 0) continue;
     if (compareLocalDates(day.localDate, endLocalDate) > 0) continue;
     for (const days of RECENT_SALES_WINDOWS) {
       if (compareLocalDates(day.localDate, windows[days].startLocalDate) >= 0) {

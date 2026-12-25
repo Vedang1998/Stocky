@@ -21,7 +21,11 @@ import {
   VENDOR_FACET,
   type SalesReportInput,
 } from "./sales-reports";
-import { BUNDLE_PARTS_NOTE, stockedVariants } from "./stock-reports";
+import {
+  BUNDLE_PARTS_NOTE,
+  latestStockChange,
+  stockedVariants,
+} from "./stock-reports";
 import type { ReportData, ReportNotice, ReportTile } from "./types";
 import type { VariantInfo } from "./variant-directory";
 
@@ -139,7 +143,7 @@ export function buildSellThroughReport(
       ];
     },
     notices,
-    dataAsOf: "live",
+    dataAsOf: latestStockChange(input.stock),
     methodNotes: [
       ...SALES_METHOD_NOTES.slice(0, 3),
       "Only variants with inventory tracking turned on are listed. A variant with no sales and no stock is left out.",

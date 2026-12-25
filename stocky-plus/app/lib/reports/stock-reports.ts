@@ -93,7 +93,8 @@ function trackedByInventoryItem(
   return tracked;
 }
 
-function latestStockChange(stock: readonly StockTotal[]): Date | null {
+/** The newest change among these stock levels; null when there is none. */
+export function latestStockChange(stock: readonly StockTotal[]): Date | null {
   let latest: Date | null = null;
   for (const { shopifyUpdatedAt } of stock) {
     if (shopifyUpdatedAt && (!latest || shopifyUpdatedAt > latest)) {
