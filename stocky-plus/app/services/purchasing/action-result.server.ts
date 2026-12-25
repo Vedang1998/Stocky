@@ -43,15 +43,15 @@ async function refusalMessage(refusal: Response): Promise<string> {
 }
 
 /**
- * Runs the page's plan check (`requirePlanFor`). A refusal comes back as a
- * failure to show, so the merchant stays on the record with what they typed
- * and a way to Billing; the caller must return it and do nothing else. Null
- * means the change may go on.
+ * Runs the page's plan check. A refusal comes back as a failure to show, so
+ * the merchant stays on the page with what they typed and a way to Billing;
+ * the caller must return it and do nothing else. Null means the change may go
+ * on.
  */
 export async function planRefusal(
   intent: string,
-  check: () => Promise<void>,
-): Promise<PurchasingActionResult | null> {
+  check: () => Promise<unknown>,
+): Promise<Extract<PurchasingActionResult, { ok: false }> | null> {
   try {
     await check();
     return null;

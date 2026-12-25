@@ -1496,20 +1496,40 @@ describe("supplier pages", () => {
         expect(newPage).toContain(PLAN_REQUIRED_HEADING);
         expect(detailPage).toContain(PLAN_REQUIRED_HEADING);
         expect(detailPage).toContain("Acme Supply");
-        await expect(
-          newRoute.action(
-            actionArgs("/app/suppliers/new", {
-              intent: "create",
-              ...PROFILE_FIELDS,
-            }),
-          ),
-        ).rejects.toMatchObject({ status: 403 });
-        await expect(
-          detailRoute.action({
-            ...actionArgs(detailPath, { intent: "archive" }),
-            params: { id },
+
+        // Both pages stay open and say why.
+        const notAdded = await newRoute.action(
+          actionArgs("/app/suppliers/new", {
+            intent: "create",
+            ...PROFILE_FIELDS,
           }),
-        ).rejects.toMatchObject({ status: 403 });
+        );
+        const notArchived = await detailRoute.action({
+          ...actionArgs(detailPath, { intent: "archive" }),
+          params: { id },
+        });
+        expect(notAdded).toMatchObject({ intent: "create", needsPlan: true });
+        expect(notArchived).toMatchObject({
+          intent: "archive",
+          needsPlan: true,
+        });
+        const newPageAfter = await renderRoute(
+          newRoute.default,
+          await newRoute.loader(loaderArgs("/app/suppliers/new")),
+          notAdded,
+        );
+        const detailPageAfter = await renderRoute(
+          detailRoute.default,
+          await detailRoute.loader(loaderArgs(detailPath, { id })),
+          notArchived,
+        );
+        expect(newPageAfter).toContain('heading="Supplier not added"');
+        expect(detailPageAfter).toContain('heading="Supplier not updated"');
+        for (const page of [newPageAfter, detailPageAfter]) {
+          expect(page).toContain(
+            '<s-link href="/app/billing">Open Billing</s-link>',
+          );
+        }
       });
 
       expect(

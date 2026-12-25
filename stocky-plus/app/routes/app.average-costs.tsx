@@ -10,11 +10,13 @@ import type {
 import { Form, useActionData, useLoaderData, useNavigation } from "react-router";
 import { boundary } from "@shopify/shopify-app-react-router/server";
 import { requireActivePlanSnapshot } from "../billing/entitlements.server";
+import { ActionFeedback } from "../components/ActionFeedback";
 import { formatMoney } from "../lib/decimal-format";
 import { AVERAGE_COST_RULE_LABELS } from "../lib/purchasing/average-cost";
 import { formatInstant } from "../lib/replenishment/worksheet/describe";
 import { isProductVariantGid } from "../lib/shopify-gid";
 import { saveCostSyncSetting } from "../lib/replenishment/settings.server";
+import { planRefusal } from "../services/purchasing/action-result.server";
 import {
   getAverageCostHistory,
   listAverageCosts,
@@ -113,7 +115,10 @@ export const action = async ({ request }: ActionFunctionArgs) => {
     await saveCostSyncSetting(db, false);
     return { ok: true, message: "Average costs will no longer be sent to Shopify." };
   }
-  await requireActivePlanSnapshot(db, admin, { limits: false });
+  const refusal = await planRefusal(intent, () =>
+    requireActivePlanSnapshot(db, admin, { limits: false }),
+  );
+  if (refusal) return refusal;
 
   if (intent === "sync-on") {
     await saveCostSyncSetting(db, true);
@@ -158,9 +163,11 @@ function CostSync(props: {
   return (
     <s-section heading="Cost per item in Shopify">
       <s-stack direction="block" gap="base">
-        {result ? (
+        {result && "message" in result ? (
           <s-banner tone={result.ok ? "success" : "warning"}>{result.message}</s-banner>
-        ) : null}
+        ) : (
+          <ActionFeedback data={result} errorHeading="Costs not sent to Shopify" />
+        )}
         {sync.enabled ? (
           <>
             <s-paragraph>
