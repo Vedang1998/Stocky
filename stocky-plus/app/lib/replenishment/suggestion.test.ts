@@ -101,6 +101,20 @@ describe("Last X days", () => {
     expect(codes(result)).toContain("NEGATIVE_AVAILABLE");
   });
 
+  it("says how much of the incoming stock is on a transfer", () => {
+    const method = { method: "TARGET_STOCK_LEVEL", targetQuantity: 20 } as const;
+    const facts = { available: 5, incoming: 9, incomingSource: "APP_PURCHASE_ORDERS" } as const;
+    expect(run(method, { ...facts, incomingOnTransfers: 5 }).trace[0].text).toBe(
+      "In stock: 5 available + 9 incoming (4 on open ProPo purchase orders, 5 on ProPo transfers) = 14.",
+    );
+    expect(run(method, { ...facts, incomingOnTransfers: 9 }).trace[0].text).toBe(
+      "In stock: 5 available + 9 incoming (ProPo transfers) = 14.",
+    );
+    expect(run(method, facts).trace[0].text).toBe(
+      "In stock: 5 available + 9 incoming (Open ProPo purchase orders) = 14.",
+    );
+  });
+
   it("explains every step in merchant language", () => {
     const result = run(
       { method: "LAST_X_DAYS", sampleDays: 7, suggestDays: 14 },
@@ -124,6 +138,16 @@ describe("Last X days", () => {
       "Need: 28.00 forecast − 8 in stock = 20.00.",
     );
     expect(result.parityQuantity).toBe(20);
+  });
+
+  it("says that one location's suggestion uses the sales of the whole store", () => {
+    const sold = (oneLocation: boolean) =>
+      run(
+        { method: "LAST_X_DAYS", sampleDays: 30, suggestDays: 30 },
+        { netUnitsInWindow: 45, available: 2, oneLocation },
+      ).trace.find((step) => step.key === "sales.net")?.text;
+    expect(sold(true)).toBe("Net 45 units sold in the window, in the whole store.");
+    expect(sold(false)).toBe("Net 45 units sold in the window.");
   });
 });
 

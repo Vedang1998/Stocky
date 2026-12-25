@@ -9,6 +9,7 @@ import { issueTenantAuthority } from "../../authority.server";
 import { TENANT_DB_CONTEXT_VERSION } from "../../db-context.server";
 import { createTenantDb, type TenantDb } from "../../tenant-db.server";
 import { saveVariantRule } from "../../../lib/replenishment/rules.server";
+import { INITIAL_DEFAULTS } from "../../../lib/replenishment/settings.server";
 import {
   generateWorksheet,
   WorksheetError,
@@ -54,6 +55,7 @@ import type { WorksheetView } from "../../../lib/replenishment/worksheet/view";
 import type { PurchasingActor } from "../../../services/purchasing/actor.server";
 import { loadPurchaseOrder } from "../../../services/purchasing/purchase-order-records.server";
 import {
+  createPurchaseOrderDraft,
   deletePurchaseOrderDraft,
   duplicatePurchaseOrder,
   transitionPurchaseOrder,
@@ -569,6 +571,8 @@ describe("replenishment worksheets", () => {
         incomingQuantity: 8,
         parityQuantity: 18,
       });
+      expect(bySku(lines, "MER-750").detail.trace.find((step) => step.key === "sales.net")?.text)
+        .toBe("Net 30 units sold in the window, in the whole store.");
       expect(bySku(lines, "MER-1500")).toMatchObject({
         availableQuantity: 0,
         incomingQuantity: 0,
@@ -1773,6 +1777,162 @@ describe("replenishment worksheets", () => {
           migrationPrisma.purchaseOrder.deleteMany(),
           migrationPrisma.supplier.deleteMany(),
         ]);
+      }
+    });
+  });
+
+  describe("incoming stock", () => {
+    const suggest = async (settings: Partial<WorksheetSettings>) => {
+      const { id } = await generateWorksheet(dbA(), purchasingSources, input(settings));
+      const { incomingQuantity, suggestedQuantity } = bySku(await linesOf(dbA(), id), "MER-750");
+      const notCounted = (await getWorksheet(dbA(), id))?.summary?.incomingNotCounted;
+      return { incomingQuantity, suggestedQuantity, notCounted };
+    };
+
+    it("does not suggest again what the shop ordered in ProPo, for a shop that never chose what to count", async () => {
+      const { incomingSource } = INITIAL_DEFAULTS;
+      const inShopify = { source: "SHOPIFY_INCOMING", units: 3 };
+      try {
+        // 30 sold less 10 available.
+        expect(await suggest({ incomingSource })).toEqual({
+          incomingQuantity: 0,
+          suggestedQuantity: 20,
+          notCounted: [inShopify],
+        });
+
+        const supplier = await migrationPrisma.supplier.create({
+          data: { shopId: shopAId, shop: SHOP_A_DOMAIN, name: "Vintage Imports" },
+        });
+        const order = await createPurchaseOrderDraft(dbA(), STAFF, {
+          supplierId: supplier.id,
+          locationGid: WAREHOUSE,
+          lines: [{ variantGid: MERLOT_750, quantity: 20 }],
+        });
+        const { version } = await loadPurchaseOrder(dbA(), order.id);
+        await transitionPurchaseOrder(dbA(), STAFF, order.id, version, "markOrdered", {
+          today: "2026-11-10",
+        });
+        expect(await suggest({ incomingSource })).toEqual({
+          incomingQuantity: 20,
+          suggestedQuantity: 0,
+          notCounted: [inShopify],
+        });
+
+        // Eight units arrive: they are available now, and no longer to come.
+        const atWarehouse = { inventoryItemGid: itemGid(MERLOT_750), locationGid: WAREHOUSE };
+        await migrationPrisma.pOLineItem.updateMany({
+          where: { purchaseOrderId: order.id },
+          data: { receivedQty: 8 },
+        });
+        await migrationPrisma.purchaseOrder.update({
+          where: { id: order.id },
+          data: { status: "PARTIAL" },
+        });
+        await migrationPrisma.shopifyInventoryLevelFact.updateMany({
+          where: { shopId: shopAId, ...atWarehouse },
+          data: { availableQuantity: { increment: 8 } },
+        });
+        expect(await suggest({ incomingSource })).toMatchObject({
+          incomingQuantity: 12,
+          suggestedQuantity: 0,
+        });
+
+        // A shop that chose Shopify's figure keeps it, and is told what it leaves out.
+        expect(await suggest({ incomingSource: "SHOPIFY_INCOMING" })).toEqual({
+          incomingQuantity: 3,
+          suggestedQuantity: 9,
+          notCounted: [{ source: "APP_PURCHASE_ORDERS", units: 12 }],
+        });
+        expect(await suggest({ incomingSource: "NONE" })).toMatchObject({ notCounted: [] });
+
+        await migrationPrisma.shopifyInventoryLevelFact.updateMany({
+          where: { shopId: shopAId, ...atWarehouse },
+          data: { availableQuantity: { decrement: 8 } },
+        });
+      } finally {
+        await migrationPrisma.$transaction([
+          migrationPrisma.purchasingEvent.deleteMany(),
+          migrationPrisma.purchaseOrder.deleteMany(),
+          migrationPrisma.supplier.deleteMany(),
+        ]);
+      }
+    });
+
+    it("counts the units on a ProPo transfer once: where they go, never where they left", async () => {
+      const transfer = (
+        shopId: string,
+        status: "DRAFT" | "IN_TRANSIT",
+        line: { quantity: number; shippedQty?: number; receivedQty?: number; pendingReceiveQty?: number; rejectedQty?: number },
+        shopifyTransferId?: string,
+      ) =>
+        migrationPrisma.transferOrder.create({
+          data: {
+            shop: SHOP_A_DOMAIN,
+            shopId,
+            sourceLocationId: WAREHOUSE,
+            destinationLocationId: MAIN,
+            status,
+            shopifyTransferId,
+            lineItems: { create: { shopId, shopifyVariantId: MERLOT_750, ...line } },
+          },
+        });
+      const incomingSource = "APP_PURCHASE_ORDERS";
+      const read = async (settings: Partial<WorksheetSettings>) => {
+        const { id } = await generateWorksheet(dbA(), purchasingSources, input(settings));
+        const { summary, settings: stored, ...worksheet } = (await getWorksheet(dbA(), id))!;
+        const line = bySku(await linesOf(dbA(), id), "MER-750");
+        return { worksheet: { ...worksheet, settings: stored!, currencyCode: "USD" }, summary, line };
+      };
+      try {
+        const without = await read({ incomingSource });
+        // Six shipped: two in stock at the main store, one refused there. The
+        // one counted in but not posted is still on its way.
+        await transfer(shopAId, "IN_TRANSIT", {
+          quantity: 8,
+          shippedQty: 6,
+          receivedQty: 2,
+          pendingReceiveQty: 1,
+          rejectedQty: 1,
+        });
+        // A second one on its way, a draft, one Shopify moves, another shop's.
+        const four = { quantity: 4, shippedQty: 4 };
+        await transfer(shopAId, "IN_TRANSIT", four);
+        await transfer(shopAId, "DRAFT", { quantity: 50 });
+        await transfer(shopAId, "IN_TRANSIT", four, "gid://shopify/InventoryTransfer/1");
+        await transfer(shopBId, "IN_TRANSIT", four);
+
+        const shop = await read({ incomingSource });
+        expect(shop.summary?.incomingOnTransfers).toBe(7);
+        expect(shop.line.incomingQuantity).toBe(7);
+        expect(shop.line.suggestedQuantity).toBe(without.line.suggestedQuantity! - 7);
+        expect(shop.line.detail.trace[0].text).toContain("7 incoming (ProPo transfers)");
+        // Trying another period, the row keeps the same incoming units.
+        const preview = await previewLineSuggestion(dbA(), {
+          worksheet: shop.worksheet,
+          line: shop.line,
+          params: { method: "TARGET_STOCK_LEVEL", targetQuantity: 100 },
+          installedAt: new Date("2026-08-01T00:00:00Z"),
+        });
+        expect(preview.parityQuantity).toBe(100 - shop.line.availableQuantity! - 7);
+        expect(preview.trace[0].text).toBe(shop.line.detail.trace[0].text);
+
+        const main = await read({ incomingSource, scopeKey: MAIN });
+        expect(main.line.incomingQuantity).toBe(7);
+        const warehouse = await read({ incomingSource, scopeKey: WAREHOUSE });
+        expect(warehouse.line.incomingQuantity).toBe(0);
+        expect(warehouse.summary?.incomingOnTransfers).toBeUndefined();
+
+        // Shopify's own figure does not hold them, so they are named beside it.
+        const shopify = await read({ incomingSource: "SHOPIFY_INCOMING" });
+        expect(shopify.line.incomingQuantity).toBe(3);
+        expect(shopify.summary?.incomingNotCounted).toContainEqual({
+          source: "APP_TRANSFERS",
+          units: 7,
+        });
+        const none = await read({ incomingSource: "NONE" });
+        expect(none.line.incomingQuantity).toBeNull();
+      } finally {
+        await migrationPrisma.transferOrder.deleteMany();
       }
     });
   });

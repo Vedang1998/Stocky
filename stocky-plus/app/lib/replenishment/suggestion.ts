@@ -171,7 +171,16 @@ export function computeSuggestion(
     });
     positionText = `In stock: ${available} available; incoming (${sourceLabel}) is unknown and counted as 0.`;
   } else {
-    positionText = `In stock: ${available} available + ${incoming} incoming (${sourceLabel}) = ${stockOnHandAndIncoming}.`;
+    const onTransfers = input.incomingOnTransfers ?? 0;
+    const onOrders = incoming - onTransfers;
+    let from = sourceLabel;
+    if (onTransfers > 0) {
+      from =
+        onOrders > 0
+          ? `${onOrders} on open ProPo purchase orders, ${onTransfers} on ProPo transfers`
+          : "ProPo transfers";
+    }
+    positionText = `In stock: ${available} available + ${incoming} incoming (${from}) = ${stockOnHandAndIncoming}.`;
   }
   trace.push({ key: "stock.position", text: positionText });
 
@@ -232,7 +241,7 @@ export function computeSuggestion(
       }
       trace.push({
         key: "sales.net",
-        text: `Net ${units(netUnits)} sold in the window.`,
+        text: `Net ${units(netUnits)} sold in the window${input.oneLocation ? ", in the whole store" : ""}.`,
       });
 
       velocity = rational(netUnits, sample.days);

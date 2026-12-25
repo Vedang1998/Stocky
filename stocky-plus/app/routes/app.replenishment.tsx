@@ -23,7 +23,9 @@ import type { FieldErrors } from "../lib/replenishment/form";
 import { getReplenishmentDefaults } from "../lib/replenishment/settings.server";
 import {
   INCOMING_SOURCES,
-  INCOMING_SOURCE_LABELS,
+  INCOMING_SOURCE_HELP,
+  INCOMING_SOURCE_OPTIONS,
+  LOCATION_SALES_HELP,
   PARITY_METHODS,
   PARITY_METHOD_LABELS,
   type ParityMethod,
@@ -230,6 +232,7 @@ export default function Replenishment() {
               <s-select
                 label="Plan stock for"
                 name="scopeKey"
+                details={options.locations.length > 1 ? LOCATION_SALES_HELP : undefined}
                 value={form.scopeKey}
                 error={errors.scopeKey}
               >
@@ -243,12 +246,13 @@ export default function Replenishment() {
               <s-select
                 label="Incoming stock"
                 name="incomingSource"
+                details={INCOMING_SOURCE_HELP}
                 value={form.incomingSource}
                 error={errors.incomingSource}
               >
                 {INCOMING_SOURCES.map((value) => (
                   <s-option key={value} value={value}>
-                    {INCOMING_SOURCE_LABELS[value]}
+                    {INCOMING_SOURCE_OPTIONS[value]}
                   </s-option>
                 ))}
               </s-select>

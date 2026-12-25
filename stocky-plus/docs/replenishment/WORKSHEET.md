@@ -20,9 +20,10 @@ in stock, sales or supplier terms are picked up.
 The setup page chooses:
 
 - the forecast method and its periods;
-- the stock scope: all locations together, or one location;
-- which incoming stock counts (Shopify's, this app's open purchase orders, or
-  none);
+- the stock scope: all locations together, or one location. One location's
+  stock is set against the sales of the whole store, and the page says so;
+- which incoming stock counts (this app's open purchase orders and transfers unless
+  the shop chose Shopify's, or none);
 - the products: all of them, or one vendor, product type or supplier;
 - the two supplier rules, minimum order quantity and pack rounding. Both are
   off unless ticked for that run. When a rule changes a quantity the row keeps

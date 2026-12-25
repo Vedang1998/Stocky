@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  describeIncoming,
   describeMethod,
   describeSelection,
   formatInstant,
@@ -145,5 +146,28 @@ describe("lineMargin", () => {
     expect(
       lineMargin({ ...usd, supplierCostAmount: "10.00", supplierCostCurrencyCode: null }),
     ).toMatchObject({ gap: "CURRENCY_UNKNOWN" });
+  });
+});
+
+describe("describeIncoming", () => {
+  it("names what was counted, and what else is on its way", () => {
+    expect(describeIncoming("APP_PURCHASE_ORDERS")).toBe("Open ProPo purchase orders");
+    expect(describeIncoming("APP_PURCHASE_ORDERS", [])).toBe("Open ProPo purchase orders");
+    expect(
+      describeIncoming("APP_PURCHASE_ORDERS", [
+        { source: "SHOPIFY_INCOMING", units: 1200 },
+        { source: "APP_TRANSFERS", units: 1 },
+      ]),
+    ).toBe(
+      "Open ProPo purchase orders (not counted: 1,200 units in Shopify incoming, 1 unit on ProPo transfers)",
+    );
+    expect(
+      describeIncoming("SHOPIFY_INCOMING", [{ source: "APP_PURCHASE_ORDERS", units: 24 }]),
+    ).toBe("Shopify incoming (not counted: 24 units on open ProPo purchase orders)");
+    expect(
+      describeIncoming("APP_PURCHASE_ORDERS", [{ source: "SHOPIFY_INCOMING", units: 3 }], 1200),
+    ).toBe(
+      "Open ProPo purchase orders and 1,200 units on ProPo transfers (not counted: 3 units in Shopify incoming)",
+    );
   });
 });

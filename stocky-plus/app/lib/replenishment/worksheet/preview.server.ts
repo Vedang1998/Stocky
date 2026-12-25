@@ -10,6 +10,7 @@
 import { aggregateVariantWindow } from "../../analytics/net-units";
 import { loadSalesHistory } from "../../analytics/sales-history.server";
 import type { TenantDb } from "../../../tenant/tenant-db.server";
+import { SHOP_SCOPE } from "../scope";
 import { computeSuggestion } from "../suggestion";
 import type { HistoryCoverage, MethodParameters, SuggestionResult } from "../types";
 import { coverageForWindow, sampleWindowFor } from "../windows";
@@ -60,7 +61,9 @@ export async function previewLineSuggestion(
       available: line.availableQuantity,
       incoming: line.incomingQuantity,
       incomingSource: worksheet.settings.incomingSource,
+      incomingOnTransfers: line.detail.incomingOnTransfers,
       netUnitsInWindow: netUnits,
+      oneLocation: worksheet.settings.scopeKey !== SHOP_SCOPE,
       coverage,
       minimumQuantity: line.detail.levels.minimumQuantity,
       shelfLimitQuantity: line.detail.levels.shelfLimitQuantity,
