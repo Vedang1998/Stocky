@@ -1,10 +1,11 @@
 /**
  * What a purchasing route action returns, and the one place a command's
- * PurchasingError becomes a message on the page. Anything else a command
- * throws is a defect and is left to the route error boundary.
+ * PurchasingError or a timeout becomes a message on the page. Anything else a
+ * command throws is a defect and is left to the route error boundary.
  */
 import type { FieldErrors, FormReader } from "../../lib/purchasing/form-input";
 import { readBoundedBytes } from "../../lib/http/bounded-request.server";
+import { isTransactionTimeout } from "../inventory-writes/errors";
 import { PurchasingError } from "./errors";
 
 export type PurchasingActionResult =
@@ -22,6 +23,14 @@ export const FIX_FIELDS_MESSAGE = "Fix the highlighted fields and try again.";
 
 export const STALE_PAGE_MESSAGE =
   "This page is out of date. Reload it and try again.";
+
+/**
+ * A command that ran out of time, usually waiting for a long change to the same
+ * record. A database that answers late may still have saved it, so the message
+ * does not say that nothing was saved.
+ */
+export const TOO_SLOW_MESSAGE =
+  "This took too long, probably because the same record is being changed elsewhere. Reload the page to see whether it was saved, then try again if it was not.";
 
 const MAX_VERSION = 2_147_483_647;
 
@@ -102,6 +111,7 @@ export async function purchasingAction(
     if (error instanceof PurchasingError) {
       return actionFailure(intent, error.message, error.fieldErrors);
     }
+    if (isTransactionTimeout(error)) return actionFailure(intent, TOO_SLOW_MESSAGE);
     throw error;
   }
 }

@@ -8,6 +8,7 @@
  * again. Sends never fail the receipt that caused them.
  */
 import type { Prisma } from "@prisma/client";
+import { currencyFractionDigits } from "../../lib/analytics/money";
 import { featureFlags } from "../../lib/feature-flags.server";
 import { roundTo } from "../../lib/purchasing/decimal";
 import { getCostSyncSetting } from "../../lib/replenishment/settings.server";
@@ -79,6 +80,8 @@ export async function pushAverageCosts(
   if (!(await readCostSyncState(db)).enabled) return none;
   const { currencyCode } = await readShopReportingProfile(db.authority);
   if (!currencyCode) return none;
+  // Whole yen; the sent cost is stored with two decimals, so never more.
+  const digits = Math.min(2, currencyFractionDigits(currencyCode));
 
   const where = {
     shopifyCostPending: true,
@@ -120,7 +123,7 @@ export async function pushAverageCosts(
       failed += 1;
       continue;
     }
-    const cost = roundTo(row.averageCost, 2);
+    const cost = roundTo(row.averageCost, digits);
     if (row.shopifyCost?.equals(cost)) {
       await settle({ shopifyCostPending: false, shopifyCostError: null });
       continue;
@@ -137,7 +140,7 @@ export async function pushAverageCosts(
     try {
       const result = await shopifyGraphQL<UpdateResult>(admin, INVENTORY_ITEM_COST_UPDATE, {
         id: itemGid,
-        input: { cost: cost.toFixed(2) },
+        input: { cost: cost.toFixed(digits) },
       });
       const payload = result.data?.inventoryItemUpdate;
       error =
