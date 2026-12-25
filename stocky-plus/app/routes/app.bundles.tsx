@@ -128,8 +128,14 @@ export default function Bundles() {
       )}
       <s-section heading="Map a component">
         <s-paragraph>
-          When a bundle sells, each of its components is counted as sold too,
-          in the quantity set here.
+          Keep a list here of what each bundle is made of. For now it is only
+          a list: when a bundle sells, ProPo counts the bundle as sold, but not
+          its components. Their forecasts, reports and stock do not change.
+        </s-paragraph>
+        <s-paragraph>
+          Bundles made in the Shopify Bundles app need no list. Shopify puts
+          their components on the order as items of their own, so ProPo already
+          counts each one as sold.
         </s-paragraph>
         <Form method="post">
           <input type="hidden" name="intent" value="add" />
