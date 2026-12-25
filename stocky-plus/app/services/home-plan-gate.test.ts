@@ -3,6 +3,7 @@
  */
 import { createElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { buildSetupGuide } from "../lib/setup-guide";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
 import { forgetPlanLimitCountsForTests } from "../billing/plan-limits.server";
@@ -810,5 +811,124 @@ describe("Home page plan gate (SEC-18)", () => {
 
       expect(data.trialNotice).toBeNull();
     });
+  });
+});
+
+describe("Home during and after a store's first sync", () => {
+  type HomeData = {
+    cachedVariants: number;
+    setupGuide: ReturnType<typeof buildSetupGuide>;
+    smallWins: unknown;
+    syncStatus: {
+      inProgress: boolean;
+      rows: Record<string, unknown>[];
+    };
+  };
+
+  async function render(change: (data: HomeData) => void): Promise<string> {
+    vi.clearAllMocks();
+    loadLowStockPreview.mockResolvedValue({
+      worksheet: null,
+      outOfStockCount: 0,
+      lowCount: 0,
+      healthyCount: 0,
+      notSellingCount: 0,
+      overstockedCount: 0,
+      lines: [],
+    });
+    readShopReportingProfile.mockResolvedValue({
+      ianaTimezone: "America/New_York",
+      currencyCode: "USD",
+      installedAt: new Date("2026-01-01T00:00:00Z"),
+    });
+    loadOverdueOrdersPreview.mockResolvedValue({ count: 0, lines: [] });
+    loadActivitySummary.mockResolvedValue({
+      ordersPlaced: 0,
+      receiptsPosted: 0,
+      countsCompleted: 0,
+    });
+    loadSmallWins.mockResolvedValue({
+      receivedOrders: { count: 0, lines: [] },
+      backInStock: null,
+    });
+    db.shopSettings.findUnique.mockResolvedValue({
+      subscriptionActive: true,
+      subscriptionPlan: "growth",
+    });
+    const data = (await load()) as unknown as HomeData;
+    change(data);
+    page.loaderData = data;
+    const { default: Dashboard } = await import("../routes/app._index");
+    return renderToStaticMarkup(createElement(Dashboard));
+  }
+
+  const syncedCatalog = (data: HomeData, inProgress: boolean) => {
+    data.syncStatus = {
+      ...data.syncStatus,
+      inProgress,
+      rows: [
+        {
+          domain: "catalog",
+          label: "Products",
+          badge: { tone: "success", text: "Up to date" },
+          lastSucceededAt: inProgress ? null : "2026-12-25T00:00:00.000Z",
+        },
+      ],
+    };
+  };
+
+  it("shows Syncing, not a 0, for the variants while the first sync runs", async () => {
+    const html = await render((data) => {
+      data.cachedVariants = 0;
+      syncedCatalog(data, true);
+    });
+
+    expect(html).toContain("<s-heading>Syncing…</s-heading>");
+    expect(html).toContain("Sync in progress");
+  });
+
+  it("shows the real count once there are variants", async () => {
+    const html = await render((data) => {
+      data.cachedVariants = 12;
+      syncedCatalog(data, true);
+    });
+
+    expect(html).toContain("<s-heading>12</s-heading>");
+    expect(html).not.toContain("Syncing…");
+  });
+
+  it("tells a store without products to add them in Shopify, not to sync again", async () => {
+    const html = await render((data) => {
+      data.cachedVariants = 0;
+      data.setupGuide = buildSetupGuide({
+        catalogSynced: false,
+        locationNames: [],
+        supplierCount: 0,
+        orderPlaced: false,
+        draftOrderId: null,
+      });
+      syncedCatalog(data, false);
+    });
+
+    expect(html).toContain("Your store has no products yet.");
+    expect(html).toContain("Add products in Shopify");
+  });
+
+  it("says one unit, not 1 units, for a delivery received in full", async () => {
+    const html = await render((data) => {
+      data.smallWins = {
+        receivedOrders: {
+          count: 2,
+          lines: [
+            { id: "a", poNumber: "PO-1", supplierName: "Acme", unitsReceived: 1 },
+            { id: "b", poNumber: "PO-2", supplierName: "Acme", unitsReceived: 12 },
+          ],
+        },
+        backInStock: null,
+      };
+    });
+
+    expect(html).toContain("(1 unit)");
+    expect(html).toContain("(12 units)");
   });
 });

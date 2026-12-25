@@ -8,10 +8,12 @@ import type {
 function StepAction({
   action,
   syncing,
+  inProgress,
   locked,
 }: {
   action: SetupAction;
   syncing: boolean;
+  inProgress: boolean;
   locked: boolean;
 }) {
   if (action.kind === "link") {
@@ -23,9 +25,9 @@ function StepAction({
       <s-button
         type="submit"
         {...(syncing ? { loading: true } : {})}
-        {...(locked ? { disabled: true } : {})}
+        {...(locked || inProgress ? { disabled: true } : {})}
       >
-        {action.label}
+        {inProgress ? "Sync in progress" : action.label}
       </s-button>
     </Form>
   );
@@ -34,14 +36,16 @@ function StepAction({
 function Step({
   step,
   syncing,
+  inProgress,
   locked,
 }: {
   step: SetupStep;
   syncing: boolean;
+  inProgress: boolean;
   locked: boolean;
 }) {
   return (
-    <s-stack direction="inline" gap="small" alignItems="start">
+    <s-grid gridTemplateColumns="auto 1fr" gap="small" alignItems="start">
       {step.done ? (
         <s-icon type="check-circle-filled" tone="success" />
       ) : (
@@ -56,21 +60,50 @@ function Step({
         </s-text>
         <s-text color="subdued">{step.detail}</s-text>
         {step.action ? (
-          <StepAction action={step.action} syncing={syncing} locked={locked} />
+          <StepAction
+            action={step.action}
+            syncing={syncing}
+            inProgress={inProgress}
+            locked={locked}
+          />
         ) : null}
       </s-stack>
-    </s-stack>
+    </s-grid>
   );
+}
+
+/**
+ * A sync that finished with nothing to copy cannot be fixed by syncing again:
+ * the products have to be added in Shopify, and they arrive by themselves.
+ */
+function withNoProducts(step: SetupStep): SetupStep {
+  if (step.id !== "catalog" || step.done) return step;
+  return {
+    ...step,
+    detail:
+      "Your store has no products yet. Add them in Shopify, and they appear here by themselves.",
+    action: {
+      kind: "link",
+      label: "Add products in Shopify",
+      href: "shopify://admin/products/new",
+    },
+  };
 }
 
 /** Home page checklist. Hidden by the caller once every step is done. */
 export function SetupGuide({
   guide,
   syncing,
+  inProgress = false,
+  emptyStore = false,
   locked,
 }: {
   guide: SetupGuideData;
   syncing: boolean;
+  /** A catalog sync is queued or running, so a second one is not offered. */
+  inProgress?: boolean;
+  /** The catalog sync finished and the store has no products to copy. */
+  emptyStore?: boolean;
   /** No active plan: the server refuses a sync started from here (SEC-18). */
   locked: boolean;
 }) {
@@ -81,7 +114,13 @@ export function SetupGuide({
           {guide.doneCount} of {guide.steps.length} steps done
         </s-text>
         {guide.steps.map((step) => (
-          <Step key={step.id} step={step} syncing={syncing} locked={locked} />
+          <Step
+            key={step.id}
+            step={emptyStore ? withNoProducts(step) : step}
+            syncing={syncing}
+            inProgress={inProgress}
+            locked={locked}
+          />
         ))}
       </s-stack>
     </s-section>
