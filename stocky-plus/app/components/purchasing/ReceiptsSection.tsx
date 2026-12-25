@@ -147,7 +147,7 @@ export function ReceiptsSection({
                         </s-button>
                       </Form>
                     )}
-                    {canReverseReceipt(receipt.status) &&
+                    {canReverseReceipt(receipt.status, order) &&
                       (receipt.id === confirmReverseId ? (
                         <Form method="post" onKeyDown={submitOnEnter}>
                           <input
@@ -201,6 +201,13 @@ export function ReceiptsSection({
               ))}
             </s-table-body>
           </s-table>
+        )}
+        {receipts.length > 0 && order.status === "CLOSED" && (
+          <s-text color="subdued">
+            Receipts on a closed order cannot be reversed. If a quantity was
+            wrong, adjust the stock in Shopify or in ProPo. That does not change
+            the average cost.
+          </s-text>
         )}
       </s-stack>
     </s-section>

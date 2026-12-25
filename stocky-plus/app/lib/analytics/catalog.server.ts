@@ -36,6 +36,8 @@ export type CatalogVariant = {
   unitCostAccess: string | null;
   /** When Shopify last changed the variant; null when it did not say. */
   shopifyUpdatedAt?: Date | null;
+  /** The product's featured image; null when it has none. */
+  imageUrl?: string | null;
 };
 
 type VariantRow = {
@@ -58,6 +60,7 @@ type ProductRow = {
   vendor: string | null;
   productType: string | null;
   status: string;
+  featuredMediaUrl: string | null;
 };
 
 type InventoryItemRow = {
@@ -148,6 +151,7 @@ export async function loadCatalogVariants(
         vendor: true,
         productType: true,
         status: true,
+        featuredMediaUrl: true,
       },
     });
     for (const row of rows) products.set(row.shopifyGid, row);
@@ -201,6 +205,7 @@ export async function loadCatalogVariants(
       unitCostCurrencyCode: item?.unitCostCurrencyCode ?? null,
       unitCostAccess: item?.unitCostAccess ?? null,
       shopifyUpdatedAt: variant.shopifyUpdatedAt,
+      imageUrl: product.featuredMediaUrl,
     });
   }
   result.sort((a, b) =>
