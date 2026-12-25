@@ -539,10 +539,12 @@ Shopify is not listed.
 - **Requested** is the line's quantity.
 - **Shipped** is the picked quantity, or the requested quantity when nothing
   was picked. It is blank until the transfer is in transit or received.
-- **Received** is the line's received quantity, blank until the transfer is
-  received.
-- **In transit** is the shipped quantity of a transfer that is in transit, and
-  zero otherwise.
+- **Received** is the units in stock at the destination, blank until the first
+  units are received.
+- **In transit** is, on a transfer that is in transit, the shipped quantity less
+  the units received, rejected at the destination or put back at the source, and
+  zero otherwise. Units counted in on a receipt that is not posted yet are still
+  in transit.
 
 Created, shipped and received dates are shop-local days.
 
@@ -620,7 +622,8 @@ the report cannot disagree with the purchase order screen or its PDF.
 
 - **Units ordered** is units ordered less units cancelled. **Units received**
   is the sum of received quantities. **Units outstanding** is ordered, less
-  cancelled, less received, never below zero per line.
+  cancelled, less received, never below zero per line. It is zero on a draft
+  and on a closed or cancelled order: nothing more is expected on them.
 - **Merchandise** is line amounts after line discounts, before tax and order
   charges. **Order total** adds tax and charges (shipping, duties, other) and
   subtracts order discounts.
@@ -677,7 +680,7 @@ catalog name; for a variant no longer in the catalog the report shows the title
 saved on the line when it was added.
 
 - **Ordered** is units on the line less cancelled; **Outstanding** is ordered,
-  less cancelled, less received.
+  less cancelled, less received, and zero on the same orders as in 9.9.
 - **Unit cost** is the cost on the line. **Landed unit cost** is the unit cost
   after the line discount plus the line's share of allocated order charges, as
   the order's landed cost method allocates them; tax is not included.

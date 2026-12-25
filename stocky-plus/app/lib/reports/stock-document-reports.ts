@@ -15,7 +15,10 @@ import type {
 } from "../analytics/stock-documents.server";
 import type { StockLocation } from "../analytics/stock-levels.server";
 import { stocktakeLineDelta } from "../../services/stocktakes/stocktake-delta";
-import { transferShipQuantity } from "../../services/transfers/transfer-quantities";
+import {
+  transferInTransitQuantity,
+  transferShipQuantity,
+} from "../../services/transfers/transfer-quantities";
 import { countOf, formatCell } from "./present";
 import { IDENTITY_SEARCH_KEYS, identityColumns } from "./sales-reports";
 import { unitCostIn } from "./stock-reports";
@@ -57,7 +60,7 @@ export type TransferRow = {
   receivedDate: LocalDate | null;
   /** Null until the transfer ships. */
   shippedUnits: number | null;
-  /** Null until the transfer is received. */
+  /** Null until the first units are received. */
   receivedUnits: number | null;
   inTransitUnits: number;
 };
@@ -99,8 +102,11 @@ export function buildTransfersReport(
       shippedDate: localDate(line.shippedAt),
       receivedDate: localDate(line.receivedAt),
       shippedUnits,
-      receivedUnits: line.status === "RECEIVED" ? line.receivedQty : null,
-      inTransitUnits: line.status === "IN_TRANSIT" ? (shippedUnits ?? 0) : 0,
+      receivedUnits:
+        line.status === "RECEIVED" || line.receivedQty > 0
+          ? line.receivedQty
+          : null,
+      inTransitUnits: transferInTransitQuantity(line.status, line),
     };
   });
 
@@ -136,14 +142,15 @@ export function buildTransfersReport(
         label: "Received",
         kind: "integer",
         definition:
-          "Units recorded at the destination. Blank until the transfer is received.",
+          "Units in stock at the destination. Blank until the first units are received.",
         value: (r) => r.receivedUnits,
       },
       {
         key: "inTransit",
         label: "In transit",
         kind: "integer",
-        definition: "Units shipped on a transfer that has not been received.",
+        definition:
+          "Units shipped that are still on their way: not received, rejected or put back yet.",
         value: (r) => r.inTransitUnits,
       },
       {
