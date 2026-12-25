@@ -82,6 +82,8 @@ export async function runOrderHistoryStep(input: {
   correlationId: string;
   /** Read before every order, to end the pass in time. */
   clock?: () => Date;
+  /** Aborted when another worker takes the job over: nothing more is written then. */
+  signal?: AbortSignal;
   requestedCanonicalIdentitiesPerTransaction?: number;
   configuredWorstCaseConcurrentCanonicalTransactions?: number;
 }): Promise<OrderHistoryStepResult> {
@@ -111,6 +113,7 @@ export async function runOrderHistoryStep(input: {
     tries: 0,
   };
   const save = async (change: Partial<OrderHistoryState>) => {
+    input.signal?.throwIfAborted();
     state = { ...state, ...change };
     await saveOrderHistoryState(input.shopId, state);
   };
@@ -129,6 +132,7 @@ export async function runOrderHistoryStep(input: {
     /** Whether an error on this order is the order's own and leaves it out. */
     leaveOutOnError: boolean,
   ): Promise<OrderOutcome> => {
+    input.signal?.throwIfAborted();
     const receipt = nominatedReceipt({
       durableJobId: input.durableJobId,
       shopifyGid: listed.id,
@@ -221,6 +225,7 @@ export async function runOrderHistoryStep(input: {
           reason: "order_history_orders_held_back",
         };
       }
+      input.signal?.throwIfAborted();
       await recordSkippedOrders({
         shopId: input.shopId,
         durableJobId: input.durableJobId,
@@ -243,6 +248,7 @@ export async function runOrderHistoryStep(input: {
     for (const id of skipped.orders) {
       if ((await apply({ id }, true)) !== "written") left.push(id);
     }
+    input.signal?.throwIfAborted();
     await keepSkippedOrders({
       shopId: input.shopId,
       durableJobId: input.durableJobId,
