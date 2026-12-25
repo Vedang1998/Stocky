@@ -343,7 +343,9 @@ describe("catalog sync status reader", () => {
         { shopId: shopBId, syncDomain: "catalog", state: "HEALTHY", detailCode: "latest_succeeded" },
       ],
     });
-    await seedRun(shopBId, "catalog", "SUCCEEDED", "2026-11-11T08:00:00Z");
+    // Recent, because Home warns about a sync that is more than 48 hours old.
+    const lastSync = new Date(Date.now() - 60 * 60 * 1000).toISOString();
+    await seedRun(shopBId, "catalog", "SUCCEEDED", lastSync);
 
     const a = await homeAs(SHOP_A_DOMAIN);
     expect(a.syncStatus.attention?.tone).toBe("critical");
@@ -357,7 +359,7 @@ describe("catalog sync status reader", () => {
     expect(b.syncStatus.attention).toBeNull();
     expect(b.syncStatus.rows.find((row) => row.domain === "catalog")).toMatchObject({
       badge: { text: "Up to date" },
-      lastSucceededAt: "2026-11-11T08:00:00.000Z",
+      lastSucceededAt: lastSync,
     });
   });
 
@@ -380,8 +382,9 @@ describe("catalog sync status reader", () => {
       UPDATE "DurableJob" SET state = 'CANCELLED', "cancelledAt" = NOW(), "updatedAt" = NOW()
       WHERE "shopId" = ${shopAId}
     `;
+    const justNow = new Date().toISOString();
     for (const syncDomain of ["locations", "catalog", "inventory_levels"]) {
-      await seedRun(shopAId, syncDomain, "SUCCEEDED", "2026-11-11T09:01:00Z");
+      await seedRun(shopAId, syncDomain, "SUCCEEDED", justNow);
       // What the engine records after a successful sync while removal of
       // products missing from Shopify is held.
       await prisma.syncHealth.create({
