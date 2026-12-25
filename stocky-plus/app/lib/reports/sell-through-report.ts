@@ -4,7 +4,12 @@
  * levels; this file only joins, divides and labels them.
  */
 import { Decimal } from "../analytics/money";
-import { aggregateVariantWindow } from "../analytics/net-units";
+import {
+  countSalesOnce,
+  soldWithBundles,
+  type BundlePart,
+  type SoldUnits,
+} from "../analytics/bundle-parts";
 import type { LocalDate } from "../analytics/shop-calendar";
 import type { StockTotal } from "../analytics/stock-levels.server";
 import { formatCell } from "./present";
@@ -16,12 +21,13 @@ import {
   VENDOR_FACET,
   type SalesReportInput,
 } from "./sales-reports";
-import { stockedVariants } from "./stock-reports";
+import { BUNDLE_PARTS_NOTE, stockedVariants } from "./stock-reports";
 import type { ReportData, ReportNotice, ReportTile } from "./types";
 import type { VariantInfo } from "./variant-directory";
 
 export type SellThroughInput = SalesReportInput & {
   stock: readonly StockTotal[];
+  bundleParts: readonly BundlePart[];
   today: LocalDate;
 };
 
@@ -29,10 +35,14 @@ export type SellThroughRow = {
   info: VariantInfo;
   /** Net units in the range, never below zero for the rate. */
   netUnits: number;
+  /** The same units, and how many left in which bundle. */
+  units: SoldUnits;
   onHand: number;
   /** Sold ÷ (sold + on hand); null when both are zero. */
   sellThrough: Decimal | null;
 };
+
+const NOTHING_SOLD: SoldUnits = { netUnits: 0, byBundle: new Map() };
 
 const SOLD_DEFINITION =
   "Units ordered and added, minus units refunded, returned or removed by an order edit, in the range. A variant whose returns outweigh its orders shows zero.";
@@ -52,23 +62,20 @@ export function buildSellThroughReport(
   input: SellThroughInput,
 ): ReportData<SellThroughRow> {
   const { history, catalog, directory } = input;
-  const sold = new Map(
-    aggregateVariantWindow(history.events).map((w) => [
-      w.variantGid,
-      Math.max(0, w.netUnits),
-    ]),
-  );
+  const sold = soldWithBundles(history.events, input.bundleParts);
   const stocked = stockedVariants(catalog.values(), input.stock);
 
   const rows: SellThroughRow[] = [];
   for (const variant of catalog.values()) {
     if (variant.tracked !== true || !variant.inventoryItemGid) continue;
-    const netUnits = sold.get(variant.variantGid) ?? 0;
+    const units = sold.get(variant.variantGid) ?? NOTHING_SOLD;
+    const netUnits = units.netUnits;
     const onHand = stocked.get(variant.variantGid)?.onHand ?? 0;
     if (netUnits === 0 && onHand === 0) continue;
     rows.push({
       info: directory(variant.variantGid),
       netUnits,
+      units,
       onHand,
       sellThrough: rate(netUnits, onHand),
     });
@@ -115,7 +122,9 @@ export function buildSellThroughReport(
     facets: [VENDOR_FACET],
     searchKeys: IDENTITY_SEARCH_KEYS,
     summarize: (shown): ReportTile[] => {
-      const soldTotal = shown.reduce((n, r) => n + r.netUnits, 0);
+      const soldTotal = countSalesOnce(
+        shown.map((r) => ({ variantGid: r.info.variantGid, sold: r.units })),
+      );
       const onHandTotal = shown.reduce((n, r) => n + r.onHand, 0);
       const overall = rate(soldTotal, onHandTotal);
       return [
@@ -135,6 +144,11 @@ export function buildSellThroughReport(
       ...SALES_METHOD_NOTES.slice(0, 3),
       "Only variants with inventory tracking turned on are listed. A variant with no sales and no stock is left out.",
       "A variant whose net units are zero or below (returns outweigh orders) counts as nothing sold.",
+      ...(input.bundleParts.length > 0
+        ? [
+            `${BUNDLE_PARTS_NOTE} The totals count such a sale once: units that left in a bundle are not added again when the bundle has a row of its own.`,
+          ]
+        : []),
       "Sell-through uses current stock. It is a measure of how much of what you had was sold, not a forecast.",
     ],
   };

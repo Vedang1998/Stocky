@@ -10,7 +10,7 @@
  * overstock here: it is Dead stock, which has its own report.
  */
 import { Decimal, ZERO } from "../analytics/money";
-import { aggregateVariantWindow } from "../analytics/net-units";
+import { soldWithBundles, type BundlePart } from "../analytics/bundle-parts";
 import { diffLocalDays, type LocalDate } from "../analytics/shop-calendar";
 import type { StockTotal } from "../analytics/stock-levels.server";
 import { countOf, formatCell } from "./present";
@@ -22,13 +22,14 @@ import {
   salesNotices,
   type SalesReportInput,
 } from "./sales-reports";
-import { stockedVariants, unitCostIn } from "./stock-reports";
+import { BUNDLE_PARTS_NOTE, stockedVariants, unitCostIn } from "./stock-reports";
 import type { ReportData, ReportNotice } from "./types";
 import type { VariantInfo } from "./variant-directory";
 
 export type OverstockInput = SalesReportInput & {
   stock: readonly StockTotal[];
   today: LocalDate;
+  bundleParts: readonly BundlePart[];
   /** Listed when days of cover are above this. */
   coverDays: number;
 };
@@ -67,12 +68,7 @@ export function buildOverstockReport(
     1,
     diffLocalDays(paceStart, history.endLocalDate) + 1,
   );
-  const sold = new Map(
-    aggregateVariantWindow(history.events).map((w) => [
-      w.variantGid,
-      Math.max(0, w.netUnits),
-    ]),
-  );
+  const sold = soldWithBundles(history.events, input.bundleParts);
 
   const rows: OverstockRow[] = [];
   let noSales = 0;
@@ -80,7 +76,7 @@ export function buildOverstockReport(
     catalog.values(),
     input.stock,
   ).values()) {
-    const netUnits = sold.get(variant.variantGid) ?? 0;
+    const netUnits = sold.get(variant.variantGid)?.netUnits ?? 0;
     if (netUnits === 0) {
       noSales += 1;
       continue;
@@ -210,6 +206,7 @@ export function buildOverstockReport(
       "Pace is the average over the whole range, so a seasonal or one-off spike in the range makes cover look shorter than it is, and a quiet range makes it look longer. Choose a range that reflects normal selling.",
       "Days of cover use stock now, not stock at the end of the range, and do not count stock already on order or in transit.",
       "A variant with stock and no sales in the range is left to Dead stock. Only variants with inventory tracking turned on are listed.",
+      ...(input.bundleParts.length > 0 ? [BUNDLE_PARTS_NOTE] : []),
       "Cost is today's Shopify cost per item in the shop currency.",
       ...SALES_METHOD_NOTES.slice(0, 3),
     ],

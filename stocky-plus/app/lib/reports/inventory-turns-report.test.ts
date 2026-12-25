@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import type { BundlePart } from "../analytics/bundle-parts";
 import { Decimal } from "../analytics/money";
 import {
   buildInventoryTurnsReport,
@@ -12,6 +13,7 @@ import {
   cellsByColumn,
   salesHistory,
   salesInput,
+  bundlePart,
   unitEvent,
   variantGid,
 } from "./test-fixtures";
@@ -56,6 +58,7 @@ function build(
   ],
   stock?: { open: Map<string, number>; close: Map<string, number> },
   capturedAt = new Date("2026-11-12T03:00:00Z"),
+  bundleParts: BundlePart[] = [],
 ): ReportData<InventoryTurnsRow> {
   return buildInventoryTurnsReport({
     requestedStart: "2026-11-01",
@@ -68,6 +71,7 @@ function build(
       closeCapturedAt: capturedAt,
       openUnits: stock?.open ?? units({ 1: 10, 2: 4, 3: 0 }),
       closeUnits: stock?.close ?? units({ 1: 6, 2: 2, 3: 0 }),
+      bundleParts,
       sales: salesInput(
         salesHistory({
           events,
@@ -296,5 +300,30 @@ describe("buildInventoryTurnsReport", () => {
     expect(build().methodNotes.join(" ")).toContain(
       "up to six hours after the day ends",
     );
+  });
+
+  describe("with the shoe in a bundle", () => {
+    // Laces is the bundle: 3 sold, two shoes in each. 6 shoes sold alone.
+    const report = build({}, undefined, undefined, undefined, [bundlePart(2, 1, 2)]);
+    const alone = build();
+    const shoe = (data: ReportData<InventoryTurnsRow>) =>
+      cellsByColumn(data, data.rows.find((row) => row.info.product === "Trail Shoe")!);
+
+    it("counts the shoes that left in it in units, turns and days of stock", () => {
+      expect(shoe(alone)).toMatchObject({ sold: 6, turns: "0.75" });
+      expect(shoe(report)).toMatchObject({ sold: 12, turns: "1.50" });
+    });
+
+    it("leaves every money figure and total as it was sold", () => {
+      const money = (data: typeof report) => {
+        const { cogs, averageValue, revenue, grossProfit, gmroi } = shoe(data);
+        return { cogs, averageValue, revenue, grossProfit, gmroi };
+      };
+      expect(money(alone).cogs).not.toBeNull();
+      expect(money(report)).toEqual(money(alone));
+      expect(report.summarize(report.rows)).toEqual(alone.summarize(alone.rows));
+      expect(report.methodNotes.join(" ")).toContain("so no sale is counted twice");
+      expect(alone.methodNotes.join(" ")).not.toContain("undle");
+    });
   });
 });

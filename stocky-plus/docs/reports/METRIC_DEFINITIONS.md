@@ -72,7 +72,18 @@ units are (`app/lib/analytics/sales-with-bundle-parts.server.ts`).
 - One level: a bundle inside a bundle is not opened.
 - The list as it is now applies to the whole period.
 - With a decimal quantity the total over the period is rounded up.
-- The reports in §9 count the bundle only.
+- Sales reports (§9) count what was sold, the bundle only. The reports about
+  stock count its parts:
+
+| Report | Counts the parts | Counts what was sold, each sale once |
+| --- | --- | --- |
+| Dead stock | Last ordered: the later of the variant's own last order and that of a bundle holding it | |
+| Sell-through | Net units sold and Sell-through on each row | Both total tiles: units sold in a bundle are left out when the bundle's own row is among the rows shown |
+| Overstock | Units per day, days of cover, excess units and excess at cost | No tile adds up units sold |
+| Inventory turns | Net units sold, Turns, Turns per year and Days of stock on each row | Cost of goods sold, Net revenue, Gross profit, GMROI and every tile |
+
+- In Inventory turns a bundle that has no saved stock has no row, and one
+  without a cost has a blank cost; the cost of such sales is in no figure there.
 
 ## 3. Cancelled orders — `cancelled-orders-excluded-v1` (provisional)
 
@@ -362,7 +373,7 @@ zero and its most recent order is at least N days old, or it has never been
 ordered. N is 30, 60, 90 (default), 180 or 365.
 
 - The most recent order is the latest `processedAt` of a `LIVE` order line for
-  the variant on an order that is not a test, not cancelled and not deleted.
+  the variant, or for a bundle that holds it (2.1), on an order that is not a test, not cancelled and not deleted.
   Refunds and edits do not move it.
 - A variant created less than N days ago is left out. A variant with no
   creation date is kept.

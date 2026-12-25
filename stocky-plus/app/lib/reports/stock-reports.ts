@@ -347,7 +347,7 @@ export type DeadStockRow = {
 export type DeadStockInput = {
   catalog: Iterable<CatalogVariant>;
   stock: readonly StockTotal[];
-  /** Most recent order per variant, from `loadLastOrderedAt`. */
+  /** Most recent order per variant or bundle holding it, from `loadLastOrderedWithBundles`. */
   lastOrderedAt: ReadonlyMap<string, Date>;
   coverage: Pick<SalesHistoryCoverage, "historyStartLocalDate">;
   timeZone: string;
@@ -356,6 +356,10 @@ export type DeadStockInput = {
   /** Days without an order before stock counts as dead. */
   days: number;
 };
+
+/** Said under a report about stock when the shop lists bundles. */
+export const BUNDLE_PARTS_NOTE =
+  "When a bundle on the Bundles page sells, each of its components counts as sold too, in the quantity listed there.";
 
 /** On-hand units per tracked variant across all locations, positive totals only. */
 export function stockedVariants(
@@ -462,7 +466,7 @@ export function buildDeadStockReport(
         label: "Last ordered",
         kind: "date",
         definition:
-          "The day of the most recent order containing the variant. Test and cancelled orders are ignored. Blank when it has never been ordered in your imported history.",
+          "The day of the most recent order containing the variant, or a bundle that the Bundles page says it is part of. Test and cancelled orders are ignored. Blank when it has never been ordered in your imported history.",
         value: (r) => r.lastOrderedDate,
       },
       {

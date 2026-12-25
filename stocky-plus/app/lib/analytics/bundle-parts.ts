@@ -16,7 +16,7 @@
  * are. Such a sale therefore counts once, also when the bundle is on the list.
  */
 import { Decimal, ZERO } from "./money";
-import type { UnitEvent } from "./net-units";
+import { aggregateVariantWindow, type UnitEvent } from "./net-units";
 
 export type BundlePart = {
   bundleVariantGid: string;
@@ -29,6 +29,8 @@ export type BundlePartUnits = {
   events: UnitEvent[];
   /** Net units per part that were sold in bundles. */
   unitsByPart: Map<string, number>;
+  /** The same units, per part and the bundle they were sold in. */
+  unitsByBundle: Map<string, Map<string, number>>;
 };
 
 /** `events` must be sorted by date, as `loadSalesHistory` returns them. */
@@ -44,6 +46,7 @@ export function bundlePartEvents(
   }
   const exactByPart = new Map<string, Decimal>();
   const unitsByPart = new Map<string, number>();
+  const unitsByBundle = new Map<string, Map<string, number>>();
   const partEvents: UnitEvent[] = [];
 
   for (const event of events) {
@@ -54,6 +57,9 @@ export function bundlePartEvents(
       const total = exact.ceil().toNumber() + 0;
       exactByPart.set(partVariantGid, exact);
       unitsByPart.set(partVariantGid, total);
+      let byBundle = unitsByBundle.get(partVariantGid);
+      if (!byBundle) unitsByBundle.set(partVariantGid, (byBundle = new Map()));
+      byBundle.set(event.variantGid, (byBundle.get(event.variantGid) ?? 0) + total - before);
       partEvents.push({
         ...event,
         variantGid: partVariantGid,
@@ -63,5 +69,50 @@ export function bundlePartEvents(
       });
     }
   }
-  return { events: partEvents, unitsByPart };
+  return { events: partEvents, unitsByPart, unitsByBundle };
+}
+
+export type SoldUnits = {
+  /** Net units sold on their own and in bundles; below zero counts as zero. */
+  netUnits: number;
+  /** How many of them each bundle sold. */
+  byBundle: ReadonlyMap<string, number>;
+};
+
+const NOT_IN_BUNDLES: ReadonlyMap<string, number> = new Map();
+
+/** Units that left the shelf per variant, for the reports about stock. */
+export function soldWithBundles(
+  events: readonly UnitEvent[],
+  parts: readonly BundlePart[],
+): Map<string, SoldUnits> {
+  const { events: inBundles, unitsByBundle } = bundlePartEvents(events, parts);
+  return new Map(
+    aggregateVariantWindow([...events, ...inBundles]).map(({ variantGid, netUnits }) => [
+      variantGid,
+      {
+        netUnits: Math.max(0, netUnits),
+        byBundle: unitsByBundle.get(variantGid) ?? NOT_IN_BUNDLES,
+      },
+    ]),
+  );
+}
+
+/**
+ * Units sold over several rows, each sale once: a part's units from a bundle
+ * are left out when the bundle has a row of its own among them.
+ */
+export function countSalesOnce(
+  rows: ReadonlyArray<{ variantGid: string; sold: SoldUnits }>,
+): number {
+  const shown = new Set(rows.map((row) => row.variantGid));
+  let total = 0;
+  for (const { sold } of rows) {
+    let units = sold.netUnits;
+    for (const [bundle, sentInBundle] of sold.byBundle) {
+      if (shown.has(bundle)) units -= sentInBundle;
+    }
+    total += Math.max(0, units);
+  }
+  return total;
 }

@@ -16,6 +16,7 @@
  * profit report defines it.
  */
 import { Decimal, ZERO } from "../analytics/money";
+import { soldWithBundles, type BundlePart } from "../analytics/bundle-parts";
 import { aggregateVariantWindow } from "../analytics/net-units";
 import { diffLocalDays, type LocalDate } from "../analytics/shop-calendar";
 import { formatCell } from "./present";
@@ -27,7 +28,7 @@ import {
   salesNotices,
   type SalesReportInput,
 } from "./sales-reports";
-import { unitCostIn } from "./stock-reports";
+import { BUNDLE_PARTS_NOTE, unitCostIn } from "./stock-reports";
 import type { ReportData, ReportNotice } from "./types";
 import type { VariantInfo } from "./variant-directory";
 
@@ -44,6 +45,7 @@ export type InventoryTurnsWindow = {
   closeUnits: ReadonlyMap<string, number>;
   /** Sales from the day after `openDate` through `closeDate`. */
   sales: SalesReportInput;
+  bundleParts: readonly BundlePart[];
 };
 
 export type InventoryTurnsInput = {
@@ -120,9 +122,7 @@ export function buildInventoryTurnsReport(
       w,
     ]),
   );
-  const sold = new Map(
-    [...windowSales].map(([gid, w]) => [gid, Math.max(0, w.netUnits)]),
-  );
+  const sold = soldWithBundles(window.sales.history.events, window.bundleParts);
 
   const gids = new Set([
     ...openUnits.keys(),
@@ -133,7 +133,7 @@ export function buildInventoryTurnsReport(
   for (const variantGid of gids) {
     const openingUnits = unitsIn(openUnits, variantGid);
     const closingUnits = unitsIn(closeUnits, variantGid);
-    const soldUnits = sold.get(variantGid) ?? 0;
+    const soldUnits = sold.get(variantGid)?.netUnits ?? 0;
     const average = new Decimal(openingUnits + closingUnits).dividedBy(2);
     if (average.isZero() && soldUnits === 0) continue;
     const turns = average.isZero()
@@ -145,7 +145,11 @@ export function buildInventoryTurnsReport(
       : null;
     const saleTotals = windowSales.get(variantGid);
     const revenue = saleTotals?.revenue ?? ZERO;
-    const costOfGoodsSold = unitCost ? unitCost.times(soldUnits) : null;
+    // Money follows the item that was sold: a bundle's cost and revenue are on
+    // its own row, not again on its parts'.
+    const costOfGoodsSold = unitCost
+      ? unitCost.times(Math.max(0, saleTotals?.netUnits ?? 0))
+      : null;
     const averageStockValue = unitCost ? unitCost.times(average) : null;
     const grossProfit =
       unitCost && (saleTotals?.eventsWithoutRevenue ?? 0) === 0
@@ -269,7 +273,7 @@ function buildData(
         label: "Cost of goods sold",
         kind: "money",
         definition:
-          "Net units sold × today's Shopify cost per item. Blank when there is no cost in the shop currency.",
+          "Net units sold × today's Shopify cost per item. Units sold in a bundle are on the bundle's row, not here. Blank when there is no cost in the shop currency.",
         value: (r) => r.costOfGoodsSold,
       },
       {
@@ -383,6 +387,11 @@ function buildData(
       "Only variants with inventory tracking turned on are saved, so only those appear.",
       "GMROI uses net revenue at order unit prices (before shipping and tax) less cost of goods sold at today's cost, divided by average stock at today's cost, so it moves with cost changes. It is over the measured days, not yearly.",
       "Cost is today's Shopify cost per item for every unit, in the shop currency. If a cost changed, the cost figures are an estimate; turns per variant do not depend on cost.",
+      ...(window && window.bundleParts.length > 0
+        ? [
+            `${BUNDLE_PARTS_NOTE} Turns and days of stock count those units. Cost of goods sold, revenue, gross profit, GMROI and the totals count what was sold, the bundle, so no sale is counted twice. When the bundle has no stock of its own or no cost, they leave its cost out.`,
+          ]
+        : []),
       ...(window ? SALES_METHOD_NOTES.slice(0, 3) : []),
     ],
   };

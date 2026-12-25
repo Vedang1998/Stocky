@@ -32,6 +32,7 @@ import {
   salesHistory,
   salesInput,
   stockTotal,
+  bundlePart,
   unitEvent,
   variantGid,
 } from "./test-fixtures";
@@ -44,6 +45,7 @@ const collectGarbage = runInNewContext("gc") as () => void;
 const today = "2026-11-10";
 const stock = [stockTotal(1, 500)];
 
+const bundleParts = [bundlePart(2, 1, 1)];
 const BUILDERS: Record<
   string,
   (input: SalesReportInput) => { rows: unknown[] }
@@ -64,9 +66,9 @@ const BUILDERS: Record<
       sampleDays: 1,
       today,
     }),
-  "sell-through": (input) => buildSellThroughReport({ ...input, stock, today }),
+  "sell-through": (input) => buildSellThroughReport({ ...input, stock, bundleParts, today }),
   overstock: (input) =>
-    buildOverstockReport({ ...input, stock, today, coverDays: 30 }),
+    buildOverstockReport({ ...input, stock, bundleParts, today, coverDays: 30 }),
   "inventory turns": (input) =>
     buildInventoryTurnsReport({
       requestedStart: "2026-11-01",
@@ -79,6 +81,7 @@ const BUILDERS: Record<
         closeCapturedAt: new Date("2026-11-10T06:00:00Z"),
         openUnits: new Map([[variantGid(1), 9]]),
         closeUnits: new Map([[variantGid(1), 7]]),
+        bundleParts,
         sales: input,
       },
     }),

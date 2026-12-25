@@ -1,4 +1,5 @@
 /** Builders for report tests. Not imported by application code. */
+import type { BundlePart } from "../analytics/bundle-parts";
 import type { CatalogVariant } from "../analytics/catalog.server";
 import { Decimal } from "../analytics/money";
 import {
@@ -105,6 +106,15 @@ export function unitEvent(input: {
     units: input.units,
     revenue:
       unitPrice === null ? null : new Decimal(unitPrice).times(input.units),
+  };
+}
+
+/** `quantity` of variant `part` in each bundle, which is variant `bundle`. */
+export function bundlePart(bundle: number, part: number, quantity: number): BundlePart {
+  return {
+    bundleVariantGid: variantGid(bundle),
+    partVariantGid: variantGid(part),
+    quantity: new Decimal(quantity),
   };
 }
 

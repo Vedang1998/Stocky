@@ -82,6 +82,7 @@ const db = {
       _max: { shopifyUpdatedAt: new Date("2026-11-09T15:00:00Z") },
     })),
   },
+  bomComponent: { findMany: vi.fn(async () => []) },
   shopifyOrderFact: {
     aggregate: vi.fn(async () => ({
       _min: { processedAt: null },

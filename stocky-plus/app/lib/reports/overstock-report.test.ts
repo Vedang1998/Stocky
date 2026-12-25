@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import type { BundlePart } from "../analytics/bundle-parts";
 import { buildOverstockReport } from "./overstock-report";
 import type { ReportViewRequest } from "./params";
 import { tablePage } from "./present";
@@ -8,6 +9,7 @@ import {
   salesHistory,
   salesInput,
   stockTotal,
+  bundlePart,
   unitEvent,
 } from "./test-fixtures";
 
@@ -42,9 +44,11 @@ function build(
     endLocalDate?: string;
     coverDays?: number;
     historyStartLocalDate?: string | null;
+    bundleParts?: BundlePart[];
   } = {},
 ) {
   return buildOverstockReport({
+    bundleParts: overrides.bundleParts ?? [],
     ...salesInput(
       salesHistory({
         events: [
@@ -167,5 +171,16 @@ describe("buildOverstockReport", () => {
     expect(build().notices.map((n) => n.heading)).not.toContain(
       "Stock is today's, not the end of the range",
     );
+  });
+
+  it("counts what left in bundles in a part's pace", () => {
+    // Each of variant 1's 10 sales holds one Dormant: 10 units in 10 days.
+    const report = build({ coverDays: 25, bundleParts: [bundlePart(1, 3, 1)] });
+    const alone = build({ coverDays: 25 });
+    expect(cells(alone).has("Dormant")).toBe(false);
+    expect(report.methodNotes.join(" ")).toContain("When a bundle on the Bundles page sells");
+    expect(alone.methodNotes.join(" ")).not.toContain("undle");
+    expect(cells(report).get("Trail Shoe")).toEqual(cells(alone).get("Trail Shoe"));
+    expect(cells(report).get("Dormant")).toMatchObject({ unitsPerDay: "1.00" });
   });
 });

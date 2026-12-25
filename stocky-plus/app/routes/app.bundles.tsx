@@ -129,8 +129,9 @@ export default function Bundles() {
       <s-section heading="Map a component">
         <s-paragraph>
           List what each bundle is made of. When a bundle sells, each
-          component counts as sold in forecasts and in the sales pace on a
-          purchase order, in the quantity set here. Sales reports count the
+          component counts as sold in forecasts, in the sales pace on a purchase
+          order and in the Dead stock, Overstock, Sell-through and Inventory
+          turns reports, in the quantity set here. Sales reports count the
           bundle only, and the components&apos; stock in Shopify does not change.
         </s-paragraph>
         <s-paragraph>

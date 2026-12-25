@@ -21,6 +21,10 @@ import {
   loadSalesHistory,
 } from "../analytics/sales-history.server";
 import {
+  loadBundleParts,
+  loadLastOrderedWithBundles,
+} from "../analytics/sales-with-bundle-parts.server";
+import {
   addLocalDays,
   localDateOf,
   localRangeToUtc,
@@ -42,7 +46,6 @@ import {
   loadTrackedDayCounts,
 } from "../analytics/stock-history.server";
 import {
-  loadLastOrderedAt,
   loadStockChangedAt,
   loadStockLevels,
   loadStockLocations,
@@ -774,7 +777,7 @@ const REPORTS: readonly RegisteredReport[] = [
           context.installedAt,
         ),
       ]);
-      const lastOrderedAt = await loadLastOrderedAt(context.db, [
+      const lastOrderedAt = await loadLastOrderedWithBundles(context.db, [
         ...stockedVariants(catalog, stock).keys(),
       ]);
       return buildDeadStockReport({
@@ -800,11 +803,12 @@ const REPORTS: readonly RegisteredReport[] = [
     keepWhenSlow: true,
     options: [],
     load: async (context, request) => {
-      const [sales, stock] = await Promise.all([
+      const [sales, stock, bundleParts] = await Promise.all([
         loadSales(context, request, "all"),
         loadStockTotals(context.db),
+        loadBundleParts(context.db),
       ]);
-      return buildSellThroughReport({ ...sales, stock, today: context.today });
+      return buildSellThroughReport({ ...sales, stock, bundleParts, today: context.today });
     },
   }),
   register({
@@ -819,13 +823,15 @@ const REPORTS: readonly RegisteredReport[] = [
     keepWhenSlow: true,
     options: [OVERSTOCK_OPTION],
     load: async (context, request) => {
-      const [sales, stock] = await Promise.all([
+      const [sales, stock, bundleParts] = await Promise.all([
         loadSales(context, request, "all"),
         loadStockTotals(context.db),
+        loadBundleParts(context.db),
       ]);
       return buildOverstockReport({
         ...sales,
         stock,
+        bundleParts,
         today: context.today,
         coverDays: Number(request.options[OVERSTOCK_OPTION.key]),
       });
@@ -1184,9 +1190,10 @@ const REPORTS: readonly RegisteredReport[] = [
       }
       const openDate = snapshots[0]!.localDate;
       const closeDate = snapshots[snapshots.length - 1]!.localDate;
-      const [openUnits, closeUnits, sales] = await Promise.all([
+      const [openUnits, closeUnits, bundleParts, sales] = await Promise.all([
         loadUnitsOnHandOn(context.db, openDate),
         loadUnitsOnHandOn(context.db, closeDate),
+        loadBundleParts(context.db),
         loadSales(
           context,
           {
@@ -1208,6 +1215,7 @@ const REPORTS: readonly RegisteredReport[] = [
           closeCapturedAt: snapshots[snapshots.length - 1]!.capturedAt,
           openUnits,
           closeUnits,
+          bundleParts,
           sales,
         },
       });
