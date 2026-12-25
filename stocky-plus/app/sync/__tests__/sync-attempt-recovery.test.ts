@@ -21,7 +21,10 @@ import {
   webhookApplicationKey,
 } from "../execution-strategy.server";
 import { SyncControlPlaneError } from "../errors";
-import { transitionToEnqueuedForTests } from "./test-state-helpers";
+import {
+  transitionRetryWaitToEnqueuedForTests,
+  transitionToEnqueuedForTests,
+} from "./test-state-helpers";
 
 const SHOP = "pr4-attempt.myshopify.com";
 const SHOP_POISON = "pr4-attempt-poison.myshopify.com";
@@ -404,6 +407,29 @@ describe("test:sync-attempt-recovery", () => {
     });
     expect(closed.finishedAt).not.toBeNull();
     expect(closed.outcome).toBe("NON_RETRYABLE_FAILURE");
+  });
+
+  it("gives up a webhook job whose worker stopped three times, long before its last try", async () => {
+    const { ingested, attempt } = await ingestAndClaim("wh-stops-1", "w-stops");
+    const jobId = ingested.job!.id;
+    const state = async () =>
+      (await prisma.durableJob.findUniqueOrThrow({ where: { id: jobId } })).state;
+
+    await expireRunningAttempt(jobId, attempt.id);
+    await recoverExpiredRunningAttempts();
+    for (const expected of ["RETRY_WAIT", "DEAD_LETTERED"]) {
+      expect(await state()).toBe("RETRY_WAIT");
+      await transitionRetryWaitToEnqueuedForTests(prisma, jobId);
+      const next = await claimAttempt({
+        durableJobId: jobId,
+        shopId: ingested.job!.shopId,
+        workerId: "w-stops",
+        leaseMs: 1,
+      });
+      await expireRunningAttempt(jobId, next.attempt.id);
+      await recoverExpiredRunningAttempts();
+      expect(await state()).toBe(expected);
+    }
   });
 
   it("NEW-PR4-C03: concurrent reapers cannot recover same unfinished attempt twice", async () => {
