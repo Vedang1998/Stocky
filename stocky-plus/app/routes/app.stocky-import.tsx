@@ -20,6 +20,7 @@ import { toCsv } from "../lib/csv.server";
 import { formatMoment } from "../lib/purchasing/display";
 import { describeRouteError, isShopifyAuthFlowResponse } from "../lib/route-error";
 import { saveBlob } from "../lib/save-blob";
+import { SYNC_CATALOG_HINT } from "../lib/sync-copy";
 import { readPlanAccess } from "../services/inventory-writes/plan-access.server";
 import { readShopProfile } from "../services/purchasing/shop-profile.server";
 import { requireUploadContext } from "../services/purchasing/upload-context.server";
@@ -52,6 +53,7 @@ import {
   previewStockyImport,
   type StockyImportCounts,
 } from "../services/stocky-import/stocky-import.server";
+import { readFirstCatalogSync, type FirstCatalogSync } from "../sync/sync-status.server";
 import { requireAdminTenant } from "../tenant/require-admin-tenant.server";
 
 const SHOWN_PROBLEMS = 20;
@@ -62,19 +64,41 @@ const TOO_LARGE = `The file is larger than ${MAX_STOCKY_EXPORT_BYTES / 1_000_000
 const SHOP_CURRENCY_UNKNOWN =
   "Your store's currency could not be read from Shopify, so supplier costs can't be matched to it. Try again in a moment.";
 
+/**
+ * An import leaves out every product and location ProPo does not know, and all
+ * purchase orders without locations, so it waits for the store's first sync.
+ */
+const CATALOG_NOT_READ: Record<
+  Exclude<FirstCatalogSync, "done">,
+  { tone: "info" | "warning"; heading: string; text: string }
+> = {
+  under_way: {
+    tone: "info",
+    heading: "ProPo is still reading your products from Shopify",
+    text: "You can import as soon as that is done, so that nothing in your file is left out. A large catalog can take a while. This page looks again by itself.",
+  },
+  stopped: {
+    tone: "warning",
+    heading: "Your products have not been read from Shopify yet",
+    text: `The sync of your products and locations did not finish, and an import now would leave out products and purchase orders. ${SYNC_CATALOG_HINT}, then come back here when it is done.`,
+  },
+};
+
 export const loader = async ({ request }: LoaderFunctionArgs) => {
-  const { admin, db, session } = await requireAdminTenant({ request });
+  const { admin, db, session, tenant } = await requireAdminTenant({ request });
   const run = latestRun<ActionResult>(session.shop);
   // `stale`: kept from an earlier answer (see clientLoader).
   const access = { ...(await readPlanAccess(db, admin)), stale: false };
   // The page asks again and again while an import runs: only what it needs then.
-  if (run && !run.outcome) return { ...access, run, last: null, timeZone: null };
-  const last = await readLastImport(db);
+  if (run && !run.outcome) {
+    return { ...access, run, last: null, timeZone: null, firstSync: "done" as const };
+  }
+  const [last, firstSync] = await Promise.all([readLastImport(db), readFirstCatalogSync(tenant)]);
   // The time zone only words a date: without Shopify's answer, a running import
   // keeps its page.
   const profile = last ? await readShopProfile(admin).catch(() => null) : null;
   const timeZone = profile?.ianaTimezone ?? null;
-  return { ...access, run, last, timeZone };
+  return { ...access, run, last, timeZone, firstSync };
 };
 
 /**
@@ -258,6 +282,10 @@ async function readAndImport(
     return { ok: false, message: "Choose the ZIP file Stocky sent you." };
   }
   if (file.size > MAX_STOCKY_EXPORT_BYTES) return { ok: false, message: TOO_LARGE };
+  if (intent === "import") {
+    const firstSync = await readFirstCatalogSync(context.tenant);
+    if (firstSync !== "done") return { ok: false, message: CATALOG_NOT_READ[firstSync].text };
+  }
   try {
     const data = readStockyExport(Buffer.from(await file.arrayBuffer()));
     const profile = await readShopProfile(context.admin).catch(() => null);
@@ -617,7 +645,7 @@ function missingOrders({ left, next }: { left: number; next: string | null }): s
   }.`;
 }
 
-/** How often the page asks for the outcome of an import it follows. */
+/** How often the page asks for what it waits for: an import's outcome, or the first sync. */
 const ASK_EVERY_MS = 10_000;
 
 export default function StockyImport() {
@@ -626,7 +654,7 @@ export default function StockyImport() {
   // every file sent, so its answer is never the older one.
   const asking = useFetcher<typeof loader>();
   const data = asking.data ?? loaded;
-  const { planActive, planEnded, overLimit, run: latest, last, timeZone } = data;
+  const { planActive, planEnded, overLimit, run: latest, last, timeZone, firstSync } = data;
   useEffect(() => {
     shown = data;
     return () => {
@@ -656,13 +684,13 @@ export default function StockyImport() {
     const own = run && run.intent !== "check" && (run.phase === "waiting" || run.failure?.stopped);
     setRun({ ...(own ? run : FROM_ANOTHER_PAGE), phase: "following", id: latest.id });
   }
-  const following = run?.phase === "following";
+  const asksAgain = run?.phase === "following" || firstSync === "under_way";
   const { load } = asking;
   useEffect(() => {
-    if (!following) return;
+    if (!asksAgain) return;
     const timer = setInterval(() => void load("."), ASK_EVERY_MS);
     return () => clearInterval(timer);
-  }, [following, load]);
+  }, [asksAgain, load]);
   const result = run?.last;
   // A running import is not sent again at once after a refusal without a wait.
   const pause = run?.total && result && !result.ok ? RETRY_AFTER_MS : 0;
@@ -711,6 +739,18 @@ export default function StockyImport() {
       </s-link>
       {!planActive && (
         <PlanRequiredBanner records="Suppliers" ended={planEnded} overLimit={overLimit} />
+      )}
+      {firstSync !== "done" && (
+        <s-banner
+          tone={CATALOG_NOT_READ[firstSync].tone}
+          heading={CATALOG_NOT_READ[firstSync].heading}
+        >
+          <s-stack direction="block" gap="small-200" alignItems="start">
+            <s-text>{CATALOG_NOT_READ[firstSync].text}</s-text>
+            <s-text>Check file already works, but it counts only the products read so far.</s-text>
+            <s-link href="/app">See the sync on Home</s-link>
+          </s-stack>
+        </s-banner>
       )}
       <s-section>
         <s-stack direction="block" gap="base">
@@ -762,7 +802,7 @@ export default function StockyImport() {
                 <s-button
                   onClick={() => start("import")}
                   variant="primary"
-                  {...(locked || !planActive ? { disabled: true } : {})}
+                  {...(locked || !planActive || firstSync !== "done" ? { disabled: true } : {})}
                 >
                   Import
                 </s-button>
