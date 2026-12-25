@@ -18,7 +18,10 @@ import { SupplierProfileForm } from "../components/purchasing/SupplierProfileFor
 import { formatMoment } from "../lib/purchasing/display";
 import { describePurchasingEvent } from "../lib/purchasing/history";
 import { readPlanAccess } from "../services/inventory-writes/plan-access.server";
-import { actionFailure } from "../services/purchasing/action-result.server";
+import {
+  actionFailure,
+  planRefusal,
+} from "../services/purchasing/action-result.server";
 import { MAX_CSV_IMPORT_BYTES } from "../services/purchasing/csv-import.server";
 import { requireUploadContext } from "../services/purchasing/upload-context.server";
 import { PurchasingError } from "../services/purchasing/errors";
@@ -127,8 +130,12 @@ export const action = async ({ request, params }: ActionFunctionArgs) => {
   if (!context) {
     return actionFailure("importCatalog", "The file is larger than 1 MB.");
   }
-  await requireActivePlanSnapshot(context.db, context.admin);
-  return runSupplierIntent(context, params.id ?? "", await request.formData());
+  const form = await request.formData();
+  const refusal = await planRefusal(String(form.get("intent") ?? ""), () =>
+    requireActivePlanSnapshot(context.db, context.admin),
+  );
+  if (refusal) return refusal;
+  return runSupplierIntent(context, params.id ?? "", form);
 };
 
 function days(value: number): string {

@@ -10,6 +10,7 @@ import { ActionFeedback } from "../components/ActionFeedback";
 import { PlanRequiredBanner } from "../components/PlanRequiredBanner";
 import { SupplierProfileForm } from "../components/purchasing/SupplierProfileForm";
 import { readPlanAccess } from "../services/inventory-writes/plan-access.server";
+import { planRefusal } from "../services/purchasing/action-result.server";
 import { requirePurchasingContext } from "../services/purchasing/actor.server";
 import { createSupplierFromForm } from "../services/purchasing/supplier-actions.server";
 import {
@@ -36,7 +37,10 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
 
 export const action = async ({ request }: ActionFunctionArgs) => {
   const context = await requirePurchasingContext({ request });
-  await requireActivePlanSnapshot(context.db, context.admin);
+  const refusal = await planRefusal("create", () =>
+    requireActivePlanSnapshot(context.db, context.admin),
+  );
+  if (refusal) return refusal;
   return createSupplierFromForm(context, await request.formData());
 };
 

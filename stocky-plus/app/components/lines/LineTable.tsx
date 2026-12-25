@@ -1,9 +1,4 @@
-import {
-  useEffect,
-  useRef,
-  useState,
-  type ReactNode,
-} from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 
 /** Where a column shows on a phone: in the compact row, or behind the tap. */
 export type PhonePlacement = "key" | "more";
@@ -53,11 +48,21 @@ export type LineTableProps<Row> = {
   rowKey: (row: Row) => string;
   product: (row: Row) => LineProduct;
   columns: readonly LineColumn<Row>[];
-  /** Adds a tick-box column on a computer and a tick box on each phone row. */
+  /**
+   * What can be done with a row. On a computer they follow the product, so a
+   * table wider than the window never hides them; on a phone they are last.
+   */
+  actions?: (row: Row) => ReactNode;
+  /**
+   * Adds a tick-box column on a computer and a tick box on each phone row.
+   * Read the submitted keys as a set: until the width is measured both layouts
+   * are in the form, so a row that starts ticked is in it twice.
+   */
   selection?: LineSelection<Row>;
   /**
    * What a phone tap does. Without it the tap shows the row's "more" columns
-   * in place; with it the caller opens its own detail view.
+   * in place; with it the caller opens its own detail view, which must not
+   * repeat the name of a field in a "more" column: that field is still sent.
    */
   onOpen?: (row: Row) => void;
   /** Below this width (in pixels) of the surrounding container, rows become phone rows. */
@@ -94,6 +99,7 @@ export function LineTable<Row>({
   rowKey,
   product,
   columns,
+  actions,
   selection,
   onOpen,
   phoneBelow = 600,
@@ -118,6 +124,7 @@ export function LineTable<Row>({
             rowKey={rowKey}
             product={product}
             columns={columns}
+            actions={actions}
             selection={selection}
             productLabel={productLabel}
             productSort={productSort}
@@ -139,6 +146,7 @@ export function LineTable<Row>({
                 rowKey={rowKey(row)}
                 product={product(row)}
                 columns={columns}
+                actions={actions}
                 selection={selection}
                 onOpen={onOpen}
                 showPhoto={showPhoto}
@@ -196,6 +204,7 @@ function DesktopTable<Row>({
   rowKey,
   product,
   columns,
+  actions,
   selection,
   productLabel,
   productSort,
@@ -203,7 +212,7 @@ function DesktopTable<Row>({
   productMinWidth,
 }: Pick<
   LineTableProps<Row>,
-  "rows" | "rowKey" | "product" | "columns" | "selection"
+  "rows" | "rowKey" | "product" | "columns" | "actions" | "selection"
 > & {
   productLabel: string;
   productSort?: ColumnSort;
@@ -221,6 +230,7 @@ function DesktopTable<Row>({
         <s-table-header listSlot="primary">
           <HeaderLabel label={productLabel} sort={productSort} />
         </s-table-header>
+        {actions && <s-table-header>Actions</s-table-header>}
         {columns.map((column) => (
           <s-table-header key={column.key} format={column.format ?? "base"}>
             <HeaderLabel label={column.label} sort={column.sort} />
@@ -242,6 +252,7 @@ function DesktopTable<Row>({
                   <ProductCell product={product(row)} showPhoto={showPhoto} />
                 </s-box>
               </s-table-cell>
+              {actions && <s-table-cell>{actions(row)}</s-table-cell>}
               {columns.map((column) => (
                 <s-table-cell key={column.key}>
                   {column.render(row)}
@@ -353,6 +364,7 @@ function PhoneLineRow<Row>({
   rowKey,
   product,
   columns,
+  actions,
   selection,
   onOpen,
   showPhoto,
@@ -361,6 +373,7 @@ function PhoneLineRow<Row>({
   rowKey: string;
   product: LineProduct;
   columns: readonly LineColumn<Row>[];
+  actions?: (row: Row) => ReactNode;
   selection?: LineSelection<Row>;
   onOpen?: (row: Row) => void;
   showPhoto: boolean;
@@ -414,14 +427,19 @@ function PhoneLineRow<Row>({
             </s-stack>
           </s-box>
         )}
-        {(onOpen || canExpand) && (
-          <s-button
-            variant="tertiary"
-            accessibilityLabel={`${tapLabel} for ${product.name}`}
-            onClick={() => (onOpen ? onOpen(row) : setExpanded(!expanded))}
-          >
-            {tapLabel}
-          </s-button>
+        {(onOpen || canExpand || actions) && (
+          <s-stack direction="inline" gap="small-200">
+            {(onOpen || canExpand) && (
+              <s-button
+                variant="tertiary"
+                accessibilityLabel={`${tapLabel} for ${product.name}`}
+                onClick={() => (onOpen ? onOpen(row) : setExpanded(!expanded))}
+              >
+                {tapLabel}
+              </s-button>
+            )}
+            {actions?.(row)}
+          </s-stack>
         )}
       </s-stack>
     </s-box>
