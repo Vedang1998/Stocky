@@ -85,6 +85,12 @@ function defaultCatalogGraphql(query: string): unknown {
   if (query.includes("query CatalogFactProductVariant(")) {
     return variantResponse(2);
   }
+  if (query.includes("query CatalogFactAccessScopes")) {
+    const accessScopes = ["products", "inventory", "locations"].map(
+      (resource) => ({ handle: `read_${resource}` }),
+    );
+    return { data: { currentAppInstallation: { accessScopes } } };
+  }
   return undefined;
 }
 
@@ -1111,11 +1117,16 @@ describe("PR5-F3 authoritative webhook refetch and R-165", () => {
       const deletion = {
         ...baseInput(
           authority,
-          admin((query) =>
-            query.includes("query CatalogFactProduct(")
-              ? { data: { product: null } }
-              : undefined,
-          ),
+          admin((query, variables) => {
+            if (query.includes("query CatalogFactProductVariants(")) {
+              return {
+                data: { nodes: (variables.ids as string[]).map(() => null) },
+              };
+            }
+            if (query.includes("query CatalogFactProduct(")) {
+              return { data: { product: null } };
+            }
+          }),
         ),
         ...PRODUCT,
         topic: "products/delete" as const,

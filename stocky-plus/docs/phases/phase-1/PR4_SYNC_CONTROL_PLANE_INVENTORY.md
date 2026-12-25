@@ -5,8 +5,8 @@
 **Branch:** `phase-1/sync-control-plane`
 **Generator:** `scripts/sync-control-plane/inventory.ts` (deterministic)
 **Inventory version:** `phase1-pr4-sync-inventory-v3-d048-pr6d`
-**Content digest:** `ada947f330780e03cfc3df8a69192ac9a433a0fc12ead8ff695035895e76531f`
-**Surfaces:** 69
+**Content digest:** `ce2876c47f0d6cc279ce5d3a561638a08d9cd945ed9798724e9d726a47386e53`
+**Surfaces:** 70
 
 > This file is mechanically generated. Do not edit by hand.
 > Regenerate with `npm run sync:inventory`.
@@ -24,7 +24,7 @@
 | replay_path | 1 |
 | sanitizer | 9 |
 | webhook_route | 12 |
-| worker | 18 |
+| worker | 19 |
 
 ## Surface inventory
 
@@ -53,6 +53,7 @@
 | worker | `worker:order-facts-control-plane` | `app/lib/order-facts/sync/control-plane.ts` | `recordOrderFactsDataIssue` | Authorized DataIssue / SyncCursor / SyncHealth for order facts |
 | worker | `worker:catalog-facts-projection` | `app/jobs/workers/catalog-facts/projection.ts` | `projectAppliedCanonicalFacts` | Post-commit compatibility projection; live processingEnabled read |
 | worker | `worker:catalog-facts-diagnostic-reconciler` | `app/jobs/workers/catalog-facts/diagnostic-reconciler.ts` | `reconcileCatalogDiagnostics` | Catalog health evidence and diagnostic DataIssue reconcile |
+| worker | `worker:catalog-facts-absence-breaker` | `app/jobs/workers/catalog-facts/absence-breaker.ts` | `releaseHeldAbsences` | Reads the two SyncRuns that missed a bulk deletion; records its release as a DataIssue |
 | worker | `worker:catalog-facts-jsonl-checkpoint` | `app/lib/catalog-facts/ingest/checkpoint.ts` | `acknowledgeJsonlBatch` | Race Y two-phase checkpoint uses the control-plane role only |
 | worker | `worker:entrypoint` | `app/jobs/workers/index.ts` | `main` | Starts workers + optional dispatcher loop |
 | webhook_route | `webhook:app/uninstalled` | `app/routes/webhooks.app.uninstalled.tsx` | `action` | Durable disable + cancel + session delete |
