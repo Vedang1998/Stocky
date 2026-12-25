@@ -145,8 +145,6 @@ export async function loadWorksheetScreen({
 
   const { summary, settings } = worksheet;
   const scopeLocation = options.locations.find((location) => location.gid === worksheet.scopeKey);
-  const oneOfSeveralLocations =
-    worksheet.scopeKey !== SHOP_SCOPE && options.locations.length > 1;
   const previewDefaults: PreviewFormValues | null = settings
     ? (({ method, sampleDays, suggestDays, startDate, endDate, targetQuantity }) => ({
         method,
@@ -167,9 +165,12 @@ export async function loadWorksheetScreen({
       method: settings ? describeMethod(settings.params) : PARITY_METHOD_LABELS[worksheet.method],
       scope: worksheet.scopeName ?? "All locations together",
       scopeKey: worksheet.scopeKey,
-      /** One location's stock, set against the sales of the whole store. */
-      wholeStoreSales: oneOfSeveralLocations && SALES_BASED_METHODS.has(worksheet.method),
-      oneOfSeveralLocations,
+      usesSales: SALES_BASED_METHODS.has(worksheet.method),
+      /** Whose sales were counted, for one of several locations. */
+      salesFrom:
+        worksheet.scopeKey !== SHOP_SCOPE && options.locations.length > 1
+          ? (settings?.salesFrom ?? "WHOLE_STORE")
+          : null,
       selection: selection
         ? describeSelection(
             selection,
@@ -194,6 +195,8 @@ export async function loadWorksheetScreen({
       historyStart: summary.historyStartLocalDate
         ? formatLocalDate(summary.historyStartLocalDate)
         : null,
+      netUnits: summary.netUnits ?? null,
+      salesNotCounted: summary.salesNotCounted ?? null,
       notStockedAtLocation: summary.notStockedAtLocation,
       excludedOrders: summary.excludedOrders,
     },

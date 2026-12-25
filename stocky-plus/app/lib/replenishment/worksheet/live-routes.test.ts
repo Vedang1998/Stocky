@@ -328,25 +328,26 @@ describe("the forecast table", () => {
     await expect(tableLoader(tableGet())).resolves.toMatchObject({ picker: { ownProducts: false } });
   });
 
-  it("flags quantities that set one location's stock against the whole store's sales", async () => {
+  it("tells whose sales a location's forecast counted", async () => {
     const locations = [
       { gid: MAIN, name: "Main Street" },
       { gid: "gid://shopify/Location/2", name: "Harbor East" },
     ];
     mocks.locations.mockReturnValue(locations);
     mocks.listWorksheets.mockResolvedValue([]);
-    const flagged = async (overrides: Partial<WorksheetHeader>) => {
+    const counted = async (overrides: Partial<WorksheetHeader>) => {
       mocks.getWorksheet.mockResolvedValue(forecast("ws_1", overrides));
-      return ((await tableLoader(tableGet())) as { worksheet: { wholeStoreSales: boolean } })
-        .worksheet.wholeStoreSales;
+      return ((await tableLoader(tableGet())) as { worksheet: { salesFrom: string | null } })
+        .worksheet.salesFrom;
     };
-    expect(await flagged({ scopeKey: MAIN, scopeName: "Main Street" })).toBe(true);
-    expect(await flagged({})).toBe(false);
-    expect(await flagged({ scopeKey: MAIN, method: "TARGET_STOCK_LEVEL" })).toBe(false);
+    expect(await counted({ scopeKey: MAIN, scopeName: "Main Street" })).toBe("WHOLE_STORE");
+    const own = { ...forecast("ws_1").settings!, scopeKey: MAIN, salesFrom: "LOCATION" as const };
+    expect(await counted({ scopeKey: MAIN, settings: own })).toBe("LOCATION");
+    expect(await counted({})).toBeNull();
 
     // With a single location, its sales are the whole store's.
     mocks.locations.mockReturnValue(locations.slice(0, 1));
-    expect(await flagged({ scopeKey: MAIN })).toBe(false);
+    expect(await counted({ scopeKey: MAIN })).toBeNull();
   });
 
   it("sends an old link for a replaced forecast to the newest one", async () => {

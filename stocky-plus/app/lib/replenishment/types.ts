@@ -94,9 +94,19 @@ export const INCOMING_SOURCE_LABELS: Record<IncomingSource, string> = {
 export const INCOMING_SOURCE_HELP =
   "Shopify incoming holds transfers and purchase orders made in Shopify. It does not hold orders made in ProPo.";
 
-/** Said wherever a merchant chooses whose stock to plan: sales are never split by location. */
-export const LOCATION_SALES_HELP =
-  "For one location, ProPo takes that location's stock but the sales of the whole store.";
+/** Whose sales a forecast for one location counts. */
+export const SALES_FROM = ["LOCATION", "LOCATION_AND_ONLINE", "WHOLE_STORE"] as const;
+
+export type SalesFrom = (typeof SALES_FROM)[number];
+
+export const SALES_FROM_LABELS: Record<SalesFrom, string> = {
+  LOCATION: "Only sales made at this location",
+  LOCATION_AND_ONLINE: "Sales at this location and online",
+  WHOLE_STORE: "All sales of the store",
+};
+
+export const SALES_FROM_HELP =
+  "Online orders have no store location in Shopify. Count them for the location that ships them.";
 
 /** Units on their way that a forecast left out, and where they are recorded. */
 export type IncomingNotCounted = {
@@ -157,8 +167,10 @@ export type VariantPlanningInput = {
   incomingSource: IncomingSource;
   /** Net units sold in the method's sample window; null when not loaded. */
   netUnitsInWindow: number | null;
-  /** The stock is one location's, while the sales are always the whole store's. */
-  oneLocation?: boolean;
+  /** Whose sales were counted, when the stock is one location's. */
+  salesFrom?: SalesFrom;
+  /** Units sold without a store location, and left out of `netUnitsInWindow`. */
+  unitsWithoutLocation?: number;
   coverage: HistoryCoverage;
   /** True when some sales in the window came from facts flagged inconsistent. */
   salesEvidenceUntrusted?: boolean;

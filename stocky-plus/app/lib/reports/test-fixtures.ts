@@ -129,6 +129,7 @@ export function salesHistory(input: {
       name: `#${number}`,
       processedAt: new Date(`${localDate}T17:00:00Z`),
       localDate,
+      retailLocationGid: null,
     });
   }
   return {

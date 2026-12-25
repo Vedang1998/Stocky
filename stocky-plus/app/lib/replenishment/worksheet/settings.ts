@@ -8,7 +8,7 @@
  */
 import { parseChoice, parseWholeNumber, type FieldErrors } from "../form";
 import { isLocalDate, type LocalDate } from "../local-date";
-import { isScopeKey, SHOP_SCOPE } from "../scope";
+import { isLocationGid, isScopeKey, SHOP_SCOPE } from "../scope";
 import {
   INCOMING_SOURCES,
   MAX_QUANTITY,
@@ -16,10 +16,12 @@ import {
   MAX_SUGGEST_DAYS,
   MIN_DAYS,
   PARITY_METHODS,
+  SALES_FROM,
   type IncomingSource,
   type MethodParameters,
   type ParityMethod,
   type RoundingOptions,
+  type SalesFrom,
 } from "../types";
 import { validateMethodParameters } from "../windows";
 
@@ -35,6 +37,8 @@ export type WorksheetSelection = {
 export type WorksheetSettings = {
   params: MethodParameters;
   scopeKey: string;
+  /** For one location; absent for all locations, and on older worksheets, which counted every sale. */
+  salesFrom?: SalesFrom;
   incomingSource: IncomingSource;
   rounding: RoundingOptions;
   selection: WorksheetSelection;
@@ -60,6 +64,7 @@ export type SetupFormValues = {
   endDate: string;
   targetQuantity: string;
   scopeKey: string;
+  salesFrom: SalesFrom;
   incomingSource: IncomingSource;
   applyMinimumOrderQuantity: boolean;
   roundUpToPackSize: boolean;
@@ -78,6 +83,7 @@ export function setupFormFromDefaults(defaults: SetupDefaults): SetupFormValues 
     targetQuantity:
       defaults.targetQuantity == null ? "" : String(defaults.targetQuantity),
     scopeKey: SHOP_SCOPE,
+    salesFrom: "LOCATION",
     incomingSource: defaults.incomingSource,
     applyMinimumOrderQuantity: defaults.applyMinimumOrderQuantity,
     roundUpToPackSize: defaults.roundUpToPackSize,
@@ -105,6 +111,7 @@ export function setupFormFromSettings(
     form.targetQuantity = String(params.targetQuantity);
   }
   form.scopeKey = settings.scopeKey;
+  if (settings.scopeKey !== SHOP_SCOPE) form.salesFrom = settings.salesFrom ?? "WHOLE_STORE";
   form.incomingSource = settings.incomingSource;
   form.applyMinimumOrderQuantity = settings.rounding.applyMinimumOrderQuantity;
   form.roundUpToPackSize = settings.rounding.roundUpToPackSize;
@@ -234,6 +241,10 @@ export function parseWorksheetSetup(form: FormData, asOf: LocalDate): ParsedSetu
   const scopeKey = field(form, "scopeKey") || SHOP_SCOPE;
   if (!isScopeKey(scopeKey)) errors.scopeKey = "Choose a location.";
 
+  const oneLocation = isLocationGid(scopeKey);
+  const salesFrom = oneLocation ? parseChoice(form.get("salesFrom"), SALES_FROM) : null;
+  if (oneLocation && !salesFrom) errors.salesFrom = "Choose which sales to count.";
+
   const incomingSource = parseChoice(form.get("incomingSource"), INCOMING_SOURCES);
   if (!incomingSource) {
     errors.incomingSource = "Choose which incoming stock to count.";
@@ -253,6 +264,7 @@ export function parseWorksheetSetup(form: FormData, asOf: LocalDate): ParsedSetu
     settings: {
       params: parameters.params,
       scopeKey,
+      ...(salesFrom ? { salesFrom } : {}),
       incomingSource,
       rounding: {
         applyMinimumOrderQuantity: form.get("applyMinimumOrderQuantity") === "on",
@@ -344,9 +356,15 @@ export function readWorksheetSettings(stored: unknown): WorksheetSettings | null
   ) {
     return null;
   }
+  const salesFrom = parseChoice(
+    typeof stored.salesFrom === "string" ? stored.salesFrom : null,
+    SALES_FROM,
+  );
+  if (stored.salesFrom !== undefined && !salesFrom) return null;
   return {
     params,
     scopeKey,
+    ...(salesFrom ? { salesFrom } : {}),
     incomingSource,
     rounding: {
       applyMinimumOrderQuantity: rounding.applyMinimumOrderQuantity === true,

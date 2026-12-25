@@ -20,8 +20,9 @@ in stock, sales or supplier terms are picked up.
 The setup page chooses:
 
 - the forecast method and its periods;
-- the stock scope: all locations together, or one location. One location's
-  stock is set against the sales of the whole store, and the page says so;
+- the stock scope: all locations together, or one location;
+- for one location, which sales count: only those made there, those and online
+  sales, or the whole store's. "Run forecast" keeps a location's last choice;
 - which incoming stock counts (this app's open purchase orders unless the shop
   chose Shopify's, or none);
 - the products: all of them, or one vendor, product type or supplier;

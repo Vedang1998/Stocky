@@ -15,6 +15,7 @@ import { loadSalesHistory } from "../../analytics/sales-history.server";
 import { localDateOf, requireShopTimeZone } from "../../analytics/shop-calendar";
 import type { TenantDb } from "../../../tenant/tenant-db.server";
 import { addDays, type LocalDate } from "../local-date";
+import { salesInPlan, type SalesNotCounted } from "../location-sales";
 import { loadEffectiveRules } from "../rules.server";
 import { isVariantGid, SHOP_SCOPE } from "../scope";
 import type { HistoryCoverage, IncomingNotCounted, SampleWindow } from "../types";
@@ -67,6 +68,10 @@ export type WorksheetSummary = {
   abcWindow: { start: LocalDate; end: LocalDate } | null;
   /** Units on their way that no row counts; absent on older worksheets. */
   incomingNotCounted?: IncomingNotCounted[];
+  /** Net units sold that the forecast counted; absent on older worksheets. */
+  netUnits?: number;
+  /** Net units sold that it did not count; null when it counted every sale. */
+  salesNotCounted?: SalesNotCounted | null;
   /** Variants left out because the chosen location does not stock them. */
   notStockedAtLocation: number;
   excludedOrders: {
@@ -374,8 +379,10 @@ export async function generateWorksheet(
     variantGids,
     installedAt: input.shop.installedAt,
   });
+  const salesFrom = settings.salesFrom ?? "WHOLE_STORE";
+  const counted = salesInPlan(history, settings.scopeKey, salesFrom);
   const sales = new Map(
-    aggregateVariantWindow(history.events).map((row) => [row.variantGid, row]),
+    aggregateVariantWindow(counted.events).map((row) => [row.variantGid, row]),
   );
   const coverage = coverageForWindow(salesWindow, history.coverage.historyStartLocalDate);
 
@@ -406,7 +413,7 @@ export async function generateWorksheet(
 
   const context: LineContext = {
     params: settings.params,
-    oneLocation: settings.scopeKey !== SHOP_SCOPE,
+    salesFrom: settings.scopeKey === SHOP_SCOPE ? undefined : salesFrom,
     salesWindow,
     coverage,
     asOf,
@@ -430,6 +437,7 @@ export async function generateWorksheet(
             revenue: variantSales.revenue,
           }
         : null,
+      unitsWithoutLocation: counted.withoutLocation.get(variant.variantGid),
       abcClass: abcClasses.get(variant.variantGid) ?? null,
       rule: rules.get(variant.variantGid) ?? null,
       supplier: supplierFor(suppliers, settings.selection.supplierId),
@@ -455,6 +463,8 @@ export async function generateWorksheet(
     historyStartLocalDate: history.coverage.historyStartLocalDate,
     abcWindow: { start: abc.windowStartLocalDate, end: abc.windowEndLocalDate },
     incomingNotCounted: incomingNotCounted.filter(({ units }) => units > 0),
+    netUnits: counted.events.reduce((total, event) => total + event.units, 0),
+    salesNotCounted: counted.notCounted,
     notStockedAtLocation: catalog.length - planned.length,
     excludedOrders: {
       test: history.diagnostics.ordersExcludedTest,

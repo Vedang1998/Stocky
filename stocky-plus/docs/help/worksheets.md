@@ -26,10 +26,19 @@ A worksheet lists a supplier's products with ProPo's suggested order quantity fo
 
 ## More than one location
 
-ProPo does not split sales by location. When you choose one location, the three sales methods take the stock there and the sales of the **whole store**, so ordering this way for each location orders the same sales more than once. Units per day and days of stock use the sales of the whole store too.
+**To order for the store**, choose **All locations together**. One order covers all sales, and **Transfers** moves the stock to where it is needed.
 
-- **To order for the store**, choose **All locations together**. One order covers all sales, and **Transfers** moves the stock to where it is needed.
-- **To fill one location**, choose it and use **Target stock level**, or **Fill shelves** after setting shelf limits for that location with **Set levels**. These methods look only at the stock and levels there.
+**To order for one location**, choose it, then choose under **Sales to count**:
+
+| Choice | What is counted |
+| --- | --- |
+| **Only sales made at this location** | Sales made in person there, less their returns. This is where a new forecast starts. |
+| **Sales at this location and online** | The same, plus every sale without a store location. Use it for the location that ships your online orders, and for that one only. |
+| **All sales of the store** | Everything. Ordering this way for more than one location orders the same sales more than once. |
+
+Shopify gives a sale a store location only when it is made in person. Online orders have none, and ProPo does not know which location shipped an order. The worksheet always says how many units it left out, and each row's details say it for that product. If most units were sold online, the worksheet says so, because the suggestion can then be too low for a location that ships them.
+
+Units per day and days of stock use the same sales. ABC classes, Smart Forecast and the sales reports use the whole store's.
 
 You can choose a sales period of up to two years. ProPo imports the last 60 days of orders first when you install it, then older ones up to two years back, so a longer period fills up over the first hours or days. A worksheet you already generated keeps its numbers; generate a new one to use the longer history. When part of the period has no history, the suggestion carries a warning.
 

@@ -13,6 +13,7 @@ import {
   readWorksheetSettings,
   type WorksheetSelection,
 } from "../replenishment/worksheet/settings";
+import type { SalesFrom } from "../replenishment/types";
 import type { Decimal } from "./money";
 
 const PAGE_SIZE = 500;
@@ -23,6 +24,8 @@ export type LowStockWorksheet = {
   /** Location name at the time, or null when the worksheet counted every location. */
   locationName: string | null;
   allLocations: boolean;
+  /** Whose sales a worksheet for one location counted. */
+  salesFrom: SalesFrom;
   /** Null when the stored settings could not be read. */
   selection: WorksheetSelection | null;
 };
@@ -81,6 +84,7 @@ async function loadLatestWorksheet(
     generatedAt: sheet.generatedAt,
     locationName: allLocations ? null : sheet.scopeName,
     allLocations,
+    salesFrom: settings?.salesFrom ?? "WHOLE_STORE",
     selection: settings?.selection ?? null,
   };
 }
