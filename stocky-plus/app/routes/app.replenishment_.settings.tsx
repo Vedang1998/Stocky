@@ -95,7 +95,12 @@ export default function ReplenishmentSettings() {
       </s-link>
 
       {locked && (
-        <PlanRequiredBanner records="Your settings" ended={planEnded} overLimit={overLimit} />
+        <PlanRequiredBanner
+          records="Your settings"
+          exportable={false}
+          ended={planEnded}
+          overLimit={overLimit}
+        />
       )}
 
       {result?.ok && (
