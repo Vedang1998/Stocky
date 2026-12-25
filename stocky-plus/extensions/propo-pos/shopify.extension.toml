@@ -4,6 +4,8 @@ api_version = "2026-07"
 type = "ui_extension"
 name = "ProPo inventory"
 handle = "propo-pos-inventory"
+# Shopify matches the released extension by this id. Never change or remove it.
+uid = "f389311a-2d4f-3b2e-b37b-569c14f2e038c221154e"
 description = "Scan or enter a barcode or SKU to see stock at every location, receive purchase order deliveries and count stock."
 
 [[extensions.targeting]]
