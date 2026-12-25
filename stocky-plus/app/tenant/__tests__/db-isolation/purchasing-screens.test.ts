@@ -3376,6 +3376,42 @@ describe("purchase-order pages", () => {
       expect(html).toContain("Delete this draft?");
     });
 
+    it("asks before closing an order, which cannot be undone", async () => {
+      const po = await purchaseOrder({ ordered: true });
+      await receive(po.id, {
+        idempotencyKey: "close-receipt-0001",
+        [`accepted-${po.blueLineId}`]: "4",
+      });
+      const page = await render(po.id);
+      expect(page).toContain(
+        `href="/app/purchase-orders/${po.id}?confirm=close"`,
+      );
+      expect(page).not.toContain('name="intent" value="close"');
+      const asked = await render(po.id, "?confirm=close");
+      expect(asked).toContain("Close this purchase order?");
+      expect(asked).toContain("its receipts can no longer be reversed");
+      expect(asked).toContain('name="intent" value="close"');
+    });
+
+    it("asks for the exchange rate of an order in another currency while it can still be set", async () => {
+      const po = await purchaseOrder({ ordered: true });
+      expect(await render(po.id)).not.toContain("No exchange rate");
+
+      const setTerms = (data: { currency?: string; exchangeRate?: Prisma.Decimal | null }) =>
+        prisma.purchaseOrder.update({ where: { id: po.id }, data });
+      await setTerms({ currency: "EUR" });
+      expect(await render(po.id)).toContain("Enter how much one EUR is in USD");
+      await setTerms({ exchangeRate: new Prisma.Decimal("1.1") });
+      expect(await render(po.id)).not.toContain("No exchange rate");
+
+      await setTerms({ exchangeRate: null });
+      await receive(po.id, {
+        idempotencyKey: "no-rate-receipt-0001",
+        [`accepted-${po.blueLineId}`]: "4",
+      });
+      expect(await render(po.id)).not.toContain("No exchange rate");
+    });
+
     it("saves a line, and reopens refused details with the error", async () => {
       const po = await purchaseOrder();
       const editing = await render(

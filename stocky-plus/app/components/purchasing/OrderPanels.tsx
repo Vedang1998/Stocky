@@ -10,6 +10,7 @@ import { formatMoment } from "../../lib/purchasing/display";
 import {
   ACTION_BUTTONS,
   awaitsApproval,
+  needsExchangeRate,
   changedSinceSent,
   CONFIRMATIONS,
   undeliveredUnits,
@@ -42,6 +43,26 @@ export function OrderStatusBadges({ order }: { order: PurchaseOrderView }) {
       )}
       <s-text color="subdued">Version {order.version}</s-text>
     </s-stack>
+  );
+}
+
+/** Asks for the exchange rate while it can still be set. */
+export function ExchangeRateNotice({
+  order,
+  shopCurrency,
+}: {
+  order: PurchaseOrderView;
+  shopCurrency: string | null;
+}) {
+  if (!needsExchangeRate(order, shopCurrency)) return null;
+  return (
+    <s-banner tone="warning" heading="No exchange rate">
+      <s-paragraph>
+        Enter how much one {order.currency} is in {shopCurrency} under Details
+        before receiving this order. Without it, receiving does not update
+        average costs, and the rate cannot be added afterwards.
+      </s-paragraph>
+    </s-banner>
   );
 }
 
