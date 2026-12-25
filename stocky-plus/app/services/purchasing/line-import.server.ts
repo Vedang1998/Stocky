@@ -2,7 +2,8 @@
  * Lines for a purchase order from a CSV file: one row per product, found by
  * variant ID, barcode or SKU, with a quantity and optionally a unit cost.
  * The whole file is checked before anything is added, so a file with any bad
- * row adds nothing. The lines CSV this app exports can be imported as is.
+ * row adds nothing. The lines CSV this app exports can be imported; its
+ * discounts, taxes and notes are not read, and the result says so.
  */
 import { Prisma } from "@prisma/client";
 import type { TenantDb } from "../../tenant/tenant-db.server";
@@ -20,6 +21,7 @@ import {
   readCsvRecords,
   readProductRows,
   unreadCostNotice,
+  unreadLineColumnsNotice,
   type ProductRef,
 } from "./csv-import.server";
 import { invalidInput } from "./errors";
@@ -53,6 +55,8 @@ export type LineImportResult = {
   missingCostVariantGids: string[];
   /** Says that a price column was not read; null when there is none. */
   unreadCost: string | null;
+  /** Says which filled discount, tax and note columns were not read; null when there are none. */
+  unreadColumns: string | null;
 };
 
 function parseRows(csv: string): {
@@ -125,5 +129,10 @@ export async function importPurchaseOrderLines(
     lines,
     options,
   );
-  return { rows: rows.length, ...result, unreadCost: unreadCostNotice(csv, COLUMN_NAMES.unitCost) };
+  return {
+    rows: rows.length,
+    ...result,
+    unreadCost: unreadCostNotice(csv, COLUMN_NAMES.unitCost, "Enter the unit costs on the lines."),
+    unreadColumns: unreadLineColumnsNotice(csv),
+  };
 }

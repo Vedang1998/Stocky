@@ -141,8 +141,9 @@ export function AddProducts({
               One row per product with a Quantity column and a SKU, Barcode or
               Variant ID column. A Unit cost column is optional; without it the
               supplier&apos;s price is used. If any row has a problem, nothing
-              is added. A lines file exported from a purchase order can be
-              imported as it is.
+              is added. A lines file exported from a purchase order works too.
+              Only the product, quantity and unit cost are read, not
+              discounts, taxes or notes.
             </s-paragraph>
             <s-stack direction="inline" gap="small-200" alignItems="center">
               <input

@@ -7,6 +7,7 @@ import { Form, useActionData, useLoaderData } from "react-router";
 import { boundary } from "@shopify/shopify-app-react-router/server";
 import { requireActivePlanSnapshot } from "../billing/entitlements.server";
 import { ActionFeedback } from "../components/ActionFeedback";
+import { CsvDownloadButton } from "../components/reports/CsvDownloadButton";
 import { PlanRequiredBanner } from "../components/PlanRequiredBanner";
 import { FoldedSection } from "../components/purchasing/FoldedSection";
 import {
@@ -340,6 +341,18 @@ export default function SupplierDetail() {
 
       <s-section slot="aside" heading="Actions">
         <s-stack direction="block" gap="small-200">
+          {supplier.productCount > 0 && (
+            <CsvDownloadButton
+              href={`/app/suppliers/export?${new URLSearchParams({
+                file: "products",
+                supplier: supplier.id,
+              }).toString()}`}
+              fallbackFilename="supplier-products.csv"
+              label="Download products"
+              whole="list"
+              rest=""
+            />
+          )}
           <Form method="post">
             <input
               type="hidden"

@@ -5,6 +5,10 @@ type Props = {
   /** Same-origin export URL, including the report's query string. */
   href: string;
   fallbackFilename: string;
+  label?: string;
+  /** What to call the file's contents, and how to get the rest, when it was cut. */
+  whole?: string;
+  rest?: string;
 };
 
 type DownloadState =
@@ -30,7 +34,13 @@ function failureMessage(status: number): string {
  * Downloads a CSV through `fetch`, which App Bridge signs with the session
  * token. A plain link or a new tab would reach the server unauthenticated.
  */
-export function CsvDownloadButton({ href, fallbackFilename }: Props) {
+export function CsvDownloadButton({
+  href,
+  fallbackFilename,
+  label = "Download CSV",
+  whole = "report",
+  rest = "Narrow the date range or add a filter to download the rest.",
+}: Props) {
   const [state, setState] = useState<DownloadState>({ status: "idle" });
 
   async function download() {
@@ -66,7 +76,7 @@ export function CsvDownloadButton({ href, fallbackFilename }: Props) {
         disabled={state.status === "working"}
         onClick={download}
       >
-        Download CSV
+        {label}
       </s-button>
       {state.status === "failed" && (
         <s-banner tone="critical" heading="CSV download failed">
@@ -74,10 +84,9 @@ export function CsvDownloadButton({ href, fallbackFilename }: Props) {
         </s-banner>
       )}
       {state.status === "done" && state.truncated && (
-        <s-banner tone="warning" heading="The download is not the whole report">
+        <s-banner tone="warning" heading={`The download is not the whole ${whole}`}>
           <s-paragraph>
-            It holds the first rows only. Narrow the date range or add a filter
-            to download the rest.
+            It holds the first rows only. {rest}
           </s-paragraph>
         </s-banner>
       )}

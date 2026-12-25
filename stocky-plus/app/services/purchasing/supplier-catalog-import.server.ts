@@ -51,11 +51,12 @@ const COLUMN_NAMES = {
   leadTimeDaysOverride: ["lead time", "lead time days", "lead time (days)"],
   orderUnit: ["order unit", "unit"],
   isPreferred: ["preferred", "preferred supplier"],
+  supplier: ["supplier"],
   ...CURRENCY_COLUMN,
 } as const;
 
 type Column = keyof typeof COLUMN_NAMES;
-type TermColumn = Exclude<Column, keyof typeof PRODUCT_COLUMN_NAMES | "currency">;
+type TermColumn = Exclude<Column, keyof typeof PRODUCT_COLUMN_NAMES | "supplier" | "currency">;
 const TERM_COLUMNS: TermColumn[] = [
   "vendorSku",
   "supplierCost",
@@ -77,8 +78,8 @@ type Terms = {
   isPreferred?: boolean;
 };
 
-/** `currency` is the one the row gives for its cost. */
-type CatalogRow = ProductRef & { terms: Terms; currency: string | null };
+/** `supplierName` and `currency` are what the row gives for them. */
+type CatalogRow = ProductRef & { terms: Terms; supplierName: string | null; currency: string | null };
 
 export type SupplierCatalogImportResult = {
   rows: number;
@@ -157,7 +158,7 @@ function parseRows(csv: string): { rows: CatalogRow[]; problems: string[] } {
   return readProductRows(records, COLUMN_NAMES, (line, cell) => {
     const terms = readTerms(line, cell, readCost);
     if (typeof terms === "string") return terms;
-    return { terms, currency: terms.supplierCost ? cell("currency") : null };
+    return { terms, supplierName: cell("supplier"), currency: terms.supplierCost ? cell("currency") : null };
   });
 }
 
@@ -206,6 +207,13 @@ export async function importSupplierCatalog(
   if (rows.length > MAX_CATALOG_ROWS) {
     throw invalidInput(
       `A file can have at most ${MAX_CATALOG_ROWS.toLocaleString("en-US")} rows. Split it and import each part.`,
+    );
+  }
+
+  // Our own file of every supplier's products would add them all to this one.
+  if (new Set(rows.flatMap((row) => row.supplierName?.toLowerCase() ?? [])).size > 1) {
+    throw invalidInput(
+      "The file has the products of more than one supplier. Keep only this supplier's rows and try again.",
     );
   }
 
@@ -305,7 +313,11 @@ export async function importSupplierCatalog(
       added,
       updated,
       unchanged: rows.length - added - updated,
-      unreadCost: unreadCostNotice(csv, COLUMN_NAMES.supplierCost),
+      unreadCost: unreadCostNotice(
+        csv,
+        COLUMN_NAMES.supplierCost,
+        "If it is what you pay, name it Cost and import the file again.",
+      ),
     };
   }, IMPORT_TRANSACTION);
 }

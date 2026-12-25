@@ -294,7 +294,7 @@ export async function importPurchaseOrders(
     created: 0,
     alreadyImported: 0,
     missingCostLines: 0,
-    unreadCost: unreadCostNotice(csv, COLUMN_NAMES.unitCost),
+    unreadCost: unreadCostNotice(csv, COLUMN_NAMES.unitCost, "Enter the unit costs on the lines."),
   };
   for (const { group, supplierId, locationGid } of plans) {
     // One order per supplier and PO number, however the file changes around it.
