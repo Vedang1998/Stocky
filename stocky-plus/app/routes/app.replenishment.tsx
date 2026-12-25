@@ -17,6 +17,7 @@ import {
 } from "../billing/entitlements.server";
 import { PlanRequiredBanner } from "../components/PlanRequiredBanner";
 import { MethodPeriodFields } from "../components/replenishment/MethodPeriodFields";
+import { BeforeForecastNotice } from "../components/replenishment/SalesImportNotice";
 import { AnalyticsPrerequisiteError, requireShopCurrency } from "../lib/analytics/errors";
 import { localDateOf, requireShopTimeZone } from "../lib/analytics/shop-calendar";
 import type { FieldErrors } from "../lib/replenishment/form";
@@ -56,6 +57,7 @@ import {
   getWorksheet,
   listWorksheets,
 } from "../lib/replenishment/worksheet/store.server";
+import { readOrderHistoryStatus } from "../sync/sync-status.server";
 import { readShopReportingProfile } from "../tenant/bootstrap.server";
 import { requireAdminTenant } from "../tenant/require-admin-tenant.server";
 
@@ -67,13 +69,14 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   const entitlements = await getShopEntitlements({ admin, db });
   requireCapabilityToRead(entitlements, "core.replenishment");
 
-  const [profile, defaults, options, suppliers, worksheets, access] = await Promise.all([
+  const [profile, defaults, options, suppliers, worksheets, access, orderHistory] = await Promise.all([
     readShopReportingProfile(tenant),
     getReplenishmentDefaults(db),
     loadSetupOptions(db),
     purchasingSources.listSuppliers(db),
     listWorksheets(db),
     pagePlanLock(db, entitlements),
+    readOrderHistoryStatus(tenant),
   ]);
 
   // "Generate again" opens the form with an earlier worksheet's choices.
@@ -91,6 +94,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
       : setupFormFromDefaults(defaults),
     options,
     suppliers,
+    orderHistory,
     storeDetailsMissing: !profile.ianaTimezone || !profile.currencyCode,
     worksheets: worksheets.map((worksheet) => ({
       id: worksheet.id,
@@ -178,8 +182,17 @@ const METHOD_HELP: Record<ParityMethod, string> = {
 };
 
 export default function Replenishment() {
-  const { form, options, suppliers, storeDetailsMissing, worksheets, locked, planEnded, overLimit } =
-    useLoaderData<typeof loader>();
+  const {
+    form,
+    options,
+    suppliers,
+    storeDetailsMissing,
+    orderHistory,
+    worksheets,
+    locked,
+    planEnded,
+    overLimit,
+  } = useLoaderData<typeof loader>();
   const result = useActionData<typeof action>() as ActionResult | undefined;
   const navigation = useNavigation();
   const submit = useSubmit();
@@ -207,6 +220,7 @@ export default function Replenishment() {
           <s-paragraph>{STORE_DETAILS_MISSING}</s-paragraph>
         </s-banner>
       )}
+      <BeforeForecastNotice orderHistory={orderHistory} />
       {result?.formError && (
         <s-banner tone="critical" heading="The worksheet was not generated">
           <s-paragraph>{result.formError}</s-paragraph>

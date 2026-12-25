@@ -16,6 +16,7 @@ import {
   ReplenishmentRuleError,
 } from "../../lib/replenishment/rules.server";
 import { isTransactionAbandoned } from "../../lib/replenishment/db-errors.server";
+import { salesImportOf, suggestsFromSales } from "../../lib/replenishment/sales-import";
 import { SHOP_SCOPE } from "../../lib/replenishment/scope";
 import {
   getReplenishmentDefaults,
@@ -69,6 +70,7 @@ import { parseWorksheetView, WORKSHEET_SHOW } from "../../lib/replenishment/work
 import { PurchasingError } from "../purchasing/errors";
 import { readShopReportingProfile } from "../../tenant/bootstrap.server";
 import { smartForecastColumn } from "../../lib/smart-forecast/worksheet.server";
+import { readOrderHistoryStatus } from "../../sync/sync-status.server";
 import type { TenantDb } from "../../tenant/tenant-db.server";
 import type { ShopEntitlements } from "../../billing/entitlements";
 import type { PurchasingContext } from "../purchasing/actor.server";
@@ -122,7 +124,7 @@ export async function loadWorksheetScreen({
   const view = parseWorksheetView(search);
   const selection = worksheet.settings?.selection ?? null;
 
-  const [access, page, totals, orders, options, defaults, suppliers, columns] = await Promise.all([
+  const [access, page, totals, orders, options, defaults, suppliers, columns, orderHistory] = await Promise.all([
     pagePlanLock(db, entitlements),
     loadWorksheetPage(db, worksheet.id, view),
     getWorksheetTotals(db, worksheet.id),
@@ -131,6 +133,7 @@ export async function loadWorksheetScreen({
     getReplenishmentDefaults(db),
     selection?.supplierId ? purchasingSources.listSuppliers(db) : [],
     getWorksheetColumns(db),
+    readOrderHistoryStatus(tenant),
   ]);
 
   // Smart Forecast is read only for the rows on this page, and only when the
@@ -144,6 +147,7 @@ export async function loadWorksheetScreen({
   });
 
   const { summary, settings } = worksheet;
+  const salesImport = salesImportOf(summary?.orderHistory, orderHistory);
   const scopeLocation = options.locations.find((location) => location.gid === worksheet.scopeKey);
   const previewDefaults: PreviewFormValues | null = settings
     ? (({ method, sampleDays, suggestDays, startDate, endDate, targetQuantity }) => ({
@@ -200,6 +204,9 @@ export async function loadWorksheetScreen({
       notStockedAtLocation: summary.notStockedAtLocation,
       excludedOrders: summary.excludedOrders,
     },
+    salesImport,
+    /** The quantities to order may be too low, because they come from those sales. */
+    lowQuantities: salesImport != null && suggestsFromSales(worksheet.method),
     view: { ...view, page: page.page },
     lines: page.lines,
     smartForecast,

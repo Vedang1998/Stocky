@@ -8,12 +8,14 @@
  * with the worksheet the merchant orders from.
  */
 import type { TenantDb } from "../../tenant/tenant-db.server";
+import type { OrderHistoryStatus } from "../../sync/sync-status.server";
 import { SHOP_SCOPE } from "../replenishment/scope";
 import {
   readWorksheetSettings,
   type WorksheetSelection,
 } from "../replenishment/worksheet/settings";
 import type { SalesFrom } from "../replenishment/types";
+import { readWorksheetSummary } from "../replenishment/worksheet/store.server";
 import type { Decimal } from "./money";
 
 const PAGE_SIZE = 500;
@@ -28,6 +30,8 @@ export type LowStockWorksheet = {
   salesFrom: SalesFrom;
   /** Null when the stored settings could not be read. */
   selection: WorksheetSelection | null;
+  /** Whether the shop's orders were all in when it was generated, if it recorded that. */
+  orderHistory?: OrderHistoryStatus;
 };
 
 export type LowStockLine = {
@@ -73,6 +77,7 @@ async function loadLatestWorksheet(
       scopeKey: true,
       scopeName: true,
       settings: true,
+      summary: true,
     },
   });
   if (!sheet) return null;
@@ -86,6 +91,7 @@ async function loadLatestWorksheet(
     allLocations,
     salesFrom: settings?.salesFrom ?? "WHOLE_STORE",
     selection: settings?.selection ?? null,
+    orderHistory: readWorksheetSummary(sheet.summary)?.orderHistory,
   };
 }
 

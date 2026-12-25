@@ -81,6 +81,7 @@ vi.mock("../services/setup-guide.server", () => ({
 }));
 vi.mock("../sync/sync-status.server", () => ({
   readCatalogSyncStatus: vi.fn(async () => []),
+  readOrderHistoryStatus: vi.fn(async () => "ready"),
 }));
 vi.mock("../lib/order-facts/sync/history-state", () => ({
   readOrderHistoryState: vi.fn(async () => ({ state: null })),

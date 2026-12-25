@@ -3,6 +3,7 @@ import { useFetcher } from "react-router";
 import { useChangesLocked } from "./changes-locked";
 import { formatMoney } from "../../lib/decimal-format";
 import { plural } from "./format";
+import { CheckDraftsWarning, LowQuantitiesWarning } from "./SalesImportNotice";
 import type { OrderGroup } from "../../lib/replenishment/worksheet/orders.server";
 import type { WorksheetActionResult } from "./types";
 
@@ -19,7 +20,14 @@ function estimatedCost(group: OrderGroup): string {
 type CreateOrdersResult = Extract<WorksheetActionResult, { intent: "createOrders" }>;
 
 /** What creating draft purchase orders did, or why nothing was created. */
-export function OrderResult({ result }: { result: CreateOrdersResult | null }) {
+export function OrderResult({
+  result,
+  lowQuantities,
+}: {
+  result: CreateOrdersResult | null;
+  /** The forecast was run before all orders were in. */
+  lowQuantities: boolean;
+}) {
   if (!result) return null;
   const orders = result.ok ? result.orders.filter((order) => !order.withdrawn) : [];
   const withdrawn = result.ok ? result.orders.filter((order) => order.withdrawn) : [];
@@ -48,6 +56,7 @@ export function OrderResult({ result }: { result: CreateOrdersResult | null }) {
           </s-stack>
         </s-banner>
       )}
+      {orders.length > 0 && lowQuantities && <CheckDraftsWarning />}
       {withdrawn.length > 0 && (
         <s-banner
           tone="warning"
@@ -137,12 +146,15 @@ export function OrderPanel({
   linesWithoutSupplier,
   destination,
   locations,
+  lowQuantities,
 }: {
   groups: OrderGroup[];
   linesWithoutSupplier: number;
   /** The worksheet's own location, or null when it plans all locations together. */
   destination: { gid: string; name: string } | null;
   locations: Array<{ gid: string; name: string }>;
+  /** The forecast was run before all orders were in. */
+  lowQuantities: boolean;
 }) {
   const fetcher = useFetcher<WorksheetActionResult>();
   const [locationGid, setLocationGid] = useState(destination?.gid ?? locations[0]?.gid ?? "");
@@ -163,7 +175,7 @@ export function OrderPanel({
   return (
     <s-section heading="Purchase orders">
       <s-stack direction="block" gap="base">
-        <OrderResult result={result} />
+        <OrderResult result={result} lowQuantities={lowQuantities} />
 
         {groups.length === 0 ? (
           <s-paragraph>
@@ -173,6 +185,7 @@ export function OrderPanel({
           </s-paragraph>
         ) : (
           <>
+            {lowQuantities && <LowQuantitiesWarning />}
             <DeliveryLocation
               destination={destination}
               locations={locations}

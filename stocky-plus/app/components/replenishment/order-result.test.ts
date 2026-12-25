@@ -15,9 +15,12 @@ const order = (overrides: Partial<CreatedOrder> = {}): CreatedOrder => ({
   withdrawn: false,
   ...overrides,
 });
-const render = (orders: CreatedOrder[]) =>
+const render = (orders: CreatedOrder[], lowQuantities = false) =>
   renderToStaticMarkup(
-    createElement(OrderResult, { result: { intent: "createOrders", ok: true, orders } }),
+    createElement(OrderResult, {
+      result: { intent: "createOrders", ok: true, orders },
+      lowQuantities,
+    }),
   );
 
 describe("what creating purchase orders says", () => {
@@ -25,6 +28,13 @@ describe("what creating purchase orders says", () => {
     const html = render([order()]);
     expect(html).toContain("Draft purchase order PO-1001 created");
     expect(html).not.toContain("cancelled or deleted");
+  });
+
+  it("says to check a draft made before all orders were imported", () => {
+    const warning = "Check the quantities before you send";
+    expect(render([order()], true)).toContain(warning);
+    expect(render([order()])).not.toContain(warning);
+    expect(render([order({ lines: 0, withdrawn: true })], true)).not.toContain(warning);
   });
 
   it("does not call an order created when it was cancelled or deleted meanwhile", () => {

@@ -8,6 +8,7 @@ import { Prisma, type PrismaClient } from "@prisma/client";
 import { issueTenantAuthority } from "../../authority.server";
 import { TENANT_DB_CONTEXT_VERSION } from "../../db-context.server";
 import { createTenantDb, type TenantDb } from "../../tenant-db.server";
+import { loadLowStock } from "../../../lib/analytics/low-stock.server";
 import { saveVariantRule } from "../../../lib/replenishment/rules.server";
 import { INITIAL_DEFAULTS } from "../../../lib/replenishment/settings.server";
 import {
@@ -549,6 +550,53 @@ describe("replenishment worksheets", () => {
         supplierCount: 0,
         warningCodes: ["INCOMING_UNKNOWN"],
       });
+    });
+
+    it("records whether the shop's orders were all in, and keeps that when the import finishes", async () => {
+      // Created directly in its final state: job states only move forward.
+      const orderSync = (shopId: string, state: "RUNNING" | "SUCCEEDED") => {
+        const at = new Date();
+        return migrationPrisma.durableJob.create({
+          data: {
+            shopId,
+            jobType: "order-facts-sync",
+            source: "order_facts_sync",
+            queueName: "cron",
+            payloadSchemaVersion: "order-facts-sync-v1",
+            sanitizedPayload: {},
+            payloadDigest: "test-digest",
+            idempotencyKey: `order-facts-sync:${shopId}:${state}`,
+            correlationId: `corr-${shopId}-${state}`,
+            authorityVersion: "v1",
+            state,
+            createdAt: at,
+            startedAt: at,
+            completedAt: state === "SUCCEEDED" ? at : null,
+          },
+        });
+      };
+      const recorded = async (id: string) =>
+        (await getWorksheet(dbA(), id))?.summary?.orderHistory;
+      const run = async () => (await generateWorksheet(dbA(), fakeSources(), input())).id;
+      try {
+        // Another shop's finished import says nothing about this one.
+        await orderSync(shopBId, "SUCCEEDED");
+        expect(await recorded(await run())).toBe("not_started");
+
+        await orderSync(shopAId, "RUNNING");
+        const during = await run();
+        expect(await recorded(during)).toBe("importing");
+        const lowStock = await loadLowStock(dbA());
+        expect(lowStock.worksheet).toMatchObject({ orderHistory: "importing" });
+
+        await orderSync(shopAId, "SUCCEEDED");
+        expect(await recorded(during)).toBe("importing");
+        expect(await recorded(await run())).toBe("ready");
+      } finally {
+        await migrationPrisma.durableJob.deleteMany({
+          where: { shopId: { in: [shopAId, shopBId] } },
+        });
+      }
     });
 
     it("plans one location from that location's stock only", async () => {

@@ -7,6 +7,10 @@
  * worksheet that can be opened is always complete. Nothing here writes to
  * Shopify or creates a purchase order.
  */
+import {
+  readOrderHistoryStatus,
+  type OrderHistoryStatus,
+} from "../../../sync/sync-status.server";
 import { loadAbcParityRun } from "../../analytics/abc-parity.server";
 import { loadCatalogVariants, type CatalogVariant } from "../../analytics/catalog.server";
 import { requireShopCurrency } from "../../analytics/errors";
@@ -62,6 +66,8 @@ export type WorksheetSummary = {
   coverage: HistoryCoverage;
   /** First day the stored order history can speak for. */
   historyStartLocalDate: LocalDate | null;
+  /** Whether the shop's orders were all in when the sales were read; absent on older worksheets. */
+  orderHistory?: OrderHistoryStatus;
   /**
    * The days the ABC/U classes were measured over: the shop's whole catalog,
    * not just this selection, ending on the last complete day.
@@ -359,6 +365,8 @@ export async function generateWorksheet(
     end: addDays(asOf, -1),
     days: defaults.sampleDays,
   };
+  // Read before the sales, so "ready" means the sales include every order.
+  const orderHistory = await readOrderHistoryStatus(db.authority);
   const history = await loadSalesHistory(db, {
     startLocalDate: salesWindow.start,
     endLocalDate: salesWindow.end,
@@ -449,6 +457,7 @@ export async function generateWorksheet(
     salesWindow,
     coverage,
     historyStartLocalDate: history.coverage.historyStartLocalDate,
+    orderHistory,
     abcWindow: { start: abc.windowStartLocalDate, end: abc.windowEndLocalDate },
     incomingNotCounted: incomingNotCounted.filter(({ units }) => units > 0),
     netUnits: counted.events.reduce((total, event) => total + event.units, 0),

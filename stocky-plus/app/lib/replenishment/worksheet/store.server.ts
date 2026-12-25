@@ -66,7 +66,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function readSummary(stored: unknown): WorksheetSummary | null {
+export function readWorksheetSummary(stored: unknown): WorksheetSummary | null {
   if (
     !isRecord(stored) ||
     typeof stored.currencyCode !== "string" ||
@@ -84,7 +84,7 @@ function toHeader(row: HeaderRow): WorksheetHeader {
   return {
     ...row,
     settings: readWorksheetSettings(row.settings),
-    summary: readSummary(row.summary),
+    summary: readWorksheetSummary(row.summary),
   };
 }
 
