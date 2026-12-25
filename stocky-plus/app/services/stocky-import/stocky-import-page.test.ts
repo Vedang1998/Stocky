@@ -447,7 +447,7 @@ it("adds a long history part by part after one press, with the same file, and su
     // What to do with orders still open is said once all are in.
     settle: [false, true],
     items: [
-      "2,000 purchase orders added (5 still open, counted as incoming stock); 500 already imported and kept as they are.",
+      "2,000 purchase orders added (5 still open); 500 already imported and kept as they are.",
       "3 suppliers added for purchase orders Stocky made out to a vendor.",
       "2 open purchase orders are in another currency and came in without an exchange rate. The notes on each order say what to do.",
       "4 purchase orders had no receive location in this store and were set to Main street.",
