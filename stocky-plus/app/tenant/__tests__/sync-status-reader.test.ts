@@ -404,6 +404,21 @@ describe("catalog sync status reader", () => {
     ]);
   });
 
+  // Issue #496: Home said "Not synced yet" next to "Last synced just now".
+  it("shows locations as up to date on Home while the first sync goes on with the rest", async () => {
+    await seedJob(shopAId, "catalog-sync", "2026-11-11T09:00:00Z");
+    await seedRun(shopAId, "locations", "SUCCEEDED", "2026-11-11T09:00:05Z");
+
+    const home = await homeAs(SHOP_A_DOMAIN);
+
+    expect(home.syncStatus.inProgress).toBe(true);
+    expect(home.syncStatus.rows.map((row) => row.badge.text)).toEqual([
+      "Up to date",
+      "Syncing",
+      "Syncing",
+    ]);
+  });
+
   describe("order history status", () => {
     // Created directly in the target state: the job state machine only allows
     // forward transitions, so a finished job cannot be reached by an update.

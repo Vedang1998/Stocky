@@ -98,9 +98,11 @@ export async function readCatalogSyncStatus(
     // sync can also give up without one: in a crash, or on its last attempt.
     const gaveUp =
       newestJob?.state === "DEAD_LETTERED" && !done && row?.state !== "DISABLED";
+    // The first sync writes a domain's health later than its success.
+    const withoutHealth = lastSucceededAt ? "HEALTHY" : "NEVER_STARTED";
     return {
       domain,
-      state: gaveUp ? "FAILED" : (row?.state ?? "NEVER_STARTED"),
+      state: gaveUp ? "FAILED" : (row?.state ?? withoutHealth),
       detailCode: gaveUp ? "sync_gave_up" : (row?.detailCode ?? null),
       lastSucceededAt,
       syncing: syncIsUnderWay && !done,

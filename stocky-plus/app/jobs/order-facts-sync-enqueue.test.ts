@@ -183,6 +183,24 @@ describe("enqueueOrderFactsSync", () => {
       expect(createDurableJob).not.toHaveBeenCalled();
     });
 
+    it("uses a new idempotency key after a reinstall in the same minute (#496)", async () => {
+      await enqueueOrderFactsSync(authority("auth-1"), "install");
+      findShop.mockResolvedValue({
+        createdAt: installedAt,
+        reinstalledAt: new Date(NOW + 5_000),
+      });
+      vi.setSystemTime(NOW + 6_000);
+      await enqueueOrderFactsSync(authority("auth-2"), "install");
+      vi.setSystemTime(NOW + 7_000);
+      await enqueueOrderFactsSync(authority("auth-3"), "install");
+
+      const [install, reinstall, again] = createDurableJob.mock.calls.map(
+        ([input]) => (input as { idempotencyKey: string }).idempotencyKey,
+      );
+      expect(reinstall).not.toBe(install);
+      expect(again).toBe(reinstall);
+    });
+
     it("queues nothing for a shop that does not exist", async () => {
       findShop.mockResolvedValue(null);
 

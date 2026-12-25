@@ -267,6 +267,23 @@ export async function enqueueCatalogSync(
 }
 
 /**
+ * Idempotency key for the syncs the afterAuth hook queues: the same for every
+ * request within one minute, so hook runs that pass the checks together make
+ * one job. An uninstall cancels the shop's jobs but their keys stay taken, so a
+ * reinstall within the same minute needs a key of its own to get a new sync.
+ */
+function minuteKey(
+  jobName: string,
+  shopId: string,
+  now: number,
+  reinstalledAt: Date | null,
+): string {
+  const minute = Math.floor(now / CATALOG_SYNC_MIN_ENQUEUE_INTERVAL_MS);
+  const key = `${jobName}:${shopId}:${minute}`;
+  return reinstalledAt ? `${key}:${reinstalledAt.getTime()}` : key;
+}
+
+/**
  * Shortest gap between the end of a catalog sync and the next one the
  * afterAuth hook may queue for the same shop.
  */
@@ -297,6 +314,7 @@ export async function enqueueAfterAuthCatalogSync(
     where: { id: auth.shopId },
     select: { reinstalledAt: true },
   });
+  const reinstalledAt = shop?.reinstalledAt ?? null;
   const recently = {
     gte: new Date(now - AFTER_AUTH_CATALOG_SYNC_MIN_INTERVAL_MS),
   };
@@ -317,7 +335,7 @@ export async function enqueueAfterAuthCatalogSync(
           },
         },
         {
-          createdAt: { gte: shop?.reinstalledAt ?? new Date(0) },
+          createdAt: { gte: reinstalledAt ?? new Date(0) },
           OR: [{ completedAt: recently }, { deadLetteredAt: recently }],
         },
       ],
@@ -327,7 +345,6 @@ export async function enqueueAfterAuthCatalogSync(
   if (existing) {
     return { enqueued: false, reason: "already_requested" };
   }
-  const bucket = Math.floor(now / CATALOG_SYNC_MIN_ENQUEUE_INTERVAL_MS);
   await createDurableJob({
     shopId: auth.shopId,
     jobType: "catalog-sync",
@@ -335,7 +352,12 @@ export async function enqueueAfterAuthCatalogSync(
     queueName: CRON_QUEUE,
     payloadSchemaVersion: "catalog-facts-v1",
     sanitizedPayload: { shopId: auth.shopId, reason: "after_auth" },
-    idempotencyKey: `after-auth-catalog-sync:${auth.shopId}:${bucket}`,
+    idempotencyKey: minuteKey(
+      "after-auth-catalog-sync",
+      auth.shopId,
+      now,
+      reinstalledAt,
+    ),
     correlationId: auth.correlationId,
     causationId: auth.causationId,
     maxAttempts: CATALOG_SYNC_MAX_ATTEMPTS,
@@ -422,17 +444,15 @@ export async function enqueueOrderFactsSync(
   const auth = requireAuthority(tenant, "enqueueOrderFactsSync");
   const prisma = getControlPlanePrisma();
   const now = Date.now();
-  let succeededSince: Date;
-  if (trigger === "install") {
-    const shop = await prisma.shop.findUnique({
-      where: { id: auth.shopId },
-      select: { createdAt: true, reinstalledAt: true },
-    });
-    if (!shop) return { enqueued: false, reason: "shop_missing" };
-    succeededSince = lastInstalledAt(shop);
-  } else {
-    succeededSince = new Date(now - ORDER_FACTS_SYNC_MIN_ENQUEUE_INTERVAL_MS);
-  }
+  const shop = await prisma.shop.findUnique({
+    where: { id: auth.shopId },
+    select: { createdAt: true, reinstalledAt: true },
+  });
+  if (!shop) return { enqueued: false, reason: "shop_missing" };
+  const succeededSince =
+    trigger === "install"
+      ? lastInstalledAt(shop)
+      : new Date(now - ORDER_FACTS_SYNC_MIN_ENQUEUE_INTERVAL_MS);
   const existing = await prisma.durableJob.findFirst({
     where: {
       shopId: auth.shopId,
@@ -457,7 +477,6 @@ export async function enqueueOrderFactsSync(
   if (existing) {
     return { enqueued: false, reason: "already_requested" };
   }
-  const bucket = Math.floor(now / CATALOG_SYNC_MIN_ENQUEUE_INTERVAL_MS);
   await createDurableJob({
     shopId: auth.shopId,
     jobType: "order-facts-sync",
@@ -465,7 +484,7 @@ export async function enqueueOrderFactsSync(
     queueName: CRON_QUEUE,
     payloadSchemaVersion: "order-facts-sync-v1",
     sanitizedPayload: { shopId: auth.shopId },
-    idempotencyKey: `order-facts-sync:${auth.shopId}:${bucket}`,
+    idempotencyKey: minuteKey("order-facts-sync", auth.shopId, now, shop.reinstalledAt),
     correlationId: auth.correlationId,
     causationId: auth.causationId,
     maxAttempts: 125,
