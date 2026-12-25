@@ -14,6 +14,7 @@ import {
 } from "vitest";
 import type { Job } from "bullmq";
 import { PrismaClient, type DurableJob } from "@prisma/client";
+import { ExportUnavailableError } from "../../lib/catalog-facts/ingest/export-unavailable";
 import {
   CATALOG_SYNC_MAX_ATTEMPTS,
   enqueueAfterAuthCatalogSync,
@@ -28,6 +29,7 @@ import { formatQueueJobId } from "../dispatcher.server";
 import { createTenantJobEnvelopeV3 } from "../envelope-v3.server";
 import { computeSyncHealth } from "../health.server";
 import { createDurableJob } from "../intake.server";
+import { readCatalogSyncStatus } from "../sync-status.server";
 import {
   claimAttempt,
   completeAttemptDeadLetter,
@@ -444,6 +446,49 @@ describe("jobs that take many attempts (#352)", () => {
           waitMs,
         });
       }
+    });
+
+    it("stops at once when Shopify refuses the export, and can start again", async () => {
+      const step = vi.mocked(runCatalogFactsSyncStep);
+      const job = await syncJob();
+      await prisma.syncRun.create({
+        data: {
+          shopId,
+          syncDomain: "catalog",
+          source: "catalog-facts-v1",
+          status: "PENDING",
+          correlationId: job.correlationId,
+        },
+      });
+      step.mockRejectedValue(
+        new ExportUnavailableError("export_access_denied", "Access denied"),
+      );
+
+      await expect(deliver(job)).rejects.toThrow("Access denied");
+
+      expect(await current(job)).toMatchObject({
+        state: "DEAD_LETTERED",
+        attemptCount: 1,
+        failureCode: "export_access_denied",
+        failureSummary: "Access denied",
+      });
+      expect(
+        await prisma.syncRun.findMany({ select: { status: true } }),
+      ).toEqual([{ status: "FAILED" }]);
+      const authority = issueSyncDispatchAuthority({
+        shopId,
+        myshopifyDomain: SHOP,
+        source: "verified_scheduler",
+        correlationId: "status",
+      });
+      const status = await readCatalogSyncStatus(authority);
+      expect(status.map(({ state, syncing }) => ({ state, syncing }))).toEqual(
+        status.map(() => ({ state: "FAILED", syncing: false })),
+      );
+
+      step.mockResolvedValue({ status: "SUCCEEDED" });
+      const next = await syncJob({ correlationId: "sync-again" });
+      expect(await deliver(next)).toMatchObject({ state: "SUCCEEDED" });
     });
 
     it("goes on with a job whose worker stopped in the middle", async () => {
