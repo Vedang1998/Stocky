@@ -334,14 +334,16 @@ describe("ChargesPanel", () => {
       charges: Charge[],
       result?: Result,
       editTerms = true,
+      currency = order.currency,
     ) => {
       // One order object for each load, as the page has.
-      const load = JSON.stringify([version, charges, editTerms]);
+      const load = JSON.stringify([version, charges, editTerms, currency]);
       if (!orders.has(load)) {
         orders.set(load, {
           ...order,
           version,
           charges,
+          currency,
           landedCostMethod: "COST",
           permissions: { ...order.permissions, editTerms },
         } as PurchaseOrderView);
@@ -405,6 +407,16 @@ describe("ChargesPanel", () => {
     expect(charges(4, OURS, saved).fieldErrors).toEqual({});
     const after = charges(5, THEIRS, saved);
     expect(after.order).toMatchObject({ version: 5, charges: THEIRS });
+    expect(after.key).not.toBe(before.key);
+  });
+
+  it("starts over in the new currency, also after a refusal", () => {
+    const charges = openCharges();
+    const before = charges(4, OURS);
+    const refused = refusal(ERRORS);
+    charges(4, OURS, refused);
+    const after = charges(5, OURS, refused, true, "SEK");
+    expect(after.order).toMatchObject({ version: 5, currency: "SEK" });
     expect(after.key).not.toBe(before.key);
   });
 

@@ -188,15 +188,15 @@ export function ChargesEditor({
 }
 
 const savedCharges = (order: PurchaseOrderView) =>
-  JSON.stringify([order.currency, order.landedCostMethod, order.charges]);
+  JSON.stringify([order.landedCostMethod, order.charges]);
 
 /**
  * The charges of the order. The form starts over only when the saved charges
- * change, so a charge being typed outlives any other change to the order. When
- * someone else changed the charges and a save was refused for it, the form
- * stays on the order that save was made on: what was typed stays, and saving
- * again is refused until the page is reloaded, so theirs are not overwritten
- * unseen.
+ * or the currency change, so a charge being typed outlives any other change to
+ * the order. When someone else changed the charges and a save was refused for
+ * it, the form stays on the order that save was made on: what was typed stays,
+ * and saving again is refused until the page is reloaded, so theirs are not
+ * overwritten unseen.
  */
 export function ChargesPanel({
   order,
@@ -222,7 +222,7 @@ export function ChargesPanel({
       : order;
   return (
     <ChargesEditor
-      key={savedCharges(shown)}
+      key={`${shown.currency} ${savedCharges(shown)}`}
       order={shown}
       fieldErrors={refused?.fieldErrors ?? {}}
       {...choices}
