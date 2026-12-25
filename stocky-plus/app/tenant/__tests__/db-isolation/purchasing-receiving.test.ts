@@ -791,7 +791,7 @@ describe("purchase-order receiving", () => {
         ]),
       );
 
-      expect(error.fieldErrors[`line:${line}`]).toMatch(/does not track stock/);
+      expect(error.fieldErrors[`line:${line}`]).toMatch(/does not track stock .* or clear its count if the product was deleted/);
       expect(await receiptRows()).toBe(0);
       expect(stock(BLUE_ITEM)).toBe(4);
     });

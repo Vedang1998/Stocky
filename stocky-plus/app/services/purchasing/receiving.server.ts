@@ -599,7 +599,7 @@ async function recordReceipt(
             : `Only ${units(open)} more expected. Confirm the extra units to receive them anyway.`;
       } else if (line.acceptedQty > 0 && !inventoryItems.has(poLine.id)) {
         fieldErrors[lineField(poLine.id)] =
-          "Shopify does not track stock for this product yet. Sync the catalog and try again.";
+          "Shopify does not track stock for this product yet. Sync the catalog and try again, or clear its count if the product was deleted.";
       }
     }
     if (Object.keys(fieldErrors).length > 0) {
