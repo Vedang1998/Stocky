@@ -30,7 +30,11 @@ export function createHealthCheck(
   const ask = async (): Promise<Health> => {
     try {
       return (await isStuck()) ? STUCK : OK;
-    } catch {
+    } catch (error) {
+      console.warn(
+        "Health check could not ask the database:",
+        error instanceof Error ? error.message : error,
+      );
       return NO_DATABASE;
     }
   };

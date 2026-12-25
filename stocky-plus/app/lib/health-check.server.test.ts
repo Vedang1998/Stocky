@@ -30,7 +30,7 @@ describe("health check", () => {
     );
   });
 
-  it("says that the database does not answer, without the error's own text", async () => {
+  it("says that the database does not answer, with the reason only in the log", async () => {
     const read = createHealthCheck(async () => {
       throw new Error("Can't reach database server at db.internal:5432");
     });
@@ -38,6 +38,10 @@ describe("health check", () => {
       ok: false,
       text: "the database does not answer",
     });
+    expect(console.warn).toHaveBeenCalledWith(
+      "Health check could not ask the database:",
+      "Can't reach database server at db.internal:5432",
+    );
   });
 
   it("asks a database that hangs only once, and is ok again when it answers", async () => {
