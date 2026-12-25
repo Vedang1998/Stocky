@@ -14,6 +14,7 @@ import {
 import { createDurableJob } from "../sync/intake.server";
 import { getControlPlanePrisma } from "../sync/control-plane-db.server";
 import { lastInstalledAt } from "../sync/last-installed";
+import type { FailedPass } from "./workers/job-log";
 import {
   CRON_WORKER_CONCURRENCY,
   WEBHOOK_WORKER_CONCURRENCY,
@@ -617,7 +618,10 @@ export async function enqueueOrderFactsHistory(
 }
 
 export function createWebhookWorker(
-  processor: (job: Job<WebhookJobData>, token?: string) => Promise<void>,
+  processor: (
+    job: Job<WebhookJobData>,
+    token?: string,
+  ) => Promise<FailedPass | void>,
 ) {
   return new Worker<WebhookJobData>(WEBHOOK_QUEUE, processor, {
     connection: getConnection(),
@@ -626,7 +630,7 @@ export function createWebhookWorker(
 }
 
 export function createCronWorker(
-  processor: (job: Job, token?: string) => Promise<void>,
+  processor: (job: Job, token?: string) => Promise<FailedPass | void>,
 ) {
   return new Worker(CRON_QUEUE, processor, {
     connection: getConnection(),
