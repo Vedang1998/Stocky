@@ -16,7 +16,7 @@ const guide = buildSetupGuide({
   supplierCount: 0,
   orderPlaced: false,
   draftOrderId: null,
-});
+} as unknown as Parameters<typeof buildSetupGuide>[0]);
 
 function html(props: { inProgress?: boolean; emptyStore?: boolean }): string {
   return renderToStaticMarkup(

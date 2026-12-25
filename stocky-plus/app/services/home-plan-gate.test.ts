@@ -906,7 +906,7 @@ describe("Home during and after a store's first sync", () => {
         supplierCount: 0,
         orderPlaced: false,
         draftOrderId: null,
-      });
+      } as unknown as Parameters<typeof buildSetupGuide>[0]);
       syncedCatalog(data, false);
     });
 
