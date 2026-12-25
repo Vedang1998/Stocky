@@ -5,8 +5,8 @@
 **Branch:** `phase-1/sync-control-plane`
 **Generator:** `scripts/sync-control-plane/inventory.ts` (deterministic)
 **Inventory version:** `phase1-pr4-sync-inventory-v3-d048-pr6d`
-**Content digest:** `ce2876c47f0d6cc279ce5d3a561638a08d9cd945ed9798724e9d726a47386e53`
-**Surfaces:** 70
+**Content digest:** `4b07f569ed8c137033b84065532f8a31f7ccb78769462b9252f885ef195932ff`
+**Surfaces:** 72
 
 > This file is mechanically generated. Do not edit by hand.
 > Regenerate with `npm run sync:inventory`.
@@ -19,8 +19,8 @@
 | control_plane_table | 15 |
 | dispatcher | 2 |
 | merchant_table | 1 |
-| producer | 9 |
-| queue | 2 |
+| producer | 10 |
+| queue | 3 |
 | replay_path | 1 |
 | sanitizer | 9 |
 | webhook_route | 12 |
@@ -32,9 +32,11 @@
 |---|---|---|---|---|
 | queue | `queue:stocky-webhooks` | `app/jobs/queue.server.ts` | `WEBHOOK_QUEUE` | BullMQ delivery for durable webhook jobs |
 | queue | `queue:stocky-cron` | `app/jobs/queue.server.ts` | `CRON_QUEUE` | BullMQ delivery for catalog/ABC cron jobs |
+| queue | `queue:stocky-orders` | `app/lib/order-facts/sync/constants.ts` | `ORDER_FACTS_CRON_QUEUE` | BullMQ delivery for order import, reconcile and history jobs |
 | producer | `producer:webhook-intake` | `app/sync/intake.server.ts` | `ingestAuthenticatedWebhook` | Durable DB-first webhook intake |
 | producer | `producer:catalog-sync` | `app/jobs/queue.server.ts` | `enqueueCatalogSync` | Creates durable job then relies on dispatcher |
 | producer | `producer:after-auth-catalog-sync` | `app/jobs/queue.server.ts` | `enqueueAfterAuthCatalogSync` | AfterAuth durable catalog sync producer |
+| producer | `producer:nightly-catalog-sync` | `app/jobs/queue.server.ts` | `enqueueNightlyCatalogSync` | One full catalog sync per shop and local night |
 | producer | `producer:inventory-state-reconcile` | `app/jobs/queue.server.ts` | `enqueueInventoryStateReconcile` | Coalesced, webhook-deferred canonical inventory-state reconcile |
 | producer | `producer:order-facts-sync` | `app/jobs/queue.server.ts` | `enqueueOrderFactsSync` | Durable order-facts historical/incremental import producer |
 | producer | `producer:order-facts-reconcile` | `app/jobs/queue.server.ts` | `enqueueOrderFactsReconcile` | Coalesced order-facts window sweep / quarantine recovery producer |
