@@ -3,6 +3,7 @@ import type { OrderAdminReadClient } from "../../../lib/order-facts/admin-read";
 import type { OrderFactsTxnHost } from "../../../lib/order-facts/sync/apply-composition";
 import { runOrderFactsImportStep } from "../../../lib/order-facts/sync/import";
 import { runOrderHistoryStep } from "../../../lib/order-facts/sync/history";
+import { removeOrdersDeletedInShopify } from "../../../lib/order-facts/sync/deleted-orders";
 import { runOrderFactsReconcileStep } from "../../../lib/order-facts/sync/reconcile";
 import {
   ORDER_FACTS_RECONCILE_JOB_TYPE,
@@ -116,6 +117,31 @@ export async function runOrderFactsReconcileJob(input: {
       input.configuredWorstCaseConcurrentCanonicalTransactions,
     finalAttempt: input.finalAttempt,
   });
+  if (reason === "nightly" && result.status === "SUCCEEDED") {
+    try {
+      await removeOrdersDeletedInShopify({
+        db: input.db,
+        admin: input.admin,
+        shop: {
+          id: input.authority.shopId,
+          myshopifyDomain: input.authority.myshopifyDomain,
+        },
+        shopId: input.authority.shopId,
+        durableJobId: input.durableJobId,
+        correlationId: input.correlationId,
+        requestedCanonicalIdentitiesPerTransaction:
+          input.requestedCanonicalIdentitiesPerTransaction,
+        configuredWorstCaseConcurrentCanonicalTransactions:
+          input.configuredWorstCaseConcurrentCanonicalTransactions,
+      });
+    } catch (error) {
+      // The changed orders are in; the next night looks for deleted ones again.
+      console.error(
+        `Check for deleted orders stopped for ${input.authority.myshopifyDomain}:`,
+        error instanceof Error ? error.message : error,
+      );
+    }
+  }
   return jobStepResult(result);
 }
 

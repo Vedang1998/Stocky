@@ -3,7 +3,11 @@ import {
   type OrderAdminReadClient,
 } from "../admin-read";
 import { ORDER_FACTS_WINDOW_PAGE_SIZE } from "./constants";
-import { ORDER_FACTS_WINDOW_LISTING_QUERY, type WindowListingPage } from "./window-listing";
+import {
+  ORDER_FACTS_ORDERS_COUNT_QUERY,
+  ORDER_FACTS_WINDOW_LISTING_QUERY,
+  type WindowListingPage,
+} from "./window-listing";
 import { OrderFactsSyncError } from "./errors";
 
 export async function readOrderFactsWindowPage(
@@ -59,4 +63,18 @@ export async function readOrderFactsWindowPage(
     hasNextPage: Boolean(connection.pageInfo?.hasNextPage),
     endCursor: connection.pageInfo?.endCursor ?? null,
   };
+}
+
+/** How many orders match, or null when Shopify gives no exact number. */
+export async function readOrdersCount(
+  admin: OrderAdminReadClient,
+  query: string,
+): Promise<number | null> {
+  const json = await executeAdminReadQuery<{
+    ordersCount?: { count?: number; precision?: string } | null;
+  }>(admin, ORDER_FACTS_ORDERS_COUNT_QUERY, { query });
+  const result = json.data?.ordersCount;
+  return result?.precision === "EXACT" && Number.isSafeInteger(result.count)
+    ? result.count!
+    : null;
 }
