@@ -22,7 +22,7 @@ A worksheet lists a supplier's products with ProPo's suggested order quantity fo
 | **Fill shelves if below minimum** | Shelf limit minus stock, only when stock is below the minimum                                                                       |
 | **Target stock level**            | Your target minus stock                                                                                                             |
 
-"Stock" is available units plus units already incoming. Suggestions are rounded up to a whole unit and are never below zero. Sales are net of refunds and returns.
+"Stock" is available units plus units already incoming. Incoming means what is still to come on your open ProPo purchase orders, including open orders imported from Stocky, unless you choose **Shopify incoming** or **Not counted** under **Incoming stock**. **Shopify incoming** holds transfers and purchase orders made in Shopify, not orders made in ProPo. The worksheet names what it counted and says how many other units on their way it left out, ProPo transfers included. Suggestions are rounded up to a whole unit and are never below zero. Sales are net of refunds and returns.
 
 You can choose a sales period of up to two years. ProPo imports the last 60 days of orders first when you install it, then older ones up to two years back, so a longer period fills up over the first hours or days. A worksheet you already generated keeps its numbers; generate a new one to use the longer history. When part of the period has no history, the suggestion carries a warning.
 

@@ -358,7 +358,7 @@ function Summary({ result }: { result: Success }) {
       will ? "will be added" : "added"
     }${
       counts.purchaseOrders.open > 0
-        ? ` (${counts.purchaseOrders.open.toLocaleString("en-US")} still open, counted as incoming stock)`
+        ? ` (${counts.purchaseOrders.open.toLocaleString("en-US")} still open)`
         : ""
     }; ${counts.purchaseOrders.alreadyImported.toLocaleString("en-US")} already imported and kept as they are.`,
     `${plural(counts.averageCosts.set, "variant", "variants")} ${
@@ -773,8 +773,8 @@ export default function StockyImport() {
           <s-paragraph>
             Purchase orders keep their Stocky number with &ldquo;STOCKY-&rdquo; in front. Importing
             them does not change stock or average costs, since Stocky already counted what was
-            received. An order with units still to come stays open: it counts as incoming stock and
-            you can receive or close it in ProPo.
+            received. An order with units still to come stays open: you can receive or close it in
+            ProPo.
           </s-paragraph>
           <s-paragraph>
             Check the file first to see what will happen. Importing again later is safe for
