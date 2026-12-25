@@ -290,7 +290,7 @@ async function readOrderPage(
     (reader, shopId) => reader.$queryRaw`
       SELECT
         "id", "shopifyGid", "name", "processedAt",
-        "test", "cancelledAt", "unitDiagnosticState"
+        "test", "cancelledAt", "unitDiagnosticState", "retailLocationGid"
       FROM "ShopifyOrderFact"
       WHERE "shopId" = ${shopId}
         AND "existenceState" = 'LIVE'
