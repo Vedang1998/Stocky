@@ -377,16 +377,20 @@ async function orderHistoryOrNull(
  * How current the figures are. Figures kept from an earlier request say when
  * they were worked out, so a merchant never takes them for this moment's.
  */
-function freshnessOf(
-  data: Pick<ReportData<unknown>, "dataAsOf">,
+export function freshnessOf(
+  data: Pick<ReportData<unknown>, "dataAsOf" | "noDataNote">,
   keptFrom: Date | null,
   timeZone: string,
 ): string {
-  if (keptFrom === null) return freshnessNote(data.dataAsOf, timeZone);
+  const note =
+    data.dataAsOf === null && data.noDataNote
+      ? data.noDataNote
+      : freshnessNote(data.dataAsOf, timeZone);
+  if (keptFrom === null) return note;
   const workedOut = `These figures were worked out at ${formatShopInstant(keptFrom, timeZone)} and are kept for ${KEEP_MINUTES} minutes, so paging and sorting a large report stay quick.`;
   return data.dataAsOf === "live"
     ? workedOut
-    : `${freshnessNote(data.dataAsOf, timeZone)} ${workedOut}`;
+    : `${note} ${workedOut}`;
 }
 
 function register<Row>(definition: ReportDefinition<Row>): RegisteredReport {
@@ -686,6 +690,10 @@ const REPORTS: readonly RegisteredReport[] = [
       "Units on hand at the end of each day, from the daily copies the app keeps. Days it did not capture are marked, not shown as zero.",
     group: "Stock",
     usesDateRange: true,
+    empty: {
+      text: "The table fills in from the first day the app saves your stock, after that day ends in your store's time zone.",
+      widenRange: false,
+    },
     options: [],
     load: async (context, request) => {
       const { startLocalDate: start, endLocalDate: end } = request.range;

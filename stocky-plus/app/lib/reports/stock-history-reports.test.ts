@@ -141,7 +141,7 @@ describe("buildStockHistoryReport", () => {
     expect(report.notices.map((n) => n.heading)).toEqual([
       "No stock history has been saved yet",
     ]);
-    expect(report.rows.every((row) => !row.captured)).toBe(true);
+    expect(report.rows).toEqual([]);
     expect(report.dataAsOf).toBeNull();
   });
 

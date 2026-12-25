@@ -346,6 +346,7 @@ function noticesFor(input: LowStockInput): ReportNotice[] {
         tone: "info",
         heading: "No replenishment worksheet yet",
         body: "Low stock comes from your latest replenishment worksheet. Generate one from Replenishment and this report will list what is low or out of stock.",
+        link: { label: "Open Replenishment", href: "/app/replenishment/live" },
       },
     ];
   }
@@ -459,6 +460,7 @@ export function buildLowStockReport(
     notices: noticesFor(input),
     // A snapshot: the worksheet's own time, not "as they are now".
     dataAsOf: input.lowStock.worksheet?.generatedAt ?? null,
+    noDataNote: "There is no replenishment worksheet yet.",
     methodNotes: [
       "Low stock is read from your latest replenishment worksheet, not worked out again here, so it always matches what you order from.",
       "A variant is low when available plus incoming stock is at or below its reorder point or below its minimum; the worksheet explains the calculation for each one.",

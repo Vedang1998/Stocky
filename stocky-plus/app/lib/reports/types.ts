@@ -50,6 +50,8 @@ export type ReportNotice = {
   tone: ReportNoticeTone;
   heading: string;
   body: string;
+  /** Where the merchant can fix what the notice is about. */
+  link?: { label: string; href: string };
 };
 
 export type SortDirection = "asc" | "desc";
@@ -107,6 +109,11 @@ export type ReportData<Row> = {
    * which are read as they are now.
    */
   dataAsOf: Date | "live" | null;
+  /**
+   * What to say about freshness while `dataAsOf` is null, for a report whose
+   * figures do not come from a sync, such as one read from a worksheet.
+   */
+  noDataNote?: string;
 };
 
 export type ReportGroup =

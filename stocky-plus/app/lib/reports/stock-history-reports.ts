@@ -77,10 +77,13 @@ export function buildStockHistoryReport(
   const snapshots = new Map(input.snapshots.map((s) => [s.localDate, s]));
   const totals = new Map(input.totals.map((t) => [t.localDate, t]));
 
-  const rows: StockHistoryDayRow[] = enumerateLocalDates(
-    input.start,
-    input.end,
-  ).map((localDate) => {
+  // Before the first saved day every row would read "Not captured", which
+  // says nothing the notice above does not.
+  const days =
+    input.firstCapturedDate === null
+      ? []
+      : enumerateLocalDates(input.start, input.end);
+  const rows: StockHistoryDayRow[] = days.map((localDate) => {
     const snapshot = snapshots.get(localDate);
     if (!snapshot) {
       return {
