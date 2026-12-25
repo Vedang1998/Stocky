@@ -3,6 +3,7 @@ import type { HeadersFunction, LoaderFunctionArgs } from "react-router";
 import { Form, useLoaderData, useNavigation, useSubmit } from "react-router";
 import { boundary } from "@shopify/shopify-app-react-router/server";
 import { numericIdFromGid } from "../lib/shopify-gid";
+import { buildSyncStatusView, catalogSyncFinished } from "../lib/sync-status";
 import { formatAge, formatQuantity } from "../lib/stock-format";
 import { submitOnEnter } from "../lib/submit-on-enter";
 import { useDeviceCamera } from "../lib/use-device-camera";
@@ -12,16 +13,30 @@ import {
   type InventoryLookup,
 } from "../services/inventory-lookup.server";
 import type { VariantStock } from "../services/stock-lookup.server";
+import { readCatalogSyncStatus } from "../sync/sync-status.server";
 import { requireAdminTenant } from "../tenant/require-admin-tenant.server";
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
-  const { db } = await requireAdminTenant({ request });
+  const { db, tenant } = await requireAdminTenant({ request });
   const params = new URL(request.url).searchParams;
   const query = params.get("q");
   const variantGid = params.get("variant");
   const lookup = await lookupInventory(db, { query, variantGid });
+  // Only asked when the page would say that the catalog is missing.
+  const noProducts =
+    (lookup.kind === "idle" || lookup.kind === "not_found") &&
+    !lookup.catalogSynced &&
+    catalogSyncFinished(
+      buildSyncStatusView(
+        (await readCatalogSyncStatus(tenant)).map((domain) => ({
+          ...domain,
+          lastSucceededAt: domain.lastSucceededAt?.toISOString() ?? null,
+        })),
+      ),
+    );
   return {
     lookup,
+    noProducts,
     // Set when the product was picked from a list of matches for this query.
     matchesQuery: variantGid !== null ? (query?.trim() ?? "") : "",
     now: Date.now(),
@@ -219,7 +234,16 @@ function Stock({
   );
 }
 
-function CatalogNotSynced() {
+function CatalogNotSynced({ noProducts }: { noProducts: boolean }) {
+  if (noProducts) {
+    return (
+      <s-banner tone="info" heading="Your store has no products yet">
+        <s-paragraph>
+          Add products in Shopify, and they appear here by themselves.
+        </s-paragraph>
+      </s-banner>
+    );
+  }
   return (
     <s-banner tone="warning" heading="Your catalog has not synced yet">
       <s-paragraph>
@@ -234,10 +258,12 @@ function Result({
   lookup,
   matchesQuery,
   now,
+  noProducts,
 }: {
   lookup: InventoryLookup;
   matchesQuery: string;
   now: number;
+  noProducts: boolean;
 }) {
   switch (lookup.kind) {
     case "idle":
@@ -249,7 +275,7 @@ function Result({
           </s-paragraph>
         </s-section>
       ) : (
-        <CatalogNotSynced />
+        <CatalogNotSynced noProducts={noProducts} />
       );
     case "too_long":
       return (
@@ -268,7 +294,7 @@ function Result({
           </s-paragraph>
         </s-banner>
       ) : (
-        <CatalogNotSynced />
+        <CatalogNotSynced noProducts={noProducts} />
       );
     case "variant_missing":
       return (
@@ -287,7 +313,7 @@ function Result({
 }
 
 export default function Inventory() {
-  const { lookup, matchesQuery, now } = useLoaderData<typeof loader>();
+  const { lookup, matchesQuery, now, noProducts } = useLoaderData<typeof loader>();
   const navigation = useNavigation();
   const submit = useSubmit();
   const fieldRef = useRef<ComponentRef<"s-search-field">>(null);
@@ -360,7 +386,12 @@ export default function Inventory() {
         </Form>
       </s-section>
 
-      <Result lookup={lookup} matchesQuery={matchesQuery} now={now} />
+      <Result
+        lookup={lookup}
+        matchesQuery={matchesQuery}
+        now={now}
+        noProducts={noProducts}
+      />
     </s-page>
   );
 }

@@ -56,6 +56,7 @@ import {
   queryForShop,
   setupPr6DDatabase,
   standardStore,
+  type BulkMock,
   type ListedOrder,
 } from "./pr6-d-pg-harness";
 import {
@@ -67,7 +68,7 @@ const adminState = vi.hoisted(() => ({
   stores: {} as Record<string, OrderStore>,
   listed: [] as ListedOrder[],
   down: false,
-  bulk: undefined as { pollStatus: string; objectCount: string } | undefined,
+  bulk: undefined as BulkMock | undefined,
   nullOrderGids: new Set<string>(),
   blockedOrderReads: new Map<string, Promise<void>>(),
   orderReadWaiting: new Set<string>(),
@@ -1445,16 +1446,17 @@ describe("PR6-D real processWebhookJob frozen topics", () => {
         payloadDigest: job.payloadDigest,
         ...ids,
       });
-      const failure = await processCronJob({
+      let failure: string | null = null;
+      const result = await processCronJob({
         id: dispatch.queueJobId,
         name: job.jobType,
         data: { tenant, ...ids },
-      } as unknown as Job).then(
-        () => null,
-        (error: Error) => error.message,
-      );
+      } as unknown as Job).catch((error: Error) => {
+        failure = error.message;
+      });
       return {
-        failure,
+        failure: failure as string | null,
+        result,
         job: await prisma.durableJob.findUniqueOrThrow({ where: { id: jobId } }),
         attempt: await prisma.jobAttempt.findFirstOrThrow({
           where: { durableJobId: jobId },
@@ -1527,18 +1529,88 @@ describe("PR6-D real processWebhookJob frozen topics", () => {
       });
     });
 
-    it("does not use up the first import's attempts while Shopify writes the export", async () => {
-      const created = await createDurableJob({
+    function createImportJob(key: string) {
+      return createDurableJob({
         shopId: shopAId,
         jobType: "order-facts-sync",
         source: "order_facts_sync",
         queueName: "stocky-cron",
         payloadSchemaVersion: "order-facts-sync-v1",
         sanitizedPayload: { shopId: shopAId },
-        idempotencyKey: "d-w-long-export",
-        correlationId: "d-w-long-export",
+        idempotencyKey: key,
+        correlationId: key,
         maxAttempts: 125,
       });
+    }
+
+    it("stops the first import at once when Shopify refuses the export", async () => {
+      const created = await createImportJob("d-w-refused");
+      adminState.bulk = {
+        userErrors: [{ message: "Access denied for bulkOperationRunQuery field." }],
+      };
+      const { failure, job } = await runImportPass(created.id, {
+        attemptCount: 0,
+        maxAttempts: 125,
+      });
+      expect(failure).toContain("Access denied");
+      expect(job).toMatchObject({
+        state: "DEAD_LETTERED",
+        failureCode: "export_access_denied",
+      });
+    });
+
+    describe("an order export that ends without a file", () => {
+      const asked = (correlationId: string) =>
+        prisma.syncRun.findMany({
+          where: { shopId: shopAId, correlationId },
+          orderBy: { createdAt: "asc" },
+          select: { status: true, bulkOperationGid: true },
+        });
+      const nextExport = (id: number, bulk: BulkMock) => {
+        adminState.bulk = { id: `gid://shopify/BulkOperation/${id}`, ...bulk };
+      };
+
+      it("is asked for again, and the import finishes with the new one", async () => {
+        const created = await createImportJob("d-w-expired");
+        nextExport(1, { pollStatus: "EXPIRED" });
+        const first = await runImportPass(created.id, {
+          attemptCount: 0,
+          maxAttempts: 125,
+        });
+        expect(first.result).toEqual({ failed: "order_export_ended: EXPIRED" });
+        expect(first.job.state).toBe("RETRY_WAIT");
+        expect(first.attempt.backoffMs).toBe(60_000);
+
+        nextExport(2, { url: null, objectCount: "0", rootObjectCount: "0" });
+        const second = await runImportPass(created.id, {
+          attemptCount: 1,
+          maxAttempts: 125,
+        });
+        expect(second.job.state).toBe("SUCCEEDED");
+        expect(await asked("d-w-expired")).toEqual([
+          { status: "FAILED", bulkOperationGid: "gid://shopify/BulkOperation/1" },
+          { status: "SUCCEEDED", bulkOperationGid: "gid://shopify/BulkOperation/2" },
+        ]);
+      });
+
+      it("is asked for three times at most", async () => {
+        const created = await createImportJob("d-w-failed");
+        const states: string[] = [];
+        for (let pass = 0; pass < 3; pass++) {
+          nextExport(pass + 1, { pollStatus: "FAILED" });
+          const { job } = await runImportPass(created.id, {
+            attemptCount: pass,
+            maxAttempts: 125,
+          });
+          states.push(job.state);
+        }
+        expect(states).toEqual(["RETRY_WAIT", "RETRY_WAIT", "DEAD_LETTERED"]);
+        expect(await asked("d-w-failed")).toHaveLength(3);
+      });
+    });
+
+    it("does not use up the first import's attempts while Shopify writes the export", async () => {
+      const created = await createImportJob("d-w-long-export");
       adminState.bulk = { pollStatus: "RUNNING", objectCount: "1000" };
       const waiting = await runImportPass(created.id, { attemptCount: 124, maxAttempts: 125 });
       expect(waiting.failure).toBeNull();

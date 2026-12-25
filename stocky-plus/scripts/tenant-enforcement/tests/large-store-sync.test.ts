@@ -83,6 +83,7 @@ class FakeShopify implements CatalogAdminReadClient {
   readonly reads: Array<{ domain: Domain; from: number }> = [];
   readonly faults: Fault[] = [];
   exportStatus = "COMPLETED";
+  exportError: string | null = null;
   writtenObjects: string | null = null;
   exports = 0;
   readonly files: Record<Domain, { text: string; lines: number; roots: number }>;
@@ -187,12 +188,16 @@ class FakeShopify implements CatalogAdminReadClient {
         bulkOperation: {
           id,
           status: this.exportStatus,
-          errorCode: null,
+          errorCode: this.exportError,
           objectCount: done
             ? String(this.files[domain].lines)
             : this.writtenObjects,
           rootObjectCount: done ? String(this.files[domain].roots) : "0",
-          url: done ? `${FILE_HOST}/${domain}` : null,
+          // Shopify writes no file for an export that found nothing.
+          url:
+            done && this.files[domain].lines > 0
+              ? `${FILE_HOST}/${domain}`
+              : null,
           partialDataUrl: null,
           createdAt: AT,
           completedAt: done ? AT : null,
@@ -324,6 +329,31 @@ describe("catalog sync of a store of any size", () => {
       },
     });
   }
+
+  it("finishes for a store without products, and reads the first ones later", async () => {
+    const empty = connect({
+      products: 0,
+      variantsPerProduct: 0,
+      locations: 1,
+    });
+
+    const reasons = await attemptsUntilDone(empty);
+
+    expect(reasons.every((reason) => reason.startsWith("CONTINUE:"))).toBe(true);
+    expect(empty.exports).toBe(2);
+    expect(empty.reads).toEqual([]);
+    expect(await latestRun("catalog")).toMatchObject({
+      status: "SUCCEEDED",
+      examinedCount: 0,
+    });
+    expect((await latestRun("inventory_levels")).status).toBe("SUCCEEDED");
+
+    await prisma.syncRun.deleteMany({ where: { shopId: shopAId } });
+    await attemptsUntilDone(
+      connect({ products: 2, variantsPerProduct: 1, locations: 1 }),
+    );
+    expect(await healthyLevels()).toBe(2);
+  });
 
   it("finishes in as many attempts as it takes, applying every line once", async () => {
     const shopify = connect({
@@ -477,6 +507,27 @@ describe("catalog sync of a store of any size", () => {
     }
   });
 
+  it("tells an export Shopify refuses from one that failed on the way", async () => {
+    const shopify = connect({
+      products: 1,
+      variantsPerProduct: 1,
+      locations: 1,
+    });
+    shopify.exportStatus = "FAILED";
+    shopify.exportError = "INTERNAL_SERVER_ERROR";
+    await attempt(shopify);
+    expect(await attempt(shopify)).toEqual({
+      status: "PARTIAL_FAILURE",
+      reason: "bulk_not_complete: FAILED INTERNAL_SERVER_ERROR",
+    });
+
+    shopify.exportError = "ACCESS_DENIED";
+    await attempt(shopify);
+    await expect(attempt(shopify)).rejects.toMatchObject({
+      code: "export_access_denied",
+    });
+  });
+
   describe("an export Shopify is still writing", () => {
     async function waiting() {
       const shopify = connect({
@@ -525,7 +576,7 @@ describe("catalog sync of a store of any size", () => {
         if (result.status !== "CONTINUE") {
           expect(result).toEqual({
             status: "PARTIAL_FAILURE",
-            reason: "bulk_not_complete",
+            reason: "bulk_not_complete: RUNNING",
           });
           break;
         }

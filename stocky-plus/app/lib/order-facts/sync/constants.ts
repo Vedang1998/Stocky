@@ -5,6 +5,11 @@
  */
 
 export const ORDER_FACTS_SYNC_JOB_TYPE = "order-facts-sync" as const;
+
+/** How many exports one import asks for when Shopify ends them without a file. */
+export const ORDER_FACTS_MAX_EXPORTS = 3;
+/** How long it waits before it asks for the next one. */
+export const ORDER_FACTS_NEXT_EXPORT_MS = 60_000;
 export const ORDER_FACTS_RECONCILE_JOB_TYPE = "order-facts-reconcile" as const;
 /** Fills in the orders older than the import at install reads. */
 export const ORDER_FACTS_HISTORY_JOB_TYPE = "order-facts-history" as const;
