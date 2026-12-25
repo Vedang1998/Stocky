@@ -5,8 +5,8 @@
 **Branch:** `phase-1/sync-control-plane`
 **Generator:** `scripts/sync-control-plane/inventory.ts` (deterministic)
 **Inventory version:** `phase1-pr4-sync-inventory-v3-d048-pr6d`
-**Content digest:** `9f0f4ef0f773049c7bff6270f273f5f0231e1ad2ddd082142abc4751877b4efd`
-**Surfaces:** 64
+**Content digest:** `ada947f330780e03cfc3df8a69192ac9a433a0fc12ead8ff695035895e76531f`
+**Surfaces:** 69
 
 > This file is mechanically generated. Do not edit by hand.
 > Regenerate with `npm run sync:inventory`.
@@ -16,15 +16,15 @@
 
 | Kind | Count |
 |---|---|
-| control_plane_table | 13 |
+| control_plane_table | 15 |
 | dispatcher | 2 |
 | merchant_table | 1 |
-| producer | 8 |
+| producer | 9 |
 | queue | 2 |
 | replay_path | 1 |
 | sanitizer | 9 |
 | webhook_route | 12 |
-| worker | 16 |
+| worker | 18 |
 
 ## Surface inventory
 
@@ -49,6 +49,7 @@
 | worker | `worker:catalog-facts-capacity` | `app/jobs/workers/catalog-facts/capacity.ts` | `assertCanonicalWriterCapacityAtStartup` | F-CLAUDE-PR5F3EC-01 D*max(B, Σ worker concurrency) fail-closed envelope |
 | worker | `worker:order-facts-sync-jobs` | `app/jobs/workers/order-facts/sync-jobs.ts` | `runOrderFactsSyncJob` | Durable order-facts-sync, order-facts-reconcile and order-facts-history job steps |
 | worker | `worker:order-facts-history-state` | `app/lib/order-facts/sync/history-state.ts` | `readOrderHistoryState` | Reads one shop's install time, history cursor and first import, each by shopId |
+| worker | `worker:order-facts-skipped-orders` | `app/lib/order-facts/sync/skipped-orders.ts` | `readSkippedOrders` | Reads and updates one shop's open order_facts_history_orders_skipped issues, each by shopId |
 | worker | `worker:order-facts-control-plane` | `app/lib/order-facts/sync/control-plane.ts` | `recordOrderFactsDataIssue` | Authorized DataIssue / SyncCursor / SyncHealth for order facts |
 | worker | `worker:catalog-facts-projection` | `app/jobs/workers/catalog-facts/projection.ts` | `projectAppliedCanonicalFacts` | Post-commit compatibility projection; live processingEnabled read |
 | worker | `worker:catalog-facts-diagnostic-reconciler` | `app/jobs/workers/catalog-facts/diagnostic-reconciler.ts` | `reconcileCatalogDiagnostics` | Catalog health evidence and diagnostic DataIssue reconcile |
@@ -80,7 +81,11 @@
 | worker | `worker:privacy-maintenance` | `app/privacy/maintenance.server.ts` | `runPrivacyMaintenance` | Worker loop: retention sweep, due shop/redact requests, overdue report |
 | worker | `worker:privacy-erasure` | `app/privacy/erasure.server.ts` | `processShopRedactRequest` | Leases a shop/redact request and erases the shop in bounded batches |
 | worker | `worker:privacy-retention` | `app/privacy/retention.server.ts` | `openRetentionErasureRequests` | Opens erasure requests for shops uninstalled past the retention window |
+| producer | `producer:save-offer` | `app/billing/save-offer.server.ts` | `acceptSaveOffer` | Billing page: reads and records the authenticated shop's save offer (control plane only) |
+| worker | `worker:save-offer-credits` | `app/billing/save-offer-credits.server.ts` | `runSaveOfferPass` | Leases running save offers and sends their app credits (FEATURE_SAVE_OFFER) |
 | control_plane_table | `table:PrivacyRequest` | `prisma/schema.prisma` | `PrivacyRequest` | platform_control_plane |
+| control_plane_table | `table:SaveOffer` | `prisma/schema.prisma` | `SaveOffer` | platform_control_plane |
+| control_plane_table | `table:SaveOfferCredit` | `prisma/schema.prisma` | `SaveOfferCredit` | platform_control_plane |
 | control_plane_table | `table:WebhookDelivery` | `prisma/schema.prisma` | `WebhookDelivery` | platform_control_plane |
 | control_plane_table | `table:DurableJob` | `prisma/schema.prisma` | `DurableJob` | platform_control_plane |
 | control_plane_table | `table:JobAttempt` | `prisma/schema.prisma` | `JobAttempt` | platform_control_plane |

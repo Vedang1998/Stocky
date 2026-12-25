@@ -28,7 +28,7 @@ Order facts for the orders named in a `customers/redact` request are kept. They 
 - The shop's jobs in the Redis queues, including finished ones.
 - The `Shop` row.
 
-What stays: the `PrivacyRequest` row itself, as evidence that the request was carried out. It holds the shop domain, Shopify's shop id, timestamps and the number of rows deleted.
+What stays: the `PrivacyRequest` row itself, as evidence that the request was carried out. It holds the shop domain, Shopify's shop id, timestamps and the number of rows deleted. If the store took a save offer, its `SaveOffer` row stays too, reduced to the shop domain, which offer it was and the dates, so that a reinstall is not offered the same again (`docs/SAVE_OFFER.md`; counsel to confirm).
 
 Not covered:
 

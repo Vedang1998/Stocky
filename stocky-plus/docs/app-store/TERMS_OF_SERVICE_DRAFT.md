@@ -29,7 +29,7 @@
 | 4 | Support hours and response time, if any are promised. Do not promise uptime: ProPo has no uptime monitoring or status page today. | `OWNER TO FILL` |
 | 5 | Minimum age or business-use wording. | Counsel |
 | 6 | How changes to the terms are announced (email or in-app notice). ProPo stores no merchant email address today, so "we will email you" needs a source for the address. | `OWNER TO FILL` |
-| 7 | Stocky import (#251, on `main`): line added to section 4. When #264 and #260 merge, add purchase order history and average cost to it. | App Store lane |
+| 7 | Stocky import (#251, #264 and #260, on `main`): section 4 names the suppliers, supplier products, planning levels, purchase orders and average costs it copies. | App Store lane |
 | 8 | Migration help (section 7): files sent for assisted migration may be processed with outside AI tools named in the privacy policy. **Counsel question:** is the consent wording in section 7 enough, and do the tools need a data processing agreement? See privacy checklist item 7. | Counsel |
 | 9 | Today the replenishment worksheets, planning levels and the worksheet CSV refuse a store with no active plan (`requireCapability(…, "core.replenishment")`), so sections 3 and 4 promise more than the app does. Decided 2026-12-21 (coordinator): keep "can still view and export"; the replenishment lane is changing the app to match. Do not publish sections 3 and 4 until that change merges. | Replenishment lane (code), App Store lane (remove this row) |
 | 10 | Worldwide launch (owner decision 2026-12-23). **Counsel question:** do these terms work for merchants in every country, or do some need their own wording (mandatory local law, liability limits that cannot apply, renewal and cancellation rules, sole traders treated as consumers, other languages)? Should any country be left out? | Counsel |
@@ -75,7 +75,7 @@ ProPo shows a notice on the affected pages and links to the Billing page.
 
 - **You own your data.** This means your store's products, stock, orders, suppliers, purchase orders and the other records you create in ProPo. You give us permission to process it only to provide ProPo to you, as the privacy policy describes.
 - **Export.** ProPo's reports and replenishment worksheets can be downloaded as CSV files, and purchase orders as PDF files, while ProPo is installed (`DO NOT PUBLISH` until open item 9 is closed).
-- **Import from Stocky.** If you upload a Stocky data export, ProPo copies its suppliers, supplier products and planning levels into your ProPo records. It writes nothing to Shopify.
+- **Import from Stocky.** If you upload a Stocky data export, ProPo copies its suppliers, supplier products, planning levels, purchase orders and average costs into your ProPo records. It writes nothing to Shopify.
 - **Deletion.** When you uninstall ProPo, we stop processing your store and delete your store's data as section 6 of the privacy policy describes. Deleted data cannot be recovered, so export anything you want to keep before you uninstall.
 - **Supplier contacts.** If you enter details of people at your suppliers, you confirm that you may share those details with us for this purpose.
 

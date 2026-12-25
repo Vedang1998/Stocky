@@ -5,6 +5,7 @@ import {
 } from "../queue.server";
 import { scheduleOrderHistoryImports } from "../../lib/order-facts/sync/history-schedule.server";
 import { readOrderHistoryState } from "../../lib/order-facts/sync/history-state";
+import { hasSkippedOrders } from "../../lib/order-facts/sync/skipped-orders";
 import {
   runNightlyOrderFactsReconcile,
   type NightlyReconcileSummary,
@@ -40,6 +41,7 @@ export const runNightlyOrderReconcilePass =
     const imports = await scheduleOrderHistoryImports({
       planShops: planPerShopSchedulerJobs,
       readState: readOrderHistoryState,
+      hasSkippedOrders,
       importSettled: orderFactsImportSettled,
       enqueue: enqueueOrderFactsHistory,
     });
