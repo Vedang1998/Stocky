@@ -94,7 +94,12 @@ export default function PurchaseOrderDetail() {
   const actions = pageActions(order);
 
   return (
-    <s-page heading={`Purchase order ${order.poNumber}`} inlineSize="large">
+    // One order opened from another starts with nothing typed or searched on the first.
+    <s-page
+      key={order.id}
+      heading={`Purchase order ${order.poNumber}`}
+      inlineSize="large"
+    >
       <s-link slot="breadcrumb-actions" href="/app/purchase-orders">
         Purchase orders
       </s-link>
