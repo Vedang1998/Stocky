@@ -360,7 +360,7 @@ function noticesFor(input: LowStockInput): ReportNotice[] {
     notices.push({
       tone: "warning",
       heading: "Counted at one location",
-      body: `That worksheet counted stock at ${worksheet.locationName ?? "a single location"} only.`,
+      body: `That worksheet counted stock at ${worksheet.locationName ?? "a single location"} only, but the sales of the whole store. If other locations sell too, units per day are too high for this one and days of stock too low.`,
     });
   }
   const selection = worksheet.selection;

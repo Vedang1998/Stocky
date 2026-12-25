@@ -394,6 +394,7 @@ export async function generateWorksheet(
 
   const context: LineContext = {
     params: settings.params,
+    oneLocation: settings.scopeKey !== SHOP_SCOPE,
     salesWindow,
     coverage,
     asOf,

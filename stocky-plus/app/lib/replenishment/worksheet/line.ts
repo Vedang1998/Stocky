@@ -46,6 +46,8 @@ export type LineContext = {
    * method's own window; for a stock-level method it is the shop's default
    * recent period, used only for the sales rate and days of stock.
    */
+  /** The stock is one location's, while the sales are always the whole store's. */
+  oneLocation?: boolean;
   salesWindow: SampleWindow;
   coverage: HistoryCoverage;
   asOf: LocalDate;
@@ -234,6 +236,7 @@ export function buildWorksheetLine(
       incoming,
       incomingSource: context.incomingSource,
       netUnitsInWindow: netUnits,
+      oneLocation: context.oneLocation,
       coverage,
       minimumQuantity: rule?.minimumQuantity ?? null,
       shelfLimitQuantity: rule?.shelfLimitQuantity ?? null,

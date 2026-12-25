@@ -18,7 +18,11 @@ import { ChangesLockedContext } from "../components/replenishment/changes-locked
 import { ColumnsModal } from "../components/replenishment/ColumnsModal";
 import { LevelsBulkModal } from "../components/replenishment/LevelsBulkModal";
 import { WorksheetTable } from "../components/replenishment/WorksheetTable";
-import { SalesCounted, WorksheetNotices } from "../components/replenishment/WorksheetNotices";
+import {
+  SalesCounted,
+  WholeStoreSalesWarning,
+  WorksheetNotices,
+} from "../components/replenishment/WorksheetNotices";
 import {
   NoMatchingRows,
   WorksheetFilters,
@@ -123,6 +127,7 @@ function WorksheetPage() {
       )}
 
       <WorksheetNotices readable={worksheet.readable} summary={summary} />
+      {worksheet.wholeStoreSales && <WholeStoreSalesWarning location={worksheet.scope} />}
 
       <s-section heading={`Generated ${worksheet.generatedAt}`}>
         <s-stack direction="block" gap="base">
@@ -138,7 +143,7 @@ function WorksheetPage() {
                 .filter(Boolean)
                 .join(" · ")}
             </s-text>
-            <SalesCounted summary={summary} />
+            <SalesCounted summary={summary} oneLocation={worksheet.oneOfSeveralLocations} />
           </s-stack>
           <s-grid gridTemplateColumns="repeat(auto-fit, minmax(130px, 1fr))" gap="base">
             <Metric label="Variants" value={quantity(totals.variants)} />
