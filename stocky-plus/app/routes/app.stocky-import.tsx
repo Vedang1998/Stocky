@@ -71,7 +71,10 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   // The page asks again and again while an import runs: only what it needs then.
   if (run && !run.outcome) return { ...access, run, last: null, timeZone: null };
   const last = await readLastImport(db);
-  const timeZone = last ? (await readShopProfile(admin)).ianaTimezone : null;
+  // The time zone only words a date: without Shopify's answer, a running import
+  // keeps its page.
+  const profile = last ? await readShopProfile(admin).catch(() => null) : null;
+  const timeZone = profile?.ianaTimezone ?? null;
   return { ...access, run, last, timeZone };
 };
 
@@ -183,7 +186,7 @@ async function takeTurn(
   return outcome;
 }
 
-const PROXY_GAVE_UP: ReadonlySet<number> = new Set([502, 504, 520, 521, 522, 523, 524]);
+const PROXY_GAVE_UP: ReadonlySet<number> = new Set([502, 503, 504, 520, 521, 522, 523, 524]);
 
 /**
  * What fetch() throws when no answer arrives, in every browser, or the error
@@ -263,7 +266,8 @@ async function readAndImport(
   if (file.size > MAX_STOCKY_EXPORT_BYTES) return { ok: false, message: TOO_LARGE };
   try {
     const data = readStockyExport(Buffer.from(await file.arrayBuffer()));
-    const { currencyCode: shopCurrency } = await readShopProfile(context.admin);
+    const profile = await readShopProfile(context.admin).catch(() => null);
+    const shopCurrency = profile?.currencyCode;
     // Costs of suppliers in the store's currency need to know which it is.
     if (!shopCurrency) return { ok: false, message: SHOP_CURRENCY_UNKNOWN, retry: true };
     const unknownProducts =
@@ -507,7 +511,11 @@ function withPart(total: Success, part: Success): Success {
       },
       purchaseOrders: {
         ...before.purchaseOrders,
-        added: before.purchaseOrders.added + added.purchaseOrders.added,
+        // Counts the orders of a turn whose answer was lost on the way as well.
+        added:
+          added.purchaseOrders.alreadyImported +
+          added.purchaseOrders.added -
+          before.purchaseOrders.alreadyImported,
         open: before.purchaseOrders.open + added.purchaseOrders.open,
         withoutRate: before.purchaseOrders.withoutRate + added.purchaseOrders.withoutRate,
         relocated: before.purchaseOrders.relocated + added.purchaseOrders.relocated,
@@ -540,7 +548,8 @@ function afterAnswer(run: Run, answer: ActionResult): Run {
     return {
       ...next,
       phase: again ? "waiting" : "ended",
-      failure: answer,
+      // Refused after a turn that stopped partway: what that turn added is in.
+      failure: run.failure?.stopped ? { ...answer, stopped: true } : answer,
       retries: run.retries + 1,
     };
   }
