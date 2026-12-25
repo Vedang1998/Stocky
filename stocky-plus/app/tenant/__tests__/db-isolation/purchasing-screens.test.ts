@@ -2839,7 +2839,7 @@ describe("purchase-order pages", () => {
       );
       expect(rows[1]).toMatch(
         new RegExp(
-          `^PO-1001,Widget - Blue,${BLUE},W-BLUE,,0123456789012,10,0,0,10,USD,2\\.5000,0,0,25\\.00,0\\.00,2\\.5000,`,
+          `^PO-1001,Widget - Blue,${BLUE},W-BLUE,,0123456789012,10,0,0,10,0,USD,2\\.5000,0,0,25\\.00,0\\.00,2\\.5000,`,
         ),
       );
 
