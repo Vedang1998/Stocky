@@ -13,8 +13,8 @@ import type { TenantDb } from "../../tenant/tenant-db.server";
 import type { AdminGraphQLClient } from "../shopify-gql.server";
 import type { PurchasingActor } from "./actor.server";
 import {
+  costReader,
   matchVariants,
-  parseUnitCost,
   parseWholeNumber,
   problemMessage,
   PRODUCT_COLUMN_NAMES,
@@ -86,7 +86,11 @@ const YES = new Set(["yes", "y", "true", "1"]);
 const NO = new Set(["no", "n", "false", "0"]);
 
 /** The row's terms, or the first problem with them. */
-function readTerms(line: number, cell: (column: TermColumn) => string | null): Terms | string {
+function readTerms(
+  line: number,
+  cell: (column: TermColumn) => string | null,
+  readCost: ReturnType<typeof costReader>,
+): Terms | string {
   const terms: Terms = {};
   const vendorSku = cell("vendorSku");
   if (vendorSku !== null) {
@@ -95,10 +99,8 @@ function readTerms(line: number, cell: (column: TermColumn) => string | null): T
   }
   const cost = cell("supplierCost");
   if (cost !== null) {
-    const value = parseUnitCost(cost, MAX_UNIT_COST);
-    if (value === null) {
-      return `Row ${line}: the cost must be a number from 0 to ${MAX_UNIT_COST.toLocaleString("en-US")}, such as 12.50, with at most 4 decimals.`;
-    }
+    const value = readCost(line, cost);
+    if (typeof value === "string") return value;
     terms.supplierCost = value;
   }
   for (const [column, label] of [
@@ -136,9 +138,17 @@ function readTerms(line: number, cell: (column: TermColumn) => string | null): T
   return terms;
 }
 
-function parseRows(records: string[][]): { rows: CatalogRow[]; problems: string[] } {
+function parseRows(csv: string): { rows: CatalogRow[]; problems: string[] } {
+  const records = readCsvRecords(csv);
+  const readCost = costReader(
+    csv,
+    records,
+    COLUMN_NAMES.supplierCost,
+    MAX_UNIT_COST,
+    `the cost must be a number from 0 to ${MAX_UNIT_COST.toLocaleString("en-US")}, such as 12.50, with at most 4 decimals.`,
+  );
   return readProductRows(records, COLUMN_NAMES, (line, cell) => {
-    const terms = readTerms(line, cell);
+    const terms = readTerms(line, cell, readCost);
     return typeof terms === "string" ? terms : { terms };
   });
 }
@@ -182,7 +192,7 @@ export async function importSupplierCatalog(
   csv: string,
   options: { admin?: AdminGraphQLClient } = {},
 ): Promise<SupplierCatalogImportResult> {
-  const { rows, problems } = parseRows(readCsvRecords(csv));
+  const { rows, problems } = parseRows(csv);
   if (problems.length > 0) throw invalidInput(problemMessage(problems));
   if (rows.length === 0) throw invalidInput("The file has no rows to import.");
   if (rows.length > MAX_CATALOG_ROWS) {
