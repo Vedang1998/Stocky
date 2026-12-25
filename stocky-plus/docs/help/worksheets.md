@@ -42,6 +42,16 @@ Units per day and days of stock use the same sales. ABC classes, Smart Forecast 
 
 You can choose a sales period of up to two years. ProPo imports the last 60 days of orders first when you install it, then older ones up to two years back, so a longer period fills up over the first hours or days. A worksheet you already generated keeps its numbers; generate a new one to use the longer history. When part of the period has no history, the suggestion carries a warning.
 
+## When the average does not fit
+
+Units per day is a plain average: every day of the sales period counts. ProPo does not correct it, so look at these products yourself:
+
+- **Sold out for part of the period.** Days without stock count as days without sales, so the suggestion is too low. Choose a period in which it was in stock.
+- **New.** The days before it went on sale count too. Choose a shorter period, for example the days since its first sale.
+- **One very large order.** It counts in full, so the suggestion is too high if it will not come again. Choose a period without it.
+
+Click **View** on the row and use **Try another method or period** to change one product only, or type your own number under **Order**.
+
 ## Reading a worksheet
 
 - Each row shows **Suggested** and **Order**. **Order** starts at the suggestion; change it to what you actually want to order.

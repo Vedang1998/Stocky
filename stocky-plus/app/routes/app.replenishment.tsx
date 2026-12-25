@@ -26,6 +26,7 @@ import {
   INCOMING_SOURCES,
   INCOMING_SOURCE_HELP,
   INCOMING_SOURCE_LABELS,
+  EVERY_DAY_COUNTS_HELP,
   SALES_FROM,
   SALES_FROM_HELP,
   SALES_FROM_LABELS,
@@ -447,6 +448,7 @@ export default function Replenishment() {
             Every suggested quantity can be opened to see the numbers behind it, and you can
             replace any of them with your own before creating purchase orders.
           </s-paragraph>
+          <s-paragraph>{EVERY_DAY_COUNTS_HELP}</s-paragraph>
           <s-paragraph>
             Levels set for many products at once from a worksheet are kept in the{" "}
             <s-link href="/app/replenishment/level-history">level history</s-link>, with the levels
