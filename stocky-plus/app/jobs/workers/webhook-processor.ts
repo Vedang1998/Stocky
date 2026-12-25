@@ -33,7 +33,9 @@ import {
 import { SyncControlPlaneError } from "../../sync/errors";
 import type { TenantDb } from "../../tenant/tenant-db.server";
 import { TenantAuthorityError } from "../../tenant/errors";
+import { ExportUnavailableError } from "../../lib/catalog-facts/ingest/export-unavailable";
 import { keepAttemptLease } from "./attempt-lease";
+import type { FailedPass } from "./job-log";
 import { requestCatalogDiagnostics } from "./catalog-facts/diagnostic-requests";
 import {
   CATALOG_REFETCH_LEASE_MS,
@@ -381,6 +383,16 @@ function orderFactsRetryPlan(retry: {
   };
 }
 
+/** A wait for another job, or for the second confirmation, is not a failure. */
+function failedUnlessWaiting(retry: {
+  reason: string;
+  classification: OrderFactsRetryClassification;
+}): FailedPass | undefined {
+  return retry.classification === "incomplete"
+    ? { failed: retry.reason }
+    : undefined;
+}
+
 async function applyOrderFactsWebhookIfOwned(input: {
   topic: string;
   ctx: TenantJobContext | { tenant: { shopId: string; myshopifyDomain: string }; db: TenantDb };
@@ -485,7 +497,7 @@ async function applyOrderFactsWebhookIfOwned(input: {
 export async function processWebhookJob(
   job: Job<WebhookJobData>,
   token?: string,
-) {
+): Promise<FailedPass | void> {
   const { topic, payload, payloadShop, tenant: envelope } = job.data;
   const workerId = `webhook-worker:${process.pid}:${randomUUID().slice(0, 8)}`;
 
@@ -699,7 +711,7 @@ export async function processWebhookJob(
             workerId,
             ...orderFactsRetryPlan(orderFacts.retry),
           });
-          return;
+          return failedUnlessWaiting(orderFacts.retry);
         }
         if (orderFacts.fail) {
           await completeAttemptFail({
@@ -709,7 +721,7 @@ export async function processWebhookJob(
             errorCode: orderFacts.fail.code,
             failureSummary: orderFacts.fail.reason,
           });
-          return;
+          return { failed: orderFacts.fail.reason };
         }
         await completeAttemptSuccess({
           durableJobId: durable.id,
@@ -755,7 +767,7 @@ export async function processWebhookJob(
       ) {
         // NEW-PR4-SC01: never finalize SUCCEEDED from the error code alone.
         // Merchant tx has rolled back; verify receipt in a new tenant transaction.
-        await finalizeApplicationAfterRollback({
+        const ended = await finalizeApplicationAfterRollback({
           db: ctx.db,
           applicationKey,
           expectedPayloadDigest: expectedApplicationDigest,
@@ -764,7 +776,9 @@ export async function processWebhookJob(
           attemptId: attempt.id,
           workerId,
         });
-        return;
+        return ended.outcome === "dead_lettered"
+          ? { failed: ended.errorCode }
+          : undefined;
       }
 
       const message = err instanceof Error ? err.message : String(err);
@@ -910,7 +924,7 @@ export async function processWebhookJob(
             workerId,
             ...orderFactsRetryPlan(orderFacts.retry),
           });
-          return;
+          return failedUnlessWaiting(orderFacts.retry);
         }
         if (orderFacts.fail) {
           await completeAttemptFail({
@@ -920,7 +934,7 @@ export async function processWebhookJob(
             errorCode: orderFacts.fail.code,
             failureSummary: orderFacts.fail.reason,
           });
-          return;
+          return { failed: orderFacts.fail.reason };
         }
         await completeAttemptSuccess({
           durableJobId: durable.id,
@@ -962,7 +976,7 @@ export async function processWebhookJob(
           err.code === APPLICATION_OUTCOME_UNCERTAIN)
       ) {
         // NEW-PR4-SC01: align v2 with v3 — verify receipt after rollback.
-        await finalizeApplicationAfterRollback({
+        const ended = await finalizeApplicationAfterRollback({
           db: ctx.db,
           applicationKey,
           expectedPayloadDigest: durable.payloadDigest,
@@ -971,7 +985,9 @@ export async function processWebhookJob(
           attemptId: attempt.id,
           workerId,
         });
-        return;
+        return ended.outcome === "dead_lettered"
+          ? { failed: ended.errorCode }
+          : undefined;
       }
       const message = err instanceof Error ? err.message : String(err);
       const retryable =
@@ -1020,7 +1036,10 @@ export async function processWebhookJob(
   );
 }
 
-export async function processCronJob(job: Job, token?: string) {
+export async function processCronJob(
+  job: Job,
+  token?: string,
+): Promise<FailedPass | void> {
   const workerId = `cron-worker:${process.pid}:${randomUUID().slice(0, 8)}`;
 
   const data = job.data as {
@@ -1122,7 +1141,7 @@ export async function processCronJob(job: Job, token?: string) {
             failureSummary:
               "catalog-sync-v1 is disabled after the canonical PR5-F3 cutover",
           });
-          return;
+          return { failed: "LEGACY_CATALOG_SYNC_V1_DISABLED" };
         }
 
         if (
@@ -1231,11 +1250,8 @@ export async function processCronJob(job: Job, token?: string) {
                 : "catalog_continuation",
             failureSummary: result.reason,
             backoffMs:
-              result.status === "CONTINUE"
-                ? result.backoffMs
-                : boundsOwnPasses
-                  ? undefined
-                  : 5_000,
+              ("backoffMs" in result ? result.backoffMs : undefined) ??
+              (boundsOwnPasses ? undefined : 5_000),
             retryClassification: result.status.toLowerCase(),
             // The next page of a large store is progress, and so is an export
             // Shopify is still writing. Only a failure costs one of the job's
@@ -1246,9 +1262,22 @@ export async function processCronJob(job: Job, token?: string) {
                 ? "unlimited"
                 : undefined,
           });
+          if (result.status === "PARTIAL_FAILURE") {
+            return { failed: result.reason };
+          }
         }
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
+        if (err instanceof ExportUnavailableError) {
+          await completeAttemptFail({
+            durableJobId: durable.id,
+            shopId: durable.shopId,
+            attemptId: attempt.id,
+            errorCode: err.code,
+            failureSummary: message,
+          });
+          throw err;
+        }
         await completeAttemptRetry({
           durableJobId: durable.id,
           shopId: durable.shopId,

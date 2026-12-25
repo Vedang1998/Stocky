@@ -229,8 +229,9 @@ export type BulkOperationSnapshot = {
 export type BulkOperationReadClassification = {
   snapshot: BulkOperationSnapshot;
   /**
-   * Canonical success requires COMPLETED + url and treats partialDataUrl as
-   * incomplete. This lane never downloads JSONL.
+   * Canonical success requires COMPLETED + url, or zero counts instead of the
+   * url, and treats partialDataUrl as incomplete. This lane never downloads
+   * JSONL.
    */
   canonicalSuccessEligible: boolean;
   partialDataUrlIsNotCanonicalSuccess: true;
