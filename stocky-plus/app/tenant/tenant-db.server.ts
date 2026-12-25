@@ -43,6 +43,7 @@ import {
 import {
   fkToRelationName,
   relationMetaFor,
+  relationsForModel,
   type MerchantRelationMeta,
 } from "./relations";
 import {
@@ -1213,97 +1214,124 @@ async function applyRelationScopes(
   return next;
 }
 
+/** Most ids one ownership query names. */
+const OWNED_IDS_PER_QUERY = 1_000;
+
+/** Which of these rows the tenant owns. */
+async function loadOwnedIds(
+  state: ClientState,
+  model: string,
+  ids: readonly string[],
+): Promise<Set<string>> {
+  const { client, authority, scopeMemo } = state;
+  const scope = await tenantScopeWhere(client, model, authority, scopeMemo);
+  const owned = new Set<string>();
+  for (let start = 0; start < ids.length; start += OWNED_IDS_PER_QUERY) {
+    const found = (await getDelegate(client, model).findMany({
+      where: mergeWhere(
+        { id: { in: ids.slice(start, start + OWNED_IDS_PER_QUERY) } },
+        scope,
+      ),
+      select: { id: true },
+    })) as Array<{ id: string }>;
+    for (const row of found) owned.add(row.id);
+  }
+  return owned;
+}
+
 /**
  * Post-load relation ownership (F-PR2R2-03 / D-030).
  * Unprovable to-one → null (parent retained). Unprovable to-many → filtered.
  * Top-level access to the unprovable row itself remains denied elsewhere.
+ * All rows of one level are proved together, so a page of parents costs one
+ * query per loaded relation and not one per parent.
  */
 async function validateLoadedRelations(
   state: ClientState,
   model: string,
   result: unknown,
 ): Promise<void> {
-  if (result == null) return;
-  if (Array.isArray(result)) {
-    for (const row of result) {
-      await validateLoadedRelations(state, model, row);
-    }
-    return;
+  const rows = (Array.isArray(result) ? result : [result]).filter(isPlainObject);
+  if (rows.length === 0) return;
+
+  for (const { name, targetModel, cardinality } of relationsForModel(model)) {
+    const loaded = rows.filter((row) => row[name] != null);
+    if (loaded.length === 0) continue;
+    const related =
+      cardinality === "many"
+        ? await keepOwnedToMany(state, targetModel, name, loaded)
+        : await keepOwnedToOne(state, targetModel, name, loaded);
+    await validateLoadedRelations(state, targetModel, related);
   }
-  if (!isPlainObject(result)) return;
+}
 
-  const { client, authority, scopeMemo } = state;
-
-  for (const [key, value] of Object.entries(result)) {
-    if (key === "_count" || value == null) continue;
-    const rel = relationMetaFor(model, key);
-    if (!rel) continue;
-
-    if (rel.cardinality === "many") {
-      if (!Array.isArray(value)) continue;
-      const kept: unknown[] = [];
-      for (const child of value) {
-        if (!isPlainObject(child)) continue;
-        if (!rowOwnershipOk(rel.targetModel, child, authority)) {
-          continue; // filter unprovable / foreign children
-        }
-        // Secondary lineage for LeadTimeSnapshot
-        if (rel.targetModel === "LeadTimeSnapshot") {
-          try {
-            await assertLeadTimeSecondaryOwnership(
-              state,
-              rel.targetModel,
-              child,
-            );
-          } catch {
-            continue;
-          }
-        }
-        await validateLoadedRelations(state, rel.targetModel, child);
+/** Filters every row's collection to the tenant's own children; returns those. */
+async function keepOwnedToMany(
+  state: ClientState,
+  targetModel: MerchantOwnedModel,
+  name: string,
+  rows: Array<Record<string, unknown>>,
+): Promise<unknown[]> {
+  const related: unknown[] = [];
+  for (const row of rows) {
+    const children = row[name];
+    if (!Array.isArray(children)) continue;
+    const kept: unknown[] = [];
+    for (const child of children) {
+      if (
+        isPlainObject(child) &&
+        rowOwnershipOk(targetModel, child, state.authority) &&
+        (await leadTimeOrderOwned(state, targetModel, child))
+      ) {
         kept.push(child);
-      }
-      result[key] = kept;
-      continue;
-    }
-
-    // To-one: null when unprovable; do not abort the parent query.
-    if (!isPlainObject(value)) {
-      result[key] = null;
-      continue;
-    }
-
-    let owned = false;
-    if (typeof value.id === "string") {
-      const scope = await tenantScopeWhere(
-        client,
-        rel.targetModel,
-        authority,
-        scopeMemo,
-      );
-      const found = await getDelegate(client, rel.targetModel).findFirst({
-        where: mergeWhere({ id: value.id }, scope),
-        select: { id: true },
-      });
-      owned = found != null;
-    } else {
-      owned = rowOwnershipOk(rel.targetModel, value, authority);
-    }
-
-    if (!owned) {
-      result[key] = scrubRelationPayload(value);
-      continue;
-    }
-
-    if (rel.targetModel === "LeadTimeSnapshot") {
-      try {
-        await assertLeadTimeSecondaryOwnership(state, rel.targetModel, value);
-      } catch {
-        result[key] = scrubRelationPayload(value);
-        continue;
+        related.push(child);
       }
     }
+    row[name] = kept;
+  }
+  return related;
+}
 
-    await validateLoadedRelations(state, rel.targetModel, value);
+/** Nulls every row's relation the tenant does not own; returns the owned ones. */
+async function keepOwnedToOne(
+  state: ClientState,
+  targetModel: MerchantOwnedModel,
+  name: string,
+  rows: Array<Record<string, unknown>>,
+): Promise<unknown[]> {
+  const ids = new Set<string>();
+  for (const row of rows) {
+    const value = row[name];
+    if (isPlainObject(value) && typeof value.id === "string") ids.add(value.id);
+  }
+  const ownedIds = await loadOwnedIds(state, targetModel, [...ids]);
+
+  const related: unknown[] = [];
+  for (const row of rows) {
+    const value = row[name];
+    const owned =
+      isPlainObject(value) &&
+      (typeof value.id === "string"
+        ? ownedIds.has(value.id)
+        : rowOwnershipOk(targetModel, value, state.authority)) &&
+      (await leadTimeOrderOwned(state, targetModel, value));
+    if (owned) related.push(value);
+    else row[name] = scrubRelationPayload(value);
+  }
+  return related;
+}
+
+/** Secondary lineage: a lead time counts only with an owned purchase order. */
+async function leadTimeOrderOwned(
+  state: ClientState,
+  model: string,
+  row: unknown,
+): Promise<boolean> {
+  try {
+    await assertLeadTimeSecondaryOwnership(state, model, row);
+    return true;
+  } catch {
+    return false;
   }
 }
 

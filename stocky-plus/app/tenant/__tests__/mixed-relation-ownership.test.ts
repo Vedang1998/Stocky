@@ -4,6 +4,7 @@
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { PrismaClient } from "@prisma/client";
+import { ensureRuntimePrismaReady } from "../../db.server";
 import { issueTenantAuthority } from "../authority.server";
 import { createTenantDb } from "../tenant-db.server";
 import {
@@ -277,6 +278,125 @@ describe("tenant mixed relation ownership tests (F-PR2R2-03)", () => {
     expect(row.purchaseOrders[0].lineItems[0].orderedQty).toBe(2);
     expect(Object.keys(row.purchaseOrders[0].lineItems[0])).toEqual([
       "orderedQty",
+    ]);
+  });
+
+  /** Calls made on one model while `run` reads through the tenant client. */
+  async function callsOn(
+    delegate: "supplier" | "purchaseOrder",
+    run: () => Promise<unknown>,
+  ): Promise<string[]> {
+    const runtime = await ensureRuntimePrismaReady();
+    const calls: string[] = [];
+    const client = runtime as unknown as {
+      $transaction: (
+        fn: (tx: object) => Promise<unknown>,
+        options?: object,
+      ) => Promise<unknown>;
+    };
+    const transaction = client.$transaction;
+    const recording = (tx: object) =>
+      new Proxy(tx, {
+        get(target, key) {
+          const value = Reflect.get(target, key);
+          if (key !== delegate) return value;
+          return new Proxy(value, {
+            get(model, operation) {
+              calls.push(String(operation));
+              return Reflect.get(model, operation);
+            },
+          });
+        },
+      });
+    client.$transaction = (fn, options) =>
+      transaction.call(runtime, (tx) => fn(recording(tx)), options);
+    try {
+      await run();
+    } finally {
+      client.$transaction = transaction;
+    }
+    return calls;
+  }
+
+  it("proves the suppliers of a page of orders in one query, and hides only the unprovable ones", async () => {
+    const owned = await Promise.all(
+      [0, 1, 2].map((i) =>
+        prisma.supplier.create({
+          data: { shop: SHOP_A_DOMAIN, shopId: shopAId, name: `owned-${i}` },
+        }),
+      ),
+    );
+    const foreign = await prisma.supplier.create({
+      data: { shop: SHOP_B_DOMAIN, shopId: shopBId, name: "SECRET-FOREIGN" },
+    });
+    const suppliers = [...owned, foreign, ...owned, foreign, ...owned, ...owned];
+    await prisma.purchaseOrder.createMany({
+      data: suppliers.map((supplier, i) => ({
+        shop: SHOP_A_DOMAIN,
+        shopId: shopAId,
+        supplierId: supplier.id,
+        locationId: "loc",
+        poNumber: String(i).padStart(2, "0"),
+      })),
+    });
+
+    let rows: Array<{ supplier: { name: string } | null }> = [];
+    const calls = await callsOn("supplier", async () => {
+      rows = await dbA().purchaseOrder.findMany({
+        include: { supplier: true },
+        orderBy: { poNumber: "asc" },
+      });
+    });
+
+    expect(rows.map((row) => row.supplier?.name ?? null)).toEqual(
+      suppliers.map((supplier) => (supplier === foreign ? null : supplier.name)),
+    );
+    expect(JSON.stringify(rows)).not.toContain("SECRET");
+    expect(calls).toEqual(["findMany"]);
+  });
+
+  it("proves the relations of nested rows together, on every level", async () => {
+    const supplier = await prisma.supplier.create({
+      data: { shop: SHOP_A_DOMAIN, shopId: shopAId, name: "nest" },
+    });
+    const foreign = await prisma.supplier.create({
+      data: { shop: SHOP_B_DOMAIN, shopId: shopBId, name: "SECRET-FOREIGN" },
+    });
+    for (const [i, supplierId] of [supplier.id, supplier.id, foreign.id].entries()) {
+      await prisma.purchaseOrder.create({
+        data: {
+          shop: SHOP_A_DOMAIN,
+          shopId: shopAId,
+          supplierId,
+          locationId: "loc",
+          lineItems: {
+            create: [0, 1].map((line) => ({
+              shopId: shopAId,
+              shopifyVariantId: `v-${i}-${line}`,
+              orderedQty: 1,
+              unitCost: 1,
+            })),
+          },
+        },
+      });
+    }
+
+    let lines: Array<{ purchaseOrder: { supplier: { name: string } | null } }> = [];
+    const read = async () => {
+      lines = await dbA().pOLineItem.findMany({
+        include: { purchaseOrder: { include: { supplier: true } } },
+        orderBy: { shopifyVariantId: "asc" },
+      });
+    };
+    expect(await callsOn("purchaseOrder", read)).toEqual(["findMany"]);
+    expect(await callsOn("supplier", read)).toEqual(["findMany"]);
+    expect(lines.map((line) => line.purchaseOrder.supplier?.name ?? null)).toEqual([
+      "nest",
+      "nest",
+      "nest",
+      "nest",
+      null,
+      null,
     ]);
   });
 });
