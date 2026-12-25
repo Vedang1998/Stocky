@@ -1,4 +1,5 @@
 import { isRouteErrorResponse } from "react-router";
+import { SUPPORT_EMAIL } from "./help-links";
 
 export type RouteErrorView = {
   status: number;
@@ -126,6 +127,6 @@ function serverError(status: number, saving: boolean): RouteErrorView {
   return {
     status,
     title: "Something went wrong",
-    message: `${saving ? "ProPo could not finish that request." : "ProPo couldn't load this page."}${saving ? SAVE_ADVICE : ""} Reload to try again. If the problem continues, contact ProPo support.`,
+    message: `${saving ? "ProPo could not finish that request." : "ProPo couldn't load this page."}${saving ? SAVE_ADVICE : ""} Reload to try again. If the problem continues, write to ${SUPPORT_EMAIL}.`,
   };
 }
