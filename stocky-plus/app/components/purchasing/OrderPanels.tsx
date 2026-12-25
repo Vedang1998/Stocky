@@ -5,6 +5,7 @@
 import { Form } from "react-router";
 import { formatMoney } from "../../lib/decimal-format";
 import { partLabel, partQuery } from "../../lib/pdf/parts";
+import { LINES_PER_PAGE } from "../../lib/purchasing/line-pages";
 import { formatMoment } from "../../lib/purchasing/display";
 import {
   ACTION_BUTTONS,
@@ -17,7 +18,13 @@ import {
   STATUS_TONES,
   type PurchaseOrderAction,
 } from "../../lib/purchasing/status";
-import type { PurchaseOrderView } from "../../services/purchasing/purchase-order-view.server";
+import type {
+  AlsoOnOrderView,
+  PurchaseOrderView,
+} from "../../services/purchasing/purchase-order-view.server";
+import { OpenedPanel } from "../OpenedPanel";
+import { plural, quantity } from "../replenishment/format";
+import { ShortList } from "../ShortList";
 
 export function OrderStatusBadges({ order }: { order: PurchaseOrderView }) {
   return (
@@ -69,6 +76,32 @@ function ApprovalNotice({
   );
 }
 
+const NAMED_OPEN_ORDERS = 3;
+
+/** One product of the order, with the open orders already bringing it in. */
+function OpenOrdersOf({ product }: { product: AlsoOnOrderView }) {
+  const more = product.orders.length - NAMED_OPEN_ORDERS;
+  return (
+    <>
+      {product.name}:{" "}
+      {product.orders.slice(0, NAMED_OPEN_ORDERS).map((other, index) => (
+        <span key={other.id}>
+          {index > 0 && "; "}
+          <s-link href={`/app/purchase-orders/${other.id}`}>
+            {other.poNumber}
+          </s-link>{" "}
+          ({other.supplierName}, {STATUS_LABELS[other.status].toLowerCase()},{" "}
+          {quantity(other.remainingQty)} still to come)
+        </span>
+      ))}
+      {more > 0 && ` and ${plural(more, "other order", "other orders")}`}
+    </>
+  );
+}
+
+/** The button that asks to confirm a lifecycle action. */
+const confirmButtonId = (action: PurchaseOrderAction) => `confirm-${action}`;
+
 export function OrderNotices({
   order,
   pendingAction,
@@ -84,26 +117,30 @@ export function OrderNotices({
   return (
     <>
       {confirmation && pendingAction && (
-        <s-banner tone="critical" heading={confirmation.heading}>
-          <s-stack direction="block" gap="small-200">
-            <s-paragraph>{confirmation.body}</s-paragraph>
-            <s-stack direction="inline" gap="small-200">
-              <Form method="post">
-                <input type="hidden" name="intent" value={pendingAction} />
-                <input type="hidden" name="version" value={order.version} />
-                <s-button type="submit" tone="critical" variant="primary">
-                  {ACTION_BUTTONS[pendingAction].label}
-                </s-button>
-              </Form>
-              <s-button
-                href={`/app/purchase-orders/${order.id}`}
-                variant="tertiary"
-              >
-                Keep it
-              </s-button>
-            </s-stack>
-          </s-stack>
-        </s-banner>
+        <s-box paddingBlockEnd="base">
+          <OpenedPanel openerId={confirmButtonId(pendingAction)}>
+            <s-banner tone="critical" heading={confirmation.heading}>
+              <s-stack direction="block" gap="small-200">
+                <s-paragraph>{confirmation.body}</s-paragraph>
+                <s-stack direction="inline" gap="small-200">
+                  <Form method="post">
+                    <input type="hidden" name="intent" value={pendingAction} />
+                    <input type="hidden" name="version" value={order.version} />
+                    <s-button type="submit" tone="critical" variant="primary">
+                      {ACTION_BUTTONS[pendingAction].label}
+                    </s-button>
+                  </Form>
+                  <s-button
+                    href={`/app/purchase-orders/${order.id}`}
+                    variant="tertiary"
+                  >
+                    Keep it
+                  </s-button>
+                </s-stack>
+              </s-stack>
+            </s-banner>
+          </OpenedPanel>
+        </s-box>
       )}
 
       {order.archived && (
@@ -132,6 +169,8 @@ export function OrderNotices({
               ? "One line is priced at zero because no cost is on file."
               : `${missingCostCount} lines are priced at zero because no cost is on file.`}{" "}
             Edit the line to enter its unit cost, or 0 if the item is free.
+            {order.lines.length > LINES_PER_PAGE &&
+              ` Search the order's products for “no cost” to list them.`}
           </s-paragraph>
         </s-banner>
       )}
@@ -142,24 +181,13 @@ export function OrderNotices({
               Check these products before placing this order, so they are not
               ordered twice.
             </s-paragraph>
-            <s-unordered-list>
-              {order.alsoOnOpenOrders.map((product) => (
-                <s-list-item key={product.variantGid}>
-                  {product.name}:{" "}
-                  {product.orders.map((other, index) => (
-                    <span key={other.id}>
-                      {index > 0 && "; "}
-                      <s-link href={`/app/purchase-orders/${other.id}`}>
-                        {other.poNumber}
-                      </s-link>{" "}
-                      ({other.supplierName},{" "}
-                      {STATUS_LABELS[other.status].toLowerCase()},{" "}
-                      {other.remainingQty} still to come)
-                    </span>
-                  ))}
-                </s-list-item>
-              ))}
-            </s-unordered-list>
+            <ShortList
+              items={order.alsoOnOpenOrders}
+              itemKey={(product) => product.variantGid}
+              shown={3}
+            >
+              {(product) => <OpenOrdersOf product={product} />}
+            </ShortList>
           </s-stack>
         </s-banner>
       )}
@@ -203,6 +231,7 @@ export function OrderActionButtons({
           return (
             <s-button
               key={name}
+              id={confirmButtonId(name)}
               href={`/app/purchase-orders/${order.id}?confirm=${name}`}
               tone="critical"
               variant="secondary"
@@ -262,7 +291,7 @@ export function OrderTotals({
   return (
     <s-stack direction="block" gap="small-200">
       <TotalRow
-        label={`Products (${totals.units} ${totals.units === 1 ? "unit" : "units"})`}
+        label={`Products (${plural(totals.units, "unit", "units")})`}
         value={formatMoney(totals.merchandiseAmount, order.currency)}
       />
       {totals.lineDiscountAmount !== "0.00" && (

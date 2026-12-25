@@ -1,4 +1,11 @@
-import { memo, useEffect, useRef, useState } from "react";
+import {
+  memo,
+  useDeferredValue,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { useFetcher } from "react-router";
 import { leftOutText } from "../../lib/analytics/recent-sales";
 import { formatMoney, MISSING_VALUE } from "../../lib/decimal-format";
@@ -8,14 +15,21 @@ import {
   type LineSalesNumbers,
   type LineSalesRead,
 } from "../../lib/purchasing/line-numbers";
+import {
+  LINES_PER_PAGE,
+  matchingLines,
+  pageCount,
+  pageOfLine,
+} from "../../lib/purchasing/line-pages";
 import type { clientLoader } from "../../routes/app.purchase-orders_.$id_.sales";
 import type { LineStock } from "../../services/purchasing/line-insights.server";
 import type {
   PurchaseOrderLineView,
   PurchaseOrderView,
 } from "../../services/purchasing/purchase-order-view.server";
+import { revealFeedback } from "../ActionFeedback";
 import { LineTable, type LineColumn } from "../lines/LineTable";
-import { quantity } from "../replenishment/format";
+import { plural, quantity } from "../replenishment/format";
 import {
   lineCodes,
   LineNotes,
@@ -26,6 +40,9 @@ import {
 } from "./line-cells";
 
 const NUMBERS_MODAL_ID = "purchase-order-line-numbers";
+
+/** The button that opens a line in the editor. */
+export const editButtonId = (lineId: string) => `edit-line-${lineId}`;
 
 /** Sales arrive after the page; "failed" when they could not be read. */
 export type LineSalesState = LineSalesRead | "loading" | "failed";
@@ -56,12 +73,59 @@ type OrderLinesProps = {
   editLineId: string | null;
 };
 
+/** What was typed to find a line, and which page of the matching ones shows. */
+function useLinePages(
+  lines: readonly PurchaseOrderLineView[],
+  editLineId: string | null,
+) {
+  const [query, setQuery] = useState("");
+  const [page, setPage] = useState(() => pageOfLine(lines, editLineId));
+  const [count, setCount] = useState(lines.length);
+  if (count !== lines.length) {
+    setCount(lines.length);
+    // Products are added at the end: show the one just added.
+    if (lines.length > count) {
+      setQuery("");
+      setPage(pageCount(lines.length));
+    }
+  }
+  const long = lines.length > LINES_PER_PAGE;
+  const sought = useDeferredValue(query);
+  const matching = useMemo(
+    () => (long ? matchingLines(lines, sought) : lines),
+    [long, lines, sought],
+  );
+  const pages = pageCount(matching.length);
+  const current = Math.min(page, pages);
+  const start = (current - 1) * LINES_PER_PAGE;
+  const shown = useMemo(
+    () => matching.slice(start, start + LINES_PER_PAGE),
+    [matching, start],
+  );
+  return {
+    long,
+    query,
+    find: (typed: string) => {
+      setQuery(typed);
+      setPage(1);
+    },
+    matching: matching.length,
+    shown,
+    start,
+    page: current,
+    pages,
+    setPage,
+  };
+}
+
 /**
  * The order's products across the full width, each with its stock and recent
  * sales beside the quantity and cost.
  */
 export function OrderLines(props: OrderLinesProps) {
-  const { order, stock, sales, timeZone } = props;
+  const { order, stock, sales, timeZone, editLineId } = props;
+  const view = useLinePages(order.lines, editLineId);
+  const top = useRef<HTMLDivElement>(null);
   const [openLineId, setOpenLineId] = useState<string | null>(null);
   const openLine = order.lines.find((line) => line.id === openLineId);
 
@@ -72,7 +136,49 @@ export function OrderLines(props: OrderLinesProps) {
   }
   return (
     <s-stack direction="block" gap="base">
-      <LinesTable {...props} onExplain={setOpenLineId} />
+      {view.long && (
+        <div ref={top} tabIndex={-1} style={{ outline: "none" }}>
+          <s-query-container>
+            <s-grid
+              gridTemplateColumns="@container (inline-size > 700px) 1fr auto, 1fr"
+              gap="base"
+              alignItems="end"
+            >
+              <s-search-field
+                label="Find a product on this order"
+                placeholder="Product name, SKU, barcode or note"
+                value={view.query}
+                onInput={(event) => view.find(event.currentTarget.value)}
+              />
+              <LinePager view={view} onTurn={view.setPage} />
+            </s-grid>
+          </s-query-container>
+        </div>
+      )}
+      {view.shown.length === 0 ? (
+        <s-paragraph>
+          No products on this order match “{view.query}”.
+        </s-paragraph>
+      ) : (
+        <LinesTable
+          order={order}
+          lines={view.shown}
+          stock={stock}
+          sales={sales}
+          editLineId={editLineId}
+          onExplain={setOpenLineId}
+        />
+      )}
+      {view.pages > 1 && (
+        <LinePager
+          view={view}
+          onTurn={(page) => {
+            view.setPage(page);
+            // The next page is read from its first row.
+            if (top.current) revealFeedback(top.current, true);
+          }}
+        />
+      )}
       <InsightNote
         stockRead={stock !== null}
         sales={sales}
@@ -102,6 +208,42 @@ export function OrderLines(props: OrderLinesProps) {
   );
 }
 
+function LinePager({
+  view: { start, shown, matching, page, pages },
+  onTurn,
+}: {
+  view: ReturnType<typeof useLinePages>;
+  onTurn: (page: number) => void;
+}) {
+  return (
+    <s-stack direction="inline" gap="base" alignItems="center">
+      <s-text color="subdued">
+        {pages > 1
+          ? `${quantity(start + 1)} to ${quantity(start + shown.length)} of ${quantity(matching)} products`
+          : plural(matching, "product", "products")}
+      </s-text>
+      {pages > 1 && (
+        <s-stack direction="inline" gap="small-200">
+          <s-button
+            accessibilityLabel="Previous products"
+            onClick={() => onTurn(page - 1)}
+            {...(page <= 1 ? { disabled: true } : {})}
+          >
+            Previous
+          </s-button>
+          <s-button
+            accessibilityLabel="Next products"
+            onClick={() => onTurn(page + 1)}
+            {...(page >= pages ? { disabled: true } : {})}
+          >
+            Next
+          </s-button>
+        </s-stack>
+      )}
+    </s-stack>
+  );
+}
+
 function salesOf(
   sales: LineSalesState,
   line: PurchaseOrderLineView,
@@ -115,16 +257,21 @@ function salesOf(
   );
 }
 
-// Memoised: an order can have 1,000 lines, and opening a line's explanation or
-// the details form changes none of them.
+// Memoised: opening a line's explanation, the details form or typing in the
+// search field changes none of the rows.
 const LinesTable = memo(function LinesTable({
   order,
+  lines,
   stock,
   sales,
   editLineId,
   onExplain,
-}: OrderLinesProps & { onExplain: (lineId: string) => void }) {
-  const rows = order.lines.map((line) => {
+}: Omit<OrderLinesProps, "timeZone"> & {
+  /** The order's lines that show now. */
+  lines: readonly PurchaseOrderLineView[];
+  onExplain: (lineId: string) => void;
+}) {
+  const rows = lines.map((line) => {
     const lineStock = stock?.get(line.variantGid);
     return { line, stock: lineStock, sales: salesOf(sales, line, lineStock) };
   });
@@ -231,34 +378,6 @@ const LinesTable = memo(function LinesTable({
       format: "numeric",
       render: ({ line }) => <Margin line={line} />,
     },
-    {
-      key: "actions",
-      label: "Actions",
-      phone: "key",
-      render: ({ line }) => (
-        <s-stack direction="inline" gap="small-200">
-          {order.permissions.editLines &&
-            (line.id === editLineId ? (
-              <s-text color="subdued">Editing</s-text>
-            ) : (
-              <s-link
-                href={`/app/purchase-orders/${order.id}?edit=${encodeURIComponent(line.id)}`}
-                accessibilityLabel={`Edit ${line.name}`}
-              >
-                Edit
-              </s-link>
-            ))}
-          <s-link
-            commandFor={NUMBERS_MODAL_ID}
-            command="--show"
-            accessibilityLabel={`How the numbers for ${line.name} are worked out`}
-            onClick={() => onExplain(line.id)}
-          >
-            Why
-          </s-link>
-        </s-stack>
-      ),
-    },
   ];
   return (
     <LineTable
@@ -271,6 +390,29 @@ const LinesTable = memo(function LinesTable({
         badges: <LineNotes line={row.line} />,
       })}
       columns={columns}
+      actions={({ line }) => (
+        <s-grid gridTemplateColumns="auto auto" justifyContent="start">
+          {order.permissions.editLines && (
+            <s-button
+              id={editButtonId(line.id)}
+              variant="tertiary"
+              href={`/app/purchase-orders/${order.id}?edit=${encodeURIComponent(line.id)}`}
+              accessibilityLabel={`Edit ${line.name}`}
+            >
+              {line.id === editLineId ? "Editing" : "Edit"}
+            </s-button>
+          )}
+          <s-button
+            variant="tertiary"
+            commandFor={NUMBERS_MODAL_ID}
+            command="--show"
+            accessibilityLabel={`How the numbers for ${line.name} are worked out`}
+            onClick={() => onExplain(line.id)}
+          >
+            Why
+          </s-button>
+        </s-grid>
+      )}
       phoneBelow={700}
     />
   );

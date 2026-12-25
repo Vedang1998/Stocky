@@ -9,24 +9,44 @@ import {
 import { submitOnEnter } from "../../lib/submit-on-enter";
 import type { PurchaseOrderView } from "../../services/purchasing/purchase-order-view.server";
 import type { ReceiptView } from "../../services/purchasing/receiving.server";
+import { OpenedPanel } from "../OpenedPanel";
+import { quantity } from "../replenishment/format";
+import { ShortList } from "../ShortList";
 
-function receiptLines(
-  receipt: ReceiptView,
-  lineNames: Map<string, string>,
-): string[] {
-  return receipt.lines.map((line) => {
-    const name =
-      lineNames.get(line.lineItemId) ?? "A product no longer on the order";
-    const parts = [`${line.postedQty} of ${line.acceptedQty} received`];
-    if (line.reversedQty > 0) parts.push(`${line.reversedQty} reversed`);
-    if (line.rejectedQty > 0) {
-      parts.push(
-        `${line.rejectedQty} rejected${line.rejectReason ? ` (${line.rejectReason})` : ""}`,
-      );
-    }
-    if (line.errorMessage) parts.push(line.errorMessage);
-    return `${name}: ${parts.join(", ")}`;
-  });
+type ReceiptLine = ReceiptView["lines"][number];
+
+/** Received in full, with nothing turned away, taken back or refused. */
+const isPlain = (line: ReceiptLine) =>
+  line.postedQty === line.acceptedQty &&
+  line.reversedQty === 0 &&
+  line.rejectedQty === 0 &&
+  !line.errorMessage;
+
+/** The products to look at first, then the others, each in receipt order. */
+function byAttention(lines: readonly ReceiptLine[]): ReceiptLine[] {
+  return [...lines.filter((line) => !isPlain(line)), ...lines.filter(isPlain)];
+}
+
+const reverseButtonId = (receiptId: string) => `reverse-${receiptId}`;
+
+function receiptLineText(
+  line: ReceiptLine,
+  lineNames: ReadonlyMap<string, string>,
+): string {
+  const name =
+    lineNames.get(line.lineItemId) ?? "A product no longer on the order";
+  const parts = [
+    `${quantity(line.postedQty)} of ${quantity(line.acceptedQty)} received`,
+  ];
+  if (line.reversedQty > 0)
+    parts.push(`${quantity(line.reversedQty)} reversed`);
+  if (line.rejectedQty > 0) {
+    parts.push(
+      `${quantity(line.rejectedQty)} rejected${line.rejectReason ? ` (${line.rejectReason})` : ""}`,
+    );
+  }
+  if (line.errorMessage) parts.push(line.errorMessage);
+  return `${name}: ${parts.join(", ")}`;
 }
 
 export function ReceiptsSection({
@@ -65,9 +85,10 @@ export function ReceiptsSection({
 
         <s-stack direction="inline" gap="base" alignItems="center">
           <s-text>
-            {order.totals.receivedUnits} of {order.totals.units} units received
+            {quantity(order.totals.receivedUnits)} of{" "}
+            {quantity(order.totals.units)} units received
             {order.totals.remainingUnits > 0
-              ? `, ${order.totals.remainingUnits} still to come.`
+              ? `, ${quantity(order.totals.remainingUnits)} still to come.`
               : "."}
           </s-text>
           {receivable && (
@@ -123,11 +144,13 @@ export function ReceiptsSection({
                     </s-stack>
                   </s-table-cell>
                   <s-table-cell>
-                    <s-unordered-list>
-                      {receiptLines(receipt, lineNames).map((text, index) => (
-                        <s-list-item key={index}>{text}</s-list-item>
-                      ))}
-                    </s-unordered-list>
+                    <ShortList
+                      items={byAttention(receipt.lines)}
+                      itemKey={(line) => line.id}
+                      shown={10}
+                    >
+                      {(line) => receiptLineText(line, lineNames)}
+                    </ShortList>
                   </s-table-cell>
                   <s-table-cell>
                     {canResumeReceipt(receipt.status) && (
@@ -149,46 +172,50 @@ export function ReceiptsSection({
                     )}
                     {canReverseReceipt(receipt.status) &&
                       (receipt.id === confirmReverseId ? (
-                        <Form method="post" onKeyDown={submitOnEnter}>
-                          <input
-                            type="hidden"
-                            name="intent"
-                            value="reverseReceipt"
-                          />
-                          <input
-                            type="hidden"
-                            name="receiptId"
-                            value={receipt.id}
-                          />
-                          <s-stack direction="block" gap="small-200">
-                            <s-text>
-                              Reversing takes the received units back out of
-                              stock in Shopify. A receipt can be reversed once.
-                            </s-text>
-                            <s-text-field
-                              label="Reason for reversing"
-                              name="note"
-                              maxLength={2000}
+                        <OpenedPanel openerId={reverseButtonId(receipt.id)}>
+                          <Form method="post" onKeyDown={submitOnEnter}>
+                            <input
+                              type="hidden"
+                              name="intent"
+                              value="reverseReceipt"
                             />
-                            <s-stack direction="inline" gap="small-200">
-                              <s-button
-                                type="submit"
-                                tone="critical"
-                                variant="primary"
-                              >
-                                Reverse receipt
-                              </s-button>
-                              <s-button
-                                href={`/app/purchase-orders/${order.id}`}
-                                variant="tertiary"
-                              >
-                                Keep it
-                              </s-button>
+                            <input
+                              type="hidden"
+                              name="receiptId"
+                              value={receipt.id}
+                            />
+                            <s-stack direction="block" gap="small-200">
+                              <s-text>
+                                Reversing takes the received units back out of
+                                stock in Shopify. A receipt can be reversed
+                                once.
+                              </s-text>
+                              <s-text-field
+                                label="Reason for reversing"
+                                name="note"
+                                maxLength={2000}
+                              />
+                              <s-stack direction="inline" gap="small-200">
+                                <s-button
+                                  type="submit"
+                                  tone="critical"
+                                  variant="primary"
+                                >
+                                  Reverse receipt
+                                </s-button>
+                                <s-button
+                                  href={`/app/purchase-orders/${order.id}`}
+                                  variant="tertiary"
+                                >
+                                  Keep it
+                                </s-button>
+                              </s-stack>
                             </s-stack>
-                          </s-stack>
-                        </Form>
+                          </Form>
+                        </OpenedPanel>
                       ) : (
                         <s-button
+                          id={reverseButtonId(receipt.id)}
                           href={`/app/purchase-orders/${order.id}?confirm=${encodeURIComponent(`reverse:${receipt.id}`)}`}
                           tone="critical"
                           variant="secondary"
