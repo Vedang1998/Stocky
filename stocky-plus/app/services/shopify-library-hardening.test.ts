@@ -259,7 +259,7 @@ describe("exit-iframe destinations", () => {
 
 describe("app layout", () => {
   it("loads the Polaris 1.x script the preload header names", async () => {
-    await renderRoute(App, { apiKey: "test-api-key" });
+    await renderRoute(App, { apiKey: "test-api-key", menu: [] });
 
     expect(appProvider.mock.calls[0][0]).toMatchObject({
       apiKey: "test-api-key",

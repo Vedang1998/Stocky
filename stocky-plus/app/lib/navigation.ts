@@ -69,3 +69,22 @@ export const SETTINGS_SECTIONS: readonly SettingsLink[] = [
     ],
   },
 ];
+
+/**
+ * While adjustments are switched off for the app, nothing can be done on their
+ * pages, so neither the menu nor Settings leads to them. The report "Inventory
+ * adjustments" still lists the ones already made.
+ */
+export function menuItems(adjustmentsOn: boolean): readonly AppNavItem[] {
+  return APP_NAV_ITEMS.filter((item) => isLinked(item, adjustmentsOn));
+}
+
+export function settingsSections(adjustmentsOn: boolean): SettingsLink[] {
+  return SETTINGS_SECTIONS.filter(({ links }) =>
+    links.every((link) => isLinked(link, adjustmentsOn)),
+  );
+}
+
+function isLinked({ href }: { href: string }, adjustmentsOn: boolean): boolean {
+  return adjustmentsOn || !href.startsWith("/app/adjustments");
+}
