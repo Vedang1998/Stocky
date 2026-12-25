@@ -150,3 +150,64 @@ export async function requireActiveLocation(
 ): Promise<DestinationLocation> {
   return pickActiveLocation(await listLocations(db, admin), locationGid);
 }
+
+async function readWholeAddress(
+  admin: AdminGraphQLClient,
+  locationGid: string,
+): Promise<string | null> {
+  try {
+    const result = await shopifyGraphQL<{
+      location: Pick<ShopifyLocationNode, "address"> | null;
+    }>(
+      admin,
+      `#graphql
+        query StockyPurchasingShipTo($id: ID!) {
+          location(id: $id) {
+            address {
+              formatted
+            }
+          }
+        }`,
+      { id: locationGid },
+    );
+    return joinAddress(result.data?.location?.address?.formatted ?? []);
+  } catch (error) {
+    if (error instanceof Response) throw error;
+    console.error("Purchase order: ship-to address not read", error);
+    return null;
+  }
+}
+
+/** One read per location and request: a file can make 200 orders for one. */
+const wholeAddresses = new WeakMap<
+  AdminGraphQLClient,
+  Map<string, Promise<string | null>>
+>();
+
+/**
+ * The ship-to address an order starts with: the location's name and its
+ * address as Shopify writes it. The synced catalog has no second address line,
+ * so it only stands in when Shopify does not answer.
+ */
+export async function shipToAddressOf(
+  location: DestinationLocation,
+  admin?: AdminGraphQLClient,
+): Promise<string> {
+  let whole: Promise<string | null> | undefined;
+  if (admin) {
+    const read = wholeAddresses.get(admin) ?? new Map();
+    wholeAddresses.set(admin, read);
+    whole = read.get(location.gid) ?? readWholeAddress(admin, location.gid);
+    read.set(location.gid, whole);
+  }
+  const address = (await whole) ?? location.address;
+  return address ? `${location.name}\n${address}` : location.name;
+}
+
+/** Whether a ship-to address starts as an order's address for this location does. */
+export function isShipToOf(
+  shipToAddress: string,
+  location: Pick<DestinationLocation, "name">,
+): boolean {
+  return shipToAddress.split("\n", 1)[0] === location.name;
+}

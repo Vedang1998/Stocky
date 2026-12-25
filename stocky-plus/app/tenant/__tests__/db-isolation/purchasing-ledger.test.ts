@@ -888,6 +888,29 @@ describe("purchasing ledger", () => {
       expect((await loadPurchaseOrder(dbA, id)).archivedAt).toBeNull();
     });
 
+    it("moves the ship-to address with the destination, but not one the merchant wrote", async () => {
+      const { id } = await draft(await acme(), [{ variantGid: WIDGET, quantity: 1 }]);
+      const save = async (shipToAddress: string | null, locationGid: string) => {
+        await updatePurchaseOrderHeader(
+          dbA,
+          STAFF,
+          id,
+          await versionOf(id),
+          headerInput({ shipToAddress, locationGid }),
+        );
+        return (await loadPurchaseOrder(dbA, id)).shipToAddress;
+      };
+      const warehouse = "Warehouse\n1 Dock Road, Buffalo, NY 14201, US";
+
+      expect(await save(warehouse, STORE)).toBe("Store");
+      expect(await save("Store", WAREHOUSE)).toBe(warehouse);
+      expect(await save("Forwarder Co", WAREHOUSE)).toBe("Forwarder Co");
+      expect(await save("Forwarder Co", STORE)).toBe("Forwarder Co");
+      expect(await save("Store", STORE)).toBe("Store");
+      expect(await save("Dock 9", WAREHOUSE)).toBe("Dock 9");
+      expect(await save(null, STORE)).toBeNull();
+    });
+
     it("fixes the destination once stock has been received", async () => {
       const id = await orderedPo();
       await updatePurchaseOrderHeader(dbA, STAFF, id, await versionOf(id), headerInput({ locationGid: STORE }));

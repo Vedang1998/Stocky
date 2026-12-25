@@ -46,9 +46,12 @@ import {
 import { recordPurchasingEvent } from "./events.server";
 import { lockSupplier } from "./supplier-records.server";
 import {
+  isShipToOf,
   listLocations,
   pickActiveLocation,
   requireActiveLocation,
+  shipToAddressOf,
+  type DestinationLocation,
 } from "./locations.server";
 import {
   assertNoReceiptInFlight,
@@ -565,6 +568,7 @@ export async function createPurchaseOrderDraft(
   const exchangeRate = input.exchangeRate ?? null;
   assertExchangeRate(exchangeRate);
   const location = await requireActiveLocation(db, input.locationGid, options.admin);
+  const shipToAddress = await shipToAddressOf(location, options.admin);
   const variantGids = lines.map((line) => line.variantGid);
   const variants = await requireLiveVariants(db, variantGids, options.admin);
 
@@ -614,9 +618,7 @@ export async function createPurchaseOrderDraft(
             expectedOn,
             paymentTerms: supplier.paymentTerms,
             shippingTerms: supplier.shippingTerms,
-            shipToAddress: location.address
-              ? `${location.name}\n${location.address}`
-              : location.name,
+            shipToAddress,
             notes: input.notes ?? null,
             supplierOrderNumber: input.supplierOrderNumber ?? null,
             createdByUserId: actor.type === "STAFF" ? actor.id : null,
@@ -673,6 +675,29 @@ function sameValue(a: unknown, b: unknown): boolean {
   return a === b;
 }
 
+/**
+ * The ship-to address that goes with a changed destination. Null when the
+ * destination stays, when the address is edited in the same save, or when it
+ * does not begin with the earlier location's name: the merchant wrote it.
+ */
+async function shipToForNewDestination(
+  db: TenantDb,
+  purchaseOrderId: string,
+  { locationGid, shipToAddress }: HeaderInput,
+  locations: readonly DestinationLocation[],
+  admin: AdminGraphQLClient | undefined,
+): Promise<string | null> {
+  const destination = locations.find(({ gid }) => gid === locationGid);
+  if (!destination || !shipToAddress) return null;
+  const moved: { locationId: string } | null = await db.purchaseOrder.findFirst({
+    where: { id: purchaseOrderId, shipToAddress, locationId: { not: destination.gid } },
+    select: { locationId: true },
+  });
+  const before = locations.find(({ gid }) => gid === moved?.locationId);
+  if (!before || !isShipToOf(shipToAddress, before)) return null;
+  return shipToAddressOf(destination, admin);
+}
+
 export async function updatePurchaseOrderHeader(
   db: TenantDb,
   actor: PurchasingActor,
@@ -690,6 +715,14 @@ export async function updatePurchaseOrderHeader(
   // Read before the transaction: a shop still on its first sync is answered by Shopify.
   const locations =
     locationGid !== undefined ? await listLocations(db, options.admin) : [];
+  const shipToAddress = await shipToForNewDestination(
+    db,
+    purchaseOrderId,
+    input,
+    locations,
+    options.admin,
+  );
+  if (shipToAddress !== null) proposed.shipToAddress = shipToAddress;
 
   await db.$transaction(async (tx) => {
     const po = await claimPurchaseOrder(tx, purchaseOrderId, expectedVersion);
