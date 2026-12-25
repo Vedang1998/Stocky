@@ -398,6 +398,48 @@ describe("purchase-order receiving", () => {
       expect(denied.message).toBe("A received purchase order cannot be received.");
     });
 
+    describe("an order that came from Stocky (issue 548)", () => {
+      const daysAgo = (days: number) => new Date(Date.now() - days * 86_400_000);
+      /** Receives all of an order for BLUE that was placed `days` ago. */
+      const receiveAll = async (supplierId: string, days: number, creationKey: string | null) => {
+        const lines = [{ variantGid: BLUE, quantity: 5, unitCost: new Prisma.Decimal("2.50") }];
+        const { id } = await createPurchaseOrderDraft(dbA, BUYER, { supplierId, locationGid: WAREHOUSE, lines });
+        await transitionPurchaseOrder(dbA, BUYER, id, 1, "markOrdered", { today: TODAY });
+        await prisma.purchaseOrder.update({ where: { id }, data: { creationKey, orderedAt: daysAgo(days) } });
+        const { lineItems } = await loadPurchaseOrder(dbA, id);
+        await receive(id, [{ lineItemId: lineItems[0].id, acceptedQty: 5 }]);
+        expect((await received(id)).status).toBe("RECEIVED");
+      };
+      const newSupplier = () => createSupplier(dbA, BUYER, supplierProfile("Acme Supply"));
+
+      it("gives the supplier no lead time, so a new order gets no expected date", async () => {
+        const { id: supplierId } = await newSupplier();
+        await receiveAll(supplierId, 144, "stocky-po:1002");
+
+        const supplier = await prisma.supplier.findUniqueOrThrow({ where: { id: supplierId } });
+        const next = await createPurchaseOrderDraft(
+          dbA,
+          BUYER,
+          { supplierId, locationGid: WAREHOUSE, lines: [{ variantGid: BLUE, quantity: 5 }] },
+          { today: TODAY },
+        );
+        const { expectedOn } = await prisma.purchaseOrder.findUniqueOrThrow({ where: { id: next.id } });
+        expect({ leadTimeDays: supplier.leadTimeDays, expectedOn }).toEqual({
+          leadTimeDays: null,
+          expectedOn: null,
+        });
+      });
+
+      it("leaves the lead time measured on orders made in ProPo as it is", async () => {
+        const { id: supplierId } = await newSupplier();
+        await receiveAll(supplierId, 5, null);
+        await receiveAll(supplierId, 144, "stocky-po:1002");
+
+        const supplier = await prisma.supplier.findUniqueOrThrow({ where: { id: supplierId } });
+        expect(supplier.leadTimeDays).toBeCloseTo(5, 1);
+      });
+    });
+
     it("records rejected units without stocking them or reducing what is still expected", async () => {
       const po = await orderedPo();
 
