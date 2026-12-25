@@ -189,6 +189,10 @@ describe("catalogSyncFinished", () => {
     ).toBe(false);
   });
 
+  it("is false when the newest sync failed, as products may be on their way", () => {
+    expect(finished([input("catalog", "FAILED")])).toBe(false);
+  });
+
   it("looks only at the catalog, not at locations", () => {
     expect(finished([input("locations", "HEALTHY")])).toBe(false);
   });

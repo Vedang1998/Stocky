@@ -137,10 +137,11 @@ export function buildSyncStatusView(inputs: SyncStatusInput[]): SyncStatusView {
  * The catalog sync finished at least once and none is running. A store that
  * then has no products has nothing to copy, and syncing again cannot change
  * that; before the first finish, "no products" only means they have not
- * arrived.
+ * arrived. Not when a sync reports a problem: the products may be on their
+ * way.
  */
 export function catalogSyncFinished(view: SyncStatusView): boolean {
-  if (view.inProgress) return false;
+  if (view.inProgress || view.attention !== null) return false;
   return view.rows.some(
     (row) => row.domain === "catalog" && row.lastSucceededAt !== null,
   );

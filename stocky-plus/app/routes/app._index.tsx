@@ -32,7 +32,10 @@ import {
 import { SetupGuide } from "../components/SetupGuide";
 import { AppTour, CLOSE_TOUR_INTENT, useAppTour } from "../components/AppTour";
 import { SyncAttentionBanner, SyncStatus } from "../components/SyncStatus";
-import { buildSyncStatusView } from "../lib/sync-status";
+import {
+  buildSyncStatusView,
+  catalogSyncFinished,
+} from "../lib/sync-status";
 import { useRevalidateWhile } from "../lib/use-revalidate-while";
 import { readOrderHistoryState } from "../lib/order-facts/sync/history-state";
 import { orderHistoryNote } from "../lib/order-history-note";
@@ -260,14 +263,7 @@ export default function Dashboard() {
   // Zero products after a finished sync is a store without products; during
   // the first sync it only means they have not arrived.
   const firstSync = syncStatus.inProgress && cachedVariants === 0;
-  // Not when the sync reports a problem: the products may be on their way.
-  const emptyStore =
-    !syncStatus.inProgress &&
-    syncStatus.attention === null &&
-    cachedVariants === 0 &&
-    Boolean(
-      syncStatus.rows.find((row) => row.domain === "catalog")?.lastSucceededAt,
-    );
+  const emptyStore = cachedVariants === 0 && catalogSyncFinished(syncStatus);
 
   return (
     <s-page heading="Home">

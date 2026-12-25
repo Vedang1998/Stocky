@@ -115,6 +115,8 @@ function linksIn(rawSource: string): { path: string; line: number }[] {
   return found;
 }
 
+// Reads links written as text or as a constant in the same file. An address
+// built by a function, or passed to navigate() or redirect(), is not seen.
 describe("links inside the app", () => {
   it("every link points to a page or a download that exists", () => {
     const targets = loadTargets();

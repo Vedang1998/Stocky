@@ -7,7 +7,7 @@ describe("noProductsMessage", () => {
   it("points a store with no products to the first sync or to Shopify", () => {
     const message = noProductsMessage(NONE);
     expect(message).toContain("first sync");
-    expect(message).toContain("add them in Shopify");
+    expect(message).toContain("add active products in Shopify");
     expect(message).not.toContain("this selection");
   });
 

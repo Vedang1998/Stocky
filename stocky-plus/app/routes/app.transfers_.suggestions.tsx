@@ -285,8 +285,9 @@ export default function TransferSuggestions() {
                   >
                     Replenishment page
                   </s-link>{" "}
-                  (Set levels) for each item this location should always hold,
-                  and the items that fall below it are listed here.
+                  for each item this location should always hold: run a forecast
+                  for it there, then use Set levels. The items that fall below
+                  it are listed here.
                 </s-paragraph>
               ) : read.suggestions.length === 0 ? (
                 <s-paragraph>

@@ -13,5 +13,5 @@ export function noProductsMessage(selection: WorksheetSelection): string {
     selection.supplierId !== null;
   return filtered
     ? "No products match this selection."
-    : "ProPo has no products to plan yet. If your store has products, wait for the first sync to finish (see Home); if it has none, add them in Shopify. Then run the forecast again.";
+    : "ProPo has no products to plan yet. If your store has products, wait for the first sync to finish (see Home); if it has none, add active products in Shopify. Then run the forecast again.";
 }
