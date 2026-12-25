@@ -2553,14 +2553,6 @@ describe("purchase-order pages", () => {
                 },
               ),
             ),
-          () =>
-            detailRoute.action(
-              actionArgs(detailPath, params, {
-                intent: "saveDetails",
-                version: po.version,
-                notes: "changed without a plan",
-              }),
-            ),
           // Extra units are new work (R237-1).
           () =>
             receiveRoute.action(
@@ -2589,6 +2581,25 @@ describe("purchase-order pages", () => {
         for (const write of writes) {
           await expect(write()).rejects.toMatchObject({ status: 403 });
         }
+        // The order's own page stays open and says why.
+        const refused = await detailRoute.action(
+          actionArgs(detailPath, params, {
+            intent: "saveDetails",
+            version: po.version,
+            notes: "changed without a plan",
+          }),
+        );
+        expect(refused).toMatchObject({ ok: false, needsPlan: true });
+        const after = await renderRoute(
+          detailRoute.default,
+          await detailRoute.loader(loaderArgs(detailPath, params)),
+          refused,
+        );
+        expect(after).toContain(`Purchase order ${poNumber}`);
+        expect(after).toContain('heading="Purchase order not updated"');
+        expect(after).toContain(
+          '<s-link href="/app/billing">Open Billing</s-link>',
+        );
         const info = vi.spyOn(console, "info").mockImplementation(() => {});
         const received = await receiveRoute.action(
           actionArgs(receivePath, params, {
