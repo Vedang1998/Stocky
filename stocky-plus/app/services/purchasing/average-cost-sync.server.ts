@@ -10,6 +10,11 @@
 import type { Prisma } from "@prisma/client";
 import { currencyFractionDigits } from "../../lib/analytics/money";
 import { featureFlags } from "../../lib/feature-flags.server";
+import {
+  COST_NOT_CONFIRMED,
+  costRefusedMessage,
+  costSendFailedMessage,
+} from "../../lib/merchant-messages";
 import { roundTo } from "../../lib/purchasing/decimal";
 import { getCostSyncSetting } from "../../lib/replenishment/settings.server";
 import { readShopReportingProfile } from "../../tenant/bootstrap.server";
@@ -143,11 +148,15 @@ export async function pushAverageCosts(
         input: { cost: cost.toFixed(digits) },
       });
       const payload = result.data?.inventoryItemUpdate;
-      error =
-        payload?.userErrors.map((e) => e.message).join("; ") ||
-        (payload?.inventoryItem ? null : "Shopify did not confirm the change.");
+      error = payload?.userErrors.length
+        ? costRefusedMessage(payload.userErrors.map((e) => e.message))
+        : payload?.inventoryItem
+          ? null
+          : COST_NOT_CONFIRMED;
     } catch (thrown) {
-      error = thrown instanceof Error ? thrown.message : "Shopify could not be reached.";
+      const reason = thrown instanceof Error ? thrown.message : String(thrown);
+      console.warn("[average-cost] the cost send did not finish", { itemGid, reason });
+      error = costSendFailedMessage(reason);
     }
     if (error) {
       await settle({ shopifyCostError: clip(error) });
