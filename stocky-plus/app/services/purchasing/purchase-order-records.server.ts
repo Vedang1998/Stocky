@@ -6,6 +6,7 @@
 import { createHash } from "node:crypto";
 import type { Prisma } from "@prisma/client";
 import type { TenantDb } from "../../tenant/tenant-db.server";
+import { updateTogether } from "../../tenant/update-together.server";
 import type { TransactionLimits } from "../inventory-writes/errors";
 import { ZERO } from "../../lib/purchasing/decimal";
 import type { LifecycleState } from "../../lib/purchasing/status";
@@ -259,7 +260,10 @@ export async function persistAllocation(
   const po = await loadPurchaseOrder(tx, purchaseOrderId);
   const totals = totalsFor(po);
   const linesById = new Map(po.lineItems.map((line) => [line.id, line]));
-  let changed = false;
+  const changes: Array<{
+    id: string;
+    data: { allocatedChargesTotal: Prisma.Decimal; allocatedLandedCost: Prisma.Decimal };
+  }> = [];
   for (const result of totals.lines) {
     const line = linesById.get(result.id)!;
     const sameTotal = (line.allocatedChargesTotal ?? ZERO).equals(result.allocatedCharges);
@@ -272,16 +276,16 @@ export async function persistAllocation(
     ) {
       continue;
     }
-    await tx.pOLineItem.update({
-      where: { id: line.id },
+    changes.push({
+      id: line.id,
       data: {
         allocatedChargesTotal: result.allocatedCharges,
         allocatedLandedCost: result.allocatedPerUnit,
       },
     });
-    changed = true;
   }
-  return { po: changed ? await loadPurchaseOrder(tx, purchaseOrderId) : po, totals };
+  await updateTogether(tx, "pOLineItem", changes);
+  return { po: changes.length > 0 ? await loadPurchaseOrder(tx, purchaseOrderId) : po, totals };
 }
 
 export const RECEIPT_IN_FLIGHT_MESSAGE =
