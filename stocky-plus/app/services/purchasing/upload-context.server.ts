@@ -11,6 +11,7 @@
 import { RequestBodyTooLargeError } from "../../tenant/errors";
 import {
   requirePurchasingContext,
+  type AdminAuthentication,
   type PurchasingContext,
 } from "./actor.server";
 
@@ -19,12 +20,15 @@ export async function requireUploadContext(input: {
   params?: Record<string, string | undefined>;
   /** The largest form this page accepts, its file included. */
   maxFormBytes: number;
+  /** See requirePurchasingContext's `authenticated`. */
+  authenticated?: AdminAuthentication;
 }): Promise<PurchasingContext | null> {
   try {
     return await requirePurchasingContext({
       request: input.request,
       params: input.params,
       maxMultipartBytes: input.maxFormBytes,
+      authenticated: input.authenticated,
     });
   } catch (error) {
     if (error instanceof RequestBodyTooLargeError) return null;

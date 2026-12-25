@@ -75,6 +75,20 @@ describe("PlanRequiredBanner on a record that can still be finished (owner decis
   });
 });
 
+describe("PlanRequiredBanner on records with no export", () => {
+  it.each([
+    ["without a plan", {}],
+    ["with a plan that has ended", { ended: true }],
+    ["over the plan's limits", { overLimit: "Over the Essentials plan." }],
+  ])("does not promise an export %s", (_case, props) => {
+    const html = renderToStaticMarkup(
+      createElement(PlanRequiredBanner, { records: "Your settings", exportable: false, ...props }),
+    );
+    expect(html).toContain("Your settings can still be viewed.");
+    expect(html).not.toContain("exported");
+  });
+});
+
 describe("pages with the plan banner", () => {
   const routesDir = join(__dirname, "..", "routes");
   const pages = readdirSync(routesDir)
