@@ -1,3 +1,8 @@
+import {
+  EXCEL_CSV_HELP,
+  EXCEL_CSV_LABEL,
+  excelCsvHref,
+} from "../lib/csv-number";
 import { randomUUID } from "node:crypto";
 import { useState } from "react";
 import type {
@@ -599,7 +604,15 @@ export default function Adjustments() {
               >
                 Download CSV
               </s-button>
+              <s-button
+                href={excelCsvHref(exportHref(filter))}
+                target="_blank"
+                variant="secondary"
+              >
+                {EXCEL_CSV_LABEL}
+              </s-button>
             </s-stack>
+            <s-text color="subdued">{EXCEL_CSV_HELP}</s-text>
           </Form>
 
           {history.length === 0 ? (

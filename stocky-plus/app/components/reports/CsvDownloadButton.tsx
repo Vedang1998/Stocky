@@ -1,4 +1,9 @@
 import { useState } from "react";
+import {
+  EXCEL_CSV_HELP,
+  EXCEL_CSV_LABEL,
+  excelCsvHref,
+} from "../../lib/csv-number";
 
 type Props = {
   /** Same-origin export URL, including the report's query string. */
@@ -42,11 +47,16 @@ function failureMessage(status: number): string {
  */
 export function CsvDownloadButton({ href, fallbackFilename }: Props) {
   const [state, setState] = useState<DownloadState>({ status: "idle" });
+  const [which, setWhich] = useState<"standard" | "excel">("standard");
 
-  async function download() {
+  async function download(flavor: "standard" | "excel") {
+    setWhich(flavor);
     setState({ status: "working" });
     try {
-      const response = await fetch(href, { headers: { Accept: "text/csv" } });
+      const response = await fetch(
+        flavor === "excel" ? excelCsvHref(href) : href,
+        { headers: { Accept: "text/csv" } },
+      );
       if (!response.ok) {
         setState({
           status: "failed",
@@ -70,14 +80,25 @@ export function CsvDownloadButton({ href, fallbackFilename }: Props) {
 
   return (
     <s-stack direction="block" gap="small">
-      <s-button
-        variant="secondary"
-        loading={state.status === "working"}
-        disabled={state.status === "working"}
-        onClick={download}
-      >
-        Download CSV
-      </s-button>
+      <s-stack direction="inline" gap="small" alignItems="center">
+        <s-button
+          variant="secondary"
+          loading={state.status === "working" && which === "standard"}
+          disabled={state.status === "working"}
+          onClick={() => download("standard")}
+        >
+          Download CSV
+        </s-button>
+        <s-button
+          variant="secondary"
+          loading={state.status === "working" && which === "excel"}
+          disabled={state.status === "working"}
+          onClick={() => download("excel")}
+        >
+          {EXCEL_CSV_LABEL}
+        </s-button>
+      </s-stack>
+      <s-text color="subdued">{EXCEL_CSV_HELP}</s-text>
       {state.status === "failed" && (
         <s-banner tone="critical" heading="CSV download failed">
           <s-paragraph>{state.message}</s-paragraph>

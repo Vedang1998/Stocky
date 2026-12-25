@@ -1,4 +1,5 @@
 import type { LoaderFunctionArgs } from "react-router";
+import { csvFlavorOf } from "../lib/csv-number";
 import { purchaseOrderLinesCsv } from "../services/purchasing/documents.server";
 import { PurchasingError } from "../services/purchasing/errors";
 import { getPurchaseOrderView } from "../services/purchasing/purchase-order-view.server";
@@ -20,5 +21,5 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
     throw error;
   });
 
-  return purchaseOrderLinesCsv(order);
+  return purchaseOrderLinesCsv(order, csvFlavorOf(new URL(request.url)));
 };

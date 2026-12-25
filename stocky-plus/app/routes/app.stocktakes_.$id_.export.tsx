@@ -1,5 +1,12 @@
 import type { LoaderFunctionArgs } from "react-router";
-import { csvDownloadResponse, toCsv, type CsvCell } from "../lib/csv.server";
+import {
+  csvDownloadResponse,
+  csvFileName,
+  csvFlavorOf,
+  csvNumber,
+  toCsv,
+  type CsvCell,
+} from "../lib/csv.server";
 import { requireAdminTenant } from "../tenant/require-admin-tenant.server";
 import { readFormId } from "../services/inventory-writes/form-values";
 import { listSyncedLocations } from "../services/inventory-writes/locations.server";
@@ -105,8 +112,8 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
       expectedHidden || !moved || !line.movementReviewedAt
         ? null
         : (line.movementBaselineQty ?? line.expectedQty),
-      valued?.unitCost.amount.toFixed(),
-      valued?.value,
+      csvNumber(valued?.unitCost.amount.toFixed()),
+      csvNumber(valued?.value),
       valued?.unitCost.currencyCode,
       line.recountRequestedAt
         ? "Asked for"
@@ -117,8 +124,9 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
   });
 
   const day = shopDay(stocktake.startedAt ?? stocktake.createdAt, timeZone);
+  const flavor = csvFlavorOf(new URL(request.url));
   return csvDownloadResponse(
-    toCsv(headers(timeZone), rows),
-    `stocktake-${day}.csv`,
+    toCsv(headers(timeZone), rows, flavor),
+    csvFileName(`stocktake-${day}.csv`, flavor),
   );
 };

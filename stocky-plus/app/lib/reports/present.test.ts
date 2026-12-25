@@ -1,3 +1,4 @@
+import { csvNumber } from "../csv-number";
 import { describe, expect, it } from "vitest";
 import { Decimal } from "../analytics/money";
 import type { ReportViewRequest } from "./params";
@@ -258,9 +259,9 @@ describe("formatCell and exportCell", () => {
 
   it("exports plain values a spreadsheet reads as numbers", () => {
     expect(exportCell("integer", 12345, "USD")).toBe(12345);
-    expect(exportCell("money", new Decimal("1234.5"), "USD")).toBe("1234.50");
-    expect(exportCell("money", new Decimal("-0.005"), "USD")).toBe("-0.01");
-    expect(exportCell("percent", new Decimal("0.12345"), "USD")).toBe("12.35");
+    expect(exportCell("money", new Decimal("1234.5"), "USD")).toEqual(csvNumber("1234.50"));
+    expect(exportCell("money", new Decimal("-0.005"), "USD")).toEqual(csvNumber("-0.01"));
+    expect(exportCell("percent", new Decimal("0.12345"), "USD")).toEqual(csvNumber("12.35"));
     expect(exportCell("text", "Trail Shoe", "USD")).toBe("Trail Shoe");
     expect(exportCell("money", null, "USD")).toBeNull();
     expect(exportCell("text", "", "USD")).toBeNull();
@@ -359,8 +360,8 @@ describe("exportTable", () => {
     ).toEqual({
       headers: ["Name", "Vendor", "Units", "Revenue (USD)", "Day"],
       rows: [
-        ["c", "Northwind", 5, "5.00", null],
-        ["a", "Northwind", 2, "20.00", null],
+        ["c", "Northwind", 5, csvNumber("5.00"), null],
+        ["a", "Northwind", 2, csvNumber("20.00"), null],
       ],
       truncated: false,
     });

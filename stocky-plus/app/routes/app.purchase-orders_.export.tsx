@@ -1,4 +1,5 @@
 import type { LoaderFunctionArgs } from "react-router";
+import { csvFlavorOf } from "../lib/csv-number";
 import { purchaseOrderListCsv } from "../services/purchasing/documents.server";
 import { listLocations } from "../services/purchasing/locations.server";
 import {
@@ -31,5 +32,6 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     list,
     new Map(locations.map((location) => [location.gid, location.name])),
     `purchase-orders-${view}-${date}${list.truncated ? "-newest" : ""}.csv`,
+    csvFlavorOf(url),
   );
 };

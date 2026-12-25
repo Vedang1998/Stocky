@@ -1,3 +1,4 @@
+import { EXCEL_CSV_HELP, EXCEL_CSV_LABEL, excelCsvHref } from "../lib/csv-number";
 import { useState } from "react";
 import type {
   ActionFunctionArgs,
@@ -728,6 +729,13 @@ export default function StocktakeCount() {
             >
               Download count sheet (CSV)
             </s-button>
+            <s-button
+              href={excelCsvHref(`/app/stocktakes/${stocktake.id}/export`)}
+              target="_blank"
+              variant="secondary"
+            >
+              {EXCEL_CSV_LABEL}
+            </s-button>
             {progress.countedAboveZeroCount > 0 && (
               <s-button
                 href={stocktakeLabelsHref(stocktake.id)}
@@ -749,6 +757,7 @@ export default function StocktakeCount() {
                 </s-button>
               ))}
           </s-stack>
+          <s-text color="subdued">{EXCEL_CSV_HELP}</s-text>
           {sheetParts.length > MAX_SHEET_PART_BUTTONS && (
             <details>
               <summary>

@@ -1,3 +1,4 @@
+import { csvNumber } from "../csv-number";
 import { describe, expect, it } from "vitest";
 import { Decimal } from "../analytics/money";
 import type {
@@ -297,7 +298,7 @@ describe("buildLowStockReport: export", () => {
     ]);
     expect(file.rows[0]?.[column("Status")]).toBe("Out of stock");
     expect(header).toContain("Lost revenue per day (USD)");
-    expect(file.rows[0]?.[column("Lost revenue per day (USD)")]).toBe("30.00");
+    expect(file.rows[0]?.[column("Lost revenue per day (USD)")]).toEqual(csvNumber("30.00"));
     expect(file.rows[1]?.[column("Lost revenue per day (USD)")]).toBeNull();
   });
 

@@ -8,6 +8,7 @@ import {
   formatMoneyAmount,
   toDecimal,
 } from "../analytics/money";
+import { csvNumber, type CsvNumber } from "../csv-number";
 import type { OrderHistoryStatus } from "../../sync/sync-status.server";
 import type { ReportViewRequest } from "./params";
 import type {
@@ -248,23 +249,25 @@ export function formatCell(
   }
 }
 
+/** A cell of an export: numbers are marked so the Excel file can set their decimal sign. */
+export type ExportCell = string | number | CsvNumber | null;
+
 /** The value as it is written to a CSV cell: plain, unformatted, lossless. */
 export function exportCell(
   kind: ColumnKind,
   value: CellValue,
   currencyCode: string,
-): string | number | null {
+): ExportCell {
   if (isBlank(value)) return null;
   switch (kind) {
     case "integer":
       return Number(value);
     case "money":
-      return formatMoneyAmount(
-        value as Decimal | number | string,
-        currencyCode,
+      return csvNumber(
+        formatMoneyAmount(value as Decimal | number | string, currencyCode),
       );
     case "percent":
-      return percentText(value);
+      return csvNumber(percentText(value));
     default:
       return String(value);
   }
@@ -321,7 +324,7 @@ export function tablePage<Row>(
 
 export type ReportExport = {
   headers: string[];
-  rows: Array<Array<string | number | null>>;
+  rows: ExportCell[][];
   /** True when the row limit cut the export short. */
   truncated: boolean;
 };

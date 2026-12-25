@@ -2,6 +2,7 @@
  * A worksheet as a spreadsheet: one row per variant with the figures the
  * screen shows and the ones in each row's detail.
  */
+import { csvNumber, type CsvNumber } from "../../csv-number";
 import { lineMargin, revenuePerDay, STOCK_STATUS_LABELS, WARNING_LABELS } from "./describe";
 import type { WorksheetLine } from "./store.server";
 
@@ -50,7 +51,7 @@ export const WORKSHEET_CSV_HEADERS = [
   "Purchase order",
 ] as const;
 
-type Cell = string | number | null;
+type Cell = string | number | CsvNumber | null;
 
 /** `salesDays` is the length of the worksheet's sales period, when known. */
 export function worksheetCsvRow(line: WorksheetLine, salesDays: number | null): Cell[] {
@@ -71,12 +72,12 @@ export function worksheetCsvRow(line: WorksheetLine, salesDays: number | null): 
     line.incomingQuantity,
     line.netUnits,
     line.distinctOrders,
-    line.revenueAmount,
-    revenuePerDay(line.revenueAmount, salesDays),
-    line.unitsPerDay,
-    line.forecastDemand,
+    csvNumber(line.revenueAmount),
+    csvNumber(revenuePerDay(line.revenueAmount, salesDays)),
+    csvNumber(line.unitsPerDay),
+    csvNumber(line.forecastDemand),
     line.abcClass,
-    line.daysOfStock,
+    csvNumber(line.daysOfStock),
     line.depletionDate,
     STOCK_STATUS_LABELS[line.stockStatus],
     line.leadTimeDays,
@@ -89,14 +90,14 @@ export function worksheetCsvRow(line: WorksheetLine, salesDays: number | null): 
     line.suggestedQuantity,
     line.orderQuantity,
     line.finalQuantity == null ? "No" : "Yes",
-    line.priceAmount,
+    csvNumber(line.priceAmount),
     line.priceCurrencyCode,
-    line.unitCostAmount,
+    csvNumber(line.unitCostAmount),
     line.unitCostCurrencyCode,
-    line.supplierCostAmount,
+    csvNumber(line.supplierCostAmount),
     line.supplierCostCurrencyCode,
-    margin,
-    markup,
+    csvNumber(margin),
+    csvNumber(markup),
     line.warningCodes.map((code) => WARNING_LABELS[code] ?? code).join("; "),
     line.purchaseOrderNumber,
   ];
