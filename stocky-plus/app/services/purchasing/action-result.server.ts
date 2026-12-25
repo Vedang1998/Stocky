@@ -4,11 +4,19 @@
  * throws is a defect and is left to the route error boundary.
  */
 import type { FieldErrors, FormReader } from "../../lib/purchasing/form-input";
+import { readBoundedBytes } from "../../lib/http/bounded-request.server";
 import { PurchasingError } from "./errors";
 
 export type PurchasingActionResult =
   | { ok: true; intent: string; notice: string }
-  | { ok: false; intent: string; error: string; fieldErrors: FieldErrors };
+  | {
+      ok: false;
+      intent: string;
+      error: string;
+      fieldErrors: FieldErrors;
+      /** Refused by the plan rule: the page links to Billing. */
+      needsPlan?: true;
+    };
 
 export const FIX_FIELDS_MESSAGE = "Fix the highlighted fields and try again.";
 
@@ -17,12 +25,48 @@ export const STALE_PAGE_MESSAGE =
 
 const MAX_VERSION = 2_147_483_647;
 
+/** The plan rule answers in a sentence or two. */
+const MAX_REFUSAL_BYTES = 4096;
+
 export function actionFailure(
   intent: string,
   error: string,
   fieldErrors: FieldErrors = {},
 ): PurchasingActionResult {
   return { ok: false, intent, error, fieldErrors };
+}
+
+async function refusalMessage(refusal: Response): Promise<string> {
+  const body = await readBoundedBytes(refusal, MAX_REFUSAL_BYTES);
+  if (body === null) throw new Error("The plan refusal is too long to show.");
+  return new TextDecoder().decode(body);
+}
+
+/**
+ * Runs the page's plan check. A refusal comes back as a failure to show, so
+ * the merchant stays on the page with what they typed and a way to Billing;
+ * the caller must return it and do nothing else. Null means the change may go
+ * on.
+ */
+export async function planRefusal(
+  intent: string,
+  check: () => Promise<unknown>,
+): Promise<Extract<PurchasingActionResult, { ok: false }> | null> {
+  try {
+    await check();
+    return null;
+  } catch (error) {
+    if (error instanceof Response && error.status === 403) {
+      return {
+        ok: false,
+        intent,
+        error: await refusalMessage(error),
+        fieldErrors: {},
+        needsPlan: true,
+      };
+    }
+    throw error;
+  }
 }
 
 /** The failure for a form whose reader recorded field errors. */

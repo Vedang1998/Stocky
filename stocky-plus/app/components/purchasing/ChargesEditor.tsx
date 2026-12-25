@@ -138,7 +138,7 @@ export function ChargesEditor({
               <s-checkbox
                 label="Spread across lines"
                 name={`charge-allocate-${index}`}
-                checked={row.allocate}
+                {...(row.allocate ? { checked: true } : {})}
               />
               <s-button
                 variant="tertiary"
@@ -170,7 +170,7 @@ export function ChargesEditor({
           <s-stack direction="inline" gap="small-200">
             <s-button
               variant="secondary"
-              disabled={rows.length >= MAX_CHARGES}
+              {...(rows.length >= MAX_CHARGES ? { disabled: true } : {})}
               onClick={addRow}
             >
               Add charge

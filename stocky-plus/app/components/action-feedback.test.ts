@@ -25,6 +25,14 @@ describe("ActionFeedback", () => {
     expect(html).toContain("Source and destination must differ");
   });
 
+  it("links to Billing only when the plan rule refused the action", () => {
+    const link = '<s-link href="/app/billing">Open Billing</s-link>';
+    expect(render({ error: "A plan is needed.", needsPlan: true })).toContain(
+      `A plan is needed. ${link}`,
+    );
+    expect(render({ error: "Nope" })).not.toContain(link);
+  });
+
   it("lists the lines Shopify refused under the error", () => {
     const html = render({
       error: "Shopify did not accept 1 of 2 changes.",

@@ -15,8 +15,14 @@ import {
 } from "vitest";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import * as reactPdf from "@react-pdf/renderer";
-import { isValidElement } from "react";
+import { createElement, isValidElement } from "react";
 import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
+import {
+  OrderLines,
+  type LineSalesState,
+} from "../../../components/purchasing/OrderLines";
+import { OrderNotices } from "../../../components/purchasing/OrderPanels";
+import { ReceiptsSection } from "../../../components/purchasing/ReceiptsSection";
 import { RECEIVING_OFF_MESSAGE } from "../../../lib/po-display";
 import {
   formatCalendarDate,
@@ -34,6 +40,7 @@ import {
   STALE_PAGE_MESSAGE,
   type PurchasingActionResult,
 } from "../../../services/purchasing/action-result.server";
+import { loadLineSales } from "../../../services/purchasing/line-insights.server";
 import type { PurchasingActor } from "../../../services/purchasing/actor.server";
 import {
   getApprovalPolicy,
@@ -46,6 +53,7 @@ import {
   runPurchaseOrderIntent,
 } from "../../../services/purchasing/purchase-order-actions.server";
 import {
+  internalHeaderToken,
   loadPurchaseOrder,
   STALE_VERSION_MESSAGE,
 } from "../../../services/purchasing/purchase-order-records.server";
@@ -73,6 +81,7 @@ import { renderRoute, unsafeWirePaths } from "../../../test-utils/render-route";
 import { FakeShopify } from "../../../../scripts/tenant-enforcement/tests/fake-shopify-inventory";
 import {
   completeInventoryItemData,
+  completeInventoryLevelData,
   completeLocationData,
   completeProductData,
   completeVariantData,
@@ -589,6 +598,105 @@ describe("purchase-order pages", () => {
       expect((await current(po.id)).status).toBe("DRAFT");
     });
 
+    describe("two people editing the same order (issue 417)", () => {
+      /** The details form as the page renders it now, with these fields typed over. */
+      const detailsForm = async (id: string) => {
+        const view = await getPurchaseOrderView(dbA, id);
+        const shown = {
+          intent: "saveDetails",
+          version: String(view.version),
+          shownInternal: view.shownInternal,
+          currency: view.currency,
+          exchangeRate: view.exchangeRateInput,
+          ...Object.fromEntries(Object.entries(view.header).map(([name, value]) => [name, value ?? ""])),
+        };
+        return (typed: Record<string, string>) => submit(id, { ...shown, ...typed });
+      };
+      const internalDetails = async (id: string) => {
+        const { header, exchangeRateInput } = await getPurchaseOrderView(dbA, id);
+        return { ...header, exchangeRate: exchangeRateInput };
+      };
+
+      it.each([
+        ["supplierOrderNumber", "SO-1"],
+        ["invoiceNumber", "INV-1"],
+        ["invoiceOn", "2026-11-12"],
+        ["paymentDueOn", "2026-12-12"],
+        ["exchangeRate", "1.25"],
+        ["notes", "Call before delivery"],
+      ])("refuses details from an older copy instead of wiping %s", async (field, value) => {
+        const { id } = await purchaseOrder();
+        const first = await detailsForm(id);
+        const second = await detailsForm(id);
+        const other: Record<string, string> = field === "notes" ? { invoiceNumber: "INV-2" } : { notes: "Second editor" };
+        succeeded(await first({ [field]: value }));
+
+        expect(failed(await second(other)).error).toBe(STALE_VERSION_MESSAGE);
+        // A detail that is printed on the order is no way around it.
+        expect(failed(await second({ paymentTerms: "Net 45" })).error).toBe(STALE_VERSION_MESSAGE);
+        expect(await internalDetails(id)).toMatchObject({ [field]: value, paymentTerms: null });
+
+        succeeded(await (await detailsForm(id))(other));
+        expect(await internalDetails(id)).toMatchObject({ [field]: value, ...other });
+      });
+
+      it("refuses two different values for the same detail, and clearing one from an older copy", async () => {
+        const { id } = await purchaseOrder();
+        succeeded(await (await detailsForm(id))({ invoiceNumber: "INV-1" }));
+        const first = await detailsForm(id);
+        const second = await detailsForm(id);
+        succeeded(await first({ invoiceNumber: "INV-2" }));
+
+        expect(failed(await second({ invoiceNumber: "INV-3" })).error).toBe(STALE_VERSION_MESSAGE);
+        expect(failed(await second({ invoiceNumber: "" })).error).toBe(STALE_VERSION_MESSAGE);
+        expect(await internalDetails(id)).toMatchObject({ invoiceNumber: "INV-2" });
+      });
+
+      it("refuses a page opened before the form posted what it showed, once there is something to lose", async () => {
+        const { id, version } = await purchaseOrder();
+        const oldPage = (typed: Record<string, string>) => submit(id, { intent: "saveDetails", version, ...typed });
+        succeeded(await oldPage({ invoiceNumber: "INV-1" }));
+
+        expect(failed(await oldPage({ notes: "Late" })).error).toBe(STALE_VERSION_MESSAGE);
+        expect(await internalDetails(id)).toMatchObject({ invoiceNumber: "INV-1", notes: null });
+      });
+
+      it("takes the same save twice, as from a double click", async () => {
+        const { id } = await purchaseOrder();
+        const save = await detailsForm(id);
+        succeeded(await save({ invoiceNumber: "INV-1" }));
+        succeeded(await save({ invoiceNumber: "INV-1" }));
+      });
+
+      it("refuses a line from an older copy instead of wiping its note", async () => {
+        const { id } = await purchaseOrder();
+        const lineForm = async () => {
+          const view = await getPurchaseOrderView(dbA, id);
+          const line = view.lines[0]!;
+          const shown = {
+            intent: "saveLine",
+            version: String(view.version),
+            lineId: line.id,
+            shownNote: line.shownNote,
+            quantity: String(line.orderedQty),
+            unitCost: line.unitCostInput,
+            note: line.note ?? "",
+          };
+          return (typed: Record<string, string>) => submit(id, { ...shown, ...typed });
+        };
+        const first = await lineForm();
+        const second = await lineForm();
+        succeeded(await first({ note: "Blue ones only" }));
+
+        expect(failed(await second({ quantity: "9" })).error).toBe(STALE_VERSION_MESSAGE);
+        succeeded(await (await lineForm())({ quantity: "9" }));
+        expect((await getPurchaseOrderView(dbA, id)).lines[0]).toMatchObject({
+          note: "Blue ones only",
+          orderedQty: 9,
+        });
+      });
+    });
+
     it("refuses an intent the page does not have", async () => {
       const po = await purchaseOrder();
 
@@ -800,6 +908,7 @@ describe("purchase-order pages", () => {
         buyerName: po.buyerName,
         notes: po.notes,
         supplierNotes: po.supplierNotes,
+        shownInternal: internalHeaderToken(po),
       };
       await updatePurchaseOrderHeader(dbA, actor, id, po.version, { ...header, ...changes });
     };
@@ -1156,7 +1265,7 @@ describe("purchase-order pages", () => {
       requirePurchasingContext.mockResolvedValue(asManager());
       const managerHtml = await renderRoute(route.default, await route.loader(args));
 
-      expect(creatorHtml).toContain("Needs approval");
+      expect(creatorHtml).toContain('<s-badge tone="warning">Needs approval</s-badge>');
       expect(creatorHtml).toContain(
         "You created this purchase order, so another staff member has to approve it.",
       );
@@ -1168,6 +1277,13 @@ describe("purchase-order pages", () => {
       expect(creatorHtml).toContain(`/app/purchase-orders/${po.id}/pdf`);
       expect(managerHtml).toContain('value="approve"');
       expect(managerHtml).toContain("Approve version 1");
+
+      succeeded(await approve(po.id));
+      const approvedHtml = await renderRoute(route.default, await route.loader(args));
+      expect(approvedHtml).toContain('<s-badge tone="success">Approved</s-badge>');
+      expect(approvedHtml).not.toContain("Needs approval");
+      expect(approvedHtml).toContain("Mark as ordered");
+      expect(approvedHtml).toContain("mailto:");
     });
   });
 
@@ -1753,6 +1869,25 @@ describe("purchase-order pages", () => {
         "A-2,Acme Supply,Warehouse,W-RED,,3,1.10,,",
       ].join("\n");
 
+      it("keeps a shop with no plan on the list, says why and links to Billing", async () => {
+        await createSupplier(dbA, BUYER, supplierProfile("Acme Supply"));
+        const route = await import("../../../routes/app.purchase-orders");
+
+        await withoutPlan(prisma, SHOP_A_DOMAIN, async () => {
+          const refused = await importFile(FILE);
+          const page = await renderRoute(
+            route.default,
+            await route.loader(loaderArgs("/app/purchase-orders")),
+            refused,
+          );
+
+          expect(refused).toMatchObject({ ok: false, needsPlan: true });
+          expect(page).toContain('heading="Purchase orders not imported"');
+          expect(page).toContain('<s-link href="/app/billing">Open Billing</s-link>');
+        });
+        expect(await prisma.purchaseOrder.count()).toBe(0);
+      });
+
       it("creates one draft per PO number, and none twice from the same file", async () => {
         await createSupplier(dbA, BUYER, supplierProfile("Acme Supply"));
 
@@ -2131,7 +2266,9 @@ describe("purchase-order pages", () => {
 
       const confirming = await renderRoute(
         route.default,
-        await route.loader(loaderArgs(`${path}?confirm=cancel`, { id: po.id })),
+        await route.loader(loaderArgs(path, { id: po.id })),
+        undefined,
+        "?confirm=cancel",
       );
       const refused = await route.action(
         actionArgs(
@@ -2422,37 +2559,6 @@ describe("purchase-order pages", () => {
             await receiveRoute.loader(loaderArgs(receivePath, params)),
           ),
         ];
-        const writes = [
-          () =>
-            newRoute.action(
-              actionArgs(
-                newPath,
-                {},
-                {
-                  supplierId,
-                  locationGid: WAREHOUSE,
-                  creationKey: "screens-no-plan",
-                },
-              ),
-            ),
-          () =>
-            detailRoute.action(
-              actionArgs(detailPath, params, {
-                intent: "saveDetails",
-                version: po.version,
-                notes: "changed without a plan",
-              }),
-            ),
-          // Extra units are new work (R237-1).
-          () =>
-            receiveRoute.action(
-              actionArgs(receivePath, params, {
-                idempotencyKey: "screens-no-plan-extra",
-                [`accepted-${po.blueLineId}`]: "5000",
-                allowOverReceipt: "on",
-              }),
-            ),
-        ];
 
         for (const page of pages) expect(page).toContain(PLAN_REQUIRED_HEADING);
         expect(pages[1]).toContain(`Purchase order ${poNumber}`);
@@ -2468,9 +2574,56 @@ describe("purchase-order pages", () => {
         expect(pages[2]).toContain(
           "Receiving more units than the order still expects needs an active plan.",
         );
-        for (const write of writes) {
-          await expect(write()).rejects.toMatchObject({ status: 403 });
-        }
+        // Extra units are new work (R237-1).
+        await expect(
+          receiveRoute.action(
+            actionArgs(receivePath, params, {
+              idempotencyKey: "screens-no-plan-extra",
+              [`accepted-${po.blueLineId}`]: "5000",
+              allowOverReceipt: "on",
+            }),
+          ),
+        ).rejects.toMatchObject({ status: 403 });
+        // The new order page and the order's own page stay open and say why.
+        const notCreated = await newRoute.action(
+          actionArgs(
+            newPath,
+            {},
+            {
+              supplierId,
+              locationGid: WAREHOUSE,
+              creationKey: "screens-no-plan",
+            },
+          ),
+        );
+        expect(notCreated).toMatchObject({ ok: false, needsPlan: true });
+        const newAfter = await renderRoute(
+          newRoute.default,
+          await newRoute.loader(loaderArgs(newPath)),
+          notCreated,
+        );
+        expect(newAfter).toContain('heading="Purchase order not created"');
+        expect(newAfter).toContain(
+          '<s-link href="/app/billing">Open Billing</s-link>',
+        );
+        const refused = await detailRoute.action(
+          actionArgs(detailPath, params, {
+            intent: "saveDetails",
+            version: po.version,
+            notes: "changed without a plan",
+          }),
+        );
+        expect(refused).toMatchObject({ ok: false, needsPlan: true });
+        const after = await renderRoute(
+          detailRoute.default,
+          await detailRoute.loader(loaderArgs(detailPath, params)),
+          refused,
+        );
+        expect(after).toContain(`Purchase order ${poNumber}`);
+        expect(after).toContain('heading="Purchase order not updated"');
+        expect(after).toContain(
+          '<s-link href="/app/billing">Open Billing</s-link>',
+        );
         const info = vi.spyOn(console, "info").mockImplementation(() => {});
         const received = await receiveRoute.action(
           actionArgs(receivePath, params, {
@@ -2504,9 +2657,15 @@ describe("purchase-order pages", () => {
           expect(await readCostSyncState(dbA)).toEqual({ available: true, enabled: false });
 
           for (const intent of ["sync-on", "send-now"]) {
-            await expect(route.action(actionArgs(path, {}, { intent }))).rejects.toMatchObject({
-              status: 403,
-            });
+            const refused = await route.action(actionArgs(path, {}, { intent }));
+            expect(refused).toMatchObject({ ok: false, intent, needsPlan: true });
+            const page = await renderRoute(
+              route.default,
+              { kind: "list", sync: await readCostSyncState(dbA), backlog: null, page: 1, pages: 1, total: 0, rows: [] },
+              refused,
+            );
+            expect(page).toContain('heading="Costs not sent to Shopify"');
+            expect(page).toContain('<s-link href="/app/billing">Open Billing</s-link>');
           }
           expect(await readCostSyncState(dbA)).toEqual({ available: true, enabled: false });
         });
@@ -2856,6 +3015,663 @@ describe("purchase-order pages", () => {
         /^PO-1001,Ordered,No,Acme Supply,Warehouse,,No,10,0,10,USD,25\.00,/,
       );
       expect(otherShop.trimEnd().split("\r\n")).toHaveLength(1);
+    });
+  });
+
+  /** What the order page shows beside each line and about the supplier. */
+  describe("order page", () => {
+    const observed = {
+      existenceState: "LIVE",
+      existenceKind: "LIVE_FULL_SYNC_PRESENT",
+      existenceObservedAt: new Date("2026-11-01T00:00:00Z"),
+      sourceKind: "FULL_SYNC",
+    } as const;
+
+    beforeAll(async () => {
+      await prisma.shopifyLocationFact.create({
+        data: {
+          ...completeLocationData({ id: "402", shopId: shopAId }),
+          name: "Store",
+        },
+      });
+      await prisma.shopifyProductFact.updateMany({
+        where: { shopId: shopAId },
+        data: { featuredMediaUrl: "https://cdn.example.test/widget.png" },
+      });
+      await prisma.shopifyInventoryLevelFact.createMany({
+        data: [
+          ["level-1", "301", "401", 4],
+          ["level-2", "301", "402", 8],
+        ].map(([id, itemId, locationId, available]) =>
+          completeInventoryLevelData({
+            id: String(id),
+            shopId: shopAId,
+            itemId: String(itemId),
+            locationId: String(locationId),
+            available: Number(available),
+          }),
+        ),
+      });
+      // 15 Blue sold ten days ago; the shop is new, so 60 days are covered
+      // from the import window before its install.
+      const soldAt = new Date(Date.now() - 10 * 86_400_000);
+      const order = "gid://shopify/Order/701";
+      await prisma.shopifyOrderFact.create({
+        data: {
+          shopId: shopAId,
+          shopifyGid: order,
+          name: "#701",
+          processedAt: soldAt,
+          processedAtShopify: soldAt.toISOString(),
+          shopifyUpdatedAt: soldAt,
+          closed: false,
+          edited: false,
+          test: false,
+          confirmed: true,
+          shopCurrencyCode: "USD",
+          taxesIncluded: false,
+          accessScopeSnapshot: ["read_orders"],
+          ...observed,
+        },
+      });
+      await prisma.shopifyOrderLineFact.create({
+        data: {
+          shopId: shopAId,
+          shopifyGid: "gid://shopify/LineItem/70101",
+          shopifyOrderGid: order,
+          quantity: 15,
+          currentQuantity: 15,
+          refundableQuantity: 15,
+          isGiftCard: false,
+          title: "Widget",
+          variantGidAtSale: BLUE,
+          productGidAtSale: "gid://shopify/Product/101",
+          orderProcessedAt: soldAt,
+          orderTest: false,
+          orderShopCurrencyCode: "USD",
+          accessScopeSnapshot: ["read_orders"],
+          ...observed,
+        },
+      });
+      await prisma.shopifyOrderAgreementFact.create({
+        data: {
+          shopId: shopAId,
+          shopifyGid: "gid://shopify/OrderAgreement/701",
+          shopifyOrderGid: order,
+          happenedAt: soldAt,
+          agreementTypename: "OrderAgreement",
+          reason: "ORDER",
+          accessScopeSnapshot: ["read_orders"],
+          ...observed,
+        },
+      });
+      await prisma.shopifyOrderAgreementSaleFact.create({
+        data: {
+          shopId: shopAId,
+          shopifyGid: "gid://shopify/ProductSale/701",
+          shopifyAgreementGid: "gid://shopify/OrderAgreement/701",
+          shopifyOrderGid: order,
+          shopifyLineItemGid: "gid://shopify/LineItem/70101",
+          lineType: "PRODUCT",
+          actionType: "ORDER",
+          saleTypename: "ProductSale",
+          quantity: 15,
+          happenedAt: soldAt,
+          accessScopeSnapshot: ["read_orders"],
+          ...observed,
+        },
+      });
+    });
+
+    const context = (shopId: string, db: TenantDb, domain: string) => ({
+      admin,
+      db,
+      tenant: issueTenantAuthority({
+        shopId,
+        myshopifyDomain: domain,
+        source: "verified_admin_request",
+      }),
+    });
+
+    beforeEach(() => {
+      requireAdminTenant.mockResolvedValue(
+        context(shopAId, dbA, SHOP_A_DOMAIN),
+      );
+    });
+
+    const request = (id: string, search = "") => ({
+      request: new Request(
+        `https://app.example.test/app/purchase-orders/${id}${search}`,
+      ),
+      params: { id },
+      context: {},
+    });
+
+    async function load(id: string, search = "") {
+      const route =
+        await import("../../../routes/app.purchase-orders_.$id");
+      const page = await route.loader(
+        request(id, search) as unknown as LoaderFunctionArgs,
+      );
+      return { route, page };
+    }
+
+    async function loadSales(id: string) {
+      const route =
+        await import("../../../routes/app.purchase-orders_.$id_.sales");
+      const sales = await route.loader(
+        request(id) as unknown as LoaderFunctionArgs,
+      );
+      if (sales === "tooMany") throw new Error("too many orders to read");
+      return sales;
+    }
+
+    function renderLines(
+      page: Awaited<ReturnType<typeof load>>["page"],
+      sales: LineSalesState,
+      stock = page.stock,
+    ) {
+      return renderRoute(
+        () =>
+          createElement(OrderLines, {
+            order: page.order,
+            stock,
+            sales,
+            timeZone: page.timeZone,
+            editLineId: null,
+          }),
+        null,
+      );
+    }
+
+    async function render(id: string, search = "", actionData?: unknown) {
+      const { route, page } = await load(id, search);
+      return renderRoute(route.default, page, actionData, search);
+    }
+
+    it("shows each line's photo, stock, other orders and recent sales beside its cost", async () => {
+      const other = await purchaseOrder({
+        ordered: true,
+        supplier: "Other Supply",
+      });
+      const po = await purchaseOrder();
+      const { page } = await load(po.id);
+      const sales = await loadSales(po.id);
+
+      expect(page.stock?.get(BLUE)).toEqual({
+        imageUrl: "https://cdn.example.test/widget.png",
+        availableHere: 4,
+        availableTotal: 12,
+        onOtherOrders: 10,
+      });
+      expect(sales.byVariant.get(BLUE)).toEqual({ 30: 15, 60: 15, 90: 15 });
+
+      const html = await renderLines(page, sales);
+      const cells = [...html.matchAll(/<s-table-cell>(.*?)<\/s-table-cell>/gs)]
+        .map((match) => match[1])
+        .slice(2, 14);
+      // After the product and its buttons: ordered, received, available here, on other orders, sold 30, 60 and
+      // 90, per day, days of stock (12 ÷ 0.5), cost, total and margin.
+      expect(cells.slice(0, 5)).toEqual(["10", "0", "4", "10", "15"]);
+      expect(cells.slice(7)).toEqual([
+        "0.50",
+        "24.0",
+        "$2.50",
+        "$25.00",
+        expect.stringMatching(/%$/),
+      ]);
+      expect(html).toContain('src="https://cdn.example.test/widget.png"');
+      expect(html).not.toMatch(/NaN|\[object |undefined/);
+
+      // The page itself opens without the sales, however long they take to
+      // read (R326-1): its own response holds nothing still being worked out.
+      expect(
+        Object.values(page).filter((value) => value instanceof Promise),
+      ).toEqual([]);
+      const opening = await render(po.id);
+      expect(opening).toContain("0 of 10 units");
+      expect(opening).toContain("<s-table-cell>…</s-table-cell>");
+      expect(opening).toContain("<s-table-cell>4</s-table-cell>");
+      expect(other.id).not.toBe(po.id);
+    });
+
+    it("marks a product added since the sales were read as still loading", async () => {
+      const po = await purchaseOrder();
+      const { page } = await load(po.id);
+      const sales = await loadSales(po.id);
+      const html = await renderLines(page, { ...sales, byVariant: new Map() });
+      expect(html).toContain("<s-table-cell>…</s-table-cell>");
+      expect(html).not.toContain("could not be loaded");
+    });
+
+    it("does not read the sales again after a save that changes no product, and keeps the order open when they cannot be read", async () => {
+      const route =
+        await import("../../../routes/app.purchase-orders_.$id_.sales");
+      expect(route.shouldRevalidate()).toBe(false);
+
+      const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+      const read = (serverLoader: () => Promise<unknown>) =>
+        route.clientLoader({ serverLoader } as unknown as Parameters<
+          typeof route.clientLoader
+        >[0]);
+      expect(await read(async () => "tooMany")).toBe("tooMany");
+      expect(
+        await read(() => Promise.reject(new Error("connection lost"))),
+      ).toBe("failed");
+      expect(logged).toHaveBeenCalledOnce();
+      logged.mockRestore();
+    });
+
+    it("does not count an order's own units as coming on other orders", async () => {
+      const po = await purchaseOrder({ ordered: true });
+      const { page } = await load(po.id);
+      expect(page.stock?.get(BLUE)?.onOtherOrders).toBe(0);
+    });
+
+    it("shows the received count on the line and in the header after a delivery", async () => {
+      const po = await purchaseOrder({ ordered: true });
+      const receipt = await receive(po.id, {
+        idempotencyKey: "preview-receipt-0001",
+        [`accepted-${po.blueLineId}`]: "4",
+      });
+      expect(receipt).toMatchObject({ ok: true });
+      const html = await render(po.id);
+      expect(html).toContain("4 of 10 units");
+      expect(html).toContain("0 of 1 line complete");
+    });
+
+    it("shows the supplier's contact, lead time and minimum, and warns below the minimum while it can still be edited", async () => {
+      const po = await purchaseOrder();
+      await prisma.supplier.updateMany({
+        where: { name: "Acme Supply" },
+        data: {
+          contactName: "Rosa Diaz",
+          contactPhone: "555 0100",
+          defaultLeadTimeDays: 9,
+          minimumOrderValue: new Prisma.Decimal("100"),
+        },
+      });
+      const draft = await render(po.id);
+      for (const text of [
+        "Rosa Diaz",
+        "555 0100",
+        "Lead time 9 days",
+        "Minimum order $100.00",
+        "Below the supplier&#x27;s minimum order",
+      ]) {
+        expect(draft).toContain(text);
+      }
+
+      await prisma.supplier.updateMany({
+        where: { name: "Acme Supply" },
+        data: { minimumOrderValue: new Prisma.Decimal("25.00") },
+      });
+      expect(await render(po.id)).not.toContain("Below the supplier");
+      // A minimum in another currency says nothing about this order.
+      await prisma.supplier.updateMany({
+        where: { name: "Acme Supply" },
+        data: {
+          minimumOrderValue: new Prisma.Decimal("100"),
+          currency: "EUR",
+        },
+      });
+      const euro = await render(po.id);
+      expect(euro).toContain("Minimum order €100.00");
+      expect(euro).not.toContain("Below the supplier");
+    });
+
+    it("does not warn below the supplier's minimum once the products cannot be changed", async () => {
+      const po = await purchaseOrder({ ordered: true });
+      await prisma.supplier.updateMany({
+        where: { name: "Acme Supply" },
+        data: { minimumOrderValue: new Prisma.Decimal("100") },
+      });
+      expect(await render(po.id)).toContain("Below the supplier");
+
+      await transitionPurchaseOrder(dbA, BUYER, po.id, Number(po.version), "cancel", {
+        today: TODAY,
+      });
+      const { page } = await load(po.id);
+      expect(page.order.supplier.belowMinimum).toBe(true);
+      expect(page.order.permissions.editLines).toBe(false);
+      const html = await render(po.id);
+      expect(html).toContain("Minimum order $100.00");
+      expect(html).not.toContain("Below the supplier");
+    });
+
+    it("opens a line's editor and a confirmation from its own links", async () => {
+      const po = await purchaseOrder();
+      const page = `/app/purchase-orders/${po.id}`;
+      const html = await render(po.id, "?confirm=delete");
+      expect(html).toContain(
+        `href="${page}?edit=${encodeURIComponent(po.blueLineId)}"`,
+      );
+      expect(html).toContain(`href="${page}?confirm=delete"`);
+      expect(html).toContain("Delete this draft?");
+    });
+
+    it("saves a line, and reopens refused details with the error", async () => {
+      const po = await purchaseOrder();
+      const editing = await render(
+        po.id,
+        `?edit=${encodeURIComponent(po.blueLineId)}`,
+      );
+      expect(editing).toContain("Edit Widget - Blue");
+      expect(editing).not.toContain("Save details");
+
+      const route =
+        await import("../../../routes/app.purchase-orders_.$id");
+      const post = (fields: Record<string, string>) =>
+        route.action({
+          ...request(po.id),
+          request: new Request(
+            `https://app.example.test/app/purchase-orders/${po.id}`,
+            { method: "POST", body: new URLSearchParams(fields) },
+          ),
+        } as unknown as ActionFunctionArgs);
+      succeeded(
+        await post({
+          intent: "saveLine",
+          version: po.version,
+          lineId: po.blueLineId,
+          quantity: "24",
+          unitCost: "3.00",
+        }),
+      );
+      const saved = await render(po.id);
+      expect(saved).toContain("$72.00");
+      expect(saved).toContain("0 of 24 units");
+
+      const refused = failed(
+        await post({
+          intent: "saveDetails",
+          version: String(Number(po.version) + 1),
+          locationGid: WAREHOUSE,
+          currency: "not a currency",
+        }),
+      );
+      const html = await render(po.id, "", refused);
+      expect(html).toContain("Save details");
+      expect(html).toContain("Purchase order not updated");
+    });
+
+    it("shows the order without the sales and stock numbers when they cannot be read", async () => {
+      const po = await purchaseOrder();
+      const { page } = await load(po.id);
+      const html = await renderLines(page, "failed", null);
+      expect(html).toContain("Stock levels could not be loaded.");
+      expect(html).toContain("Recent sales could not be loaded.");
+      expect(html).toContain("$25.00");
+    });
+
+    it("opens the order when reading its stock fails", async () => {
+      const po = await purchaseOrder();
+      const unreadable = new Proxy(dbA, {
+        get: (db, model) =>
+          model === "shopifyInventoryLevelFact"
+            ? {
+                findMany: () => Promise.reject(new Error("connection lost")),
+              }
+            : Reflect.get(db, model),
+      });
+      requirePurchasingContext.mockResolvedValue({
+        ...shopA(),
+        db: unreadable,
+      });
+      const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+
+      const { page } = await load(po.id);
+      expect(page.stock).toBeNull();
+      expect(logged).toHaveBeenCalledWith(
+        "Purchase order page: stock not read",
+        expect.objectContaining({ message: "connection lost" }),
+      );
+      const html = await render(po.id);
+      logged.mockRestore();
+      expect(html).toContain("Stock levels could not be loaded.");
+      expect(html).toContain("0 of 10 units");
+    });
+
+    it("lists a long order 50 products at a time, starting where the line being edited is", async () => {
+      const po = await purchaseOrder();
+      const { page } = await load(po.id);
+      const [line] = page.order.lines;
+      const long = {
+        ...page.order,
+        lines: Array.from({ length: 1000 }, (_, index) => ({
+          ...line,
+          id: `line-${index + 1}`,
+          name: `Sock ${index + 1}.`,
+        })),
+      };
+      const list = (editLineId: string | null, order = long) =>
+        renderRoute(
+          () =>
+            createElement(OrderLines, {
+              order,
+              stock: page.stock,
+              sales: "loading",
+              timeZone: null,
+              editLineId,
+            }),
+          null,
+        );
+
+      const first = await list(null);
+      expect(first).toContain("Find a product on this order");
+      expect(first).toContain("1 to 50 of 1,000 products");
+      expect(first).toContain("Sock 50.");
+      expect(first).not.toContain("Sock 51.");
+
+      const editing = await list("line-1000");
+      expect(editing).toContain("951 to 1,000 of 1,000 products");
+      expect(editing).toContain("Sock 1000.");
+      expect(editing).not.toContain("Sock 950.");
+
+      const short = await list(null, { ...long, lines: long.lines.slice(0, 50) });
+      expect(short).toContain("Sock 50.");
+      expect(short).not.toContain("Find a product on this order");
+      expect(short).not.toContain("Next");
+    });
+
+    it("names three products that are already on other orders and offers the rest", async () => {
+      const po = await purchaseOrder();
+      const { page } = await load(po.id);
+      const other = (id: string) => ({
+        id,
+        poNumber: id,
+        status: "ORDERED" as const,
+        supplierName: "Other Supply",
+        remainingQty: 1200,
+      });
+      const warn = (products: number, orders: number) =>
+        renderRoute(
+          () =>
+            createElement(OrderNotices, {
+              order: {
+                ...page.order,
+                alsoOnOpenOrders: Array.from({ length: products }, (_, p) => ({
+                  variantGid: `gid://shopify/ProductVariant/${p}`,
+                  name: `Sock ${p + 1}`,
+                  orders: Array.from({ length: orders }, (_, o) =>
+                    other(`PO-${o + 1}`),
+                  ),
+                })),
+              },
+              pendingAction: undefined,
+            }),
+          null,
+        );
+
+      const few = await warn(3, 3);
+      expect(few).toContain("Sock 3");
+      expect(few).toContain("1,200 still to come");
+      expect(few).not.toContain("Show all");
+      expect(few).not.toContain("other order");
+
+      const many = await warn(500, 5);
+      expect(many).toContain("Sock 3");
+      expect(many).not.toContain("Sock 4");
+      expect(many).toContain("Show all 500 products");
+      expect(many).not.toContain("PO-4");
+      expect(many).toContain("and 2 other orders");
+    });
+
+    it("shows the products of a receipt that need a look first, and offers the rest", async () => {
+      const po = await purchaseOrder({ ordered: true });
+      expect(
+        await receive(po.id, {
+          idempotencyKey: "long-receipt-0001",
+          [`accepted-${po.blueLineId}`]: "4",
+        }),
+      ).toMatchObject({ ok: true });
+      const { page } = await load(po.id);
+      const [receipt] = page.receipts;
+      const lines = Array.from({ length: 12 }, (_, index) => ({
+        ...receipt.lines[0],
+        id: `receipt-line-${index}`,
+        lineItemId: `line-${index}`,
+        ...(index === 11 ? { rejectedQty: 2, rejectReason: "Torn" } : {}),
+      }));
+      const html = await renderRoute(
+        () =>
+          createElement(ReceiptsSection, {
+            order: {
+              ...page.order,
+              lines: lines.map((line, index) => ({
+                ...page.order.lines[0],
+                id: line.lineItemId,
+                name: `Sock ${index + 1}.`,
+              })),
+            },
+            receipts: [{ ...receipt, lines }],
+            confirmReverseId: null,
+            timeZone: null,
+            receivingEnabled: true,
+          }),
+        null,
+      );
+      const names = [...html.matchAll(/<s-list-item>(Sock \d+)\./g)].map(
+        (match) => match[1],
+      );
+      expect(names).toHaveLength(10);
+      expect(names.slice(0, 2)).toEqual(["Sock 12", "Sock 1"]);
+      expect(html).toContain("2 rejected (Torn)");
+      expect(html).toContain("Show all 12 products");
+    });
+
+    it("leaves every button and field usable after the page is refreshed", async () => {
+      const po = await purchaseOrder();
+      succeeded(
+        await submit(po.id, {
+          intent: "saveCharges",
+          version: po.version,
+          landedCostMethod: "COST",
+          chargeCount: "1",
+          "charge-kind-0": "SHIPPING",
+          "charge-description-0": "",
+          "charge-amount-0": "5.00",
+        }),
+      );
+      const html = await render(
+        po.id,
+        `?edit=${encodeURIComponent(po.blueLineId)}`,
+      );
+      expect(html).toContain("Add charge");
+      expect(html).toContain("Edit Widget - Blue");
+      // A Polaris element takes disabled="false" for disabled.
+      expect(html).not.toMatch(/ (disabled|readonly|checked)="false"/i);
+    });
+
+    it("shows the landed cost under the unit cost once the order has charges", async () => {
+      const po = await purchaseOrder();
+      const { page } = await load(po.id);
+      const plain = await renderLines(page, "loading");
+      expect(plain).toContain("<s-table-cell>$2.50</s-table-cell>");
+      const charged = {
+        ...page.order,
+        totals: { ...page.order.totals, chargesAmount: "10.00" },
+        lines: page.order.lines.map((line) => ({
+          ...line,
+          landedUnitCost: "3.5000",
+        })),
+      };
+      const html = await renderLines({ ...page, order: charged }, "loading");
+      expect(html).toMatch(/\$2\.50.{0,60}landed.{0,20}\$3\.50/);
+    });
+
+    it("says how fresh the sales are and which orders they leave out", async () => {
+      const po = await purchaseOrder();
+      const { page } = await load(po.id);
+      const sales = await loadSales(po.id);
+      const complete = await renderLines(page, sales);
+      expect(complete).toMatch(/Last order change: \w{3} \d+, \d{4}/);
+      expect(complete).not.toContain("left out");
+
+      const partial = await renderLines(page, {
+        ...sales,
+        leftOut: { inconsistentOrders: 2, stillSyncing: 3 },
+      });
+      expect(partial).toContain("contradict each other: 2.");
+      expect(partial).toContain("not counted yet: 3.");
+    });
+
+    it("opens the order and says so when there are too many recent orders to count", async () => {
+      const po = await purchaseOrder();
+      const { page } = await load(po.id);
+      const sales = await loadLineSales(dbA, po.id, {
+        timeZone: page.timeZone,
+        installedAt: null,
+        maxOrders: 0,
+      });
+      expect(sales).toBe("tooMany");
+      const html = await renderLines(page, "tooMany");
+      expect(html).toContain("too many recent orders to count on this page");
+      expect(html).toContain("$25.00");
+      expect(html).not.toContain("could not be loaded");
+    });
+
+    it("reads the order again after a save or a search, not to open a line", async () => {
+      const { shouldRevalidate } =
+        await import("../../../routes/app.purchase-orders_.$id");
+      const reloads = (from: string, to: string, formMethod?: "GET" | "POST") =>
+        shouldRevalidate({
+          currentUrl: new URL(`https://app.example.test/order${from}`),
+          nextUrl: new URL(`https://app.example.test/order${to}`),
+          formMethod,
+          defaultShouldRevalidate: true,
+        } as Parameters<typeof shouldRevalidate>[0]);
+      expect(reloads("", "?edit=line-1")).toBe(false);
+      expect(reloads("?edit=line-1", "?confirm=delete")).toBe(false);
+      expect(reloads("", "")).toBe(true);
+      expect(reloads("?edit=line-1", "?find=sock", "GET")).toBe(true);
+      expect(reloads("?edit=line-1", "?edit=line-1", "POST")).toBe(true);
+      expect(reloads("", "?edit=line-1", "POST")).toBe(true);
+    });
+
+    it("shows how to start an order that has no products", async () => {
+      const po = await purchaseOrder();
+      succeeded(
+        await submit(po.id, {
+          intent: "removeLine",
+          version: po.version,
+          lineId: po.blueLineId,
+        }),
+      );
+      const html = await render(po.id);
+      expect(html).toContain("No products yet. Search below");
+      expect(html).toContain("Find a product");
+    });
+
+    it("answers 404 for the sales of another shop's purchase order", async () => {
+      const po = await purchaseOrder();
+      const shopB = await prisma.shop.findUniqueOrThrow({
+        where: { myshopifyDomain: SHOP_B_DOMAIN },
+      });
+      requireAdminTenant.mockResolvedValue(
+        context(shopB.id, dbB, SHOP_B_DOMAIN),
+      );
+      await expect(loadSales(po.id)).rejects.toMatchObject({ status: 404 });
     });
   });
 });
