@@ -12,6 +12,8 @@ worksheet's sales period can be, and it holds two of every season.
    store can work with ProPo as soon as this is in. It waits for Shopify's
    export as long as that keeps growing, without using up its attempts, and
    gives up after about an hour without growth.
+   When Shopify reports the export as failed, or no longer knows it, the job's
+   next attempt asks for a new one.
 2. **Older orders behind it.** The worker's ten-minute pass over the shops
    (`STOCKY_ORDER_RECONCILE_CHECK_INTERVAL_MS`) then creates one
    `order-facts-history` job per shop. It reads back from the recent orders,
@@ -41,8 +43,8 @@ in a connection.
 - Orders left out are read again by a new job on the next UTC day, and once a
   day after that, until they are stored. The data issue then closes
   (`skipped-orders.ts`).
-- Do not deploy a change to the first import's export query while an import is
-  running: that import cannot go on with the new query and fails.
+- A first import that is running when a release changes its export query cannot
+  go on with the old export: its next attempt starts again with a new one.
 
 ## What counts as covered
 

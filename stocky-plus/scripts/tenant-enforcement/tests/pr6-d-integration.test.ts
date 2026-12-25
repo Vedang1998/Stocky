@@ -1229,6 +1229,53 @@ describe("PR6-D complete webhook/import/reconciliation integration", () => {
     ).toHaveLength(1);
   });
 
+  it("asks Shopify for a new export after the first one failed", async () => {
+    const gid = "gid://shopify/Order/d-new-export";
+    const polled = ["FAILED", "COMPLETED"] as const;
+    let polls = 0;
+    const admin = createOrderFactsAdmin({
+      stores: { [gid]: standardStore(gid) },
+      bulk: {
+        id: "gid://shopify/BulkOperation/d-new-export",
+        status: "CREATED",
+        objectCount: "1",
+        rootObjectCount: "1",
+        pollStatus: () => polled[polls++] ?? "COMPLETED",
+        url: "https://example.invalid/new-export.jsonl",
+      },
+    });
+    const attempt = () =>
+      withTxnHost(shopAId, (db) =>
+        runOrderFactsImportStep({
+          db,
+          admin,
+          shop: { id: shopAId, myshopifyDomain: SHOP_A_DOMAIN },
+          shopId: shopAId,
+          durableJobId: "bulk-new-export",
+          correlationId: "bulk-new-export",
+          pollBulkOperation: true,
+          fetchJsonl: async () =>
+            jsonlLines([
+              bulkARoot(gid, {
+                currentSubtotalLineItemsQuantity: 0,
+                subtotalLineItemsQuantity: 0,
+              }),
+            ]),
+        }),
+      );
+    expect(await attempt()).toMatchObject({
+      status: "PARTIAL_FAILURE",
+      reason: "FAILED",
+    });
+    expect((await attempt()).status).toBe("SUCCEEDED");
+    expect(await factCount(shopAId, gid)).toBe(1);
+    expect(
+      admin.calls.filter(
+        (call) => call.name === "CatalogFactBulkOperationRunQuery",
+      ),
+    ).toHaveLength(2);
+  });
+
   it("does not leak Shop A facts into Shop B and refuses processing-disabled shops", async () => {
     const gid = "gid://shopify/Order/d-tenant";
     await withTxnHost(shopAId, (db) =>
