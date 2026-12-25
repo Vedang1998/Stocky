@@ -13,6 +13,7 @@ import { requireShopCurrency } from "../../analytics/errors";
 import { aggregateVariantWindow } from "../../analytics/net-units";
 import { loadSalesHistory } from "../../analytics/sales-history.server";
 import { localDateOf, requireShopTimeZone } from "../../analytics/shop-calendar";
+import { addQuantity } from "../../analytics/stock-levels.server";
 import type { TenantDb } from "../../../tenant/tenant-db.server";
 import { addDays, type LocalDate } from "../local-date";
 import { loadEffectiveRules } from "../rules.server";
@@ -221,19 +222,6 @@ type LevelRow = {
   committedQuantity: number | null;
   incomingQuantity: number | null;
 };
-
-/**
- * Adds one location's quantity to a running total. One unsynced location
- * makes the total unknown: a partial sum would understate stock and inflate
- * the suggestion.
- */
-function addQuantity(
-  total: number | null | undefined,
-  value: number | null,
-): number | null {
-  if (total === null || value == null) return null;
-  return (total ?? 0) + value;
-}
 
 /**
  * Stock by inventory item at the planning scope, summed over the shop's
