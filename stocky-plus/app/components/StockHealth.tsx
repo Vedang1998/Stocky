@@ -98,7 +98,9 @@ export function StockHealth(props: StockHealthProps) {
                 borderWidth="base"
                 borderRadius="base"
               >
-                <s-heading>{segment.count}</s-heading>
+                <s-heading accessibilityRole="presentation">
+                  {segment.count}
+                </s-heading>
                 <s-paragraph>{segment.label}</s-paragraph>
               </s-box>
             ))}

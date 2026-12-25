@@ -187,7 +187,9 @@ export default function PurchaseOrders() {
                 >
                   <s-stack direction="block" gap="small-300">
                     <s-text color="subdued">{label}</s-text>
-                    <s-heading>{count}</s-heading>
+                    <s-heading accessibilityRole="presentation">
+                      {count}
+                    </s-heading>
                     {key === "overdue" && count > 0 ? (
                       <s-badge tone="warning">{hint}</s-badge>
                     ) : (

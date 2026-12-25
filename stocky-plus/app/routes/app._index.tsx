@@ -303,15 +303,15 @@ export default function Dashboard() {
             gap="base"
           >
             <s-box padding="base" borderWidth="base" borderRadius="base">
-              <s-heading>{supplierCount}</s-heading>
+              <s-heading accessibilityRole="presentation">{supplierCount}</s-heading>
               <s-paragraph>Suppliers</s-paragraph>
             </s-box>
             <s-box padding="base" borderWidth="base" borderRadius="base">
-              <s-heading>{openPOs}</s-heading>
+              <s-heading accessibilityRole="presentation">{openPOs}</s-heading>
               <s-paragraph>Open purchase orders</s-paragraph>
             </s-box>
             <s-box padding="base" borderWidth="base" borderRadius="base">
-              <s-heading>{cachedVariants}</s-heading>
+              <s-heading accessibilityRole="presentation">{cachedVariants}</s-heading>
               <s-paragraph>Variants synced</s-paragraph>
             </s-box>
           </s-grid>

@@ -104,6 +104,13 @@ describe("ReportView order", () => {
     expect(table).toBeGreaterThan(filters);
   });
 
+  it("does not announce a headline figure as a heading", () => {
+    const out = html(page());
+    expect(out).toContain(
+      '<s-heading accessibilityRole="presentation">12</s-heading>',
+    );
+  });
+
   it("keeps the explanation after the table", () => {
     const out = html(page());
     expect(out.indexOf("About this report")).toBeGreaterThan(

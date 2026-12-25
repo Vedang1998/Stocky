@@ -935,7 +935,9 @@ export default function TransferDetail() {
                     >
                       <s-stack direction="block" gap="small-400">
                         <s-text color="subdued">{label}</s-text>
-                        <s-heading>{count(value)}</s-heading>
+                        <s-heading accessibilityRole="presentation">
+                          {count(value)}
+                        </s-heading>
                       </s-stack>
                     </s-box>
                   ))}

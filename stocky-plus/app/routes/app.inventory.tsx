@@ -161,7 +161,9 @@ function Stock({
                   >
                     <s-stack gap="small-300">
                       <s-text color="subdued">{label}</s-text>
-                      <s-heading>{formatQuantity(stock.totals[key])}</s-heading>
+                      <s-heading accessibilityRole="presentation">
+                        {formatQuantity(stock.totals[key])}
+                      </s-heading>
                     </s-stack>
                   </s-box>
                 ))}
