@@ -48,6 +48,8 @@ import {
   ORDER_FACTS_OBSERVATION_WAIT_REASON,
   ORDER_FACTS_OBSERVATION_WAIT_RETRY_MS,
   ORDER_FACTS_SCRATCH_RESOURCE_REASON,
+  ORDER_FACTS_SCRATCH_WAIT_REASON,
+  ORDER_FACTS_SCRATCH_WAIT_RETRY_MS,
   ORDER_FACTS_SYNC_DOMAIN,
   ORDER_FACTS_SYNC_JOB_TYPE,
 } from "./constants";
@@ -110,7 +112,10 @@ export type OrderFactsImportStepResult =
       status: "CONTINUE";
       backoffMs: number;
       reason: string;
-      /** Shopify is still writing the export, so the wait costs no attempt. */
+      /**
+       * The export is not ready to be read: Shopify is still writing it, or
+       * another store's import has the disk space. The wait costs no attempt.
+       */
       waitsForExport?: true;
     }
   | { status: "PARTIAL_FAILURE"; reason: string; backoffMs?: number };
@@ -747,6 +752,19 @@ export async function runOrderFactsImportStep(input: {
   }
 
   input.signal?.throwIfAborted();
+
+  if (assembled.status !== "COMPLETE" && assembled.waitsForScratch) {
+    if (input.jsonlSource instanceof ReadableStream) {
+      await input.jsonlSource.cancel().catch(() => undefined);
+    }
+    return {
+      status: "CONTINUE",
+      backoffMs: ORDER_FACTS_SCRATCH_WAIT_RETRY_MS,
+      reason: ORDER_FACTS_SCRATCH_WAIT_REASON,
+      waitsForExport: true,
+    };
+  }
+
   if (assembled.status !== "COMPLETE") {
     return failImport({
       shopId: input.shopId,

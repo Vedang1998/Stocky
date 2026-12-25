@@ -2,6 +2,7 @@
  * Process-shared D scratch quota. Admission uses an exclusive mkdir lock and a
  * reservation ledger so a scan-then-write race cannot admit over the namespace
  * cap. Capacity is released only after owned files are closed and removed, or
+ * after the process that reserved it is proven gone (see scratch-owner.ts), or
  * after explicit operator reclamation. Lease expiry does not free bytes.
  *
  * The reservation file is never truncated in place. Updates use an exclusively
@@ -22,6 +23,7 @@ import {
   ORDER_FACTS_SCRATCH_RESERVATION_TMP_PREFIX,
 } from "./constants";
 import { OrderFactsJsonlError } from "./errors";
+import { claimDScratchOwnerName, isDScratchOwnerName } from "./scratch-owner";
 
 export const ORDER_FACTS_SCRATCH_QUOTA_VERSION =
   "order-facts-d-quota-v1" as const;
@@ -30,6 +32,8 @@ export type DScratchReservation = {
   reservedBytes: number;
   createdAt: string;
   pid: number;
+  /** Socket name of the process that owns the space; see scratch-owner.ts. */
+  owner?: string;
 };
 
 export type DScratchReservationLedger = {
@@ -144,6 +148,7 @@ function isValidReservationRow(
   const reservedBytes = (row as { reservedBytes?: unknown }).reservedBytes;
   const createdAt = (row as { createdAt?: unknown }).createdAt;
   const pid = (row as { pid?: unknown }).pid;
+  const owner = (row as { owner?: unknown }).owner;
   return (
     typeof reservedBytes === "number" &&
     Number.isFinite(reservedBytes) &&
@@ -152,7 +157,8 @@ function isValidReservationRow(
     createdAt.length > 0 &&
     typeof pid === "number" &&
     Number.isInteger(pid) &&
-    pid >= 0
+    pid >= 0 &&
+    (owner === undefined || isDScratchOwnerName(owner))
   );
 }
 
@@ -210,6 +216,7 @@ export async function readDScratchReservationFile(root: string): Promise<
       reservedBytes: row.reservedBytes,
       createdAt: row.createdAt,
       pid: row.pid,
+      ...(row.owner ? { owner: row.owner } : {}),
     };
   }
   return {
@@ -478,10 +485,12 @@ export async function writeAttemptReservation(input: {
   attemptBasename: string;
   reservedBytes: number;
 }): Promise<void> {
+  const owner = await claimDScratchOwnerName(input.root);
   input.ledger.reservations[input.attemptBasename] = {
     reservedBytes: input.reservedBytes,
     createdAt: new Date().toISOString(),
     pid: process.pid,
+    ...(owner ? { owner } : {}),
   };
   await saveDScratchReservations(input.root, input.ledger);
   maybeCrash("after-reservation");
