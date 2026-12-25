@@ -17,6 +17,9 @@ export type ProductSearch = {
   hasMore: boolean;
 };
 
+const addVerb = ({ onOrder }: { onOrder: boolean }) =>
+  onOrder ? "Add more" : "Add";
+
 export function AddProducts({
   order,
   search,
@@ -109,13 +112,9 @@ export function AddProducts({
                         <s-button
                           type="submit"
                           variant="secondary"
-                          accessibilityLabel={
-                            result.onOrder
-                              ? `Add more ${result.name}`
-                              : `Add ${result.name}`
-                          }
+                          accessibilityLabel={`${addVerb(result)} ${result.name}`}
                         >
-                          {result.onOrder ? "Add more" : "Add"}
+                          {addVerb(result)}
                         </s-button>
                       </s-stack>
                     </Form>

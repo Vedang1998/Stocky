@@ -15,10 +15,9 @@ function setUp() {
     getElementsByTagName: (tagName: string) =>
       controls.filter((control) => control.tagName === tagName),
   };
-  function button(name: string) {
+  function button(name: string | null) {
     const control = {
       tagName: "S-BUTTON",
-      textContent: "Save",
       isConnected: true,
       switchedOff: false,
       getAttribute: (attribute: string) =>
@@ -29,7 +28,7 @@ function setUp() {
     };
     return control;
   }
-  const add = (name: string) => {
+  const add = (name: string | null) => {
     const control = button(name);
     controls.push(control);
     return control;
@@ -38,16 +37,15 @@ function setUp() {
   return {
     page,
     add,
-    removed: (name: string) => ({ ...button(name), isConnected: false }),
+    removed: (name: string | null) => ({ ...button(name), isConnected: false }),
     cancelFrame,
     step: (times = 1) => {
       for (let i = 0; i < times; i += 1) queue.shift()?.();
     },
     waiting: () => queue.length,
-    giveBack: (control: Focusable, name = SAVE_RED) =>
+    giveBack: (control: Focusable) =>
       giveFocusBack(
         control,
-        name,
         page,
         (callback) => queue.push(callback),
         cancelFrame,
@@ -81,10 +79,14 @@ describe("giveFocusBack", () => {
     expect(page.activeElement).toBe(redrawn);
   });
 
-  it("never goes to another item's button", () => {
+  it.each([
+    ["has another label", "Save the count of Blue", 1],
+    ["has the same label as a second one", SAVE_RED, 2],
+    ["has no label", null, 1],
+  ])("does not guess a button that %s", (_case, label, count) => {
     const { page, add, removed, giveBack, step, waiting } = setUp();
-    const pressed = removed(SAVE_RED);
-    add("Save the count of Blue");
+    const pressed = removed(label === null ? null : SAVE_RED);
+    for (let i = 0; i < count; i += 1) add(label);
     giveBack(pressed);
     step();
     expect(page.activeElement).toBe(page.body);

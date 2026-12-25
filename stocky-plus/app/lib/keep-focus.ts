@@ -3,37 +3,34 @@ const MAX_FRAMES = 30;
 
 export interface Focusable {
   tagName: string;
-  textContent: string | null;
   isConnected: boolean;
   getAttribute: (name: string) => string | null;
   focus: (options?: FocusOptions) => void;
 }
 
-interface Page<Control> {
+interface Page {
   activeElement: unknown;
   body: unknown;
   hasFocus: () => boolean;
-  getElementsByTagName: (tagName: string) => ArrayLike<Control>;
+  getElementsByTagName: (tagName: string) => ArrayLike<Focusable>;
 }
 
-export function controlName(control: Focusable): string {
-  return (
-    control.getAttribute("accessibilityLabel") ??
-    control.getAttribute("label") ??
-    (control.textContent ?? "").trim()
-  );
-}
+const labelOf = (control: Focusable) =>
+  control.getAttribute("accessibilityLabel") ?? control.getAttribute("label");
 
-/** The control itself, or the one that took its place when the form was drawn again. */
-function current<Control extends Focusable>(
-  control: Control,
-  name: string,
-  page: Page<Control>,
-): Control | undefined {
+/**
+ * The control itself, or the one that took its place when its form was drawn
+ * again. Only a label no other control has tells which one that is: taking the
+ * first "Remove" could put focus on another item's.
+ */
+function current(control: Focusable, page: Page): Focusable | undefined {
   if (control.isConnected) return control;
-  return Array.from(page.getElementsByTagName(control.tagName)).find(
-    (candidate) => controlName(candidate) === name,
+  const label = labelOf(control);
+  if (!label) return undefined;
+  const alike = Array.from(page.getElementsByTagName(control.tagName)).filter(
+    (candidate) => labelOf(candidate) === label,
   );
+  return alike.length === 1 ? alike[0] : undefined;
 }
 
 /**
@@ -45,10 +42,9 @@ function current<Control extends Focusable>(
  * where it stood, and the page's message is read out by itself. Returns a
  * function that calls it off.
  */
-export function giveFocusBack<Control extends Focusable>(
-  control: Control,
-  name: string,
-  page: Page<Control>,
+export function giveFocusBack(
+  control: Focusable,
+  page: Page,
   frame: (callback: () => void) => number = (callback) =>
     window.requestAnimationFrame(callback),
   cancelFrame: (id: number) => void = (id) => window.cancelAnimationFrame(id),
@@ -58,7 +54,7 @@ export function giveFocusBack<Control extends Focusable>(
   const isLost = () => page.hasFocus() && page.activeElement === page.body;
   const attempt = () => {
     if (!isLost()) return;
-    const target = current(control, name, page);
+    const target = current(control, page);
     target?.focus({ preventScroll: true });
     if (!isLost()) return;
     frames += 1;

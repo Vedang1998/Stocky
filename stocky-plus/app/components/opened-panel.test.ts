@@ -6,7 +6,6 @@ function page() {
   const body = {};
   const opener = {
     isConnected: true,
-    textContent: "Edit",
     getAttribute: () => null,
     focus: vi.fn(() => (document.activeElement = opener)),
   };

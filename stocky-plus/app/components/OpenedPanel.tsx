@@ -1,5 +1,5 @@
 import { useEffect, useRef, type ReactNode } from "react";
-import { controlName, giveFocusBack } from "../lib/keep-focus";
+import { giveFocusBack } from "../lib/keep-focus";
 import { revealWhenSized } from "./ActionFeedback";
 
 /** Returns what to do when the panel closes. */
@@ -8,7 +8,7 @@ export function showPanel(panel: HTMLElement, openerId: string): () => void {
   return () => {
     stop();
     const opener = document.getElementById(openerId);
-    if (opener) giveFocusBack(opener, controlName(opener), document);
+    if (opener) giveFocusBack(opener, document);
   };
 }
 
