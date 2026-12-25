@@ -205,9 +205,8 @@ export function ReceiptsSection({
         {receipts.length > 0 && order.status === "CLOSED" && (
           <s-text color="subdued">
             Receipts on a closed order cannot be reversed. If a quantity was
-            wrong, correct the stock under{" "}
-            <s-link href="/app/adjustments">Adjustments</s-link>. That does not
-            change the average cost.
+            wrong, adjust the stock in Shopify or in ProPo. That does not change
+            the average cost.
           </s-text>
         )}
       </s-stack>
