@@ -13,9 +13,11 @@ import { startExpiredAttemptRecoveryLoop } from "./expired-attempt-recovery";
 import { startDailyStockSnapshotLoop } from "./daily-stock-snapshots";
 import { startNightlyOrderReconcileLoop } from "./order-facts-nightly";
 import { startSaveOfferLoop } from "../../billing/save-offer-credits.server";
+import { startSignOfLife } from "./sign-of-life";
 
 async function main() {
   console.log("Starting Stocky++ workers...");
+  startSignOfLife();
   const capacity = await assertCanonicalWriterCapacityAtStartup();
   console.log(
     `Canonical writer capacity: batch=${capacity.effectiveCanonicalIdentitiesPerTransaction} concurrency=${capacity.configuredWorstCaseConcurrentCanonicalTransactions}`,

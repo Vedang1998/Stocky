@@ -149,6 +149,8 @@ function scanFile(abs: string): Finding[] {
   approvedControlPlaneImporters.add("app/sync/health.server.ts");
   // Read-only, authority-scoped SyncHealth/SyncRun reader for merchant pages.
   approvedControlPlaneImporters.add("app/sync/sync-status.server.ts");
+  // Read-only yes/no across all shops for the health page; no shop data.
+  approvedControlPlaneImporters.add("app/sync/stuck-changes.server.ts");
   approvedControlPlaneImporters.add("app/sync/intake.server.ts");
   approvedControlPlaneImporters.add("app/sync/dispatcher.server.ts");
   approvedControlPlaneImporters.add("app/sync/fair-claim-query.server.ts");

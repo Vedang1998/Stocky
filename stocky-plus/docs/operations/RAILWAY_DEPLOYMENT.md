@@ -93,6 +93,15 @@ Reasoning. Railway's PostgreSQL allows 100 connections and keeps 3 for superuser
 
 Before adding web replicas or raising worker concurrency, redo the sum: every replica brings both pools. Raising `max_connections` costs memory per connection; a pooler in front of the database is not an option for the release step, which refuses pooler URLs.
 
+## Noticing that something stopped
+
+Two settings use what the app offers. Neither is made by a deploy.
+
+- **A checker outside** (any service that opens an address every few minutes and writes an e-mail) asks `https://app.propohq.com/health`. It answers 200 and `ok`, or 503 with one of two lines: `changes from Shopify are waiting` (one has waited 15 minutes for the worker and none was finished meanwhile: the worker is stopped or hangs, or Redis is away) or `the database does not answer`. It holds no shop data. It asks the database at most every 30 seconds. Do not make it the health check of `web`: a database that is away would then restart `web` again and again.
+- **The health command of `worker`**: `find /tmp/propo-worker-alive -mmin -5 | grep -q .`. The worker writes that file at its start and then every minute. When it is older than five minutes the worker hangs, and Railway restarts it according to the restart policy. A database or Redis that is away does not make the file old, because a restart would not help.
+
+A worker whose process runs while its jobs stand still is not restarted; the health page reports it.
+
 ## Deploying
 
 A deploy is these steps in this order, at one commit. The order is the owner's decision of 2026-11-25 (OPEN-16, risk R-204): the release step takes runtime database access away for a second or more, so the app is stopped while it runs.
