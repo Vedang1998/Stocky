@@ -12,6 +12,7 @@ import type { Prisma } from "@prisma/client";
 import { isInventoryWriteEnabled } from "../../lib/feature-flags.server";
 import { RECEIVING_OFF_MESSAGE } from "../../lib/po-display";
 import {
+  canEditCommercialTerms,
   firstPlacedAt,
   statusAfterReceiving,
   STATUS_LABELS,
@@ -55,6 +56,7 @@ import {
 import { recordPurchasingEvent } from "./events.server";
 import { listLocations } from "./locations.server";
 import {
+  lifecycleStateOf,
   loadPurchaseOrder,
   lockPurchaseOrder,
   remainingQuantity,
@@ -62,6 +64,7 @@ import {
   type PurchaseOrderRecord,
 } from "./purchase-order-records.server";
 import {
+  findCurrentCodes,
   isVariantGid,
   resolveVariants,
   variantDisplayName,
@@ -459,21 +462,24 @@ async function inventoryItemsFor(
 /** Stock can only be put away at a location Shopify still has open. */
 async function assertDestinationOpen(
   tx: TenantDb,
-  locationGid: string,
+  po: PurchaseOrderRecord,
 ): Promise<void> {
   const destination = (await listLocations(tx)).find(
-    (location) => location.gid === locationGid,
+    (location) => location.gid === po.locationId,
   );
+  const elsewhere = canEditCommercialTerms(lifecycleStateOf(po))
+    ? "change where this order is delivered"
+    : "close this order and order what is still expected to another location";
   if (!destination) {
     throw new PurchasingError(
       "invalid_state",
-      "The destination of this purchase order is not a location ProPo has synced from Shopify. Sync the catalog and try again.",
+      `The destination of this purchase order is not among the locations ProPo has from Shopify, so nothing was received. If the location is new, sync the catalog and try again. If it was deleted, ${elsewhere}.`,
     );
   }
   if (!destination.isActive) {
     throw new PurchasingError(
       "invalid_state",
-      `${destination.name} is deactivated in Shopify, so stock cannot be received there. Reactivate the location in Shopify and try again.`,
+      `${destination.name} is deactivated in Shopify, so stock cannot be received there. Reactivate the location in Shopify, or ${elsewhere}.`,
     );
   }
 }
@@ -530,12 +536,12 @@ async function assertStockedAtDestination(
   for (const [lineItemId, inventoryItemId] of inventoryItems) {
     if ((available.get(inventoryItemId) ?? null) === null) {
       fieldErrors[lineField(lineItemId)] =
-        `Shopify does not stock this item at ${destination.name}, so the units would not become available there. Stock it at that location in Shopify first.`;
+        `Shopify does not stock this item at ${destination.name}, so the units would not become available there. Stock it at that location in Shopify, or clear its count if the product was deleted.`;
     }
   }
   if (Object.keys(fieldErrors).length > 0) {
     throw invalidInput(
-      `Some items are not stocked at ${destination.name} in Shopify. Nothing was received. Stock them at that location in Shopify, then receive the delivery again.`,
+      `Some items are not stocked at ${destination.name} in Shopify. Nothing was received. Stock them at that location in Shopify, or clear their counts to receive the rest.`,
       fieldErrors,
     );
   }
@@ -563,7 +569,7 @@ async function recordReceipt(
     const denial = await receivingBlockedReason(tx, po);
     if (denial) throw new PurchasingError("invalid_state", denial);
     if (draft.lines.some((line) => line.acceptedQty > 0)) {
-      await assertDestinationOpen(tx, po.locationId);
+      await assertDestinationOpen(tx, po);
     }
 
     const poLines = new Map(po.lineItems.map((line) => [line.id, line]));
@@ -593,7 +599,7 @@ async function recordReceipt(
             : `Only ${units(open)} more expected. Confirm the extra units to receive them anyway.`;
       } else if (line.acceptedQty > 0 && !inventoryItems.has(poLine.id)) {
         fieldErrors[lineField(poLine.id)] =
-          "Shopify does not track stock for this product yet. Sync the catalog and try again.";
+          "Shopify does not track stock for this product yet. Sync the catalog and try again, or clear its count if the product was deleted.";
       }
     }
     if (Object.keys(fieldErrors).length > 0) {
@@ -1504,13 +1510,23 @@ export async function listPurchaseOrderReceipts(
 /**
  * What a receiving screen needs for each line: how much is still expected
  * once unconfirmed receipts are set aside, and what has been rejected so far.
+ *
+ * SKU and barcode are the product's current ones, not those of the day it was
+ * ordered: a delivery is counted by scanning them, and a barcode corrected
+ * since then would count the units on the wrong line.
  */
 export async function getReceivingWorksheet(
   db: TenantDb,
   purchaseOrderId: string,
 ): Promise<ReceivingWorksheet> {
   const po = await loadPurchaseOrder(db, purchaseOrderId);
-  const { pending, rejected } = await receiptQuantitiesByLine(db, po.id);
+  const [{ pending, rejected }, currentCodes] = await Promise.all([
+    receiptQuantitiesByLine(db, po.id),
+    findCurrentCodes(
+      db,
+      po.lineItems.map((line) => line.shopifyVariantId),
+    ),
+  ]);
 
   return {
     purchaseOrderId: po.id,
@@ -1519,12 +1535,13 @@ export async function getReceivingWorksheet(
     denial: await receivingBlockedReason(db, po),
     lines: po.lineItems.map((line) => {
       const pendingQty = pending.get(line.id) ?? 0;
+      const { sku, barcode } = currentCodes.get(line.shopifyVariantId) ?? line;
       return {
         lineItemId: line.id,
         shopifyVariantId: line.shopifyVariantId,
         name: variantDisplayName(line),
-        sku: line.sku,
-        barcode: line.barcode,
+        sku,
+        barcode,
         orderedQty: line.orderedQty,
         cancelledQty: line.cancelledQty,
         receivedQty: line.receivedQty,

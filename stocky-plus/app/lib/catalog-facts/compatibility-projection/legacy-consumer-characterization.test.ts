@@ -10,13 +10,23 @@ function readApp(rel: string): string {
 }
 
 describe("legacy consumer characterization (PR5-F2C)", () => {
-  it("receiving matches scans against the purchase order's line snapshots, not ShopifyVariantCache", () => {
+  it("receiving matches scans against the catalog facts' current codes, with the line snapshot for a product that is gone, not ShopifyVariantCache", () => {
     const warehouse = readApp("routes/app.warehouse.tsx");
     expect(warehouse).not.toMatch(/shopifyVariantCache/);
 
     const worksheet = readApp("services/purchasing/receiving.server.ts");
-    expect(worksheet).toMatch(/barcode:\s*line\.barcode/);
-    expect(worksheet).toMatch(/sku:\s*line\.sku/);
+    expect(worksheet).toMatch(
+      /\{ sku, barcode \} = currentCodes\.get\(line\.shopifyVariantId\) \?\? line;/,
+    );
+    expect(worksheet).not.toMatch(/shopifyVariantCache/);
+
+    const variants = readApp("services/purchasing/variants.server.ts");
+    const currentCodes = variants.slice(
+      variants.indexOf("export async function findCurrentCodes("),
+      variants.indexOf("export async function findVariantGidsByCode("),
+    );
+    expect(currentCodes).toMatch(/shopifyVariantFact\.findMany/);
+    expect(currentCodes).toMatch(/existenceState: "LIVE"/);
 
     const scan = readApp("lib/purchasing/receiving-scan.ts");
     expect(scan).toMatch(/sameCode\(line\.barcode, code\)/);
