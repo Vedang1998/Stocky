@@ -152,6 +152,38 @@ describe("ReportView empty states", () => {
     expect(out).not.toContain("Show the last 365 days");
   });
 
+  it("does not tell a report about records made in ProPo to wait for an import", () => {
+    const base = empty();
+    const out = html({
+      ...base,
+      report: {
+        ...base.report,
+        id: "stocktake-variances",
+        title: "Stocktake variances",
+      },
+      request: {
+        ...base.request,
+        range: { ...base.request.range, preset: "last_365_days" },
+      },
+    });
+    expect(out).toContain("There is nothing to report yet.");
+    expect(out).not.toContain("imported");
+  });
+
+  it("says there is nothing yet, not that the dates are wrong, once the widest range is chosen", () => {
+    const base = empty();
+    const out = html({
+      ...base,
+      request: {
+        ...base.request,
+        range: { ...base.request.range, preset: "last_365_days" },
+      },
+    });
+    expect(out).toContain("There is nothing to report yet.");
+    expect(out).not.toContain("match these dates");
+    expect(out).not.toContain("imported");
+  });
+
   it("uses a report's own empty text", () => {
     const out = html(
       empty({

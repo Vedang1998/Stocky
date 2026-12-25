@@ -15,7 +15,7 @@ import { requireActivePlanSnapshot } from "../billing/entitlements.server";
 import { ActionFeedback } from "../components/ActionFeedback";
 import { PlanRequiredBanner } from "../components/PlanRequiredBanner";
 import { chosen } from "../lib/chosen-option";
-import { SYNC_CATALOG_HINT } from "../lib/sync-copy";
+import { needTwoLocationsMessage } from "../lib/sync-copy";
 import { requireAdminTenant } from "../tenant/require-admin-tenant.server";
 import {
   requireAdminTenantWithActor,
@@ -218,8 +218,7 @@ export default function TransferSuggestions() {
       <s-section heading="Which location needs stock?">
         {locations.length < 2 ? (
           <s-paragraph>
-            A transfer moves stock between two locations, and fewer than two
-            active locations are synced. {SYNC_CATALOG_HINT}, then come back.
+            {needTwoLocationsMessage(locations.length, "come back")}
           </s-paragraph>
         ) : (
           <s-stack direction="block" gap="base">
