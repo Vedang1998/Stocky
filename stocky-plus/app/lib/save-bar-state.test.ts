@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  createSubmitGuard,
   initialSaveBarState,
   saveBarReducer,
   type SaveBarEvent,
@@ -71,5 +72,53 @@ describe("contextual save bar state", () => {
     // Enter pressed twice: the router stays busy across both submissions.
     const state = run(edited, submitted, busy, submitted, savedOk);
     expect(state).toMatchObject({ dirty: false, saving: false });
+  });
+});
+
+describe("createSubmitGuard", () => {
+  it("lets the first submit through and holds back Enter pressed again while it is on its way", () => {
+    const guard = createSubmitGuard();
+    expect(guard.allow()).toBe(true);
+    expect(guard.allow()).toBe(false);
+    expect(guard.allow()).toBe(false);
+  });
+
+  it("lets the next save through once the router is idle again", () => {
+    const guard = createSubmitGuard();
+    guard.allow();
+    guard.release();
+    expect(guard.allow()).toBe(true);
+  });
+});
+
+describe("a save sent while the router is busy with something else", () => {
+  it("ends when the router is idle again, so the next save is not blocked", () => {
+    const state = run(
+      edited,
+      { type: "submitted", busy: true },
+      { type: "navigation", busy: true, failed: false },
+      { type: "navigation", busy: false, failed: false },
+    );
+    expect(state.saving).toBe(false);
+    expect(state.dirty).toBe(false);
+  });
+
+  it("still ends when the router was busy at the submit and stays busy until the save is done", () => {
+    const state = run(
+      edited,
+      { type: "submitted", busy: true },
+      { type: "navigation", busy: false, failed: false },
+    );
+    expect(state.saving).toBe(false);
+  });
+
+  it("keeps the save bar up when that save is refused", () => {
+    const state = run(
+      edited,
+      { type: "submitted", busy: true },
+      { type: "navigation", busy: false, failed: true },
+    );
+    expect(state.saving).toBe(false);
+    expect(state.dirty).toBe(true);
   });
 });

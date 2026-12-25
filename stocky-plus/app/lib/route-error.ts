@@ -58,7 +58,12 @@ function safeDetail(error: { data: unknown; internal?: boolean }): string | null
  * route threw (for example "Supplier not found"). The only 503 with its own
  * copy is the one asking the merchant to reload after a reinstall.
  */
-export function describeRouteError(error: unknown): RouteErrorView {
+export function describeRouteError(
+  error: unknown,
+  /** A save was under way when this happened (see save-in-flight.ts). */
+  saving = false,
+): RouteErrorView {
+  if (isConnectionFailure(error)) return connectionLost(saving);
   if (isRouteErrorResponse(error)) {
     const detail = safeDetail(error);
 
@@ -87,17 +92,40 @@ export function describeRouteError(error: unknown): RouteErrorView {
     if (error.status === 503 && detail === REINSTALL_PENDING_MESSAGE) {
       return { status: 503, title: "Almost ready", message: detail };
     }
-    return serverError(error.status);
+    return serverError(error.status, saving);
   }
 
-  return serverError(500);
+  return serverError(500, saving);
 }
 
-function serverError(status: number): RouteErrorView {
+/**
+ * What a browser throws when a request never got an answer: Chrome and Edge
+ * say "Failed to fetch", Safari "Load failed", Firefox "NetworkError when
+ * attempting to fetch resource". Other TypeErrors are program faults.
+ */
+const FETCH_FAILURE = /failed to fetch|load failed|networkerror|network request failed/i;
+
+function isConnectionFailure(error: unknown): boolean {
+  return error instanceof TypeError && FETCH_FAILURE.test(error.message);
+}
+
+// Said only when a save was under way. It never claims the save failed or
+// went through, because the page cannot know.
+const SAVE_ADVICE =
+  " You were saving. Check the page before you save again: the change may or may not have gone through, and what you typed was not kept.";
+
+function connectionLost(saving: boolean): RouteErrorView {
+  return {
+    status: 503,
+    title: "Connection lost",
+    message: `ProPo could not reach the server.${saving ? SAVE_ADVICE : ""} Reload when your connection is back.`,
+  };
+}
+
+function serverError(status: number, saving: boolean): RouteErrorView {
   return {
     status,
     title: "Something went wrong",
-    message:
-      "ProPo couldn't load this page. Reload to try again. If the problem continues, contact ProPo support.",
+    message: `${saving ? "ProPo could not finish that request." : "ProPo couldn't load this page."}${saving ? SAVE_ADVICE : ""} Reload to try again. If the problem continues, contact ProPo support.`,
   };
 }
