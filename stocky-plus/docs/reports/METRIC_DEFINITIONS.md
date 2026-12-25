@@ -539,10 +539,12 @@ Shopify is not listed.
 - **Requested** is the line's quantity.
 - **Shipped** is the picked quantity, or the requested quantity when nothing
   was picked. It is blank until the transfer is in transit or received.
-- **Received** is the line's received quantity, blank until the transfer is
-  received.
-- **In transit** is the shipped quantity of a transfer that is in transit, and
-  zero otherwise.
+- **Received** is the units in stock at the destination, blank until the first
+  units are received.
+- **In transit** is, on a transfer that is in transit, the shipped quantity less
+  the units received, refused at the destination or put back at the source, and
+  zero otherwise. Units counted in on a receipt that is not posted yet are still
+  in transit.
 
 Created, shipped and received dates are shop-local days.
 
