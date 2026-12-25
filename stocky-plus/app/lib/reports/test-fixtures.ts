@@ -15,7 +15,7 @@ import type {
   SalesHistory,
   SalesHistoryCoverage,
 } from "../analytics/sales-history.server";
-import type { StockLevel } from "../analytics/stock-levels.server";
+import type { StockLevel, StockTotal } from "../analytics/stock-levels.server";
 import type { SalesReportInput } from "./sales-reports";
 import { buildVariantDirectory } from "./variant-directory";
 
@@ -64,8 +64,19 @@ export function stockLevel(
     onHand,
     committed: 0,
     incoming: 0,
-    shopifyUpdatedAt: new Date("2026-11-08T10:00:00Z"),
     ...overrides,
+  };
+}
+
+export function stockTotal(
+  item: number,
+  onHand: number | null,
+  shopifyUpdatedAt: Date | null = new Date("2026-11-08T10:00:00Z"),
+): StockTotal {
+  return {
+    inventoryItemGid: inventoryItemGid(item),
+    onHand,
+    shopifyUpdatedAt,
   };
 }
 
