@@ -3,9 +3,10 @@
  *
  * A browser keeps only the decimal sign of its own language in a number field
  * and drops the other one without a word: with the browser in English, "12,50"
- * becomes 1250 while it is being typed, and 1250 is what would be saved. The
- * typed characters are followed here, and the field is corrected when the
- * merchant leaves it or presses Enter.
+ * becomes 1250 while it is being typed, and 1250 is what would be saved.
+ * Firefox keeps the comma on the screen and reads no number at all, so an empty
+ * amount would be saved, also for "1,234". The typed characters are followed
+ * here, and the field is corrected when the merchant leaves it or presses Enter.
  */
 
 /** Spaces, apostrophes and currency signs. */
@@ -28,6 +29,12 @@ export function meantAmount(typed: string): string | null {
   return null;
 }
 
+/** What the other browsers make of an amount that Firefox does not read. */
+function withoutCommas(typed: string): string | null {
+  const text = typed.replace(NOT_IN_A_NUMBER, "").replaceAll(",", "");
+  return /^\d+(?:\.\d+)?$/.test(text) ? text : null;
+}
+
 const digits = (text: string) => text.replace(/\D/g, "");
 
 /** `badInput`: the browser shows the characters but reads no number in them. */
@@ -35,22 +42,28 @@ type NumberField = { value: string; validity: { badInput: boolean } };
 
 /** The typed characters of one number field, next to what the browser kept. */
 export class TypedAmount {
-  private typed = "";
-  private lastInsert = "";
+  /** What the field can hold after the last change, the likeliest first. */
+  private candidates = [""];
 
   /** Call before a change, with the field as it still is. */
   change(field: NumberField, inputType: string, data: string | null): void {
     const before = this.matching(field);
-    this.lastInsert = data ?? "";
-    this.typed =
+    const insert = data ?? "";
+    const joined =
       inputType === "deleteContentBackward"
         ? before.slice(0, -1)
-        : before + this.lastInsert;
+        : before + insert;
+    // Whether the stored amount was selected cannot be seen; pasting replaces it.
+    this.candidates =
+      inputType === "insertFromPaste" ? [insert, joined] : [joined, insert];
   }
 
   /** The amount to put in the field instead of the browser's reading, if any. */
   correction(field: NumberField): string | null {
-    const meant = meantAmount(this.matching(field));
+    const typed = this.matching(field);
+    const meant =
+      meantAmount(typed) ??
+      (field.validity.badInput ? withoutCommas(typed) : null);
     return meant === null || meant === field.value ? null : meant;
   }
 
@@ -59,10 +72,8 @@ export class TypedAmount {
    * anew, and after any other change only the value itself is known.
    */
   private matching({ value, validity }: NumberField): string {
-    if (validity.badInput) return this.typed;
-    const kept = [this.typed, this.lastInsert].find(
-      (text) => digits(text) === digits(value),
-    );
+    if (validity.badInput) return this.candidates[0];
+    const kept = this.candidates.find((text) => digits(text) === digits(value));
     return kept ?? value;
   }
 }
@@ -78,6 +89,7 @@ function numberField(event: Event): HTMLInputElement | null {
 export function readAmountsAsTyped(): () => void {
   let field: HTMLInputElement | null = null;
   let amount = new TypedAmount();
+  let pressed = "";
 
   const correct = (event: Event) => {
     const input = numberField(event);
@@ -103,18 +115,21 @@ export function readAmountsAsTyped(): () => void {
       // amount. A change event does not leave the field's shadow root.
       input.addEventListener("change", correct, true);
     }
-    amount.change(input, event.inputType, event.data);
+    // Safari's engine reports a character that it drops as an empty text.
+    const data = event.data === "" ? pressed : event.data;
+    amount.change(input, event.inputType, data);
   };
-  const correctOnEnter = (event: KeyboardEvent) => {
+  const followKey = (event: KeyboardEvent) => {
+    pressed = event.key.length === 1 ? event.key : "";
     if (event.key === "Enter") correct(event);
   };
 
   document.addEventListener("beforeinput", follow, true);
   document.addEventListener("focusout", correct, true);
-  document.addEventListener("keydown", correctOnEnter, true);
+  document.addEventListener("keydown", followKey, true);
   return () => {
     document.removeEventListener("beforeinput", follow, true);
     document.removeEventListener("focusout", correct, true);
-    document.removeEventListener("keydown", correctOnEnter, true);
+    document.removeEventListener("keydown", followKey, true);
   };
 }
