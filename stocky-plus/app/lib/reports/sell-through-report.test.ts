@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import type { BundlePart } from "../analytics/bundle-parts";
 import { tablePage } from "./present";
 import { buildSellThroughReport } from "./sell-through-report";
 import {
@@ -6,7 +7,8 @@ import {
   cellsByColumn,
   salesHistory,
   salesInput,
-  stockLevel,
+  stockTotal,
+  bundlePart,
   unitEvent,
 } from "./test-fixtures";
 import type { ReportViewRequest } from "./params";
@@ -41,8 +43,10 @@ function build(
       units: -2,
     }),
   ],
+  bundleParts: BundlePart[] = [],
 ) {
   return buildSellThroughReport({
+    bundleParts,
     ...salesInput(
       salesHistory({
         events,
@@ -50,18 +54,42 @@ function build(
       }),
       CATALOG,
     ),
-    levels: [
-      stockLevel(1, 1, 4),
-      stockLevel(1, 2, 0),
-      stockLevel(2, 1, 10),
-      stockLevel(3, 1, 7),
-      stockLevel(5, 1, 3),
+    stock: [
+      stockTotal(1, 4),
+      stockTotal(2, 10),
+      stockTotal(3, 7),
+      stockTotal(5, 3),
     ],
     today: overrides.today ?? "2026-11-03",
   });
 }
 
 describe("buildSellThroughReport", () => {
+  describe("with a bundle of two laces and one shoe", () => {
+    // The bundle is variant 5, with stock of its own; two were sold.
+    const events = [unitEvent({ variant: 5, order: 1, localDate: "2026-11-02", units: 2 })];
+    const data = build({}, events, [bundlePart(5, 2, 2), bundlePart(5, 1, 1)]);
+
+    it("counts the parts as sold, on their own rows", () => {
+      expect(
+        Object.fromEntries(data.rows.map((row) => [row.info.product, row.netUnits])),
+      ).toEqual({ Returned: 2, Laces: 4, "Trail Shoe": 2 });
+      expect(data.methodNotes.join(" ")).toContain("When a bundle on the Bundles page sells");
+    });
+
+    it("adds the sale up once in the totals", () => {
+      const sold = (rows = data.rows) =>
+        data.summarize!(rows).find((tile) => tile.label === "Net units sold")?.value;
+      expect(sold()).toBe("2");
+      // Without the bundle's row, its parts are what the rows shown sold.
+      expect(sold(data.rows.filter((row) => row.info.product !== "Returned"))).toBe("6");
+    });
+  });
+
+  it("says nothing about bundles to a shop that lists none", () => {
+    expect(build().methodNotes.join(" ")).not.toContain("undle");
+  });
+
   it("divides units sold by units sold plus units on hand", () => {
     const rows = Object.fromEntries(
       build().rows.map((row) => [

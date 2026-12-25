@@ -62,7 +62,7 @@ export const SETTINGS_SECTIONS: readonly SettingsLink[] = [
   },
   {
     heading: "Labels and bundles",
-    description: "Print barcode and shelf labels, and set up products sold as a bundle.",
+    description: "Print barcode and shelf labels, and list what each bundle is made of.",
     links: [
       { label: "Labels", href: "/app/labels" },
       { label: "Bundles", href: "/app/bundles" },

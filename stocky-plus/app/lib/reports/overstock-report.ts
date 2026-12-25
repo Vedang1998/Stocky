@@ -10,9 +10,9 @@
  * overstock here: it is Dead stock, which has its own report.
  */
 import { Decimal, ZERO } from "../analytics/money";
-import { aggregateVariantWindow } from "../analytics/net-units";
+import { soldWithBundles, type BundlePart } from "../analytics/bundle-parts";
 import { diffLocalDays, type LocalDate } from "../analytics/shop-calendar";
-import type { StockLevel } from "../analytics/stock-levels.server";
+import type { StockTotal } from "../analytics/stock-levels.server";
 import { countOf, formatCell } from "./present";
 import {
   IDENTITY_SEARCH_KEYS,
@@ -22,13 +22,19 @@ import {
   salesNotices,
   type SalesReportInput,
 } from "./sales-reports";
-import { stockedVariants, unitCostIn } from "./stock-reports";
+import {
+  BUNDLE_PARTS_NOTE,
+  latestStockChange,
+  stockedVariants,
+  unitCostIn,
+} from "./stock-reports";
 import type { ReportData, ReportNotice } from "./types";
 import type { VariantInfo } from "./variant-directory";
 
 export type OverstockInput = SalesReportInput & {
-  levels: readonly StockLevel[];
+  stock: readonly StockTotal[];
   today: LocalDate;
+  bundleParts: readonly BundlePart[];
   /** Listed when days of cover are above this. */
   coverDays: number;
 };
@@ -55,31 +61,30 @@ function dec(value: Decimal, places: number): string {
 export function buildOverstockReport(
   input: OverstockInput,
 ): ReportData<OverstockRow> {
+  const { history, catalog, directory, currencyCode } = input;
   // Days before the order history begins are missing, not zero: counting them
   // would lower the pace and stretch the cover.
-  const historyStart = input.history.coverage.historyStartLocalDate;
+  const historyStart = history.coverage.historyStartLocalDate;
   const paceStart =
-    historyStart && historyStart > input.history.startLocalDate
+    historyStart && historyStart > history.startLocalDate
       ? historyStart
-      : input.history.startLocalDate;
+      : history.startLocalDate;
   const days = Math.max(
     1,
-    diffLocalDays(paceStart, input.history.endLocalDate) + 1,
+    diffLocalDays(paceStart, history.endLocalDate) + 1,
   );
-  const sold = new Map(
-    aggregateVariantWindow(input.history.events).map((w) => [
-      w.variantGid,
-      Math.max(0, w.netUnits),
-    ]),
+  const sold = soldWithBundles(
+    history.events.filter((event) => event.localDate >= paceStart),
+    input.bundleParts,
   );
 
   const rows: OverstockRow[] = [];
   let noSales = 0;
   for (const { variant, onHand } of stockedVariants(
-    input.catalog.values(),
-    input.levels,
+    catalog.values(),
+    input.stock,
   ).values()) {
-    const netUnits = sold.get(variant.variantGid) ?? 0;
+    const netUnits = sold.get(variant.variantGid)?.netUnits ?? 0;
     if (netUnits === 0) {
       noSales += 1;
       continue;
@@ -94,9 +99,9 @@ export function buildOverstockReport(
         .floor()
         .toNumber(),
     );
-    const unitCost = unitCostIn(variant, input.currencyCode);
+    const unitCost = unitCostIn(variant, currencyCode);
     rows.push({
-      info: input.directory(variant.variantGid),
+      info: directory(variant.variantGid),
       onHand,
       netUnits,
       unitsPerDay,
@@ -107,12 +112,12 @@ export function buildOverstockReport(
     });
   }
 
-  const notices: ReportNotice[] = [...salesNotices(input.history)];
-  if (input.history.endLocalDate < input.today) {
+  const notices: ReportNotice[] = [...salesNotices(history)];
+  if (history.endLocalDate < input.today) {
     notices.push({
       tone: "warning",
       heading: "Stock is today's, not the end of the range",
-      body: `The range ends on ${input.history.endLocalDate}. On hand is what Shopify reports now, while the pace is from the range, so a variant restocked or sold down since may be misjudged.`,
+      body: `The range ends on ${history.endLocalDate}. On hand is what Shopify reports now, while the pace is from the range, so a variant restocked or sold down since may be misjudged.`,
     });
   }
   if (noSales > 0) {
@@ -139,7 +144,7 @@ export function buildOverstockReport(
         label: "Net units sold",
         kind: "integer",
         definition:
-          "Units ordered and added, minus units refunded, returned or removed by an edit, in the range. Below zero counts as zero.",
+          "Units ordered and added, minus units refunded, returned or removed by an edit, on the days of the range that the order history covers. Below zero counts as zero.",
         value: (r) => r.netUnits,
       },
       {
@@ -195,7 +200,7 @@ export function buildOverstockReport(
         },
         {
           label: "Excess at cost",
-          value: formatCell("money", excessCost, input.currencyCode),
+          value: formatCell("money", excessCost, currencyCode),
           detail:
             costed.length === shown.length
               ? "At today's cost"
@@ -204,11 +209,12 @@ export function buildOverstockReport(
       ];
     },
     notices,
-    dataAsOf: "live",
+    dataAsOf: latestStockChange(input.stock),
     methodNotes: [
       "Pace is the average over the whole range, so a seasonal or one-off spike in the range makes cover look shorter than it is, and a quiet range makes it look longer. Choose a range that reflects normal selling.",
       "Days of cover use stock now, not stock at the end of the range, and do not count stock already on order or in transit.",
       "A variant with stock and no sales in the range is left to Dead stock. Only variants with inventory tracking turned on are listed.",
+      ...(input.bundleParts.length > 0 ? [BUNDLE_PARTS_NOTE] : []),
       "Cost is today's Shopify cost per item in the shop currency.",
       ...SALES_METHOD_NOTES.slice(0, 3),
     ],

@@ -14,6 +14,7 @@ import {
 import type {
   StockLevel,
   StockLocation,
+  StockTotal,
 } from "../analytics/stock-levels.server";
 import { countOf, formatCell } from "./present";
 import type { ReportData, ReportNotice, ReportTile } from "./types";
@@ -92,14 +93,12 @@ function trackedByInventoryItem(
   return tracked;
 }
 
-function latestLevelChange(levels: readonly StockLevel[]): Date | null {
+/** The newest change among these stock levels; null when there is none. */
+export function latestStockChange(stock: readonly StockTotal[]): Date | null {
   let latest: Date | null = null;
-  for (const level of levels) {
-    if (
-      level.shopifyUpdatedAt &&
-      (!latest || level.shopifyUpdatedAt > latest)
-    ) {
-      latest = level.shopifyUpdatedAt;
+  for (const { shopifyUpdatedAt } of stock) {
+    if (shopifyUpdatedAt && (!latest || shopifyUpdatedAt > latest)) {
+      latest = shopifyUpdatedAt;
     }
   }
   return latest;
@@ -115,15 +114,18 @@ function missingCostNotice(variants: number): ReportNotice {
 
 // --- Stock on hand -----------------------------------------------------------
 
+/**
+ * Kept small: a large shop has a row for each of its hundreds of thousands of
+ * levels, so money is worked out for the rows that need it, not stored.
+ */
 export type StockOnHandRow = {
   variant: CatalogVariant;
   locationGid: string;
   location: string;
-  level: StockLevel;
-  unitCost: Decimal | null;
-  costValue: Decimal | null;
-  price: Decimal | null;
-  retailValue: Decimal | null;
+  available: number | null;
+  onHand: number | null;
+  committed: number | null;
+  incoming: number | null;
 };
 
 export const STOCK_FILTERS = [
@@ -135,6 +137,8 @@ export type StockOnHandInput = {
   catalog: Iterable<CatalogVariant>;
   levels: readonly StockLevel[];
   locations: readonly StockLocation[];
+  /** When Shopify last changed a level. */
+  levelsChangedAt: Date | null;
   currencyCode: string;
   /** `stocked` keeps rows whose on-hand quantity is not zero; `all` keeps every row. */
   filter: string;
@@ -158,19 +162,18 @@ export function buildStockOnHandReport(
     if (level.onHand === null) unknownQuantity += 1;
     if (input.filter !== "all" && (level.onHand === null || level.onHand === 0))
       continue;
-    const unitCost = unitCostIn(variant, currencyCode);
-    const price = priceIn(variant, currencyCode);
     rows.push({
       variant,
       locationGid: level.locationGid,
       location: locationNames.get(level.locationGid) ?? "Unknown location",
-      level,
-      unitCost,
-      costValue: valueOf(level.onHand, unitCost),
-      price,
-      retailValue: valueOf(level.onHand, price),
+      available: level.available,
+      onHand: level.onHand,
+      committed: level.committed,
+      incoming: level.incoming,
     });
   }
+  const unitCost = (row: StockOnHandRow) => unitCostIn(row.variant, currencyCode);
+  const price = (row: StockOnHandRow) => priceIn(row.variant, currencyCode);
 
   const notices: ReportNotice[] = [];
   if (input.levels.length === 0) {
@@ -180,7 +183,7 @@ export function buildStockOnHandReport(
       body: "Stock appears here once your Shopify products and locations have been imported.",
     });
   }
-  const negative = rows.filter((row) => (row.level.onHand ?? 0) < 0).length;
+  const negative = rows.filter((row) => (row.onHand ?? 0) < 0).length;
   if (negative > 0) {
     notices.push({
       tone: "warning",
@@ -190,7 +193,7 @@ export function buildStockOnHandReport(
   }
   const uncosted = new Set(
     rows
-      .filter((row) => (row.level.onHand ?? 0) > 0 && row.unitCost === null)
+      .filter((row) => (row.onHand ?? 0) > 0 && unitCost(row) === null)
       .map((row) => row.variant.variantGid),
   ).size;
   if (uncosted > 0) notices.push(missingCostNotice(uncosted));
@@ -235,21 +238,21 @@ export function buildStockOnHandReport(
         kind: "integer",
         definition:
           "Units that can be sold now: on hand minus committed, unavailable and reserved units.",
-        value: (r) => r.level.available,
+        value: (r) => r.available,
       },
       {
         key: "onHand",
         label: "On hand",
         kind: "integer",
         definition: ON_HAND_DEFINITION,
-        value: (r) => r.level.onHand,
+        value: (r) => r.onHand,
       },
       {
         key: "committed",
         label: "Committed",
         kind: "integer",
         definition: "Units on open orders that have not been fulfilled.",
-        value: (r) => r.level.committed,
+        value: (r) => r.committed,
       },
       {
         key: "incoming",
@@ -257,29 +260,29 @@ export function buildStockOnHandReport(
         kind: "integer",
         definition:
           "Units on the way to the location, as Shopify reports them.",
-        value: (r) => r.level.incoming,
+        value: (r) => r.incoming,
       },
       {
         key: "unitCost",
         label: "Cost per item",
         kind: "money",
         definition: "The cost per item saved on the variant in Shopify.",
-        value: (r) => r.unitCost,
+        value: unitCost,
       },
       {
         key: "costValue",
         label: "Cost value",
         kind: "money",
         definition: COST_VALUE_DEFINITION,
-        value: (r) => r.costValue,
+        value: (r) => valueOf(r.onHand, unitCost(r)),
       },
-      { key: "price", label: "Price", kind: "money", value: (r) => r.price },
+      { key: "price", label: "Price", kind: "money", value: price },
       {
         key: "retailValue",
         label: "Retail value",
         kind: "money",
         definition: RETAIL_VALUE_DEFINITION,
-        value: (r) => r.retailValue,
+        value: (r) => valueOf(r.onHand, price(r)),
       },
     ],
     rows,
@@ -290,27 +293,39 @@ export function buildStockOnHandReport(
       { key: "vendor", label: "Vendor", value: (row) => row.variant.vendor },
     ],
     searchKeys: ["product", "variant", "sku", "vendor"],
-    summarize: (shown): ReportTile[] => [
-      {
-        label: "Units on hand",
-        value: count(shown.reduce((n, r) => n + (r.level.onHand ?? 0), 0)),
-      },
-      {
-        label: "Cost value",
-        value: money(sumValues(shown.map((r) => r.costValue)), currencyCode),
-        detail: "Variants without a cost are not included",
-      },
-      {
-        label: "Retail value",
-        value: money(sumValues(shown.map((r) => r.retailValue)), currencyCode),
-      },
-      {
-        label: "Variants",
-        value: count(new Set(shown.map((r) => r.variant.variantGid)).size),
-      },
-    ],
+    summarize: (shown): ReportTile[] => {
+      // Units are added up per variant first, so each value is one exact
+      // multiplication per variant instead of one per level.
+      const valued = new Map<CatalogVariant, number>();
+      let units = 0;
+      for (const { variant, onHand } of shown) {
+        units += onHand ?? 0;
+        valued.set(
+          variant,
+          (valued.get(variant) ?? 0) + Math.max(onHand ?? 0, 0),
+        );
+      }
+      const total = (
+        unitIn: (variant: CatalogVariant, currency: string) => Decimal | null,
+      ) =>
+        sumValues(
+          [...valued].map(([variant, onHand]) =>
+            valueOf(onHand, unitIn(variant, currencyCode)),
+          ),
+        );
+      return [
+        { label: "Units on hand", value: count(units) },
+        {
+          label: "Cost value",
+          value: money(total(unitCostIn), currencyCode),
+          detail: "Variants without a cost are not included",
+        },
+        { label: "Retail value", value: money(total(priceIn), currencyCode) },
+        { label: "Variants", value: count(valued.size) },
+      ];
+    },
     notices,
-    dataAsOf: latestLevelChange(input.levels),
+    dataAsOf: input.levelsChangedAt,
     methodNotes: STOCK_METHOD_NOTES,
   };
 }
@@ -332,8 +347,8 @@ export type DeadStockRow = {
 
 export type DeadStockInput = {
   catalog: Iterable<CatalogVariant>;
-  levels: readonly StockLevel[];
-  /** Most recent order per variant, from `loadLastOrderedAt`. */
+  stock: readonly StockTotal[];
+  /** Most recent order per variant or bundle holding it, from `loadLastOrderedWithBundles`. */
   lastOrderedAt: ReadonlyMap<string, Date>;
   coverage: Pick<SalesHistoryCoverage, "historyStartLocalDate">;
   timeZone: string;
@@ -343,22 +358,22 @@ export type DeadStockInput = {
   days: number;
 };
 
+/** Said under a report about stock when the shop lists bundles. */
+export const BUNDLE_PARTS_NOTE =
+  "When a bundle on the Bundles page sells, each of its components counts as sold too, in the quantity listed there.";
+
 /** On-hand units per tracked variant across all locations, positive totals only. */
 export function stockedVariants(
   catalog: Iterable<CatalogVariant>,
-  levels: readonly StockLevel[],
+  stock: readonly StockTotal[],
 ): Map<string, { variant: CatalogVariant; onHand: number }> {
   const tracked = trackedByInventoryItem(catalog);
   const totals = new Map<string, { variant: CatalogVariant; onHand: number }>();
-  for (const level of levels) {
-    const variant = tracked.get(level.inventoryItemGid);
-    if (!variant || level.onHand === null) continue;
-    const entry = totals.get(variant.variantGid) ?? { variant, onHand: 0 };
-    entry.onHand += level.onHand;
-    totals.set(variant.variantGid, entry);
-  }
-  for (const [variantGid, entry] of totals) {
-    if (entry.onHand <= 0) totals.delete(variantGid);
+  for (const { inventoryItemGid, onHand } of stock) {
+    const variant = tracked.get(inventoryItemGid);
+    if (variant && onHand !== null && onHand > 0) {
+      totals.set(variant.variantGid, { variant, onHand });
+    }
   }
   return totals;
 }
@@ -377,7 +392,7 @@ export function buildDeadStockReport(
 
   for (const { variant, onHand } of stockedVariants(
     input.catalog,
-    input.levels,
+    input.stock,
   ).values()) {
     if (variant.createdLocalDate !== null && variant.createdLocalDate > cutoff)
       continue;
@@ -452,7 +467,7 @@ export function buildDeadStockReport(
         label: "Last ordered",
         kind: "date",
         definition:
-          "The day of the most recent order containing the variant. Test and cancelled orders are ignored. Blank when it has never been ordered in your imported history.",
+          "The day of the most recent order containing the variant, or a bundle that the Bundles page says it is part of. Test and cancelled orders are ignored. Blank when it has never been ordered in your imported history.",
         value: (r) => r.lastOrderedDate,
       },
       {
@@ -507,7 +522,7 @@ export function buildDeadStockReport(
       },
     ],
     notices,
-    dataAsOf: latestLevelChange(input.levels),
+    dataAsOf: latestStockChange(input.stock),
     methodNotes: [
       ...STOCK_METHOD_NOTES,
       `Stock is dead when the variant has units on hand and its most recent order was ${input.days} days ago or more, or it has never been ordered.`,

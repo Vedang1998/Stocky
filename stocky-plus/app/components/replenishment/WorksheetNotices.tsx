@@ -70,12 +70,38 @@ export function WorksheetNotices({
   );
 }
 
+/** Beside the quantities of a forecast for one location that come from sales. */
+export function WholeStoreSalesWarning({ location }: { location: string }) {
+  return (
+    <s-banner tone="warning" heading={`These quantities cover the whole store's sales, not only ${location}'s`}>
+      <s-paragraph>
+        ProPo does not split sales by location. Each suggestion takes the stock at {location} and
+        the sales of the whole store, so ordering like this for more than one location orders the
+        same sales more than once.
+      </s-paragraph>
+      <s-paragraph>
+        To order for the store, choose <s-text type="strong">All locations together</s-text>. To
+        fill {location} alone, make a <s-text type="strong">Custom worksheet</s-text> with{" "}
+        <s-text type="strong">Target stock level</s-text>, or with{" "}
+        <s-text type="strong">Fill shelves</s-text> once shelf limits are set there. Neither uses
+        sales.
+      </s-paragraph>
+    </s-banner>
+  );
+}
+
 /** The sales period behind the numbers, and the orders and variants left out of it. */
-export function SalesCounted({ summary }: { summary: NoticeSummary | null }) {
+export function SalesCounted({
+  summary,
+  oneLocation,
+}: {
+  summary: NoticeSummary | null;
+  oneLocation: boolean;
+}) {
   if (!summary) return null;
   const { excludedOrders: excluded, notStockedAtLocation } = summary;
   const parts = [
-    `Sales period: ${summary.salesPeriod}`,
+    `Sales period: ${summary.salesPeriod}${oneLocation ? ", for the whole store" : ""}`,
     excluded.test > 0 && `${plural(excluded.test, "test order", "test orders")} left out`,
     excluded.cancelled > 0 &&
       `${plural(excluded.cancelled, "cancelled order", "cancelled orders")} left out`,

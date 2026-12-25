@@ -200,6 +200,7 @@ export function buildDataQualityReport(
     notices,
     dataAsOf: latestChange(active),
     methodNotes: [
+      "Gift card products are checked too, and usually have no cost in Shopify. You can leave those as they are.",
       "Only variants of active products are checked; draft and archived products are left out.",
       "This reads the catalog as last synced from Shopify. Fix the data in Shopify; this report updates after the next sync. The freshness date is the latest change to the products' details; costs sync separately, so a cost fixed more recently may already be counted.",
     ],

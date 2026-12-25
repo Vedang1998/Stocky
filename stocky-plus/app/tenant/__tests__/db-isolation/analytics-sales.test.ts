@@ -2,6 +2,7 @@
  * Reports analytics over canonical facts, through TenantDb on the restricted
  * runtime role with FORCE RLS enforced. Facts are seeded by the migration owner.
  */
+import { loadLastOrderedWithBundles } from "../../../lib/analytics/sales-with-bundle-parts.server";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { PrismaClient } from "@prisma/client";
 import { saveOrderHistoryState } from "../../../lib/order-facts/sync/history-state";
@@ -525,7 +526,8 @@ describe("reports analytics over canonical facts (RLS enforced)", () => {
       reportCurrency: "USD",
       onlyOrdersWithVariants: true,
     };
-    const saleScan = vi.spyOn(dbA.shopifyOrderAgreementSaleFact, "findMany");
+    // Every raw read of the history opens one of these.
+    const rawReads = vi.spyOn(dbA, "$transaction");
     try {
       const mid = await loadSalesHistory(dbA, { ...day, variantGids: [VARIANT_MID] });
       expect(mid.events.map((e) => [e.variantGid, e.kind, e.units])).toEqual([
@@ -534,13 +536,11 @@ describe("reports analytics over canonical facts (RLS enforced)", () => {
       // An order that does not hold the variant is never a candidate.
       const old = await loadSalesHistory(dbA, { ...day, variantGids: [VARIANT_OLD] });
       expect(old.events).toEqual([]);
-      // Only the per-order child reads touch sale facts; no shop-wide sale scan.
-      expect(saleScan).toHaveBeenCalled();
-      for (const [args] of saleScan.mock.calls) {
-        expect((args as { where?: object } | undefined)?.where).toHaveProperty("shopifyOrderGid");
-      }
+      // The lines, agreements and sales of the one order found, and nothing
+      // else: the shop's sales in the range are never read.
+      expect(rawReads).toHaveBeenCalledTimes(3);
     } finally {
-      saleScan.mockRestore();
+      rawReads.mockRestore();
     }
   });
 
@@ -962,6 +962,53 @@ describe("reports analytics over canonical facts (RLS enforced)", () => {
         table(result).map((row) => [row.variant, row.onHand, row.daysOfCover, row.excessUnits, row.excessAtCost]),
       ).toEqual([["Size 9", "12", "134.4", "1", "$48.50"]]);
       expect((await page("overstock", `${RANGE}&cover=365`)).table.totalRows).toBe(0);
+    });
+
+    describe("with Size 10 listed as a bundle of two Size 9", () => {
+      beforeAll(async () => {
+        await migrationPrisma.bomComponent.create({
+          data: {
+            shop: SHOP_A_DOMAIN,
+            shopId: shopAId,
+            bundleVariantId: VARIANT_MID,
+            componentVariantId: VARIANT_OLD,
+            quantity: 2,
+          },
+        });
+      });
+      afterAll(async () => {
+        await migrationPrisma.bomComponent.deleteMany({ where: { shopId: shopAId } });
+      });
+
+      it("dates the part by the bundle's order, in the shop that lists it only", async () => {
+        expect(await loadLastOrderedWithBundles(dbA, [VARIANT_OLD])).toEqual(
+          new Map([[VARIANT_OLD, new Date("2026-10-01T15:00:00Z")]]),
+        );
+        expect((await loadLastOrderedWithBundles(dbB, [VARIANT_OLD])).get(VARIANT_OLD)).toEqual(
+          new Date("2026-09-25T15:00:00Z"),
+        );
+        expect(table(await page("dead-stock", "days=30")).map((row) => row.lastOrderedDate)).toEqual([
+          "2026-10-01",
+        ]);
+      });
+
+      it("adds the bundle's units to the part, and to no total", async () => {
+        const sold = async () => {
+          const result = await page("sell-through", RANGE);
+          return {
+            rows: Object.fromEntries(table(result).map((row) => [row.variant, row.netUnits])),
+            total: tiles(result)["Net units sold"],
+          };
+        };
+        const listed = await sold();
+        const bundles = Number(listed.rows["Size 10"]);
+        expect(bundles).toBeGreaterThan(0);
+        expect(listed.rows["Size 9"]).toBe(String(5 + 2 * bundles));
+        const units = Object.entries(listed.rows).map(([, value]) => Number(value));
+        expect(Number(listed.total)).toBe(units.reduce((a, b) => a + b, 0) - 2 * bundles);
+        // At the faster pace 12 units are no longer more than 120 days of cover.
+        expect((await page("overstock", `${RANGE}&cover=120`)).table.totalRows).toBe(0);
+      });
     });
 
     it("rolls sales up by vendor", async () => {

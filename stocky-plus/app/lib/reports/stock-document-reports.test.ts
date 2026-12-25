@@ -90,6 +90,9 @@ function transferLine(
     quantity: 10,
     pickedQty: 0,
     receivedQty: 0,
+    pendingReceiveQty: 0,
+    rejectedQty: 0,
+    returnedQty: 0,
     ...overrides,
   };
 }
@@ -178,6 +181,58 @@ describe("buildTransfersReport", () => {
     expect(rows.get("b")).toMatchObject({ shipped: 0, inTransit: 0 });
   });
 
+  it("takes what has arrived so far out of transit while the rest is on its way", () => {
+    const data = report([
+      // Three of eight are in stock, one was rejected, two are counted in.
+      transferLine("a", {
+        status: "IN_TRANSIT",
+        shippedQty: 8,
+        receivedQty: 3,
+        rejectedQty: 1,
+        pendingReceiveQty: 2,
+      }),
+    ]);
+
+    expect(rowsByKey(data).get("a")).toMatchObject({
+      shipped: 8,
+      received: 3,
+      inTransit: 4,
+    });
+    expect(tiles(data)).toMatchObject({
+      "Units received": "3",
+      "Units in transit": "4",
+    });
+  });
+
+  it("shows shipped units that will not arrive", () => {
+    const rows = rowsByKey(
+      report([
+        // One of four rejected, one put back, one written off at the close.
+        transferLine("closed", {
+          status: "RECEIVED",
+          shippedQty: 4,
+          receivedQty: 1,
+          rejectedQty: 1,
+          returnedQty: 1,
+        }),
+        transferLine("moving", {
+          status: "IN_TRANSIT",
+          shippedQty: 4,
+          rejectedQty: 1,
+        }),
+        transferLine("draft", { status: "DRAFT" }),
+      ]),
+    );
+
+    expect(rows.get("closed")).toMatchObject({
+      received: 1,
+      inTransit: 0,
+      lost: 3,
+    });
+    expect(rows.get("moving")).toMatchObject({ inTransit: 3, lost: 1 });
+    expect(rows.get("draft")).toMatchObject({ lost: null });
+  });
+
   it("moves received units out of transit", () => {
     const rows = rowsByKey(
       report([
@@ -236,6 +291,7 @@ describe("buildTransfersReport", () => {
       "Units shipped": "19",
       "Units received": "13",
       "Units in transit": "6",
+      "Units rejected or missing": "0",
     });
     expect(tiles(data, { facets: { status: "In transit" } })).toMatchObject({
       Transfers: "1",

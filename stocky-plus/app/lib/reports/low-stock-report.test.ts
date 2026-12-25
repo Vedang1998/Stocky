@@ -246,6 +246,12 @@ describe("buildLowStockReport: tiles and notices", () => {
     expect(data.notices.map((n) => n.heading)).toEqual([
       "No replenishment worksheet yet",
     ]);
+    expect(data.notices[0]?.link).toEqual({
+      label: "Open Replenishment",
+      href: "/app/replenishment/live",
+    });
+    expect(data.dataAsOf).toBeNull();
+    expect(data.noDataNote).toBe("There is no replenishment worksheet yet.");
   });
 
   it("names the worksheet the figures come from", () => {
@@ -265,7 +271,7 @@ describe("buildLowStockReport: tiles and notices", () => {
     });
     const byHeading = new Map(data.notices.map((n) => [n.heading, n]));
     expect(byHeading.get("Counted at one location")?.body).toContain(
-      "Downtown store",
+      "Downtown store only, but the sales of the whole store",
     );
     const partial = byHeading.get(
       "The worksheet covers only part of your products",

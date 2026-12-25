@@ -124,6 +124,7 @@ const TEST_FILES = [
   "app/tenant/__tests__/label-products.test.ts",
   "app/tenant/__tests__/db-isolation/replenishment-planning.test.ts",
   "app/tenant/__tests__/db-isolation/analytics-sales.test.ts",
+  "app/tenant/__tests__/db-isolation/report-reads.test.ts",
   "app/tenant/__tests__/db-isolation/purchasing-ledger.test.ts",
   "app/tenant/__tests__/db-isolation/pos-receiving.test.ts",
   "app/tenant/__tests__/db-isolation/purchasing-receiving.test.ts",

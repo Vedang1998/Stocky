@@ -1,4 +1,5 @@
 /** Builders for report tests. Not imported by application code. */
+import type { BundlePart } from "../analytics/bundle-parts";
 import type { CatalogVariant } from "../analytics/catalog.server";
 import { Decimal } from "../analytics/money";
 import {
@@ -15,7 +16,7 @@ import type {
   SalesHistory,
   SalesHistoryCoverage,
 } from "../analytics/sales-history.server";
-import type { StockLevel } from "../analytics/stock-levels.server";
+import type { StockLevel, StockTotal } from "../analytics/stock-levels.server";
 import type { SalesReportInput } from "./sales-reports";
 import { buildVariantDirectory } from "./variant-directory";
 
@@ -64,8 +65,19 @@ export function stockLevel(
     onHand,
     committed: 0,
     incoming: 0,
-    shopifyUpdatedAt: new Date("2026-11-08T10:00:00Z"),
     ...overrides,
+  };
+}
+
+export function stockTotal(
+  item: number,
+  onHand: number | null,
+  shopifyUpdatedAt: Date | null = new Date("2026-11-08T10:00:00Z"),
+): StockTotal {
+  return {
+    inventoryItemGid: inventoryItemGid(item),
+    onHand,
+    shopifyUpdatedAt,
   };
 }
 
@@ -94,6 +106,15 @@ export function unitEvent(input: {
     units: input.units,
     revenue:
       unitPrice === null ? null : new Decimal(unitPrice).times(input.units),
+  };
+}
+
+/** `quantity` of variant `part` in each bundle, which is variant `bundle`. */
+export function bundlePart(bundle: number, part: number, quantity: number): BundlePart {
+  return {
+    bundleVariantGid: variantGid(bundle),
+    partVariantGid: variantGid(part),
+    quantity: new Decimal(quantity),
   };
 }
 

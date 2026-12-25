@@ -10,6 +10,7 @@ Reports turn your sales, stock, purchasing and stocktake records into tables you
 - **Costs are today's costs.** Shopify keeps one cost per item and no history of it. Unless a report says otherwise, reports that use cost (profit, stock value, turns, excess stock) use the cost Shopify has now. Two reports say otherwise: Stock on a past date uses the cost saved that day, and Count accuracy uses the cost saved when the count was completed where there is one. If a cost changed, older results are an estimate.
 - **Order history.** The sales reports read the order history the app has imported from Shopify. While it is still importing, or has not been imported, the page shows a warning that the figures are incomplete. A range that starts before the history begins is flagged: the missing days are missing, not zero.
 - **Saved stock days.** Shopify can't tell you what your stock was on a past day, so the app saves its own copy of your stock once a day. Reports about past stock (Stock history, Stock on a past date, Inventory turns, Stockout days) only know the days the app saved. A day it didn't save is shown as "Not captured", never as zero.
+- **Large stores.** When a sales or stock report takes more than a second to work out, the app keeps its figures for 5 minutes, so the next page, another sort order, a search or the download is quick. The page then says when the figures were worked out. Reports on records you make in this app, such as purchase orders and stocktakes, are always worked out again.
 - **Download.** Every report has an Export CSV button. The file has the same columns as the table and follows your filters.
 - **Net units.** Wherever a report says "net units sold", it means units ordered plus units added by an order edit, minus units refunded, returned or removed. Cancelled and test orders are never counted. A refund counts against the day of the original order.
 
@@ -94,25 +95,25 @@ Reports turn your sales, stock, purchasing and stocktake records into tables you
 ### Dead stock
 
 **What it shows.** Variants with units on hand that haven't been ordered for a while, and the money tied up in them.
-**How it's worked out.** You pick 30, 60, 90 (default), 180 or 365 days. A variant is listed when it has stock and its last order is at least that many days old, or it has never been ordered. Variants created inside the period are left out.
+**How it's worked out.** You pick 30, 60, 90 (default), 180 or 365 days. A variant is listed when it has stock and its last order is at least that many days old, or it has never been ordered. An order for a bundle on the **Bundles** page counts as an order for each of its components. Variants created inside the period are left out.
 **When to use it.** To find stock to discount, return or stop buying.
 
 ### Overstock
 
 **What it shows.** Variants that do sell, but where the stock you hold would last far longer than a number of days you choose.
-**How it's worked out.** Units per day = net units sold in the range ÷ the days in the range that your order history covers. Days of cover = units on hand now ÷ units per day. A variant is listed when its cover is above your chosen days (60, 90, 120 default, 180 or 365). Excess units = on hand − (units per day × chosen days), rounded down. Excess at cost = excess units × today's cost.
+**How it's worked out.** Units per day = net units sold in the range ÷ the days in the range that your order history covers. Days of cover = units on hand now ÷ units per day. A variant is listed when its cover is above your chosen days (60, 90, 120 default, 180 or 365). Excess units = on hand − (units per day × chosen days), rounded down. Excess at cost = excess units × today's cost. Units sold in a bundle on the **Bundles** page count for its components.
 **When to use it.** To stop buying more of what you already have too much of. Variants with stock but no sales are not listed here; Dead stock covers them. The pace is an average over the range, so choose a range that reflects normal selling. It doesn't count stock already on order.
 
 ### Sell-through
 
 **What it shows.** How much of the stock you had was sold.
-**How it's worked out.** Net units sold ÷ (net units sold + units on hand now). 100% means everything available was sold.
+**How it's worked out.** Net units sold ÷ (net units sold + units on hand now). 100% means everything available was sold. Units sold in a bundle on the **Bundles** page count for its components; the totals count each such sale once.
 **When to use it.** To compare how quickly different items sell off.
 
 ### Inventory turns
 
 **What it shows.** How many times each variant's stock was sold through, between the first and last day in your range that the app saved stock for. It also shows net revenue, gross profit and GMROI.
-**How it's worked out.** Average units = (opening units + closing units) ÷ 2, from the first and last saved days. Net units sold are counted from the day after the first saved day through the last. Turns = net units sold ÷ average units. Turns per year = turns × 365 ÷ the measured days. Days of stock = average units × measured days ÷ net units sold. Cost of goods sold = net units sold × today's cost, where a variant whose returns outweigh its orders counts as zero units sold; average stock at cost = average units × cost. Gross profit = net revenue − net units × cost, using the signed net units (returns can take it below zero), exactly as the Gross profit report does, so the two reports agree. GMROI = gross profit ÷ average stock at cost, over the measured days (not scaled to a year).
+**How it's worked out.** Average units = (opening units + closing units) ÷ 2, from the first and last saved days. Net units sold are counted from the day after the first saved day through the last. Turns = net units sold ÷ average units. Turns per year = turns × 365 ÷ the measured days. Days of stock = average units × measured days ÷ net units sold. Cost of goods sold = net units sold × today's cost, where a variant whose returns outweigh its orders counts as zero units sold; average stock at cost = average units × cost. Gross profit = net revenue − net units × cost, using the signed net units (returns can take it below zero), exactly as the Gross profit report does, so the two reports agree. GMROI = gross profit ÷ average stock at cost, over the measured days (not scaled to a year). Units sold in a bundle on the **Bundles** page count for its components in net units, turns and days of stock; cost, revenue, profit, GMROI and the totals stay with the bundle.
 **When to use it.** To see which stock works hard for you. You need at least two saved days in the range. Only the first and last saved days are used, so a variant that sold out and was restocked in between can look slower than it was.
 
 ### Stockout days

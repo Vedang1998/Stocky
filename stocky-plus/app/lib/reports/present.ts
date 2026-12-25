@@ -20,6 +20,7 @@ import type {
   ReportTile,
 } from "./types";
 import { EMPTY_CELL } from "./cells";
+import { isBlank, sortRows } from "./sort-rows";
 
 export const REPORT_PAGE_SIZE = 50;
 /** Rows a single CSV download may hold. */
@@ -31,46 +32,6 @@ const FACET_CHOICE_LIMIT = 500;
 const integerFormat = new Intl.NumberFormat("en-US", {
   maximumFractionDigits: 0,
 });
-
-function compareValues(kind: ColumnKind, a: CellValue, b: CellValue): number {
-  if (kind === "text" || kind === "date") {
-    return String(a).localeCompare(String(b), "en", {
-      numeric: kind === "text",
-      sensitivity: "base",
-    });
-  }
-  return toDecimal(a as Decimal | number | string).comparedTo(
-    toDecimal(b as Decimal | number | string),
-  );
-}
-
-function isBlank(value: CellValue): boolean {
-  return value === null || value === "";
-}
-
-/** Sort a copy of `rows`; blank values go last in either direction. */
-export function sortRows<Row>(
-  data: Pick<ReportData<Row>, "columns" | "rowKey">,
-  rows: readonly Row[],
-  sort: ReportSort,
-): Row[] {
-  const column = data.columns.find((c) => c.key === sort.key);
-  if (!column) return [...rows];
-  const factor = sort.direction === "asc" ? 1 : -1;
-  return rows
-    .map((row) => ({ row, value: column.value(row), key: data.rowKey(row) }))
-    .sort((a, b) => {
-      const aBlank = isBlank(a.value);
-      const bBlank = isBlank(b.value);
-      if (aBlank !== bBlank) return aBlank ? 1 : -1;
-      if (!aBlank) {
-        const compared = compareValues(column.kind, a.value, b.value);
-        if (compared !== 0) return compared * factor;
-      }
-      return a.key < b.key ? -1 : a.key > b.key ? 1 : 0;
-    })
-    .map((entry) => entry.row);
-}
 
 export function resolveSort<Row>(
   data: Pick<ReportData<Row>, "columns" | "defaultSort">,
@@ -298,17 +259,19 @@ export function tablePage<Row>(
   currencyCode: string,
 ): ReportTablePage {
   const sort = resolveSort(data, view);
-  const filtered = sortRows(data, filterRows(data, data.rows, view), sort);
+  const filtered = filterRows(data, data.rows, view);
   const pageCount = Math.max(1, Math.ceil(filtered.length / REPORT_PAGE_SIZE));
   const page = Math.min(view.page, pageCount);
   const start = (page - 1) * REPORT_PAGE_SIZE;
   return {
-    rows: filtered.slice(start, start + REPORT_PAGE_SIZE).map((row) => ({
-      key: data.rowKey(row),
-      cells: data.columns.map((column) =>
-        formatCell(column.kind, column.value(row), currencyCode),
-      ),
-    })),
+    rows: sortRows(data, filtered, sort, start, start + REPORT_PAGE_SIZE).map(
+      (row) => ({
+        key: data.rowKey(row),
+        cells: data.columns.map((column) =>
+          formatCell(column.kind, column.value(row), currencyCode),
+        ),
+      }),
+    ),
     totalRows: data.rows.length,
     filteredRows: filtered.length,
     page,
@@ -333,20 +296,15 @@ export function exportTable<Row>(
   currencyCode: string,
   rowLimit = REPORT_EXPORT_ROW_LIMIT,
 ): ReportExport {
-  const sorted = sortRows(
-    data,
-    filterRows(data, data.rows, view),
-    resolveSort(data, view),
-  );
+  const filtered = filterRows(data, data.rows, view);
   return {
     headers: data.columns.map((column) => exportHeader(column, currencyCode)),
-    rows: sorted
-      .slice(0, rowLimit)
-      .map((row) =>
+    rows: sortRows(data, filtered, resolveSort(data, view), 0, rowLimit).map(
+      (row) =>
         data.columns.map((column) =>
           exportCell(column.kind, column.value(row), currencyCode),
         ),
-      ),
-    truncated: sorted.length > rowLimit,
+    ),
+    truncated: filtered.length > rowLimit,
   };
 }

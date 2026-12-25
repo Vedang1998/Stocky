@@ -130,6 +130,21 @@ describe("summariseRecentSales", () => {
     expect(sales.windows[90].coveredDays).toBe(40);
   });
 
+  it("leaves out units sold before the order history begins", () => {
+    // An older order that changed after the history began is stored too.
+    const sales = summariseRecentSales({
+      asOf: ASOF,
+      variantGids: [A],
+      daily: [
+        { variantGid: A, localDate: "2026-11-11", netUnits: 50 },
+        { variantGid: A, localDate: "2026-11-12", netUnits: 4 },
+      ],
+      historyStartLocalDate: "2026-11-12",
+      ...nothingLeftOut,
+    });
+    expect(sales.byVariant.get(A)).toEqual({ 30: 0, 60: 4, 90: 4 });
+  });
+
   it("covers no days without history, or when it starts after yesterday", () => {
     for (const historyStartLocalDate of [null, "2026-12-22"]) {
       const sales = summariseRecentSales({

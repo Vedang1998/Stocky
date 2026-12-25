@@ -11,13 +11,14 @@ import { loadAbcParityRun } from "../../analytics/abc-parity.server";
 import { loadCatalogVariants, type CatalogVariant } from "../../analytics/catalog.server";
 import { requireShopCurrency } from "../../analytics/errors";
 import { aggregateVariantWindow } from "../../analytics/net-units";
-import { loadSalesHistory } from "../../analytics/sales-history.server";
+import { loadSalesWithBundleParts } from "../../analytics/sales-with-bundle-parts.server";
 import { localDateOf, requireShopTimeZone } from "../../analytics/shop-calendar";
 import type { TenantDb } from "../../../tenant/tenant-db.server";
 import { addDays, type LocalDate } from "../local-date";
 import { loadEffectiveRules } from "../rules.server";
 import { isVariantGid, SHOP_SCOPE } from "../scope";
-import type { HistoryCoverage, SampleWindow } from "../types";
+import type { HistoryCoverage, IncomingNotCounted, SampleWindow } from "../types";
+import { countTransferUnitsOnTheWay } from "../../../services/transfers/units-on-the-way.server";
 import { coverageForWindow, sampleWindowFor, validateMethodParameters } from "../windows";
 import {
   buildWorksheetLine,
@@ -64,6 +65,8 @@ export type WorksheetSummary = {
    * not just this selection, ending on the last complete day.
    */
   abcWindow: { start: LocalDate; end: LocalDate } | null;
+  /** Units on their way that no row counts; absent on older worksheets. */
+  incomingNotCounted?: IncomingNotCounted[];
   /** Variants left out because the chosen location does not stock them. */
   notStockedAtLocation: number;
   excludedOrders: {
@@ -99,6 +102,12 @@ function tooManyVariants(): WorksheetError {
     "too_many_variants",
     `This selection has more than ${MAX_WORKSHEET_VARIANTS.toLocaleString("en-US")} variants. Choose a vendor, product type or supplier to plan a smaller group.`,
   );
+}
+
+function sumUnits(quantities: Iterable<number | null>): number {
+  let total = 0;
+  for (const quantity of quantities) total += Math.max(0, quantity ?? 0);
+  return total;
 }
 
 async function resolveScopeName(db: TenantDb, scopeKey: string): Promise<string | null> {
@@ -357,7 +366,7 @@ export async function generateWorksheet(
     end: addDays(asOf, -1),
     days: defaults.sampleDays,
   };
-  const history = await loadSalesHistory(db, {
+  const history = await loadSalesWithBundleParts(db, {
     startLocalDate: salesWindow.start,
     endLocalDate: salesWindow.end,
     timeZone,
@@ -380,15 +389,15 @@ export async function generateWorksheet(
   });
   const abcClasses = new Map(abc.rows.map((row) => [row.variantGid, row.abcClass]));
 
-  const [rules, supplierTerms, appIncoming, images] = await Promise.all([
+  const scopeLocation = settings.scopeKey === SHOP_SCOPE ? {} : { locationGid: settings.scopeKey };
+  const countsIncoming = settings.incomingSource !== "NONE";
+  const [rules, supplierTerms, appIncoming, transferUnits, images] = await Promise.all([
     loadEffectiveRules(db, variantGids, settings.scopeKey),
     sources.getSupplierTerms(db, { variantGids }),
-    settings.incomingSource === "APP_PURCHASE_ORDERS"
-      ? sources.getIncomingQuantities(db, {
-          variantGids,
-          ...(settings.scopeKey === SHOP_SCOPE ? {} : { locationGid: settings.scopeKey }),
-        })
+    countsIncoming
+      ? sources.getIncomingQuantities(db, { variantGids, ...scopeLocation })
       : new Map<string, number>(),
+    countsIncoming ? countTransferUnitsOnTheWay(db, { variantGids, ...scopeLocation }) : 0,
     loadProductImages(
       db,
       planned.map((variant) => variant.productGid),
@@ -397,6 +406,7 @@ export async function generateWorksheet(
 
   const context: LineContext = {
     params: settings.params,
+    oneLocation: settings.scopeKey !== SHOP_SCOPE,
     salesWindow,
     coverage,
     asOf,
@@ -416,6 +426,7 @@ export async function generateWorksheet(
       sales: variantSales
         ? {
             netUnits: variantSales.netUnits,
+            soldInBundles: history.soldInBundles.get(variant.variantGid) ?? 0,
             distinctOrders: variantSales.distinctOrders,
             revenue: variantSales.revenue,
           }
@@ -427,12 +438,24 @@ export async function generateWorksheet(
     });
   });
 
+  const otherSource: IncomingNotCounted =
+    settings.incomingSource === "SHOPIFY_INCOMING"
+      ? { source: "APP_PURCHASE_ORDERS", units: sumUnits(appIncoming.values()) }
+      : {
+          source: "SHOPIFY_INCOMING",
+          units: sumUnits([...stock.values()].map((position) => position.incoming)),
+        };
+  const incomingNotCounted = countsIncoming
+    ? [otherSource, { source: "APP_TRANSFERS" as const, units: transferUnits }]
+    : [];
+
   const summary: WorksheetSummary = {
     currencyCode,
     salesWindow,
     coverage,
     historyStartLocalDate: history.coverage.historyStartLocalDate,
     abcWindow: { start: abc.windowStartLocalDate, end: abc.windowEndLocalDate },
+    incomingNotCounted: incomingNotCounted.filter(({ units }) => units > 0),
     notStockedAtLocation: catalog.length - planned.length,
     excludedOrders: {
       test: history.diagnostics.ordersExcludedTest,

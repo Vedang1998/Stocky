@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import type { BundlePart } from "../analytics/bundle-parts";
 import { buildOverstockReport } from "./overstock-report";
 import type { ReportViewRequest } from "./params";
 import { tablePage } from "./present";
@@ -7,7 +8,8 @@ import {
   cellsByColumn,
   salesHistory,
   salesInput,
-  stockLevel,
+  stockTotal,
+  bundlePart,
   unitEvent,
 } from "./test-fixtures";
 
@@ -32,8 +34,13 @@ const CATALOG = [
   catalogVariant(6, { productTitle: "Edge" }),
 ];
 
-function sale(variant: number, order: number, units: number) {
-  return unitEvent({ variant, order, localDate: "2026-11-05", units });
+function sale(
+  variant: number,
+  order: number,
+  units: number,
+  localDate = "2026-11-08",
+) {
+  return unitEvent({ variant, order, localDate, units });
 }
 
 function build(
@@ -42,9 +49,12 @@ function build(
     endLocalDate?: string;
     coverDays?: number;
     historyStartLocalDate?: string | null;
+    bundleParts?: BundlePart[];
+    earlierSale?: ReturnType<typeof sale>;
   } = {},
 ) {
   return buildOverstockReport({
+    bundleParts: overrides.bundleParts ?? [],
     ...salesInput(
       salesHistory({
         events: [
@@ -60,6 +70,7 @@ function build(
           }),
           sale(5, 4, 5),
           sale(6, 5, 10),
+          ...(overrides.earlierSale ? [overrides.earlierSale] : []),
         ],
         startLocalDate: "2026-11-01",
         endLocalDate: overrides.endLocalDate ?? "2026-11-10",
@@ -70,13 +81,13 @@ function build(
       }),
       CATALOG,
     ),
-    levels: [
-      stockLevel(1, 1, 200),
-      stockLevel(2, 1, 100),
-      stockLevel(3, 1, 50),
-      stockLevel(4, 1, 20),
-      stockLevel(5, 1, 100),
-      stockLevel(6, 1, 120),
+    stock: [
+      stockTotal(1, 200),
+      stockTotal(2, 100),
+      stockTotal(3, 50),
+      stockTotal(4, 20),
+      stockTotal(5, 100),
+      stockTotal(6, 120),
     ],
     today: overrides.today ?? "2026-11-10",
     coverDays: overrides.coverDays ?? 120,
@@ -160,6 +171,26 @@ describe("buildOverstockReport", () => {
     ).toMatchObject({ unitsPerDay: "1.00" });
   });
 
+  it("leaves out units of a day before the order history begins", () => {
+    // An order of 2 November is stored because it changed after the 6th.
+    const rows = cells(
+      build({
+        historyStartLocalDate: "2026-11-06",
+        coverDays: 60,
+        earlierSale: sale(1, 9, 90, "2026-11-02"),
+      }),
+    );
+    expect(rows.get("Trail Shoe")).toMatchObject({
+      netUnits: 10,
+      unitsPerDay: "2.00",
+      daysOfCover: "100.0",
+    });
+  });
+
+  it("dates its figures by the newest stock change", () => {
+    expect(build().dataAsOf).toEqual(new Date("2026-11-08T10:00:00Z"));
+  });
+
   it("warns that stock is today's when the range ended earlier", () => {
     expect(
       build({ today: "2026-11-20" }).notices.map((n) => n.heading),
@@ -167,5 +198,16 @@ describe("buildOverstockReport", () => {
     expect(build().notices.map((n) => n.heading)).not.toContain(
       "Stock is today's, not the end of the range",
     );
+  });
+
+  it("counts what left in bundles in a part's pace", () => {
+    // Each of variant 1's 10 sales holds one Dormant: 10 units in 10 days.
+    const report = build({ coverDays: 25, bundleParts: [bundlePart(1, 3, 1)] });
+    const alone = build({ coverDays: 25 });
+    expect(cells(alone).has("Dormant")).toBe(false);
+    expect(report.methodNotes.join(" ")).toContain("When a bundle on the Bundles page sells");
+    expect(alone.methodNotes.join(" ")).not.toContain("undle");
+    expect(cells(report).get("Trail Shoe")).toEqual(cells(alone).get("Trail Shoe"));
+    expect(cells(report).get("Dormant")).toMatchObject({ unitsPerDay: "1.00" });
   });
 });

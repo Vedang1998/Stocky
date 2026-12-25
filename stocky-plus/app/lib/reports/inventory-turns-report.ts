@@ -16,9 +16,9 @@
  * profit report defines it.
  */
 import { Decimal, ZERO } from "../analytics/money";
+import { soldWithBundles, type BundlePart } from "../analytics/bundle-parts";
 import { aggregateVariantWindow } from "../analytics/net-units";
 import { diffLocalDays, type LocalDate } from "../analytics/shop-calendar";
-import type { HistoricalStockLevel } from "../analytics/stock-history.server";
 import { formatCell } from "./present";
 import {
   IDENTITY_SEARCH_KEYS,
@@ -28,7 +28,7 @@ import {
   salesNotices,
   type SalesReportInput,
 } from "./sales-reports";
-import { unitCostIn } from "./stock-reports";
+import { BUNDLE_PARTS_NOTE, unitCostIn } from "./stock-reports";
 import type { ReportData, ReportNotice } from "./types";
 import type { VariantInfo } from "./variant-directory";
 
@@ -39,10 +39,13 @@ export type InventoryTurnsWindow = {
   closeDate: LocalDate;
   /** When the stock of `closeDate` was read. */
   closeCapturedAt: Date;
-  openLevels: readonly HistoricalStockLevel[];
-  closeLevels: readonly HistoricalStockLevel[];
+  /** Units on hand by variant when `openDate` closed. */
+  openUnits: ReadonlyMap<string, number>;
+  /** Units on hand by variant when `closeDate` closed. */
+  closeUnits: ReadonlyMap<string, number>;
   /** Sales from the day after `openDate` through `closeDate`. */
   sales: SalesReportInput;
+  bundleParts: readonly BundlePart[];
 };
 
 export type InventoryTurnsInput = {
@@ -78,21 +81,12 @@ export type InventoryTurnsRow = {
   gmroi: Decimal | null;
 };
 
-function unitsByVariant(
-  levels: readonly HistoricalStockLevel[],
-): Map<string, number> {
-  const totals = new Map<string, number>();
-  for (const level of levels) {
-    if (level.onHand === null) continue;
-    totals.set(
-      level.variantGid,
-      (totals.get(level.variantGid) ?? 0) + level.onHand,
-    );
-  }
-  for (const [variantGid, units] of totals) {
-    totals.set(variantGid, Math.max(units, 0));
-  }
-  return totals;
+/** A variant with less than nothing on hand has no stock to turn. */
+function unitsIn(
+  stock: ReadonlyMap<string, number>,
+  variantGid: string,
+): number {
+  return Math.max(stock.get(variantGid) ?? 0, 0);
 }
 
 function emptyReport(
@@ -121,24 +115,25 @@ export function buildInventoryTurnsReport(
   }
 
   const days = diffLocalDays(window.openDate, window.closeDate);
-  const opening = unitsByVariant(window.openLevels);
-  const closing = unitsByVariant(window.closeLevels);
+  const { openUnits, closeUnits } = window;
   const windowSales = new Map(
     aggregateVariantWindow(window.sales.history.events).map((w) => [
       w.variantGid,
       w,
     ]),
   );
-  const sold = new Map(
-    [...windowSales].map(([gid, w]) => [gid, Math.max(0, w.netUnits)]),
-  );
+  const sold = soldWithBundles(window.sales.history.events, window.bundleParts);
 
-  const gids = new Set([...opening.keys(), ...closing.keys(), ...sold.keys()]);
+  const gids = new Set([
+    ...openUnits.keys(),
+    ...closeUnits.keys(),
+    ...sold.keys(),
+  ]);
   const rows: InventoryTurnsRow[] = [];
   for (const variantGid of gids) {
-    const openingUnits = opening.get(variantGid) ?? 0;
-    const closingUnits = closing.get(variantGid) ?? 0;
-    const soldUnits = sold.get(variantGid) ?? 0;
+    const openingUnits = unitsIn(openUnits, variantGid);
+    const closingUnits = unitsIn(closeUnits, variantGid);
+    const soldUnits = sold.get(variantGid)?.netUnits ?? 0;
     const average = new Decimal(openingUnits + closingUnits).dividedBy(2);
     if (average.isZero() && soldUnits === 0) continue;
     const turns = average.isZero()
@@ -150,7 +145,11 @@ export function buildInventoryTurnsReport(
       : null;
     const saleTotals = windowSales.get(variantGid);
     const revenue = saleTotals?.revenue ?? ZERO;
-    const costOfGoodsSold = unitCost ? unitCost.times(soldUnits) : null;
+    // Money follows the item that was sold: a bundle's cost and revenue are on
+    // its own row, not again on its parts'.
+    const costOfGoodsSold = unitCost
+      ? unitCost.times(Math.max(0, saleTotals?.netUnits ?? 0))
+      : null;
     const averageStockValue = unitCost ? unitCost.times(average) : null;
     const grossProfit =
       unitCost && (saleTotals?.eventsWithoutRevenue ?? 0) === 0
@@ -210,6 +209,8 @@ function buildData(
   days?: number,
   window?: InventoryTurnsWindow,
 ): ReportData<InventoryTurnsRow> {
+  // The report may be kept, so nothing it returns holds on to the sales.
+  const { currencyCode } = input;
   return {
     columns: [
       ...identityColumns<InventoryTurnsRow>(),
@@ -272,7 +273,7 @@ function buildData(
         label: "Cost of goods sold",
         kind: "money",
         definition:
-          "Net units sold × today's Shopify cost per item. Blank when there is no cost in the shop currency.",
+          "Net units sold × today's Shopify cost per item. Units sold in a bundle are on the bundle's row, not here. Blank when there is no cost in the shop currency.",
         value: (r) => r.costOfGoodsSold,
       },
       {
@@ -359,7 +360,7 @@ function buildData(
         },
         {
           label: "Cost of goods sold",
-          value: formatCell("money", cogs, input.currencyCode),
+          value: formatCell("money", cogs, currencyCode),
           detail,
         },
         {
@@ -379,12 +380,18 @@ function buildData(
           window.closeCapturedAt,
         )
       : null,
+    noDataNote: "Fewer than two days of stock are saved for this range.",
     methodNotes: [
       "Stock is the app's own end-of-day copy, so only the first and the last saved day in the range are used; stock in between is not sampled. A variant sold out and restocked inside the range can show a lower average than it really had.",
       "A day's stock is read shortly after midnight (up to six hours after the day ends), so sales made in those first hours are already out of the stock but are counted in the next day. The average can read a little low and turns a little high.",
       "Only variants with inventory tracking turned on are saved, so only those appear.",
       "GMROI uses net revenue at order unit prices (before shipping and tax) less cost of goods sold at today's cost, divided by average stock at today's cost, so it moves with cost changes. It is over the measured days, not yearly.",
       "Cost is today's Shopify cost per item for every unit, in the shop currency. If a cost changed, the cost figures are an estimate; turns per variant do not depend on cost.",
+      ...(window && window.bundleParts.length > 0
+        ? [
+            `${BUNDLE_PARTS_NOTE} Turns and days of stock count those units. Cost of goods sold, revenue, gross profit, GMROI and the totals count what was sold, the bundle, so no sale is counted twice. When the bundle has no stock of its own or no cost, they leave its cost out.`,
+          ]
+        : []),
       ...(window ? SALES_METHOD_NOTES.slice(0, 3) : []),
     ],
   };

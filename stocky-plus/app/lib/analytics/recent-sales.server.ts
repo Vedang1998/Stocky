@@ -5,7 +5,7 @@
  * those variants' orders rather than with the whole shop's.
  */
 import type { TenantDb } from "../../tenant/tenant-db.server";
-import { loadSalesHistory, requireOrdersWithin } from "./sales-history.server";
+import { loadSalesWithBundleParts } from "./sales-with-bundle-parts.server";
 import { localDateOf, requireShopTimeZone } from "./shop-calendar";
 import {
   recentSalesRange,
@@ -53,20 +53,14 @@ export async function loadRecentVariantSales(
     });
   }
   const { startLocalDate, endLocalDate } = recentSalesRange(asOf);
-  await requireOrdersWithin(db, {
-    startLocalDate,
-    endLocalDate,
-    timeZone,
-    variantGids,
-    maxOrders: input.maxOrders ?? RECENT_SALES_MAX_ORDERS,
-  });
-  const history = await loadSalesHistory(db, {
+  const history = await loadSalesWithBundleParts(db, {
     startLocalDate,
     endLocalDate,
     timeZone,
     reportCurrency: null,
     variantGids,
     onlyOrdersWithVariants: true,
+    maxOrders: input.maxOrders ?? RECENT_SALES_MAX_ORDERS,
     installedAt: input.installedAt,
   });
   const { coverage, diagnostics } = history;
