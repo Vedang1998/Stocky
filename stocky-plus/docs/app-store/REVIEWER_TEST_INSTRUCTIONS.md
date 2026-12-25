@@ -20,7 +20,7 @@ These instructions only work if all of the following are true on the build Shopi
 6. **The background worker and Redis run in production**, so catalog sync and order webhooks are processed.
 7. **The protected customer data request is approved** (see `PROTECTED_CUSTOMER_DATA_ANSWERS.md`). Without it, order data will not reach the app on the review store.
 8. **Emergency developer contact is set** in the Partner Dashboard (email and phone) [4.5.6].
-9. **A demo screencast is attached** [4.5.3] (shot list and subtitles in `LISTING_DRAFT.md` §14).
+9. **A demo screencast is attached** [4.5.3] (shot list and captions in `LISTING_DRAFT.md` §14).
 10. **The sample import file is online** at the address in step 4. It is a made-up Stocky export with two suppliers and two purchase orders, because a reviewer has no Stocky account to export from. On 2026-12-24 it was read by the app's own importer into a local test database: 2 suppliers and 2 orders added, none added the second time.
 11. **The two contacts are entered in the form, not in this text:** the emergency developer contact and the email that receives review messages. They are personal details, so they are not kept in this repository.
 

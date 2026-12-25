@@ -244,29 +244,50 @@ Shopify asks for a point-of-sale or mobile screenshot from apps that work there,
 
 State on 2026-12-24: 1, 2, 4 and 5 are taken on the test store at 1600 × 900 (launch rehearsal, issue 74). Number 3 waits for PR #419 and number 6 for a phone or tablet with Shopify POS.
 
-## 14. Demo screencast: shot list and subtitles
+## 14. Demo screencast: shot list and captions
 
-Required [4.5.3]. English narration or English subtitles, and the setup and every listed feature on screen (BP 5.G). About eight minutes, silent, with burned-in subtitles. In the last column, a slash separates one subtitle from the next; show each for at least four seconds. Record it after PR #419 is on `main`, with the three stock switches on.
+Nothing is recorded yet. Record it once the launch build is live with the three stock switches on. Each shot is numbered after the step it shows in `REVIEWER_TEST_INSTRUCTIONS.md` Part B and ends on that step's expected outcome, so a reviewer can follow both side by side. About seven minutes, silent, with captions in the picture.
 
-| # | Time | On screen | Subtitles |
-|---|---|---|---|
-| 1 | 0:00 | Install link, Shopify's permission screen, approve. Shopify's plan page opens. | This is ProPo, an app for planning purchases and managing stock. / Install it and approve the permissions. / There is no separate account or password. |
-| 2 | 0:35 | Choose Growth and approve. Home opens. **Settings**, then **Plans and billing**. | Choose a plan on Shopify's plan page. / ProPo opens inside Shopify admin. / See or change your plan later in Settings. |
-| 3 | 1:05 | Home while **Variants synced** fills in. | Products, stock and locations sync by themselves. / Past orders follow in the background, up to two years back. |
-| 4 | 1:30 | **Suppliers**, **Add supplier**, **Add vendor's products**, **Edit** one product, **Save terms**, **Add tier**. | Add a supplier. / Add every product from a vendor in one step. / Save the supplier's SKU, cost, minimum order, pack size and price breaks. |
-| 5 | 2:15 | **Import from Stocky**, choose the sample file, **Check file**, **Import**. Purchase orders shows the two orders. | Coming from Stocky? Import your export file. / Check first what will be added. / Suppliers and purchase orders come across. Shopify stock does not change. |
-| 6 | 2:45 | **Replenishment**, choose the supplier, **Run forecast**. **View** on one row. Type an order quantity, tick two rows, create the purchase orders. | Run a forecast to see what to reorder. / Open a row to see the steps behind its number. / Change any quantity, then create the purchase orders. |
-| 7 | 3:35 | On the Pro plan: **View**, then **Run Smart Forecast**. | On the Pro plan, Smart Forecast adds a second opinion. / It never changes the standard suggestion. |
-| 8 | 3:55 | Open the draft. **Add charge** for Shipping, **Add charge** again for Duties and customs, **Save charges**, **Mark as sent**, download the receiving sheet. | Add freight and duties to the order. / ProPo spreads them across the lines as a landed cost. / Mark the order as sent and download a receiving sheet. |
-| 9 | 4:45 | Purchase orders, **Settings**, tick the approval box, save. A new draft shows **Needs approval**. Clear the tick. | On Growth and Pro, orders can need a colleague's approval before they are sent. |
-| 10 | 5:00 | **Receiving**, **Receive**, scan or type two SKUs, **Receive N units**, **Print labels for these units (ZPL)**. Then the product's stock in Shopify admin. | Receive a delivery by scanning barcodes. / Print labels for what arrived. / Stock goes up in Shopify by the same number. |
-| 11 | 5:45 | **Stocktakes**, **Start a count**, enter one different quantity, complete it. The new stock in Shopify admin. | Count stock at a location. / See the difference between expected and counted. / Finish the count to update Shopify. |
-| 12 | 6:25 | **Transfers**, create a draft, add an item, **Ship transfer**, **Receive all N units**. | Move stock between two locations. / It leaves one when it ships, and arrives at the other when it is received. |
-| 13 | 7:00 | Shopify POS: the ProPo tile, **Look up stock**, **Receive a delivery**, the **ProPo stock** block on a product. | On Growth and Pro, ProPo also works in Shopify POS. / Look up stock, receive deliveries and count at the counter. |
-| 14 | 7:30 | **Reports**: ABC analysis, Dead stock, Low stock, Stock on hand, **Download CSV**. | Reports show what sells, what doesn't and what is running low. / Download any report as a CSV file. |
-| 15 | 7:55 | Back to Home. | Help is at propohq.com/help, or write to support@propohq.com. |
+### Shopify's rules for the video (checked 2026-12-25)
 
-- Record shots 1 to 3 on the live server during the full signed-in test. The test store already has ProPo installed, and removing it only for the video would start the deletion of its data.
-- Shot 13 and screenshot 6 need a phone or tablet with Shopify POS signed in to the test store.
-- Use made-up names only. Keep account menus, email addresses and other browser tabs out of view.
-- Leave a shot out only together with its line in the listing and its step in the reviewer instructions.
+- **Requirement 4.5.3:** show the app's onboarding and the features described in the listing, as clear step-by-step setup of the core features, in English or with English subtitles. ([App Store requirements](https://shopify.dev/docs/apps/launch/shopify-app-store/app-store-requirements))
+- **Best practice 5.G:** show the setup process and functionality, and the expected outcome of each test case. ([Best practices](https://shopify.dev/docs/apps/launch/shopify-app-store/best-practices))
+- **Pass app review:** "a short screencast of how your app should work" goes with the testing instructions. ([Pass app review](https://shopify.dev/docs/apps/launch/app-store-review/pass-app-review))
+- Shopify publishes no length, file format or hosting rule. An unlisted YouTube, Vimeo or Loom link is what developers report using (forum posts, not Shopify docs). Paste the link where the submission form asks for the screencast, and put the same link at the top of the testing instructions.
+
+### Before recording
+
+| Needed | For shots | Who |
+|---|---|---|
+| A fresh, free development store with no ProPo: two locations, three products with SKU, barcode, tracked stock of 20 at both locations, one vendor | 1 to 3 | The owner creates it in the Partner Dashboard (free) |
+| The test store with ProPo on Growth: realistic daily sales for at least 30 days up to yesterday, two locations, a supplier with a contact email and products with barcodes | 4 to 13 | Already set up; check the sales history first |
+| The sample file https://propohq.com/help/sample-stocky-export.zip | 4 | Online now |
+| A phone or tablet with Shopify POS signed in to the test store, at a location that has an order on its way | 11 | **Needs a POS device.** The owner |
+| Receiving, stock count and transfer switches on in the recorded build | 7 to 9 | Only once each release gate has passed |
+| 1600 × 900 or 1920 × 1080 browser window, one tab, no bookmarks bar, no account menu or email in view, made-up names only | all | Whoever records |
+
+Record silent and burn in the captions. Show each caption for at least 4 seconds. A slash below separates one caption from the next.
+
+Record shots 1 to 3 on the live server. The test store already has ProPo installed, and removing it only for the video would start the deletion of its data. Do not install ProPo on the second store while the hosted stock test runs: the switches count for every store, and that test needs the test store to be the only one.
+
+### Shot list
+
+| # | Reviewer step | Time | On screen | Captions | Data |
+|---|---|---|---|---|---|
+| 1 | 2 | 0:00 | Install link, Shopify's permission screen, approve. Shopify's plan page opens. Choose **Growth**, approve. ProPo's **Home** opens. | ProPo plans purchases and manages stock inside Shopify admin. / Install it and approve the permissions. No separate account or password. / Choose a plan on Shopify's plan page. It is free on test stores. / **Result:** ProPo opens on Home. No screen asks for a store address. | Fresh development store |
+| 2 | 2 | 0:40 | **Settings**, then **Plans and billing**: **Current plan** shows Growth. | **Result:** see or change your plan any time under Settings, Plans and billing. | Fresh store |
+| 3 | 3 | 0:55 | **Home** while **Variants synced** fills in. | Products, stock and locations sync by themselves. / Past orders follow in the background, up to two years back. / **Result:** Variants synced shows the store's variants. | Fresh store, three products |
+| 4 | 4 | 1:20 | Switch to the test store (caption it). **Suppliers**, **Add supplier** (name, currency, email). On its page **Add vendor's products**. **Edit** one product, enter supplier SKU, cost, minimum order, pack size, **Save terms**, then **Add tier**. Then **Import from Stocky**, choose the sample file, **Check file**, **Import**, wait for **Import finished**, open **Purchase orders**. | Now on a test store with a month of sales. / Add a supplier and all products from one vendor in one step. / Save the supplier's SKU, cost, minimum order, pack size and price breaks. / Coming from Stocky? Check the export first, then import it. / **Result:** 2 suppliers and 2 orders added: STOCKY-9001 received, STOCKY-9002 still to arrive. Stock in Shopify does not change. | Test store, sample ZIP |
+| 5 | 5 | 2:20 | **Replenishment**, choose the supplier under **Products**, **Run forecast**. **View** on one row: the steps behind the number. Type quantities in **Order** on two rows, tick both, choose **Deliver to**, **Create purchase orders for 2 ticked rows**. | Run a forecast to see what to reorder. / Open a row to see each step behind its number. / Change any quantity, then create the orders. / **Result:** one draft purchase order per supplier, priced from the supplier's terms. | Test store with 30+ days of sales; at least two products below need |
+| 6 | 6 | 3:05 | Open the draft. **Add charge**: Shipping. **Add charge**: Duties and customs. **Save charges**. **Mark as sent**. Under **Documents**, **Receiving sheet (PDF, no costs)**. Then Purchase orders **Settings** (top of the page), tick the approval box, **Save settings**: a new draft shows **Needs approval**. Clear the tick. | Add freight and duties. ProPo spreads them across the lines. / Mark the order as sent and download a receiving sheet. / **Result:** each line shows its landed cost; the total includes the charges. / On Growth and Pro, orders can need a colleague's approval before they are sent. | The draft from shot 5 |
+| 7 | 7 | 4:00 | **Receiving**, **Receive** on the order. Scan a barcode or type a SKU into **Scan a barcode or type a SKU**, type a quantity on the second line, **Receive N units**, **Print labels for these units (ZPL)**. Then the product in Shopify admin. Back on the order, **Close order**: the question appears; click **Keep it**. | Receive a delivery by scanning barcodes. / Print labels for what arrived. / **Result:** stock goes up in Shopify by the same number. / Closing an order asks first, because a closed order can't be reopened. | The sent order from shot 6, products with barcodes |
+| 8 | 8 | 4:50 | **Stocktakes**, **Start count** at the default location. Enter one count that differs from **Expected**, **Save**, **Complete count**. Then the product in Shopify admin. | Count stock at a location. / See expected, counted and the difference. / **Result:** On hand in Shopify matches the count. | Test store |
+| 9 | 9 | 5:30 | **Transfers**, **Create draft** from one location to the other, add an item, **Ship transfer**, then **Receive all N units**. | Move stock between two locations. / **Result:** it leaves the first location when it ships and arrives at the second when it is received. | Two locations; item stocked at both |
+| 10 | 10 | 6:05 | **Reports**: ABC analysis, Dead stock, Low stock, Stock on hand, **Download CSV**. | See what sells, what doesn't and what runs low. / **Result:** any report downloads as a CSV with the rows on screen. | Test store with sales |
+| 11 | 11 | 6:30 | **Shopify POS on a phone or tablet:** smart grid, **Add tile**, **App**, **ProPo inventory**, the **ProPo** tile, **Look up stock**, **Receive a delivery**, then the **ProPo stock** block on a product. | On Growth and Pro, ProPo works in Shopify POS too. / Look up stock and receive deliveries at the counter. / **Result:** stock at this location shows on the product. | **Needs a POS device**, an order on its way to that location |
+| 12 | 5 (Pro) | 6:55 | **Settings**, **Plans and billing**, **Change plan**, choose **Pro**, approve. **Replenishment**, **View** on a row, **Run Smart Forecast**. | On the Pro plan, Smart Forecast adds a second opinion. / **Result:** it shows beside the standard suggestion and never changes it. | Test store with sales |
+| 13 | last | 7:15 | **Home**. | Help: propohq.com/help. Support: support@propohq.com. | none |
+
+### Leave out together
+
+If a feature is switched off in the reviewed build, cut its shot, its line in the listing and its step in the testing instructions at the same time. POS (shot 11) may be recorded separately and joined in, as long as the captions say it is the same test store.
