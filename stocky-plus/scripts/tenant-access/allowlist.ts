@@ -450,6 +450,20 @@ export const ACCESS_EXCEPTIONS: AccessException[] = [
       "Remove together with cancelRetiredAbcJobs",
   },
   {
+    id: "EX-SYNC-TEST-STUCK-CHANGES-001",
+    path: "app/sync/__tests__/stuck-changes.test.ts",
+    category: "migration_tests",
+    reason:
+      "Seeds waiting and finished webhook jobs for the health page's question on the disposable PostgreSQL harness",
+    permittedModelsOrOperations: [
+      "PrismaClient construction for test DB lifecycle",
+      "TRUNCATE via raw SQL in beforeEach",
+    ],
+    productionRuntime: "no",
+    owner: "phase-1-pr4-sync-control-plane",
+    expirationPhaseOrRemovalCondition: "Remove together with changesAreStuck",
+  },
+  {
     id: "EX-SYNC-TEST-REINSTALL-FIRST-REQUEST-001",
     path: "app/sync/__tests__/reinstall-first-request.test.ts",
     category: "migration_tests",
