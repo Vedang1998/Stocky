@@ -108,10 +108,23 @@ most 30 MB, `purchase_order_items.csv` to 60 MB. Rows are counted while each fil
 the file is refused past 1,000 suppliers, 100,000 supplier products, 250,000
 variants or 500,000 per-location level rows. A purchase orders file that is too
 large, has more than 60,000 rows or cannot be read is listed as a problem and
-the rest of the export is imported. One import adds up to 1,000 purchase
-orders; importing the file again adds the next ones. The upload route raises the tenant
-guard's 1 MiB body ceiling to its own limit for this multipart form only.
-Because one export is held in memory several times while its request runs,
+the rest of the export is imported. These limits stay as they are because of
+memory: reading 59,000 order lines takes about 550 MB, and 118,000 take 1.1 GB.
+
+One request adds up to 1,000 purchase orders. The page then sends the same file
+again by itself, with the intent "continue", until none is left, and shows how
+many orders are in ProPo. A later part adds purchase orders only: it leaves
+suppliers, planning levels and average costs alone, so a level changed in
+between stays. The page waits out the store's turn between two parts (below)
+and has to stay open. When another store has the turn, the upload runs out of
+time or the connection drops, it tries again up to 20 times in a row; after any
+other failure it stops, says how many orders are in and offers "Go on". Importing
+the file from the start is safe too, except that it sets the levels to Stocky's
+values again. 7,375 orders of eight lines take eight parts of about 25 s locally,
+so about ten minutes with the waits.
+
+The upload route raises the tenant guard's 1 MiB body ceiling to its own limit
+for this multipart form only. Because one export is held in memory several times while its request runs,
 each server reads one export at a time: a second upload meanwhile is refused at
 once with "try again in a minute" and nothing is imported.
 The page signs the shop in once, before it takes that turn, and hands that

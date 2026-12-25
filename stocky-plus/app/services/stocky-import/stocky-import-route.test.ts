@@ -86,6 +86,7 @@ describe("Stocky import page action", () => {
       ok: false,
       message:
         "ProPo is reading another Stocky export right now. Try again in a minute; nothing was imported.",
+      retry: true,
       waitMs: 0,
     });
     expect(mocks.authenticate).toHaveBeenCalledTimes(2);
@@ -129,6 +130,7 @@ describe("Stocky import page action", () => {
       ok: false,
       message:
         "Each Stocky upload makes this store wait twice as long as ProPo spent on it, so other stores get a turn. Nothing was imported.",
+      retry: true,
       waitMs: WAIT_PER_HELD * 20_000 - 10_000,
     });
     expect(mocks.context).toHaveBeenCalledTimes(1);
@@ -143,7 +145,8 @@ describe("Stocky import page action", () => {
     expect(await first).toEqual({
       ok: false,
       message:
-        "The upload took longer than 90 seconds, so nothing was imported. Use a faster connection if you can.",
+        "The upload took longer than 90 seconds, so nothing in it was imported. Use a faster connection if you can.",
+      retry: true,
       waitMs: AFTER_TIMEOUT_WAIT_MS,
     });
 

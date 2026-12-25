@@ -5,7 +5,7 @@
  */
 import { renderToStaticMarkup } from "react-dom/server";
 import { createElement } from "react";
-import type { ActionFunctionArgs } from "react-router";
+import type { ActionFunctionArgs, ClientActionFunctionArgs } from "react-router";
 import { beforeEach, expect, it, vi } from "vitest";
 import {
   PURCHASE_ORDER_ITEM_COLUMNS,
@@ -18,7 +18,7 @@ import {
 } from "../../test-utils/stocky-export";
 import type { StockyExport, StockyProblem } from "./stocky-export.server";
 
-const mocks = vi.hoisted(() => ({ apply: vi.fn(), preview: vi.fn(), routeError: vi.fn(), shop: 0 }));
+const mocks = vi.hoisted(() => ({ apply: vi.fn(), proceed: vi.fn(), preview: vi.fn(), routeError: vi.fn(), shop: 0 }));
 
 vi.mock("../../shopify.server", () => ({
   // A shop of its own for each upload, so that none waits for its next turn.
@@ -36,6 +36,7 @@ vi.mock("../../billing/entitlements.server", async (original) => ({
 }));
 vi.mock("./stocky-import.server", () => ({
   applyStockyImport: mocks.apply,
+  continueStockyImport: mocks.proceed,
   previewStockyImport: mocks.preview,
 }));
 vi.mock("react-router", async (original) => ({
@@ -43,7 +44,7 @@ vi.mock("react-router", async (original) => ({
   useRouteError: mocks.routeError,
 }));
 
-const { action, ErrorBoundary } = await import("../../routes/app.stocky-import");
+const { action, clientAction, ErrorBoundary } = await import("../../routes/app.stocky-import");
 
 const counts = { suppliers: { created: 0 } };
 const withNotes = (problems: StockyProblem[]) => async (_db: unknown, data: StockyExport) => ({
@@ -51,7 +52,7 @@ const withNotes = (problems: StockyProblem[]) => async (_db: unknown, data: Stoc
   problems: [...data.problems, ...problems],
 });
 
-function send(intent: "check" | "import") {
+function send(intent: "check" | "import" | "continue") {
   const zip = stockyZip({
     "manifest.json": STOCKY_MANIFEST,
     "suppliers.csv": stockyCsv(SUPPLIER_COLUMNS, []),
@@ -71,6 +72,7 @@ const notes = (count: number): StockyProblem[] =>
 
 beforeEach(() => {
   mocks.apply.mockReset();
+  mocks.proceed.mockReset();
   mocks.preview.mockReset();
 });
 
@@ -100,13 +102,32 @@ it("says that an import stopped partway keeps what it added, and logs why", asyn
   expect(await send("import")).toMatchObject({
     ok: false,
     stopped: true,
-    message: expect.stringContaining("What was already added stays in ProPo. Import the same file again"),
+    message: expect.stringContaining("What was already added stays in ProPo. Go on, or import the same file again later"),
   });
   expect(log).toHaveBeenCalledWith(
     "[stocky-import] stopped before it was finished:",
     "Error: connection lost",
   );
   log.mockRestore();
+});
+
+it("goes on with the next part without starting the import again", async () => {
+  mocks.proceed.mockResolvedValue({ ...counts, purchaseOrders: { left: 0 }, problems: [] });
+  expect(await send("continue")).toMatchObject({ ok: true, intent: "continue" });
+  expect(mocks.apply).not.toHaveBeenCalled();
+  expect(mocks.proceed).toHaveBeenCalledOnce();
+});
+
+it("lets an import go on after a dropped connection, and leaves other failures to the page", async () => {
+  const failing = (error: unknown) =>
+    clientAction({ serverAction: () => Promise.reject(error) } as unknown as ClientActionFunctionArgs);
+  expect(await failing(new TypeError("Failed to fetch"))).toMatchObject({
+    ok: false,
+    stopped: true,
+    retry: true,
+  });
+  const refusal = new Response("Your plan has ended.", { status: 403 });
+  await expect(failing(refusal)).rejects.toBe(refusal);
 });
 
 it("says the same when the connection breaks before the answer arrives", () => {
