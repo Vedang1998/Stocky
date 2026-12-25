@@ -930,7 +930,7 @@ const REPORTS: readonly RegisteredReport[] = [
     group: "Stock",
     usesDateRange: false,
     empty: {
-      text: "Nothing is low or out of stock in your latest replenishment worksheet. If you have not made one yet, generate it from Replenishment.",
+      text: "Nothing is low or out of stock in your latest replenishment worksheet. If you have not made one yet, generate it from Replenishment. A store without products has nothing to list.",
     },
     options: [LOW_STOCK_VIEW_OPTION],
     load: async (context, request) =>
