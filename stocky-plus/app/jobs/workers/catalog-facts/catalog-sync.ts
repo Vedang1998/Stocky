@@ -443,7 +443,7 @@ async function runBulkDomain(input: {
     }
   }
 
-  if (!polled.canonicalSuccessEligible || !polled.snapshot.url) {
+  if (!polled.canonicalSuccessEligible) {
     const ended = describeExport(polled.snapshot);
     assertExportAllowed([{ code: polled.snapshot.errorCode, message: ended }]);
     await persistBulkCounts({
