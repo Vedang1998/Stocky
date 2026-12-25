@@ -1,22 +1,26 @@
 import type { HeadersFunction, LoaderFunctionArgs } from "react-router";
 import { useLoaderData } from "react-router";
 import { boundary } from "@shopify/shopify-app-react-router/server";
+import { isInventoryWriteEnabled } from "../lib/feature-flags.server";
 import { HELP_CENTER_URL, SUPPORT_EMAIL } from "../lib/help-links";
 import { legalLinks } from "../lib/help-links.server";
-import { SETTINGS_SECTIONS } from "../lib/navigation";
+import { settingsSections } from "../lib/navigation";
 import { requireAdminTenant } from "../tenant/require-admin-tenant.server";
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   await requireAdminTenant({ request });
-  return { legal: legalLinks() };
+  return {
+    legal: legalLinks(),
+    sections: settingsSections(isInventoryWriteEnabled("adjustmentWrites")),
+  };
 };
 
 export default function Settings() {
-  const { legal } = useLoaderData<typeof loader>();
+  const { legal, sections } = useLoaderData<typeof loader>();
   return (
     <s-page heading="Settings">
       <s-stack direction="block" gap="base">
-        {SETTINGS_SECTIONS.map((section) => (
+        {sections.map((section) => (
           <s-section key={section.heading} heading={section.heading}>
             <s-stack direction="block" gap="small-200">
               <s-text color="subdued">{section.description}</s-text>
