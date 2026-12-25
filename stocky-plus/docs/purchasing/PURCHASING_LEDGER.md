@@ -285,7 +285,14 @@ with columns separated by commas, semicolons or tabs (its header line decides).
 Costs use a decimal point or a decimal comma. `1,234` is refused, since it can
 mean 1.234 or 1234; so is `1.234` in a file with semicolons or with a decimal
 comma in another cost. The supplier price list and purchase orders imports
-read files the same way. Every row is checked first;
+read files the same way. All three refuse what a spreadsheet can spoil without
+showing it: a row with more values than headings (an unquoted `3,50`), two
+columns for one meaning with different values, a cost whose Currency column is
+not the order's or supplier's, codes in one row that belong to different
+products, a stray quote mark that runs rows together, and stored text such as
+`1E+05` or `#N/A`. A file without a Cost column but with another price column
+is imported, and the result says that the price was not read. Every row is
+checked first;
 if any row is malformed, unknown or matches several products, nothing is added
 and the first ten problems are listed by row. Rows go through
 `addPurchaseOrderLines` at the version the page showed, so a product already

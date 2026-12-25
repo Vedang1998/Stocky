@@ -81,6 +81,32 @@ describe("purchasing CSV imports", () => {
     expect(readCsvRecords("SKU,Notes\nA,Café")).toEqual([["SKU", "Notes"], ["A", "Café"]]);
   });
 
+  it("keeps a quoted note of several lines, but not one that runs into the next row", () => {
+    expect(readCsvRecords('SKU,Notes\nA,"one\ntwo"\nB,"three\nfour",\n')).toEqual([
+      ["SKU", "Notes"],
+      ["A", "one\ntwo"],
+      ["B", "three\nfour", ""],
+    ]);
+    expect(readCsvRecords('SKU,Notes\nA,"24"" wide" shelf\n')[1]).toEqual(["A", '24" wide shelf']);
+    expect(() => readCsvRecords('SKU,Name,Cost\nA,x,1\nB,"Mug,5\nC,"Cup,4\n')).toThrow(
+      "Row 3: a stray quote mark",
+    );
+  });
+
+  it("takes the column that is filled when two have the same meaning", () => {
+    const read = (csv: string) =>
+      readProductRows(readCsvRecords(csv), PRODUCT_COLUMN_NAMES, () => ({}));
+    expect(read("UPC,EAN\n1,\n,2\n3,3\n")).toMatchObject({
+      rows: [{ barcode: "1" }, { barcode: "2" }, { barcode: "3" }],
+      problems: [],
+    });
+    expect(read("UPC,EAN\n1,2\n").problems).toEqual([
+      'Row 2: "UPC" says 1 and "EAN" says 2. Keep only the column to import.',
+    ]);
+    // Spreadsheets fill every row up to the widest one with empty cells.
+    expect(read("UPC\n1,,\n").problems).toEqual([]);
+  });
+
   it("does not take a Variant column of sizes for the product when there is a SKU", () => {
     const read = (csv: string) =>
       readProductRows(readCsvRecords(csv), PRODUCT_COLUMN_NAMES, () => ({}));
