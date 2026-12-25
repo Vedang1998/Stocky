@@ -19,6 +19,7 @@ import { submitOnEnter } from "../lib/submit-on-enter";
 import { readPlanAccess } from "../services/inventory-writes/plan-access.server";
 import {
   invalidForm,
+  planRefusal,
   purchasingAction,
 } from "../services/purchasing/action-result.server";
 import { requirePurchasingContext } from "../services/purchasing/actor.server";
@@ -59,7 +60,10 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
 
 export const action = async ({ request }: ActionFunctionArgs) => {
   const { admin, db, actor } = await requirePurchasingContext({ request });
-  await requireActivePlanSnapshot(db, admin);
+  const refusal = await planRefusal("create", () =>
+    requireActivePlanSnapshot(db, admin),
+  );
+  if (refusal) return refusal;
   const form = new FormReader(await request.formData());
 
   const supplierId = form.text("supplierId", {

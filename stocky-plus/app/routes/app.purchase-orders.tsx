@@ -13,6 +13,7 @@ import { STATUS_LABELS, STATUS_TONES } from "../lib/purchasing/status";
 import { submitOnEnter } from "../lib/submit-on-enter";
 import {
   actionFailure,
+  planRefusal,
   purchasingAction,
 } from "../services/purchasing/action-result.server";
 import { requirePurchasingContext } from "../services/purchasing/actor.server";
@@ -92,7 +93,10 @@ const INTENT = "importOrders";
 
 export const action = async ({ request }: ActionFunctionArgs) => {
   const { admin, db, actor } = await requirePurchasingContext({ request });
-  await requireActivePlanSnapshot(db, admin);
+  const refusal = await planRefusal(INTENT, () =>
+    requireActivePlanSnapshot(db, admin),
+  );
+  if (refusal) return refusal;
   if (Number(request.headers.get("Content-Length") ?? 0) > MAX_FORM_BYTES) {
     return actionFailure(INTENT, "The file is larger than 1 MB.");
   }

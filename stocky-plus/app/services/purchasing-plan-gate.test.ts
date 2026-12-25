@@ -172,7 +172,7 @@ async function post(write: Write): Promise<unknown> {
   }
 }
 
-/** A 403, or the answer that keeps the merchant on the purchase order page. */
+/** A 403, or the answer that keeps the merchant on the page. */
 const refused = (result: unknown) =>
   result instanceof Response
     ? result.status === 403
