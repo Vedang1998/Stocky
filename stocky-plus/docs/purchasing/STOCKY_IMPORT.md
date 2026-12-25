@@ -25,6 +25,17 @@ still says the same, and refused in plain words when it no longer does.
 When `purchase_order_items.csv` is refused, that is listed and the rest of the
 export is imported.
 
+## An export of another store
+
+Shopify's IDs are never shared between stores. When an export names products,
+costs or levels and ProPo knows none of those products in this store, deleted
+ones included, Import answers with the check and asks first ("This export may
+be from another store"). It is either the wrong file, or ProPo has not read the
+store's products yet; both would add suppliers and orders without their
+products. "Import anyway" goes ahead. Purchase orders alone are not looked at,
+since old ones name products that are gone. The manifest's `shopify_shop_id` is
+not used, because Stocky does not document what it holds.
+
 ## What is taken over
 
 | Stocky file and column | ProPo |

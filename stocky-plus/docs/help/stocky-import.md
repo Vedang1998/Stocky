@@ -14,6 +14,8 @@ The data export Stocky emailed you: a ZIP file. Upload the ZIP as it is. If your
 2. Choose the ZIP file and click **Check file**. This reads the file and shows what would be imported. It changes nothing.
 3. Check the summary under **What the import will do**, then click **Import**.
 
+If ProPo asks **This export may be from another store**, it knows none of the products in the file. Choose this store's export, or wait until ProPo has read your products from Shopify.
+
 Nothing is written to Shopify. Importing the same file again adds nothing new.
 
 ## What comes over

@@ -18,14 +18,14 @@ import {
 } from "../../test-utils/stocky-export";
 import type { StockyExport, StockyProblem } from "./stocky-export.server";
 
-const mocks = vi.hoisted(() => ({ apply: vi.fn(), proceed: vi.fn(), preview: vi.fn(), routeError: vi.fn(), shop: 0 }));
+const mocks = vi.hoisted(() => ({ apply: vi.fn(), proceed: vi.fn(), preview: vi.fn(), routeError: vi.fn(), known: vi.fn(), shop: 0 }));
 
 vi.mock("../../shopify.server", () => ({
   // A shop of its own for each upload, so that none waits for its next turn.
   authenticate: { admin: async () => ({ session: { shop: `shop-${mocks.shop++}` }, admin: {} }) },
 }));
 vi.mock("../purchasing/upload-context.server", () => ({
-  requireUploadContext: async () => ({ db: { purchasingEvent: { create: async () => ({}) } }, admin: {}, actor: { type: "STAFF", id: "1" } }),
+  requireUploadContext: async () => ({ db: { purchasingEvent: { create: async () => ({}) }, shopifyVariantFact: { findFirst: mocks.known } }, admin: {}, actor: { type: "STAFF", id: "1" } }),
 }));
 vi.mock("../purchasing/shop-profile.server", () => ({
   readShopProfile: async () => ({ currencyCode: "CAD" }),
@@ -52,16 +52,23 @@ const withNotes = (problems: StockyProblem[]) => async (_db: unknown, data: Stoc
   problems: [...data.problems, ...problems],
 });
 
-function send(intent: "check" | "import" | "continue") {
+function send(
+  intent: "check" | "import" | "continue",
+  { averages = [], anyway = false }: { averages?: string[]; anyway?: boolean } = {},
+) {
   const zip = stockyZip({
     "manifest.json": STOCKY_MANIFEST,
     "suppliers.csv": stockyCsv(SUPPLIER_COLUMNS, []),
     "supplier_variant_costs.csv": stockyCsv(SUPPLIER_PRODUCT_COLUMNS, []),
-    "product_variants.csv": stockyCsv(VARIANT_COLUMNS, []),
+    "product_variants.csv": stockyCsv(
+      VARIANT_COLUMNS,
+      averages.map((id) => ({ "Variant Shopify ID": id, "Average cost": "2.50" })),
+    ),
     "purchase_order_items.csv": stockyCsv(PURCHASE_ORDER_ITEM_COLUMNS, []),
   });
   const body = new FormData();
   body.set("intent", intent);
+  if (anyway) body.set("anyway", "yes");
   body.set("export", new File([new Uint8Array(zip)], "stocky.zip"));
   const request = new Request("https://app.example.test/app/stocky-import", { method: "POST", body });
   return action({ request, params: {}, context: {} } as unknown as ActionFunctionArgs);
@@ -74,6 +81,7 @@ beforeEach(() => {
   mocks.apply.mockReset();
   mocks.proceed.mockReset();
   mocks.preview.mockReset();
+  mocks.known.mockReset();
 });
 
 it("hands over the whole list of notes when the page shows only some", async () => {
@@ -140,4 +148,22 @@ it("says the same when the connection breaks before the answer arrives", () => {
   );
   mocks.routeError.mockReturnValue({ status: 403, statusText: "", internal: false, data: "Your plan has ended." });
   expect(renderToStaticMarkup(createElement(ErrorBoundary))).toContain("Your plan has ended.");
+});
+
+it("answers an import with a check when the store knows none of the products it names", async () => {
+  mocks.preview.mockImplementation(withNotes([]));
+  mocks.apply.mockResolvedValue({ ...counts, problems: [] });
+  mocks.known.mockResolvedValue(null);
+  const averages = ["45000000000001", "45000000000002"];
+
+  expect(await send("import", { averages })).toMatchObject({ intent: "check", unknownProducts: 2 });
+  expect(mocks.apply).not.toHaveBeenCalled();
+  expect(await send("import", { averages, anyway: true })).toMatchObject({ intent: "import" });
+  expect(mocks.apply).toHaveBeenCalledOnce();
+
+  // One known product is enough, and a file without products says nothing.
+  mocks.known.mockResolvedValue({ shopifyGid: "gid://shopify/ProductVariant/45000000000002" });
+  expect(await send("import", { averages })).toMatchObject({ intent: "import", unknownProducts: 0 });
+  expect(await send("import")).toMatchObject({ intent: "import", unknownProducts: 0 });
+  expect(mocks.known).toHaveBeenCalledTimes(3);
 });

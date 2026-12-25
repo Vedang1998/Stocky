@@ -22,6 +22,8 @@ const counts = {
   levels: { variants: 0, notInLocations: 0, notInCatalog: 0 },
 };
 const sent = [];
+// Whether each file was sent after "Import anyway".
+const confirmed = [];
 // What the server answers next, over the usual success.
 let answer = {};
 // Answers to come first, one a turn.
@@ -57,6 +59,7 @@ const page = {
     const form = await request.formData();
     const file = form.get("export");
     sent.push({ intents: form.getAll("intent"), file: file.name, text: await file.text() });
+    confirmed.push(form.get("anyway"));
     return { ok: true, intent: form.get("intent"), counts, problems: [], problemCount: 0, problemList: null, waitMs: 0, ...answer, ...answers.shift() };
   } }),
 };
@@ -102,6 +105,16 @@ const PRESSES = `
   const shown = [];
   for (const label of ["Check file", "Import", "Check file"]) shown.push(await shownAfter(label));
   return { sentWithoutFile, sent, shown };
+}`;
+
+const OTHER_STORE = `
+  answers.push({ intent: "check", unknownProducts: 1_200 });
+  chooseFile();
+  const asks = await shownAfter("Import");
+  const named = document.querySelector("s-page").textContent.includes("It names 1,200 products");
+  press("Import anyway");
+  await until(() => sent.length === 2 && banner() === "Import finished");
+  return { asks, named, intents: sent.map(({ intents }) => intents[0]), confirmed };
 }`;
 
 const WAIT = `
@@ -310,6 +323,15 @@ const OFFLINE = PARTS + `
   await until(() => banner() === "Import finished");
   return { shown, sent, added: text().includes("1,500 purchase orders added") };
 }`;
+
+it("asks before it imports a file that names no product of this store", async () => {
+  expect(await runInBrowser(page() + OTHER_STORE, __dirname)).toEqual({
+    asks: "This export may be from another store",
+    named: true,
+    intents: ["import", "import"],
+    confirmed: [null, "yes"],
+  });
+}, 90_000);
 
 it("stays on the page while there is no connection, and goes on by itself when it is back", async () => {
   const file = { file: "stocky.zip", text: "made-up export" };

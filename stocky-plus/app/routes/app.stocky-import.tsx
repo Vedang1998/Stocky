@@ -39,6 +39,7 @@ import {
   waitAfterTimeout,
   withStockyImportSlot,
 } from "../services/stocky-import/import-slot.server";
+import { countUnknownProducts } from "../services/stocky-import/other-store.server";
 import { authenticate } from "../shopify.server";
 import type { AdminAuthentication } from "../services/purchasing/actor.server";
 import {
@@ -90,6 +91,11 @@ type ImportResult =
       problemCount: number;
       /** Every note as CSV, when the page does not show them all. */
       problemList: string | null;
+      /**
+       * Products the file names when none is known in this store, else 0. An
+       * import of such a file is answered with a check until it is confirmed.
+       */
+      unknownProducts: number;
     }
   | {
       ok: false;
@@ -248,7 +254,7 @@ async function readAndImport(
   if (!context) return { ok: false, message: TOO_LARGE };
   const form = await received.formData();
   const asked = form.get("intent");
-  const intent: Intent = asked === "import" || asked === "continue" ? asked : "check";
+  let intent: Intent = asked === "import" || asked === "continue" ? asked : "check";
   if (intent !== "check") await requireActivePlanSnapshot(context.db, context.admin);
   const file = form.get("export");
   if (!(file instanceof Blob) || file.size === 0) {
@@ -260,6 +266,9 @@ async function readAndImport(
     const { currencyCode: shopCurrency } = await readShopProfile(context.admin);
     // Costs of suppliers in the store's currency need to know which it is.
     if (!shopCurrency) return { ok: false, message: SHOP_CURRENCY_UNKNOWN, retry: true };
+    const unknownProducts =
+      intent === "continue" ? 0 : await countUnknownProducts(context.db, data);
+    if (unknownProducts > 0 && form.get("anyway") !== "yes") intent = "check";
     let outcome: StockyImportCounts;
     if (intent === "check") {
       outcome = await previewStockyImport(context.db, data, shopCurrency);
@@ -286,6 +295,7 @@ async function readAndImport(
       })),
       problemCount: problems.length,
       problemList: problems.length > SHOWN_PROBLEMS ? problemsCsv(problems) : null,
+      unknownProducts,
     };
   } catch (error) {
     if (error instanceof StockyExportError) return { ok: false, message: error.message };
@@ -463,6 +473,8 @@ type Run = {
   file: File | null;
   /** What the last turn sent, or the next one will. */
   intent: Intent;
+  /** The merchant wants a file in that names no product of this store. */
+  anyway: boolean;
   /**
    * "following": the import goes on in ProPo and the page asks for its outcome.
    * "waiting": the next turn starts by itself after the wait.
@@ -510,6 +522,7 @@ function withPart(total: Success, part: Success): Success {
 const FROM_ANOTHER_PAGE: Run = {
   file: null,
   intent: "import",
+  anyway: false,
   phase: "following",
   id: null,
   answered: undefined,
@@ -530,6 +543,10 @@ function afterAnswer(run: Run, answer: ActionResult): Run {
       failure: answer,
       retries: run.retries + 1,
     };
+  }
+  // Also the answer to an import of a file that looks like another store's.
+  if (answer.intent === "check") {
+    return { ...next, total: answer, failure: null, retries: 0, intent: "check", phase: "ended" };
   }
   const total = run.total ? withPart(run.total, answer) : answer;
   const more = total.counts.purchaseOrders.left > 0;
@@ -673,6 +690,7 @@ export default function StockyImport() {
     const data = new FormData();
     data.set("intent", next.intent);
     data.set("export", next.file!);
+    if (next.anyway) data.set("anyway", "yes");
     setRun({ ...next, phase: "sending" });
     void fetcher.submit(data, {
       method: "post",
@@ -805,6 +823,34 @@ export default function StockyImport() {
       {run?.phase === "ended" && !failure && total && (
         <s-section>
           <s-stack direction="block" gap="base">
+            {total.intent === "check" && total.unknownProducts > 0 && (
+              <s-banner tone="warning" heading="This export may be from another store">
+                <s-stack direction="block" gap="small-200" alignItems="start">
+                  <s-text>
+                    {total.unknownProducts === 1
+                      ? "It names 1 product, and ProPo does not know it in this store."
+                      : `It names ${total.unknownProducts.toLocaleString("en-US")} products, and ProPo knows none of them in this store.`}{" "}
+                    Nothing was imported. If the export is from another Shopify store, choose
+                    this store&rsquo;s file. If ProPo is still reading your products from
+                    Shopify, wait until that is done.
+                  </s-text>
+                  <s-text>
+                    Imported anyway, its placed purchase orders and their suppliers cannot be
+                    deleted again, only cancelled or archived.
+                  </s-text>
+                  {run.file && planActive && (
+                    <s-button
+                      onClick={() =>
+                        send({ ...run, intent: "import", anyway: true, total: null, retries: 0 })
+                      }
+                      {...(locked ? { disabled: true } : {})}
+                    >
+                      Import anyway
+                    </s-button>
+                  )}
+                </s-stack>
+              </s-banner>
+            )}
             <Summary result={total} />
             {total.problemCount > 0 && (
               <s-stack direction="block" gap="small-200">

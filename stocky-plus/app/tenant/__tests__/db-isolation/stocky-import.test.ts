@@ -16,6 +16,7 @@ import {
   recordImportStarted,
   recordPartAdded,
 } from "../../../services/stocky-import/import-run.server";
+import { countUnknownProducts } from "../../../services/stocky-import/other-store.server";
 import { readStockyExport, type StockyExport } from "../../../services/stocky-import/stocky-export.server";
 import {
   applyStockyImport,
@@ -289,6 +290,12 @@ describe("Stocky import", () => {
       defaultRestockDays: number | null;
     }>;
   }
+
+  it("tells an export of another store by its products", async () => {
+    // One product of the file is this store's; none is the other one's.
+    expect(await countUnknownProducts(dbA, stockyExport())).toBe(0);
+    expect(await countUnknownProducts(dbB, stockyExport())).toBe(3);
+  });
 
   it("shows what it would do without changing anything", async () => {
     const counts = await previewStockyImport(dbA, stockyExport(), "CAD");
