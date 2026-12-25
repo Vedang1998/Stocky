@@ -12,6 +12,11 @@ import {
 import { readAdminActor } from "../inventory-writes/actor.server";
 import type { InventoryActor } from "../inventory-writes/types";
 
+/** What Shopify's own authenticate.admin returned for a request. */
+export type AdminAuthentication = Awaited<
+  ReturnType<(typeof import("../../shopify.server"))["authenticate"]["admin"]>
+>;
+
 export type PurchasingActor =
   | { type: "STAFF"; id: string | null }
   | { type: "SYSTEM"; id: string };
@@ -42,14 +47,23 @@ export async function requirePurchasingContext(input: {
   params?: Record<string, string | undefined>;
   /** See RequireAdminTenantInput.maxMultipartBytes. */
   maxMultipartBytes?: number;
+  /**
+   * authenticate.admin's result for this same request, when the page already
+   * signed in before reading the body: the session token is checked once, so
+   * a long upload does not outlive it (S251-7). The guard still takes the
+   * shop from this verified session.
+   */
+  authenticated?: AdminAuthentication;
 }): Promise<PurchasingContext> {
+  const { authenticated, ...guardInput } = input;
   let actorId: string | null = null;
   let inventoryActor: InventoryActor | null = null;
   const context = await requireAdminTenant({
-    ...input,
+    ...guardInput,
     authenticateAdmin: async (request) => {
-      const { authenticate } = await import("../../shopify.server");
-      const auth = await authenticate.admin(request);
+      const auth =
+        authenticated ??
+        (await (await import("../../shopify.server")).authenticate.admin(request));
       actorId = staffUserId(auth);
       inventoryActor = readAdminActor(
         (auth as { sessionToken?: unknown }).sessionToken,

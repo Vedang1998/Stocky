@@ -203,7 +203,7 @@ describe("readStockyExport", () => {
     expect(read("0.00000001").averageCosts).toEqual([]);
     const tooHigh = read("1000000.123456");
     expect(tooHigh.averageCosts).toEqual([]);
-    expect(tooHigh.problems.at(-1)!.message).toMatch(/^Average cost "1000000\.1234\d*" is not a cost/);
+    expect(tooHigh.problems.filter((p) => p.file === "product_variants.csv").at(-1)!.message).toMatch(/^Average cost "1000000\.1234\d*" is not a cost/);
   });
 
   it("reads the rest of an export that has no average cost column (R260-4)", () => {
@@ -242,6 +242,11 @@ describe("readStockyExport", () => {
         message: 'Manual reorder point "2.5" is not a whole number from 0 to 1000000.',
       },
       { file: "product_variants.csv", line: 6, message: 'Average cost "-2" is not a cost this app can store.' },
+      {
+        file: "purchase_order_items.csv",
+        line: 6,
+        message: "Purchase order 1004 was left out because it has no line with units ordered that this app can read.",
+      },
     ]);
   });
 
@@ -298,8 +303,17 @@ describe("readStockyExport", () => {
     expect(purchaseOrders).toEqual([]);
     expect(problems.filter((p) => p.file === "purchase_order_items.csv")).toEqual([
       { file: "purchase_order_items.csv", line: 2, message: "Supplier 99 is not in suppliers.csv." },
-      { file: "purchase_order_items.csv", line: 3, message: 'Status "lost" is not one this app knows.' },
+      {
+        file: "purchase_order_items.csv",
+        line: 3,
+        message: 'Purchase order 2002: a line was left out because this app does not know its status "lost".',
+      },
       { file: "purchase_order_items.csv", line: 4, message: 'Purchase order ID "" is not one this app can read.' },
+      {
+        file: "purchase_order_items.csv",
+        line: 3,
+        message: "Purchase order 2002 was left out because it has no line with units ordered that this app can read.",
+      },
     ]);
   });
 
@@ -323,7 +337,7 @@ describe("readStockyExport", () => {
     ).toThrow(/format this app does not know/);
     expect(refused(exportZip({ "product_variants.csv": null }))).toThrow(/no product_variants.csv/);
     expect(refused(exportZip({ "suppliers.csv": "Supplier ID,Name\n1,Acme\n" }))).toThrow(
-      /suppliers.csv has no "Hidden" column/,
+      /suppliers.csv has no "Hidden", "Currency", "Contact name" and 13 more columns/,
     );
     expect(refused(exportZip({ "suppliers.csv": `${SUPPLIER_COLUMNS.join(",")}\n"1,Acme\n` }))).toThrow(
       /suppliers.csv: The file has a quoted value that never ends/,

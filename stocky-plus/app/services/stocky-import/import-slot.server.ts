@@ -6,24 +6,41 @@
  * runs is refused at once rather than queued, so it holds no memory either.
  *
  * So that one shop cannot keep the others out (S251-5), the upload must
- * arrive within UPLOAD_DEADLINE_MS of taking the slot, and a shop whose
- * upload ran out of time waits AFTER_TIMEOUT_WAIT_MS before it may take the
- * slot again.
+ * arrive within UPLOAD_DEADLINE_MS of taking the slot, and after every turn
+ * the shop waits twice as long as it held the slot (reading, unpacking and
+ * saving included) before it may take it again: one shop alone holds the
+ * slot at most a third of the time. A shop whose upload ran out of time
+ * waits AFTER_TIMEOUT_WAIT_MS instead, if that is longer.
  */
 import { readBoundedBytes } from "../../lib/http/bounded-request.server";
 
 export const UPLOAD_DEADLINE_MS = 90_000;
 export const AFTER_TIMEOUT_WAIT_MS = 5 * 60_000;
+/** How many times the slot's hold time a shop waits before its next turn. */
+export const WAIT_PER_HELD = 2;
 
-let running = false;
-/** Shop domain to the time its wait after a timed-out upload ends. */
+/** The shop whose upload is being worked on. */
+let running: string | null = null;
+/** Shop domain to the time its wait before the next turn ends. */
 const waitUntil = new Map<string, number>();
 
-export type SlotResult<T> = { ok: true; value: T } | { ok: false; reason: "busy" | "wait" };
+export type SlotResult<T> =
+  | { ok: true; value: T; waitMs: number }
+  | { ok: false; reason: "busy" | "own" }
+  | { ok: false; reason: "wait"; waitMs: number };
+
+/** Keeps `shop` waiting until at least `until`; returns when its wait ends. */
+function holdBack(shop: string, until: number): number {
+  const ends = Math.max(waitUntil.get(shop) ?? 0, until);
+  waitUntil.set(shop, ends);
+  return ends;
+}
 
 /**
- * Runs `work` for `shop` unless an import is already running here ("busy")
- * or the shop is waiting after a timed-out upload ("wait").
+ * Runs `work` for `shop` unless another shop's upload is being worked on here
+ * ("busy"), an earlier one of its own is ("own"),
+ * or the shop is still waiting after its last turn ("wait"). `waitMs` is how
+ * long the shop waits before its next turn.
  */
 export async function withStockyImportSlot<T>(
   shop: string,
@@ -33,19 +50,26 @@ export async function withStockyImportSlot<T>(
   for (const [waiting, until] of waitUntil) {
     if (until <= now()) waitUntil.delete(waiting);
   }
-  if (waitUntil.has(shop)) return { ok: false, reason: "wait" };
-  if (running) return { ok: false, reason: "busy" };
-  running = true;
+  const until = waitUntil.get(shop);
+  if (until !== undefined) return { ok: false, reason: "wait", waitMs: until - now() };
+  if (running !== null) return { ok: false, reason: running === shop ? "own" : "busy" };
+  running = shop;
+  const started = now();
+  let value: T;
+  let waitMs: number;
   try {
-    return { ok: true, value: await work() };
+    value = await work();
   } finally {
-    running = false;
+    running = null;
+    const ended = now();
+    waitMs = holdBack(shop, ended + WAIT_PER_HELD * (ended - started)) - ended;
   }
+  return { ok: true, value, waitMs };
 }
 
-/** Makes `shop` wait before its next upload; call after one ran out of time. */
+/** Makes `shop` wait at least AFTER_TIMEOUT_WAIT_MS; call after its upload ran out of time. */
 export function waitAfterTimeout(shop: string, now: () => number = Date.now): void {
-  waitUntil.set(shop, now() + AFTER_TIMEOUT_WAIT_MS);
+  holdBack(shop, now() + AFTER_TIMEOUT_WAIT_MS);
 }
 
 /**
