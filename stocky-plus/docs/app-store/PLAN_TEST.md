@@ -41,9 +41,9 @@ All three plans carry the mark "Free for partners and developers" since 2026-12-
 - **The store still chooses a plan, at $0.** Shopify's documentation says so, and so does a member of its App Pricing team ([9 July 2026](https://community.shopify.dev/t/app-pricing-update-more-plans-no-charge-plan-testing-and-expanded-app-events/35932)): the plans appear on the plan page at $0, choosing one creates a subscription at $0, and a store of the app's own Partner organization needs no mark at all. This is what to expect.
 - **The store is not asked at all.** The box in the Partner Dashboard reads "Lets them test your app on development stores without subscribing".
 
-Step 1 tells which one it is. The rehearsal of 2026-12-24 saw all three plans at $0, but the mark was off then.
+**Seen on 2026-12-25 with the mark on: Shopify still asks (start A).** The testing thread opened the plan page from the development app on the test store and chose nothing ([comment](https://github.com/Vedang1998/Stocky/pull/434#issuecomment-8075389618)). Under "Select a plan" and "Free to test", all three plans show $0 with the normal price crossed out, "14 trial days" and the button "Test with this plan". The page opens on "Pay yearly", so click "Pay monthly" first for a monthly plan.
 
-**Look early, without choosing.** On the test store with the development app, open "Plans and billing" and click "Choose plan". Take a picture of what Shopify shows, then leave the page. This approves nothing and can be done before the launch release.
+Step 1 checks it once more on the live app. Start B stays here in case Shopify changes this, or treats a new install differently.
 
 ### Start A: Shopify asks for a plan
 
@@ -77,7 +77,7 @@ Only in the last case, no plan offered and no subscription. The owner says yes f
 
 If the plans show their normal prices instead of $0, the mark is not the reason: the stop rule above applies.
 
-**Not covered by this test:** what a development store of another Partner sees. The test store belongs to our own organization.
+**Not covered by this test:** what a development store of another Partner sees. Shopify's own words on the page, "Regular pricing applies when the store goes live", are not tested either. The test store belongs to our own organization.
 
 ## Steps
 
@@ -90,7 +90,7 @@ The test store has two active locations that count and about 850 active variants
 | 1 | Install ProPo from its install link and approve the permissions | Shopify's plan page for ProPo, with Essentials, Growth and Pro at $0. No page asks for a store address. If no plan is offered, go to "Start B" above |
 | 2 | Without choosing, open ProPo from the Apps menu within two minutes | Home, with "An active ProPo plan is needed to make changes". Purchase orders opens, and a new order cannot be created |
 | 3 | On Home's Plan card, click "Manage billing", then "Choose plan". Choose Growth, monthly, and decline or leave on the approval page | No error page. "Plans & Billing" says "This store does not have an active ProPo plan" |
-| 4 | Click "Choose plan", choose Growth, monthly. Do the $0 check, then approve | ProPo opens in the admin. Home has no plan banner, and the Plan card says "Growth plan" |
+| 4 | Click "Choose plan", then "Pay monthly", then "Test with this plan" under Growth. Do the $0 check, then approve | ProPo opens in the admin. Home has no plan banner, and the Plan card says "Growth plan" |
 | 5 | Open "Manage billing" | "Growth" with the badge "Free trial", "$0.00 every 30 days", "Free trial ends on" a date 14 days away, and Locations "2 of 5 in use" |
 | 6 | Open the purchase order settings, and "View" on a row of a forecast | Approvals can be switched on (Growth). Smart Forecast is not offered (Pro) |
 
