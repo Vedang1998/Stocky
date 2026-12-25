@@ -38,6 +38,10 @@ class Field {
     return this.edit(this.selected[0] - 1, null, "deleteContentBackward");
   }
 
+  deleteSelected() {
+    return this.edit(this.selected[0], null, "deleteContentBackward");
+  }
+
   /** As the field does by itself once a part of the date is complete. */
   select(start: number, end: number) {
     this.selected = [start, end];
@@ -47,7 +51,8 @@ class Field {
   private edit(start: number, data: string | null, inputType: string) {
     const typed = this.text.slice(0, start) + (data ?? "");
     const shown = typed + this.text.slice(this.selected[1]);
-    this.text = this.typedDate.change(shown, typed.length, { data, inputType });
+    // The field itself drops what comes after its first ten characters.
+    this.text = this.typedDate.change(shown, { data, inputType }).slice(0, 10);
     const cursor = this.text === shown ? typed.length : this.text.length;
     return this.select(cursor, cursor);
   }
@@ -103,5 +108,50 @@ describe("TypedDate", () => {
     const field = new Field("2027-01-15", DAY).type("20").backspace();
     expect(field.text).toBe("2027-01-2");
     expect(field.type("1").text).toBe("2027-01-21");
+  });
+
+  it("lets a part be typed again that the field has selected again", () => {
+    const field = new Field("2027-01-15", DAY).type("20").select(...DAY);
+    expect(field.type("21").text).toBe("2027-01-21");
+  });
+
+  it("keeps a whole date when one more character is typed", () => {
+    const field = new Field("2027-01-15", DAY).type("2027-02-20");
+    expect(field.type("0").text).toBe("2027-02-20");
+  });
+
+  it("starts from the beginning when everything is selected", () => {
+    const field = new Field("2027-01-15", DAY).type("20").select(0, 10);
+    expect(field.type("2027-02-20").text).toBe("2027-02-20");
+  });
+
+  it("lets a typing mistake in a whole date be deleted", () => {
+    const field = new Field("2027-01-15", DAY).type("21").backspace();
+    expect(field.type("027-02-20").text).toBe("2027-02-20");
+  });
+
+  it("lets a part be corrected more than once", () => {
+    const field = new Field("2027-01-15", MONTH).type("03").select(...MONTH);
+    field.type("04").select(...DAY);
+    expect(field.type("09").text).toBe("2027-04-09");
+  });
+
+  it("lets the day of a whole date be deleted and typed again", () => {
+    const field = new Field("", [0, 0]).type("2027-02-20").select(...DAY);
+    field.deleteSelected();
+    expect(field.type("25").text).toBe("2027-02-25");
+  });
+
+  it("goes on after the end of a date was deleted", () => {
+    const field = new Field("2027-01-15", [10, 10]);
+    for (let n = 0; n < 3; n++) field.backspace();
+    expect(field.type("-20").text).toBe("2027-01-20");
+  });
+
+  it("shows a date in another order as it was typed, to be refused", () => {
+    expect(new Field("2027-01-15", DAY).type("02-20").text).toBe("02-20");
+    expect(new Field("2027-01-15", DAY).type("20.02.2027").text).toBe(
+      "20.02.2027",
+    );
   });
 });

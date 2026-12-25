@@ -6,47 +6,78 @@
  * a mix of both or the old date in the field, and that was saved.
  */
 
-/** YYYY-MM-DD */
-const DATE_LENGTH = 10;
+const DATE_LENGTH = "YYYY-MM-DD".length;
+const DATE = /^\d{4}-\d{2}-\d{2}$/;
+/** A date typed from its year on, however much of it there is. */
+const FROM_THE_YEAR = /\d{4}-[\d-]*$/;
 
-const digitsOf = (text: string) => text.replace(/\D/g, "");
-
-/** What was typed into one date field without a break. */
+/**
+ * Follows what is typed into one date field. As long as that can be a part of
+ * the date the field is left alone. Once it can only be a whole date it takes
+ * the place of the old one, and is refused when saved if it cannot be read.
+ */
 export class TypedDate {
-  text = "";
-  /** The text without the word a phone's keyboard is still composing. */
+  /** What the last change left in the field. */
+  left = "";
+  private typed = "";
+  /** `typed` without the word a phone's keyboard is still composing. */
   private finished = "";
+  private replaced = false;
 
-  startAnew() {
-    this.text = this.finished = "";
+  enterField() {
+    this.left = "";
+    this.replaced = false;
+    this.startPart();
+  }
+
+  startPart() {
+    this.typed = this.finished = "";
   }
 
   finishWord() {
-    this.finished = this.text;
+    this.finished = this.typed;
   }
 
-  /**
-   * The text for the field after a change. Typing one part of the date after
-   * the other leaves the typed digits before the cursor; where they are not,
-   * or the date is too long, only what was typed is meant.
-   */
+  /** A key the field keeps out, such as the slash of 02/20/2027. */
+  addBlocked(key: string) {
+    this.typed += key;
+    this.finishWord();
+  }
+
+  /** The text for the field after a change. */
   change(
     shown: string,
-    cursor: number | null,
     { inputType, data }: Pick<InputEvent, "inputType" | "data">,
   ): string {
-    if (data === null) {
-      this.startAnew();
-      return shown;
+    if (data !== null) {
+      this.typed = this.finished + data.trim();
+    } else if (inputType === "deleteContentBackward") {
+      this.typed = this.typed.slice(0, -1);
+    } else {
+      this.typed = "";
     }
-    if (this.finished.length >= DATE_LENGTH) this.finished = "";
-    this.text =
-      inputType === "insertFromPaste" ? data.trim() : this.finished + data;
     if (inputType !== "insertCompositionText") this.finishWord();
-    const beforeCursor = digitsOf(shown.slice(0, cursor ?? undefined));
-    const fits =
-      shown.length <= DATE_LENGTH && beforeCursor.endsWith(digitsOf(this.text));
-    return fits ? shown : this.text;
+
+    const whole = this.replaced
+      ? FROM_THE_YEAR.exec(data ?? "")?.[0]
+      : this.wholeDate(shown.length > DATE_LENGTH);
+    this.replaced ||= whole !== undefined;
+    this.left = whole ?? shown;
+    // The next key belongs to a part of this date or begins another one.
+    if (this.replaced && DATE.test(this.left)) {
+      this.replaced = false;
+      this.startPart();
+    }
+    return this.left;
+  }
+
+  private wholeDate(tooLong: boolean): string | undefined {
+    const fromTheYear = FROM_THE_YEAR.exec(this.typed)?.[0];
+    if (fromTheYear) return fromTheYear;
+    // 02/20/2027, 20270220 and 02-20 would each leave a wrong date in part.
+    const unreadable =
+      /[/.]|\d{8}/.test(this.typed) || (tooLong && this.typed.includes("-"));
+    return unreadable ? this.typed : undefined;
   }
 }
 
@@ -61,21 +92,24 @@ function dateField(event: Event) {
 export function readDatesAsTyped(): () => void {
   const typedDate = new TypedDate();
 
-  const startAnew = (event: Event) => {
-    if (dateField(event)) typedDate.startAnew();
+  const enterField = (event: Event) => {
+    if (dateField(event)) typedDate.enterField();
   };
-  // The field handles a key itself when it moves to another part of the date.
-  const startAnewInNextPart = (event: KeyboardEvent) => {
-    if (event.defaultPrevented && event.key.length > 1) startAnew(event);
+  const startPart = (event: Event) => {
+    if (dateField(event)) typedDate.startPart();
+  };
+  const followKey = (event: KeyboardEvent) => {
+    if (!event.defaultPrevented) return;
+    // The field handles a key itself when it moves to another part of the date.
+    if (event.key.length > 1) startPart(event);
+    else if (dateField(event) && /[/.]/.test(event.key)) {
+      typedDate.addBlocked(event.key);
+    }
   };
   const follow = (event: Event) => {
     const [input] = event.composedPath();
     if (!dateField(event) || !(input instanceof HTMLInputElement)) return;
-    const text = typedDate.change(
-      input.value,
-      input.selectionStart,
-      event as InputEvent,
-    );
+    const text = typedDate.change(input.value, event as InputEvent);
     if (text !== input.value) input.value = text;
   };
   // While its calendar is closed the field puts the old date back in place of
@@ -85,11 +119,11 @@ export function readDatesAsTyped(): () => void {
     const [input] = event.composedPath();
     if (
       field &&
-      typedDate.text &&
       input instanceof HTMLInputElement &&
-      input.value === typedDate.text
+      input.value &&
+      input.value === typedDate.left
     ) {
-      field.value = typedDate.text;
+      field.value = input.value.slice(0, DATE_LENGTH);
     }
   };
 
@@ -97,9 +131,9 @@ export function readDatesAsTyped(): () => void {
 
   const listeners = new AbortController();
   const { signal } = listeners;
-  document.addEventListener("focusin", startAnew, { signal });
-  document.addEventListener("pointerdown", startAnew, { signal });
-  document.addEventListener("keydown", startAnewInNextPart, { signal });
+  document.addEventListener("focusin", enterField, { signal });
+  document.addEventListener("pointerdown", startPart, { signal });
+  document.addEventListener("keydown", followKey, { signal });
   document.addEventListener("compositionend", finishWord, { signal });
   document.addEventListener("input", follow, { capture: true, signal });
   document.addEventListener("blur", keepUnread, { capture: true, signal });
