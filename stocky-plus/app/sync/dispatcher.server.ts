@@ -472,6 +472,10 @@ async function addJobToQueue(
       // stored already, and filling in old orders waits for all other work.
       ...(job.jobType === "order-facts-reconcile" ? { priority: 1 } : {}),
       ...(job.jobType === "order-facts-history" ? { priority: 2 } : {}),
+      // The nightly catalog sync waits too: a new shop's first sync goes first.
+      ...(job.jobType === "catalog-sync" && payload.reason === "nightly"
+        ? { priority: 1 }
+        : {}),
     },
   );
   return queue;

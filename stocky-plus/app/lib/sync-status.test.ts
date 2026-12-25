@@ -1,7 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   buildSyncStatusView,
   catalogSyncFinished,
+  FULL_READ_MAX_AGE_MS,
   type SyncStatusInput,
 } from "./sync-status";
 
@@ -22,6 +23,13 @@ function input(
 }
 
 describe("buildSyncStatusView", () => {
+  beforeAll(() => {
+    vi.useFakeTimers({ now: new Date("2026-11-11T12:00:00.000Z") });
+  });
+  afterAll(() => {
+    vi.useRealTimers();
+  });
+
   it("labels each domain in merchant terms and keeps the given order", () => {
     const view = buildSyncStatusView([
       input("locations", "HEALTHY"),
@@ -178,6 +186,28 @@ describe("buildSyncStatusView", () => {
     ]);
     expect(view.rows[0].badge.text).toBe("Paused");
     expect(view.inProgress).toBe(false);
+  });
+
+  it("does not call data up to date when the last full read is more than two days old", () => {
+    const readAt = Date.parse("2026-11-11T08:00:00.000Z");
+    const inputs = [
+      input("locations", "HEALTHY"),
+      input("catalog", "DEGRADED", "absence_reconciliation_uncertain"),
+    ];
+
+    const inTime = buildSyncStatusView(inputs, new Date(readAt + FULL_READ_MAX_AGE_MS));
+    expect(inTime.rows.map((row) => row.badge.text)).toEqual(["Up to date", "Up to date"]);
+    expect(inTime.attention).toBeNull();
+
+    const old = buildSyncStatusView(inputs, new Date(readAt + FULL_READ_MAX_AGE_MS + 1));
+    expect(old.rows.map((row) => row.badge)).toEqual(
+      Array(2).fill({ tone: "warning", text: "May be out of date" }),
+    );
+    expect(old.attention).toMatchObject({
+      tone: "warning",
+      heading: "Some data may be out of date",
+    });
+    expect(old.inProgress).toBe(false);
   });
 });
 

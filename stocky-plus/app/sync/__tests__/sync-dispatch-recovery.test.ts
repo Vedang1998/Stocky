@@ -295,15 +295,15 @@ describe("test:sync-dispatch-recovery", () => {
 
   it("runs a first order import before nightly order checks, and those before filling in old orders", async () => {
     const shop = await prisma.shop.findUniqueOrThrow({ where: { myshopifyDomain: SHOP } });
-    const create = (jobType: string, source: string) =>
+    const create = (jobType: string, source: string, payload = {}) =>
       createDurableJob({
         shopId: shop.id,
         jobType,
         source,
         queueName: CRON_QUEUE,
         payloadSchemaVersion: `${jobType}-v1`,
-        sanitizedPayload: { shopId: shop.id },
-        idempotencyKey: `priority:${jobType}`,
+        sanitizedPayload: { shopId: shop.id, ...payload },
+        idempotencyKey: `priority:${jobType}:${JSON.stringify(payload)}`,
         correlationId: "priority",
       });
     const history = await create("order-facts-history", "order_facts_history");
@@ -324,6 +324,37 @@ describe("test:sync-dispatch-recovery", () => {
       formatQueueJobId(history.id, 1),
     ]);
     await worker.close();
+    await q.close();
+  });
+
+  it("puts filling in old orders and the nightly catalog sync behind every other background job", async () => {
+    const shop = await prisma.shop.findUniqueOrThrow({ where: { myshopifyDomain: SHOP } });
+    const create = (jobType: string, source: string, payload = {}) =>
+      createDurableJob({
+        shopId: shop.id,
+        jobType,
+        source,
+        queueName: CRON_QUEUE,
+        payloadSchemaVersion: `${jobType}-v1`,
+        sanitizedPayload: { shopId: shop.id, ...payload },
+        idempotencyKey: `priority:${jobType}:${JSON.stringify(payload)}`,
+        correlationId: "priority",
+      });
+    const history = await create("order-facts-history", "order_facts_history");
+    const nightly = await create("catalog-sync", "catalog_sync", { reason: "nightly" });
+    const firstSync = await create("catalog-sync", "after_auth_catalog_sync", {
+      reason: "after_auth",
+    });
+    const sync = await create("order-facts-sync", "order_facts_sync");
+    await dispatchPendingJobs({ batchSize: 10, maxPerShop: 4 });
+
+    const q = new Queue(CRON_QUEUE, { connection: redis.duplicate() });
+    const stateOf = async (job: { id: string }) =>
+      (await q.getJob(formatQueueJobId(job.id, 1)))!.getState();
+    expect(await stateOf(history)).toBe("prioritized");
+    expect(await stateOf(nightly)).toBe("prioritized");
+    expect(await stateOf(firstSync)).toBe("waiting");
+    expect(await stateOf(sync)).toBe("waiting");
     await q.close();
   });
 
