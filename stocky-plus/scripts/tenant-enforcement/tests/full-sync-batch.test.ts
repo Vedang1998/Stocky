@@ -334,6 +334,7 @@ describe("A full sync stored a batch at a time", () => {
     "leaves the same facts as storing them one by one (history %i)",
     async (seed) => {
       const random = randomFrom(seed);
+      const renames = randomFrom(-seed);
       const batch = await openShop(`full-sync-batch-${seed}`, false);
       const single = await openShop(`full-sync-single-${seed}`, true);
       const both = async <T>(play: (shop: Shop) => Promise<T>) => {
@@ -342,6 +343,10 @@ describe("A full sync stored a batch at a time", () => {
         return ofBatch;
       };
       const seen = new Set<string>();
+      const lastVariant = new Map<
+        string,
+        Pick<Seen, "shopifyUpdatedAt" | "attributes">
+      >();
       let generation = 0n;
       let reads = 0;
 
@@ -414,18 +419,38 @@ describe("A full sync stored a batch at a time", () => {
                   attributes: attributesOf(kind, target, random),
                 }) as Seen,
             );
+          if (kind === "ProductVariant") {
+            // A renamed product: its variants differ in their name alone.
+            for (const observation of observations) {
+              const variant = JSON.stringify(observation.target);
+              const last = lastVariant.get(variant);
+              if (last && renames.chance(0.4)) {
+                Object.assign(observation, last, {
+                  attributes: {
+                    ...last.attributes,
+                    displayName: `Renamed ${round}`,
+                  },
+                });
+              }
+              const { shopifyUpdatedAt, attributes } = observation;
+              lastVariant.set(variant, { shopifyUpdatedAt, attributes });
+            }
+          }
           const applied = await both((shop) => shop.apply(observations));
           for (const { outcome, diagnosticState } of applied.results ?? []) {
             seen.add(outcome).add(String(diagnosticState));
           }
           if (applied.abandoned?.length) seen.add("abandoned");
-          await both((shop) => shop.facts(kind));
+          const facts = await both((shop) => shop.facts(kind));
+          if (JSON.stringify(facts).includes(`"Renamed ${round}"`)) {
+            seen.add("renamed");
+          }
           await both((shop) => shop.reads());
         }
       }
       // The history went through more than the easy cases.
       expect([...seen]).toEqual(
-        expect.arrayContaining(["applied", "null", "abandoned"]),
+        expect.arrayContaining(["applied", "null", "abandoned", "renamed"]),
       );
       expect(seen.size).toBeGreaterThan(5);
     },

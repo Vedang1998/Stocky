@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   decideAttributeClock,
+  decideQuantityClock,
   intervalsOverlap,
   isNonOverlappingLater,
 } from "./clocks";
@@ -71,6 +72,70 @@ describe("PR5-F2B clock A / nullable-version rules", () => {
     });
     expect(decision.apply).toBe(false);
     expect(decision.diagnostic).toBe("EQUAL_VERSION_CONFLICT");
+  });
+
+  it.each([
+    ["later", later, earlier, true],
+    ["later although the answers crossed", overlapB, overlapA, true],
+    ["earlier", earlier, later, false],
+    ["at the same time", later, later, false],
+    ["for the first time", later, null, true],
+  ])(
+    "orders values whose date may lag by the read asked for %s",
+    (_asked, incomingInterval, storedInterval, apply) => {
+      const updatedAt = new Date("2026-08-01T00:00:00.000Z");
+      const decision = decideAttributeClock({
+        incomingUpdatedAt: updatedAt,
+        storedUpdatedAt: updatedAt,
+        incomingInterval,
+        storedInterval,
+        attributesEqual: false,
+        dateMayLag: true,
+      });
+      expect(decision).toMatchObject({ apply, diagnostic: null });
+    },
+  );
+
+  it("does not let a read that others overtook decide", () => {
+    const updatedAt = new Date("2026-08-01T00:00:00.000Z");
+    const decision = decideAttributeClock({
+      incomingUpdatedAt: updatedAt,
+      storedUpdatedAt: updatedAt,
+      incomingInterval: later,
+      storedInterval: earlier,
+      attributesEqual: false,
+      dateMayLag: true,
+      overtaken: true,
+    });
+    expect(decision).toMatchObject({ apply: false, diagnostic: null });
+  });
+
+  it("never replaces a known quantity with an unknown one of the same date", () => {
+    const updatedAt = new Date("2026-08-01T00:00:00.000Z");
+    const decision = decideQuantityClock({
+      incomingUpdatedAt: updatedAt,
+      storedUpdatedAt: updatedAt,
+      incomingInterval: later,
+      storedInterval: earlier,
+      storedValue: 4,
+      incomingValue: null,
+    });
+    expect(decision).toMatchObject({
+      apply: false,
+      diagnostic: "EQUAL_VERSION_CONFLICT",
+    });
+  });
+
+  it("does not let an older date win, however late the read", () => {
+    const decision = decideAttributeClock({
+      incomingUpdatedAt: new Date("2026-08-01T00:00:00.000Z"),
+      storedUpdatedAt: new Date("2026-08-02T00:00:00.000Z"),
+      incomingInterval: later,
+      storedInterval: earlier,
+      attributesEqual: false,
+      dateMayLag: true,
+    });
+    expect(decision).toMatchObject({ apply: false, reason: "stale_shopify" });
   });
 
   it("lets Shopify updatedAt outrank a stored null-version fact", () => {
