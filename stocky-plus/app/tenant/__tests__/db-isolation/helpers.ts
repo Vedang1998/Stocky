@@ -222,3 +222,19 @@ export async function withMigrationPg<T>(
     await client.end();
   }
 }
+
+/** What a catalog fact's row holds once its deletion in Shopify is confirmed; the table's check constraint wants all of it. */
+export const DELETED_IN_SHOPIFY = {
+  existenceState: "ABSENT",
+  existenceKind: "ABSENT_CONFIRMED_QUERY",
+  deletedAt: new Date("2026-11-09T00:00:00.000Z"),
+  deletionSource: "CONFIRMED_QUERY",
+} as const;
+
+/** Undoes `DELETED_IN_SHOPIFY`. */
+export const LIVE_IN_SHOPIFY = {
+  existenceState: "LIVE",
+  existenceKind: "LIVE_REFETCH",
+  deletedAt: null,
+  deletionSource: null,
+} as const;
