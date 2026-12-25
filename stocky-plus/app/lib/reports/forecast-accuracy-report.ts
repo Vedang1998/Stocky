@@ -71,23 +71,24 @@ function ratio(part: number, whole: number): Decimal | null {
 export function buildForecastAccuracyReport(
   input: ForecastAccuracyInput,
 ): ReportData<ForecastAccuracyRow> {
-  const rangeDays = diffLocalDays(input.rangeStart, input.rangeEnd) + 1;
+  const { history, directory, rangeStart, rangeEnd, sampleDays, today } = input;
+  const rangeDays = diffLocalDays(rangeStart, rangeEnd) + 1;
   const sampleWindow = {
-    startLocalDate: addLocalDays(input.rangeStart, -input.sampleDays),
-    endLocalDate: addLocalDays(input.rangeStart, -1),
+    startLocalDate: addLocalDays(rangeStart, -sampleDays),
+    endLocalDate: addLocalDays(rangeStart, -1),
   };
   const rangeWindow = {
-    startLocalDate: input.rangeStart,
-    endLocalDate: input.rangeEnd,
+    startLocalDate: rangeStart,
+    endLocalDate: rangeEnd,
   };
   const sample = new Map(
-    aggregateVariantWindow(input.history.events, sampleWindow).map((w) => [
+    aggregateVariantWindow(history.events, sampleWindow).map((w) => [
       w.variantGid,
       Math.max(0, w.netUnits),
     ]),
   );
   const actuals = new Map(
-    aggregateVariantWindow(input.history.events, rangeWindow).map((w) => [
+    aggregateVariantWindow(history.events, rangeWindow).map((w) => [
       w.variantGid,
       Math.max(0, w.netUnits),
     ]),
@@ -99,13 +100,13 @@ export function buildForecastAccuracyReport(
     const actual = actuals.get(variantGid) ?? 0;
     if (sampleUnits === 0 && actual === 0) continue;
     const forecast = new Decimal(sampleUnits)
-      .dividedBy(input.sampleDays)
+      .dividedBy(sampleDays)
       .times(rangeDays)
       .toDecimalPlaces(0, Decimal.ROUND_HALF_UP)
       .toNumber();
     const error = forecast - actual;
     rows.push({
-      info: input.directory(variantGid),
+      info: directory(variantGid),
       sampleUnits,
       forecast,
       actual,
@@ -115,11 +116,11 @@ export function buildForecastAccuracyReport(
   }
 
   const notices: ReportNotice[] = [];
-  const { coverage } = input.history;
+  const { coverage, diagnostics } = history;
   if (coverage.historyStartLocalDate == null) {
     notices.push(NO_ORDERS_NOTICE);
   } else if (coverage.startsBeforeCoverage) {
-    const rangeAlso = input.rangeStart < coverage.historyStartLocalDate;
+    const rangeAlso = rangeStart < coverage.historyStartLocalDate;
     notices.push({
       tone: "warning",
       heading: rangeAlso
@@ -130,12 +131,12 @@ export function buildForecastAccuracyReport(
         : `Order history starts on ${coverage.historyStartLocalDate}. Days before it are missing, not zero, so forecasts are too low for the affected variants.`,
     });
   }
-  notices.push(...diagnosticNotices(input.history.diagnostics));
-  if (input.rangeEnd >= input.today) {
+  notices.push(...diagnosticNotices(diagnostics));
+  if (rangeEnd >= today) {
     notices.push({
       tone: "warning",
       heading: "The range is not over yet",
-      body: `Sales for ${input.today} onward are not in yet, but the forecast covers all ${rangeDays} days. Forecasts look too high until the range ends.`,
+      body: `Sales for ${today} onward are not in yet, but the forecast covers all ${rangeDays} days. Forecasts look too high until the range ends.`,
     });
   }
 
@@ -146,7 +147,7 @@ export function buildForecastAccuracyReport(
         key: "sampleUnits",
         label: "Units in sample",
         kind: "integer",
-        definition: `Net units in the ${input.sampleDays} days before the range.`,
+        definition: `Net units in the ${sampleDays} days before the range.`,
         value: (r) => r.sampleUnits,
       },
       {
@@ -212,10 +213,10 @@ export function buildForecastAccuracyReport(
       ];
     },
     notices,
-    dataAsOf: input.history.coverage.latestOrderChangeAt,
+    dataAsOf: coverage.latestOrderChangeAt,
     methodNotes: [
       ...SALES_METHOD_NOTES.slice(0, 3),
-      `Each forecast uses the ${input.sampleDays} days immediately before the range. Change the sample length above; pick the range you want to test.`,
+      `Each forecast uses the ${sampleDays} days immediately before the range. Change the sample length above; pick the range you want to test.`,
       "Weighted error is the sum of the absolute errors ÷ the sum of actual units, so busy variants count for more. Bias is the sum of the errors ÷ the sum of actual units.",
       "This tests the Stocky Parity method only. It does not test Smart Forecast models and it does not store or change any forecast.",
     ],

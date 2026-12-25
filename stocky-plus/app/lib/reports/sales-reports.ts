@@ -180,12 +180,13 @@ export function buildSellersReport(
   input: SalesReportInput,
   view: string,
 ): ReportData<SellerRow> {
-  const windows = aggregateVariantWindow(input.history.events);
+  const { history, catalog, directory, currencyCode } = input;
+  const windows = aggregateVariantWindow(history.events);
   const totalRevenue = sumRevenue(
     windows.filter((w) => w.revenue.greaterThan(0)),
   );
   const rows: SellerRow[] = windows.map((sales) => ({
-    info: input.directory(sales.variantGid),
+    info: directory(sales.variantGid),
     netUnits: sales.netUnits,
     revenue: sales.revenue,
     revenueShare: share(sales.revenue, totalRevenue),
@@ -196,11 +197,11 @@ export function buildSellersReport(
   const worst = view === "worst";
   if (worst) {
     const sold = new Set(windows.map((w) => w.variantGid));
-    for (const variant of input.catalog.values()) {
+    for (const variant of catalog.values()) {
       if (sold.has(variant.variantGid) || variant.productStatus !== "ACTIVE")
         continue;
       rows.push({
-        info: input.directory(variant.variantGid),
+        info: directory(variant.variantGid),
         netUnits: 0,
         revenue: ZERO,
         revenueShare: null,
@@ -214,7 +215,7 @@ export function buildSellersReport(
     const tiles: ReportTile[] = [
       {
         label: "Net revenue",
-        value: money(sumRevenue(shown), input.currencyCode),
+        value: money(sumRevenue(shown), currencyCode),
       },
       {
         label: "Net units",
@@ -283,8 +284,8 @@ export function buildSellersReport(
     facets: [VENDOR_FACET],
     searchKeys: IDENTITY_SEARCH_KEYS,
     summarize,
-    notices: salesNotices(input.history),
-    dataAsOf: input.history.coverage.latestOrderChangeAt,
+    notices: salesNotices(history),
+    dataAsOf: history.coverage.latestOrderChangeAt,
     methodNotes: worst
       ? [
           ...SALES_METHOD_NOTES,
@@ -305,9 +306,10 @@ export type VariantSalesRow = {
 export function buildVariantSalesReport(
   input: SalesReportInput,
 ): ReportData<VariantSalesRow> {
-  const windows = aggregateVariantWindow(input.history.events);
+  const { history, directory, currencyCode } = input;
+  const windows = aggregateVariantWindow(history.events);
   const rows = windows.map((sales) => ({
-    info: input.directory(sales.variantGid),
+    info: directory(sales.variantGid),
     sales,
     averagePrice:
       sales.netUnits > 0 && sales.eventsWithoutRevenue === 0
@@ -391,7 +393,7 @@ export function buildVariantSalesReport(
     summarize: (shown) => [
       {
         label: "Net revenue",
-        value: money(sumRevenue(shown.map((r) => r.sales)), input.currencyCode),
+        value: money(sumRevenue(shown.map((r) => r.sales)), currencyCode),
       },
       {
         label: "Net units",
@@ -403,8 +405,8 @@ export function buildVariantSalesReport(
       },
       { label: "Variants", value: count(shown.length) },
     ],
-    notices: salesNotices(input.history),
-    dataAsOf: input.history.coverage.latestOrderChangeAt,
+    notices: salesNotices(history),
+    dataAsOf: history.coverage.latestOrderChangeAt,
     methodNotes: SALES_METHOD_NOTES,
   };
 }
@@ -425,16 +427,17 @@ export type ProductSalesRow = {
 export function buildProductSalesReport(
   input: SalesReportInput,
 ): ReportData<ProductSalesRow> {
+  const { history, catalog, directory, currencyCode } = input;
   type Bucket = ProductSalesRow & {
     variants: Set<string>;
     orderUnits: Map<string, number>;
   };
   const buckets = new Map<string, Bucket>();
 
-  for (const event of input.history.events) {
-    const info = input.directory(event.variantGid);
+  for (const event of history.events) {
+    const info = directory(event.variantGid);
     const productKey =
-      input.catalog.get(event.variantGid)?.productGid ??
+      catalog.get(event.variantGid)?.productGid ??
       event.productGid ??
       event.variantGid;
     let bucket = buckets.get(productKey);
@@ -531,7 +534,7 @@ export function buildProductSalesReport(
     summarize: (shown) => [
       {
         label: "Net revenue",
-        value: money(sumRevenue(shown), input.currencyCode),
+        value: money(sumRevenue(shown), currencyCode),
       },
       {
         label: "Net units",
@@ -539,8 +542,8 @@ export function buildProductSalesReport(
       },
       { label: "Products", value: count(shown.length) },
     ],
-    notices: salesNotices(input.history),
-    dataAsOf: input.history.coverage.latestOrderChangeAt,
+    notices: salesNotices(history),
+    dataAsOf: history.coverage.latestOrderChangeAt,
     methodNotes: SALES_METHOD_NOTES,
   };
 }
@@ -562,27 +565,26 @@ export type SaleItemRow = {
   variant: string;
   sku: string | null;
   vendor: string | null;
-  unitPrice: Decimal | null;
 };
 
 /** One row per unit event, described as the line was sold. */
 export function buildSaleItemsReport(
   input: SalesReportInput,
 ): ReportData<SaleItemRow> {
-  const { history } = input;
-  const rows: SaleItemRow[] = history.events.map((event) => {
+  const { history, directory, currencyCode } = input;
+  const rows: SaleItemRow[] = [];
+  for (const event of history.events) {
     const line = history.lines.get(event.lineGid);
-    const info = input.directory(event.variantGid);
-    return {
+    const info = directory(event.variantGid);
+    rows.push({
       event,
       orderName: history.orders.get(event.orderGid)?.name ?? "",
       product: line?.title ?? info.product,
       variant: line ? (line.variantTitle ?? "") : info.variant,
       sku: line ? line.sku : info.sku,
       vendor: line ? line.vendor : info.vendor,
-      unitPrice: event.revenue ? event.revenue.dividedBy(event.units) : null,
-    };
-  });
+    });
+  }
 
   return {
     columns: [
@@ -628,7 +630,8 @@ export function buildSaleItemsReport(
         label: "Unit price",
         kind: "money",
         definition: "The line's unit price after all discounts.",
-        value: (r) => r.unitPrice,
+        value: ({ event }) =>
+          event.revenue ? event.revenue.dividedBy(event.units) : null,
       },
       {
         key: "revenue",
@@ -658,7 +661,7 @@ export function buildSaleItemsReport(
             (sum, r) => (r.event.revenue ? sum.plus(r.event.revenue) : sum),
             ZERO,
           ),
-          input.currencyCode,
+          currencyCode,
         ),
       },
       {
@@ -668,7 +671,7 @@ export function buildSaleItemsReport(
       { label: "Sale items", value: count(shown.length) },
     ],
     notices: salesNotices(history),
-    dataAsOf: input.history.coverage.latestOrderChangeAt,
+    dataAsOf: history.coverage.latestOrderChangeAt,
     methodNotes: [
       ...SALES_METHOD_NOTES,
       "Products, variants and SKUs are shown as they were on the order, which can differ from your catalog today.",
@@ -692,12 +695,13 @@ export type OrderRow = {
 export function buildOrdersReport(
   input: SalesReportInput,
 ): ReportData<OrderRow> {
+  const { history, currencyCode } = input;
   type Bucket = OrderRow & { variantGids: Set<string> };
   const buckets = new Map<string, Bucket>();
-  for (const event of input.history.events) {
+  for (const event of history.events) {
     let bucket = buckets.get(event.orderGid);
     if (!bucket) {
-      const order = input.history.orders.get(event.orderGid);
+      const order = history.orders.get(event.orderGid);
       bucket = {
         orderGid: event.orderGid,
         orderName: order?.name ?? "",
@@ -781,20 +785,20 @@ export function buildOrdersReport(
         { label: "Orders", value: count(shown.length) },
         {
           label: "Net product revenue",
-          value: money(revenue, input.currencyCode),
+          value: money(revenue, currencyCode),
         },
         {
           label: "Average per order",
           value:
             counted > 0
-              ? money(revenue.dividedBy(counted), input.currencyCode)
+              ? money(revenue.dividedBy(counted), currencyCode)
               : "—",
           detail: "Net product revenue ÷ orders with net units above zero",
         },
       ];
     },
-    notices: salesNotices(input.history),
-    dataAsOf: input.history.coverage.latestOrderChangeAt,
+    notices: salesNotices(history),
+    dataAsOf: history.coverage.latestOrderChangeAt,
     methodNotes: [
       ...SALES_METHOD_NOTES,
       "Only orders with at least one product sale or return in the range are listed. Customer details are not stored or shown.",
@@ -817,7 +821,7 @@ export type StatisticsRow = {
 export function buildStatisticsReport(
   input: SalesReportInput,
 ): ReportData<StatisticsRow> {
-  const { history } = input;
+  const { history, currencyCode } = input;
   const days = new Map<string, StatisticsRow & { orderGids: Set<string> }>();
   for (const localDate of enumerateLocalDates(
     history.startLocalDate,
@@ -920,19 +924,23 @@ export function buildStatisticsReport(
       const unitsSold = shown.reduce((n, r) => n + r.unitsSold, 0);
       const unitsReturned = shown.reduce((n, r) => n + r.unitsReturned, 0);
       const netUnits = unitsSold - unitsReturned;
+      // The rows are in date order; of equal days, the latest is the best.
       const best = shown.reduce<StatisticsRow | null>(
         (top, row) =>
-          row.revenue.greaterThan(top?.revenue ?? ZERO) ? row : top,
+          row.revenue.greaterThan(ZERO) &&
+          row.revenue.greaterThanOrEqualTo(top?.revenue ?? ZERO)
+            ? row
+            : top,
         null,
       );
       return [
-        { label: "Net revenue", value: money(revenue, input.currencyCode) },
+        { label: "Net revenue", value: money(revenue, currencyCode) },
         { label: "Orders", value: count(orders) },
         {
           label: "Average order value",
           value:
             orders > 0
-              ? money(revenue.dividedBy(orders), input.currencyCode)
+              ? money(revenue.dividedBy(orders), currencyCode)
               : "—",
           detail: "Net revenue ÷ orders",
         },
@@ -964,12 +972,12 @@ export function buildStatisticsReport(
         {
           label: "Best day",
           value: best ? best.localDate : "—",
-          detail: best ? money(best.revenue, input.currencyCode) : undefined,
+          detail: best ? money(best.revenue, currencyCode) : undefined,
         },
       ];
     },
     notices: salesNotices(history),
-    dataAsOf: input.history.coverage.latestOrderChangeAt,
+    dataAsOf: history.coverage.latestOrderChangeAt,
     methodNotes: SALES_METHOD_NOTES,
   };
 }

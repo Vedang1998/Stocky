@@ -5,6 +5,7 @@ import {
   REPORT_GROUPS,
   dropUnknownFacetValues,
   findReport,
+  freshnessOf,
   ignoredFilterNotices,
   listReports,
 } from "./registry.server";
@@ -153,5 +154,41 @@ describe("filters that match nothing", () => {
 
   it("shows no notice when nothing was ignored", () => {
     expect(ignoredFilterNotices([])).toEqual([]);
+  });
+});
+
+describe("freshnessOf", () => {
+  const zone = "America/New_York";
+
+  it("uses the report's own sentence when nothing has a date", () => {
+    expect(
+      freshnessOf(
+        {
+          dataAsOf: null,
+          noDataNote: "There is no replenishment worksheet yet.",
+        },
+        null,
+        zone,
+      ),
+    ).toBe("There is no replenishment worksheet yet.");
+  });
+
+  it("keeps the sync sentence for a report without its own", () => {
+    expect(freshnessOf({ dataAsOf: null }, null, zone)).toBe(
+      "No Shopify data has been synced for this report yet.",
+    );
+  });
+
+  it("ignores the report's own sentence once there is a date", () => {
+    expect(
+      freshnessOf(
+        {
+          dataAsOf: new Date("2026-11-09T15:00:00Z"),
+          noDataNote: "There is no replenishment worksheet yet.",
+        },
+        null,
+        zone,
+      ),
+    ).toBe("Includes Shopify changes up to Nov 9, 2026, 10:00 AM EST.");
   });
 });

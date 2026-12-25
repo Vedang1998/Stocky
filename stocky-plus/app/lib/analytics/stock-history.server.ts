@@ -18,7 +18,8 @@ import {
   type HistoryDay,
   type TenantTransaction,
 } from "../stock-history/read.server";
-import { toDecimalOrNull, type Decimal } from "./money";
+import type { Decimal } from "./money";
+import { sharedAmount, sharedText } from "./shared-text";
 import type { LocalDate } from "./shop-calendar";
 
 export type StockSnapshotDay = {
@@ -125,35 +126,73 @@ export async function loadStockLevelsOn(
   const days = await loadHistoryDays(db, localDate, localDate);
   const dates = days.map((day) => day.localDate);
   const levels: HistoricalStockLevel[] = [];
+  const shared = sharedText();
+  const amount = sharedAmount();
   await forEachVariantPage(db, days, async (tx, variants) => {
     const page = await tx.$queryRaw<{
       variantGid: string;
       locationGid: string;
       availableQuantity: number | null;
       onHandQuantity: number | null;
-      unitCostAmount: Decimal | null;
+      unitCostAmount: string | null;
       unitCostCurrencyCode: string | null;
-      priceAmount: Decimal;
+      priceAmount: string;
       priceCurrencyCode: string;
     }>`
-      SELECT level.*
+      SELECT
+        level."variantGid",
+        level."locationGid",
+        level."availableQuantity",
+        level."onHandQuantity",
+        level."unitCostAmount"::text AS "unitCostAmount",
+        level."unitCostCurrencyCode",
+        level."priceAmount"::text AS "priceAmount",
+        level."priceCurrencyCode"
       FROM (${latestLevelsSql(db.authority.shopId, dates, variants)}) AS level
       WHERE level."listed"
     `;
     for (const row of page) {
       levels.push({
-        variantGid: row.variantGid,
-        locationGid: row.locationGid,
+        variantGid: shared(row.variantGid),
+        locationGid: shared(row.locationGid),
         available: row.availableQuantity,
         onHand: row.onHandQuantity,
-        unitCost: toDecimalOrNull(row.unitCostAmount),
-        unitCostCurrencyCode: row.unitCostCurrencyCode,
-        price: toDecimalOrNull(row.priceAmount) as Decimal,
-        priceCurrencyCode: row.priceCurrencyCode,
+        unitCost:
+          row.unitCostAmount === null ? null : amount(row.unitCostAmount),
+        unitCostCurrencyCode: shared(row.unitCostCurrencyCode),
+        price: amount(row.priceAmount),
+        priceCurrencyCode: shared(row.priceCurrencyCode),
       });
     }
   });
   return levels;
+}
+
+/**
+ * Units on hand per variant at the end of one day, over the locations it was
+ * listed at; none when the day was not captured. Added up in the database: a
+ * report by variant never needs the levels themselves. A location Shopify had
+ * not reported a quantity for is left out, and so is a variant with no
+ * reported quantity anywhere.
+ */
+export async function loadUnitsOnHandOn(
+  db: TenantDb,
+  localDate: LocalDate,
+): Promise<Map<string, number>> {
+  const days = await loadHistoryDays(db, localDate, localDate);
+  const dates = days.map((day) => day.localDate);
+  const units = new Map<string, number>();
+  await forEachVariantPage(db, days, async (tx, variants) => {
+    const page = await tx.$queryRaw<{ variantGid: string; onHand: number }>`
+      SELECT level."variantGid", sum(level."onHandQuantity")::float8 AS "onHand"
+      FROM (${latestLevelsSql(db.authority.shopId, dates, variants)}) AS level
+      WHERE level."listed"
+        AND level."onHandQuantity" IS NOT NULL
+      GROUP BY level."variantGid"
+    `;
+    for (const row of page) units.set(row.variantGid, row.onHand);
+  });
+  return units;
 }
 
 /**
