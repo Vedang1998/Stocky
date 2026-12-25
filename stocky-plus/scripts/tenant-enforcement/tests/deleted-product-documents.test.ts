@@ -258,6 +258,45 @@ describe("stock documents with a product that was deleted in Shopify", () => {
     return created.transferId;
   }
 
+  /** A count of Red and White at the source, 3 of each counted. */
+  async function countedCellar() {
+    await prisma.shopifyInventoryLevelFact.createMany({
+      data: [101, 102].map((n) =>
+        completeInventoryLevelData({
+          id: `level-${n}`,
+          shopId,
+          itemId: String(n),
+          locationId: "11",
+        }),
+      ),
+    });
+    const readQuantities = shopify.readAvailable;
+    const created = await createStocktake(
+      db,
+      null,
+      { shop: SHOP, locationId: SOURCE, name: "Cellar", actor: STAFF },
+      { readQuantities },
+    );
+    if (!created.ok) throw new Error(created.error);
+    const id = created.stocktakeId;
+    const lines = await prisma.stocktakeLineItem.findMany({
+      where: { stocktakeId: id },
+    });
+    for (const line of lines) {
+      expect(
+        await saveStocktakeCount(
+          db,
+          null,
+          { lineId: line.id, countedQty: 3 },
+          { readQuantities },
+        ),
+      ).toEqual({ ok: true });
+    }
+    const complete = () =>
+      completeStocktake(db, null, STAFF, id, { ...enabled(), readQuantities });
+    return { id, complete };
+  }
+
   describe.each([
     { confirmed: false, when: "still listed in ProPo" },
     { confirmed: true, when: "removed from ProPo" },
@@ -394,6 +433,31 @@ describe("stock documents with a product that was deleted in Shopify", () => {
       await cancelTransfer(db, null, STAFF, id, enabled());
 
       expect(stock()).toMatchObject({ redSource: 10 });
+    });
+
+    it("a half-applied count finishes for the product that is left (item 1, found while testing)", async () => {
+      const { id, complete } = await countedCellar();
+      shopify.next((request) => ({
+        kind: "rejected",
+        errors: [
+          {
+            code: "ITEM_NOT_STOCKED_AT_LOCATION",
+            message: "The item is not stocked at the location.",
+            changeIndex: request.changes.findIndex(
+              (change) => change.inventoryItemId === item(101),
+            ),
+          },
+        ],
+      }));
+      expect(await complete()).toMatchObject({ ok: false });
+      expect(stock()).toMatchObject({ redSource: 10, whiteSource: 3 });
+      await deleteInShopify(2, confirmed);
+
+      expect(await complete()).toMatchObject({ ok: true });
+      expect(stock()).toMatchObject({ redSource: 3 });
+      expect(
+        (await prisma.stocktake.findUniqueOrThrow({ where: { id } })).status,
+      ).toBe("COMPLETED");
     });
 
     describe("undoing a change (issue 489, item 2)", () => {
@@ -559,44 +623,9 @@ describe("stock documents with a product that was deleted in Shopify", () => {
   });
 
   describe("a count (issue 489, item 4)", () => {
-    async function countThenDelete() {
-      await prisma.shopifyInventoryLevelFact.createMany({
-        data: [101, 102].map((n) => ({
-          ...completeInventoryLevelData({
-            id: `level-${n}`,
-            shopId,
-            itemId: String(n),
-            locationId: "11",
-          }),
-        })),
-      });
-      const readQuantities = shopify.readAvailable;
-      const created = await createStocktake(
-        db,
-        null,
-        { shop: SHOP, locationId: SOURCE, name: "Cellar", actor: STAFF },
-        { readQuantities },
-      );
-      if (!created.ok) throw new Error(created.error);
-      const lines = await prisma.stocktakeLineItem.findMany({
-        where: { stocktakeId: created.stocktakeId },
-      });
-      for (const line of lines) {
-        expect(
-          await saveStocktakeCount(
-            db,
-            null,
-            { lineId: line.id, countedQty: 3 },
-            { readQuantities },
-          ),
-        ).toEqual({ ok: true });
-      }
-      await deleteInShopify(2);
-      return { id: created.stocktakeId, readQuantities };
-    }
-
     it("still names the deleted product in the export", async () => {
-      const { id } = await countThenDelete();
+      const { id } = await countedCellar();
+      await deleteInShopify(2);
       const white = (await listStocktakeLinesForExport(db, id)).find(
         (line) => line.shopifyVariantId === WHITE,
       );
@@ -607,11 +636,9 @@ describe("stock documents with a product that was deleted in Shopify", () => {
     });
 
     it("says which product is gone and what to do, instead of asking for a catalog sync", async () => {
-      const { id, readQuantities } = await countThenDelete();
-      const result = await completeStocktake(db, null, STAFF, id, {
-        ...enabled(),
-        readQuantities,
-      });
+      const { complete } = await countedCellar();
+      await deleteInShopify(2);
+      const result = await complete();
       if (result.ok) throw new Error("expected the count to stay open");
       expect(result.error).toContain("White wine");
       expect(result.error).not.toContain("gid://");
