@@ -57,7 +57,14 @@ export type UnfinishedScan = {
   sent: boolean;
 };
 
-type ScanStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
+/**
+ * Opens the storage. A browser that blocks site data refuses already when
+ * `window.sessionStorage` is named, so it is only named inside a `try`.
+ */
+type OpenScanStorage = () => Pick<
+  Storage,
+  "getItem" | "setItem" | "removeItem"
+>;
 
 /**
  * One list per page. The path holds the count or transfer id, which belongs to
@@ -72,11 +79,11 @@ export const leftOverKey = (pathname: string) =>
   `${scanStoreKey(pathname)}:left`;
 
 export function readUnfinished(
-  storage: ScanStorage,
+  openStorage: OpenScanStorage,
   key: string,
 ): UnfinishedScan[] {
   try {
-    const parsed: unknown = JSON.parse(storage.getItem(key) ?? "[]");
+    const parsed: unknown = JSON.parse(openStorage().getItem(key) ?? "[]");
     if (!Array.isArray(parsed)) return [];
     return parsed.filter(
       (entry): entry is UnfinishedScan =>
@@ -90,11 +97,12 @@ export function readUnfinished(
 }
 
 export function writeUnfinished(
-  storage: ScanStorage,
+  openStorage: OpenScanStorage,
   key: string,
   scans: UnfinishedScan[],
 ): void {
   try {
+    const storage = openStorage();
     if (scans.length === 0) storage.removeItem(key);
     else storage.setItem(key, JSON.stringify(scans));
   } catch {
