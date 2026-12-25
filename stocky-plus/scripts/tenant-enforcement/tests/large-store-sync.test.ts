@@ -218,7 +218,11 @@ class FakeShopify implements CatalogAdminReadClient {
             ? String(this.files[domain].lines)
             : this.writtenObjects,
           rootObjectCount: done ? String(this.files[domain].roots) : "0",
-          url: done ? `${FILE_HOST}/${domain}` : null,
+          // Shopify writes no file for an export that found nothing.
+          url:
+            done && this.files[domain].lines > 0
+              ? `${FILE_HOST}/${domain}`
+              : null,
           partialDataUrl: null,
           createdAt: AT,
           completedAt: done ? AT : null,
@@ -354,6 +358,31 @@ describe("catalog sync of a store of any size", () => {
       },
     });
   }
+
+  it("finishes for a store without products, and reads the first ones later", async () => {
+    const empty = connect({
+      products: 0,
+      variantsPerProduct: 0,
+      locations: 1,
+    });
+
+    const reasons = await attemptsUntilDone(empty);
+
+    expect(reasons.every((reason) => reason.startsWith("CONTINUE:"))).toBe(true);
+    expect(empty.exports).toBe(2);
+    expect(empty.reads).toEqual([]);
+    expect(await latestRun("catalog")).toMatchObject({
+      status: "SUCCEEDED",
+      examinedCount: 0,
+    });
+    expect((await latestRun("inventory_levels")).status).toBe("SUCCEEDED");
+
+    await prisma.syncRun.deleteMany({ where: { shopId: shopAId } });
+    await attemptsUntilDone(
+      connect({ products: 2, variantsPerProduct: 1, locations: 1 }),
+    );
+    expect(await healthyLevels()).toBe(2);
+  });
 
   it("finishes in as many attempts as it takes, applying every line once", async () => {
     const shopify = connect({
