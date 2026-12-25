@@ -213,6 +213,7 @@ function ReceiveForm({
 }) {
   const navigation = useNavigation();
   const [counts, setCounts] = useState<Record<string, string>>({});
+  const [rejected, setRejected] = useState<Record<string, string>>({});
   const [scanMessage, setScanMessage] = useState<{
     tone: "success" | "warning" | "critical";
     text: string;
@@ -278,7 +279,9 @@ function ReceiveForm({
           <s-button type="submit">Count 1</s-button>
           <s-button
             variant="tertiary"
-            onClick={() => setCounts((current) => fillExpected(current, lines))}
+            onClick={() =>
+              setCounts((current) => fillExpected(current, rejected, lines))
+            }
           >
             Fill in everything still expected
           </s-button>
@@ -357,6 +360,13 @@ function ReceiveForm({
                         min={0}
                         step={1}
                         error={fieldErrors[`rejected-${line.lineItemId}`]}
+                        onInput={(event) => {
+                          const { value } = event.currentTarget;
+                          setRejected((current) => ({
+                            ...current,
+                            [line.lineItemId]: value,
+                          }));
+                        }}
                       />
                       <s-text-field
                         label={`Why ${line.name} was rejected`}

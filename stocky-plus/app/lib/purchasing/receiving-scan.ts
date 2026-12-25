@@ -42,16 +42,19 @@ export function readCount(value: string | undefined): number {
 
 /**
  * The counts with everything still expected filled in, by line. A line that
- * already holds a typed or scanned count keeps it.
+ * already holds a typed or scanned count keeps it. Rejected units arrived too,
+ * so they are not filled in as received as well.
  */
 export function fillExpected(
   counts: Record<string, string>,
+  rejected: Record<string, string>,
   lines: readonly ScannableLine[],
 ): Record<string, string> {
   const filled = { ...counts };
   for (const line of lines) {
-    if (!filled[line.lineItemId] && line.openQty > 0) {
-      filled[line.lineItemId] = String(line.openQty);
+    const expected = line.openQty - readCount(rejected[line.lineItemId]);
+    if (!filled[line.lineItemId] && expected > 0) {
+      filled[line.lineItemId] = String(expected);
     }
   }
   return filled;
