@@ -265,7 +265,7 @@ describe("buildLowStockReport: tiles and notices", () => {
     });
     const byHeading = new Map(data.notices.map((n) => [n.heading, n]));
     expect(byHeading.get("Counted at one location")?.body).toContain(
-      "Downtown store",
+      "Downtown store only, but the sales of the whole store",
     );
     const partial = byHeading.get(
       "The worksheet covers only part of your products",

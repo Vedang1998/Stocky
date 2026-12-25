@@ -29,9 +29,13 @@ After a receipt, click **Print labels for these units (ZPL)** in the confirmatio
 
 On the purchase order, under its receipts, click **Reverse receipt**, give a **Reason for reversing**, and confirm. Reversing takes the received units back out of stock in Shopify. A receipt can be reversed once.
 
+## Freight or duty billed after the goods arrive
+
+Shipping, duties and other charges are part of a product's average cost only when they are on the order before you receive it, and they are fixed once anything has been received. If the bill comes later, click **Reverse receipt** on each receipt, add the amount under **Charges**, click **Save charges** and receive the same units again. Your stock in Shopify goes down when you reverse and back up when you receive. Do this before you click **Close order**, because receipts on a closed order cannot be reversed.
+
 ## Finishing an order
 
-- **Close order** when nothing more is coming.
+- **Close order** when nothing more is coming and no late bill is expected.
 - **Cancel order** stops its units counting as incoming stock. A cancelled order cannot be reopened; duplicate it to order again.
 
 ## At Shopify POS (Growth and Pro plans)
