@@ -96,6 +96,15 @@ async function assertProcessingEnabled(
   }
 }
 
+/** Asked before every batch is stored: the shop is still active and the job still ours. */
+async function assertMayGoOn(input: {
+  authority: TenantAuthority;
+  signal?: AbortSignal;
+}): Promise<void> {
+  input.signal?.throwIfAborted();
+  await assertProcessingEnabled(input.authority);
+}
+
 type DomainRunKey = {
   authority: TenantAuthority;
   domain: CatalogSyncDomain;
@@ -189,6 +198,7 @@ async function runLocations(input: {
   durableJobId: string;
   canonicalBatchSize: number;
   canonicalConcurrency: number;
+  signal?: AbortSignal;
 }): Promise<CatalogSyncStepResult> {
   const fence =
     input.run.fenceGeneration == null
@@ -216,7 +226,7 @@ async function runLocations(input: {
       batchSize: input.canonicalBatchSize,
       configuredWorstCaseConcurrentCanonicalTransactions:
         input.canonicalConcurrency,
-      assertProcessingEnabled: () => assertProcessingEnabled(input.authority),
+      assertProcessingEnabled: () => assertMayGoOn(input),
       project: false,
     });
     await nominateAbsenceCandidates({
@@ -237,6 +247,7 @@ async function runLocations(input: {
     });
     return { status: "SUCCEEDED" };
   } catch (error) {
+    input.signal?.throwIfAborted();
     await markSyncRunPartialFailure({
       shopId: input.authority.shopId,
       syncRunId: input.run.id,
@@ -323,7 +334,8 @@ async function runBulkDomain(input: {
   durableJobId: string;
   canonicalBatchSize: number;
   canonicalConcurrency: number;
-  deadline: number;
+  workMs: number;
+  signal?: AbortSignal;
 }): Promise<CatalogSyncStepResult> {
   const prisma = getControlPlanePrisma();
   const choice =
@@ -335,6 +347,9 @@ async function runBulkDomain(input: {
           unitCostAccess: "QUERY_ERROR_ISOLATED" as UnitCostAccess,
           unitCostSelected: false,
         };
+  // The job can go to another worker while Shopify answers. The run is then
+  // that worker's to write to, so every answer is followed by a look.
+  input.signal?.throwIfAborted();
   let run = input.run;
 
   if (!run.bulkOperationGid && !run.bulkSubmitIntentAt) {
@@ -355,6 +370,8 @@ async function runBulkDomain(input: {
       input.admin,
       choice.query,
     );
+    // Noted without a look: this export belongs to the fence stored above,
+    // also when another worker goes on with it.
     await attachBulkOperationGid({
       shopId: input.authority.shopId,
       syncRunId: run.id,
@@ -385,6 +402,7 @@ async function runBulkDomain(input: {
       bulkSubmitIntentAt: run.bulkSubmitIntentAt,
       bulkQueryFingerprint: run.bulkQueryFingerprint,
     });
+    input.signal?.throwIfAborted();
     if (recovered.status === "ADOPTED") {
       await attachBulkOperationGid({
         shopId: input.authority.shopId,
@@ -414,6 +432,7 @@ async function runBulkDomain(input: {
   }
 
   const polled = await readBulkOperationById(input.admin, run.bulkOperationGid);
+  input.signal?.throwIfAborted();
   if (!polled) {
     if (await mayWaitForExport(run)) {
       return {
@@ -475,6 +494,7 @@ async function runBulkDomain(input: {
     input.domain === "catalog"
       ? await readShopCurrencyCode(input.admin)
       : "USD";
+  input.signal?.throwIfAborted();
   if (!currencyCode) {
     await markSyncRunPartialFailure({
       shopId: input.authority.shopId,
@@ -489,6 +509,7 @@ async function runBulkDomain(input: {
     polled.snapshot.url,
     readResumePoint(run),
   );
+  input.signal?.throwIfAborted();
   if (!result.ok) {
     // Shopify signs a new address at the next look, so a busy or broken file
     // host is asked again. Only a refusal means this file cannot be had.
@@ -506,14 +527,19 @@ async function runBulkDomain(input: {
 
   const collections = new ProductCollectionAccumulator();
   let movedOn = false;
+  // The time is counted from the first new batch. An export without a saved
+  // place is read again from its first line, and a long way back to where the
+  // last attempt stopped must not use up the time for what comes after it.
+  let pauseAt = Infinity;
   const streamed = await streamJsonlBatches({
     domain: input.domain,
     source: result.source,
     resumeFrom: result.resumeFrom,
     expectedObjectCount: polled.snapshot.objectCount,
     expectedRootObjectCount: polled.snapshot.rootObjectCount,
-    shouldPause: () => movedOn && Date.now() >= input.deadline,
+    shouldPause: () => Date.now() >= pauseAt,
     onBatch: async (batch, resumePoint) => {
+      input.signal?.throwIfAborted();
       const completeSets =
         input.domain === "catalog" ? collections.accept(batch.lines) : [];
       if (batch.endLineOrdinal <= checkpoint) {
@@ -522,6 +548,7 @@ async function runBulkDomain(input: {
         }
         return;
       }
+      if (!movedOn) pauseAt = Date.now() + input.workMs;
       const effectiveBatch: ParsedJsonlBatch =
         checkpoint >= batch.startLineOrdinal
           ? {
@@ -545,7 +572,7 @@ async function runBulkDomain(input: {
         canonicalIdentitiesPerTransaction: input.canonicalBatchSize,
         configuredWorstCaseConcurrentCanonicalTransactions:
           input.canonicalConcurrency,
-        assertProcessingEnabled: () => assertProcessingEnabled(input.authority),
+        assertProcessingEnabled: () => assertMayGoOn(input),
       });
       for (const set of completeSets) {
         await replaceProductCollectionMemberships(input.authority, set);
@@ -563,6 +590,9 @@ async function runBulkDomain(input: {
     },
   });
 
+  // The run now belongs to the worker that took the job over: nothing about
+  // this read may be written to it.
+  input.signal?.throwIfAborted();
   if (streamed.status === "PAUSED") {
     return { status: "CONTINUE", backoffMs: 1, reason: "export_partly_read" };
   }
@@ -634,6 +664,7 @@ async function copyPendingFacts(input: {
   authority: TenantAuthority;
   deadline: number;
   through: "variants" | "levels";
+  signal?: AbortSignal;
 }): Promise<CatalogSyncStepResult | null> {
   const { finished } = await recoverPendingCompatibilityProjection(input);
   return finished
@@ -649,18 +680,22 @@ export async function runCatalogFactsSyncStep(input: {
   canonicalBatchSize: number;
   canonicalConcurrency: number;
   workMs?: number;
+  signal?: AbortSignal;
 }): Promise<CatalogSyncStepResult> {
   await assertProcessingEnabled(input.authority);
   if (await webhooksGoFirst(input)) return WEBHOOKS_FIRST;
-  const deadline = Date.now() + (input.workMs ?? SYNC_ATTEMPT_WORK_MS);
+  const workMs = input.workMs ?? SYNC_ATTEMPT_WORK_MS;
+  const deadline = Date.now() + workMs;
 
   for (const domain of DOMAIN_ORDER) {
+    input.signal?.throwIfAborted();
     const latest = await latestDomainRun({ ...input, domain });
     if (latest?.status === "SUCCEEDED") continue;
     if (domain === "inventory_levels" && !isUnfinished(latest)) {
       // Products show up while the much longer stock export is still running.
       const unfinished = await copyPendingFacts({
         authority: input.authority,
+        signal: input.signal,
         deadline,
         through: "variants",
       });
@@ -672,7 +707,7 @@ export async function runCatalogFactsSyncStep(input: {
     const result =
       domain === "locations"
         ? await runLocations({ ...input, run })
-        : await runBulkDomain({ ...input, run, domain, deadline });
+        : await runBulkDomain({ ...input, run, domain, workMs });
     if (result.status === "PARTIAL_FAILURE") {
       await reconcileCatalogDiagnostics(input.authority, domain);
     }
@@ -681,6 +716,7 @@ export async function runCatalogFactsSyncStep(input: {
 
   const unfinished = await copyPendingFacts({
     authority: input.authority,
+    signal: input.signal,
     deadline,
     through: "levels",
   });
@@ -741,10 +777,12 @@ export async function runInventoryStateReconcileStep(input: {
   canonicalBatchSize: number;
   canonicalConcurrency: number;
   workMs?: number;
+  signal?: AbortSignal;
 }): Promise<CatalogSyncStepResult> {
   await assertProcessingEnabled(input.authority);
   if (await webhooksGoFirst(input)) return WEBHOOKS_FIRST;
-  const deadline = Date.now() + (input.workMs ?? SYNC_ATTEMPT_WORK_MS);
+  const workMs = input.workMs ?? SYNC_ATTEMPT_WORK_MS;
+  const deadline = Date.now() + workMs;
   const domain = "inventory_levels" as const;
   const latest = await latestDomainRun({ ...input, domain });
   if (latest?.status !== "SUCCEEDED") {
@@ -752,12 +790,13 @@ export async function runInventoryStateReconcileStep(input: {
       ...input,
       run: await domainRun({ ...input, domain }, latest),
       domain,
-      deadline,
+      workMs,
     });
     if (result.status !== "SUCCEEDED") return result;
   }
   const unfinished = await copyPendingFacts({
     authority: input.authority,
+    signal: input.signal,
     deadline,
     through: "levels",
   });

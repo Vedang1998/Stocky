@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   classifyProjectionFailure,
   CompatibilityProjectionError,
+  isRowRefusedByDatabase,
 } from "./errors";
 
 describe("classifyProjectionFailure", () => {
@@ -82,5 +83,39 @@ describe("classifyProjectionFailure", () => {
       message: "string-throw",
       retryable: false,
     });
+  });
+});
+
+describe("isRowRefusedByDatabase", () => {
+  const refusal = (sqlState: string, message = "refused") =>
+    new Prisma.PrismaClientKnownRequestError(message, {
+      code: "P2010",
+      clientVersion: "test",
+      meta: { code: sqlState, message },
+    });
+
+  it.each([
+    ["22003", "numeric field overflow"],
+    ["23505", "duplicate key value"],
+    ["42501", "new row violates row-level security policy"],
+  ])("blames the row for %s", (sqlState, message) => {
+    expect(isRowRefusedByDatabase(refusal(sqlState, message))).toBe(true);
+  });
+
+  it.each([
+    ["a missing right on the table", refusal("42501", "permission denied")],
+    ["a missing table", refusal("42P01")],
+    ["a write conflict", refusal("40P01")],
+    ["a full disk", refusal("53100")],
+    [
+      "a lost connection",
+      new Prisma.PrismaClientKnownRequestError("closed", {
+        code: "P1017",
+        clientVersion: "test",
+      }),
+    ],
+    ["a defect in the code", new TypeError("boom")],
+  ])("does not set rows aside for %s", (_name, error) => {
+    expect(isRowRefusedByDatabase(error)).toBe(false);
   });
 });

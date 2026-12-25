@@ -5,12 +5,14 @@
  */
 import {
   afterAll,
+  afterEach,
   beforeAll,
   beforeEach,
   describe,
   expect,
   it,
   vi,
+  type Mock,
 } from "vitest";
 import type { Job } from "bullmq";
 import { PrismaClient, type DurableJob } from "@prisma/client";
@@ -21,9 +23,21 @@ import {
   getCronQueue,
   resetQueueClientsForTests,
 } from "../../jobs/queue.server";
-import { runCatalogFactsSyncStep } from "../../jobs/workers/catalog-facts/catalog-sync";
+import {
+  runCatalogFactsSyncStep,
+  runInventoryStateReconcileStep,
+} from "../../jobs/workers/catalog-facts/catalog-sync";
+import {
+  runOrderFactsHistoryJob,
+  runOrderFactsReconcileJob,
+  runOrderFactsSyncJob,
+} from "../../jobs/workers/order-facts/sync-jobs";
+import { AttemptLeaseLostError } from "../../jobs/workers/attempt-lease";
 import { processCronJob } from "../../jobs/workers/webhook-processor";
-import { resetTenantJobEnvelopeSecretCache } from "../../tenant/job-envelope.server";
+import {
+  JOB_SOURCE_BY_NAME,
+  resetTenantJobEnvelopeSecretCache,
+} from "../../tenant/job-envelope.server";
 import { issueSyncDispatchAuthority } from "../../tenant/sync-dispatch-authority.server";
 import { resetControlPlanePrismaForTests } from "../control-plane-db.server";
 import { dispatchPendingJobs, formatQueueJobId } from "../dispatcher.server";
@@ -36,6 +50,7 @@ import {
   completeAttemptDeadLetter,
   completeAttemptFail,
   completeAttemptRetry,
+  DEFAULT_HEARTBEAT_RENEW_MS,
   recoverExpiredRunningAttempts,
   renewAttemptHeartbeat,
 } from "../lifecycle.server";
@@ -56,7 +71,24 @@ vi.mock("../../jobs/workers/catalog-facts/catalog-sync", async (original) => ({
     typeof import("../../jobs/workers/catalog-facts/catalog-sync")
   >()),
   runCatalogFactsSyncStep: vi.fn(),
+  runInventoryStateReconcileStep: vi.fn(),
 }));
+
+vi.mock("../../jobs/workers/order-facts/sync-jobs", () => ({
+  runOrderFactsSyncJob: vi.fn(),
+  runOrderFactsReconcileJob: vi.fn(),
+  runOrderFactsHistoryJob: vi.fn(),
+}));
+
+/** The jobs whose worker can lose them in the middle of a step. */
+const LONG_STEPS = {
+  "catalog-sync": runCatalogFactsSyncStep,
+  "inventory-state-reconcile": runInventoryStateReconcileStep,
+  "order-facts-sync": runOrderFactsSyncJob,
+  "order-facts-reconcile": runOrderFactsReconcileJob,
+  "order-facts-history": runOrderFactsHistoryJob,
+};
+type LongJobType = keyof typeof LONG_STEPS;
 
 describe("jobs that take many attempts (#352)", () => {
   let prisma: PrismaClient;
@@ -98,13 +130,15 @@ describe("jobs that take many attempts (#352)", () => {
     maxAttempts?: number;
     correlationId?: string;
     ofShop?: string;
+    jobType?: LongJobType;
   }): Promise<DurableJob> {
     const correlationId = input?.correlationId ?? "sync";
     const ofShop = input?.ofShop ?? shopId;
+    const jobType = input?.jobType ?? "catalog-sync";
     return createDurableJob({
       shopId: ofShop,
-      jobType: "catalog-sync",
-      source: "catalog_sync",
+      jobType,
+      source: JOB_SOURCE_BY_NAME[jobType]!,
       queueName: "stocky-cron",
       payloadSchemaVersion: "catalog-facts-v1",
       sanitizedPayload: { shopId: ofShop },
@@ -299,6 +333,37 @@ describe("jobs that take many attempts (#352)", () => {
     expect((await current(job)).state).toBe("RETRY_WAIT");
   });
 
+  it("leaves a job alone whose lease was renewed while recovery came to it", async () => {
+    const job = await syncJob();
+    const owner = await claim(job, 1);
+    const now = new Date(Date.now() + 1_000);
+
+    let recovery: ReturnType<typeof recoverExpiredRunningAttempts>;
+    await prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`
+        SELECT id FROM "DurableJob" WHERE id = ${job.id} FOR UPDATE`;
+      recovery = recoverExpiredRunningAttempts({ now });
+      // It has read its list and waits for the job.
+      await vi.waitFor(
+        async () => {
+          const [{ waiting }] = await prisma.$queryRaw<[{ waiting: number }]>`
+            SELECT count(*)::int AS waiting FROM pg_stat_activity
+            WHERE datname = current_database() AND wait_event_type = 'Lock'
+              AND query LIKE '%"DurableJob"%'`;
+          expect(waiting).toBe(1);
+        },
+        { timeout: 5_000 },
+      );
+      await tx.jobAttempt.update({
+        where: { id: owner.attemptId },
+        data: { leaseExpiresAt: new Date(now.getTime() + 60_000) },
+      });
+    });
+
+    expect(await recovery!).toMatchObject({ recovered: 0 });
+    expect((await current(job)).state).toBe("RUNNING");
+  });
+
   it("waits five minutes at most to recover a job that has had thousands of attempts", async () => {
     const job = await syncJob({ maxAttempts: 5_000 });
     await prisma.durableJob.update({
@@ -393,7 +458,7 @@ describe("jobs that take many attempts (#352)", () => {
           source: "verified_scheduler",
           correlationId: job.correlationId,
         }),
-        source: "catalog_sync",
+        source: JOB_SOURCE_BY_NAME[job.jobType]!,
         durableJobId: job.id,
         dispatchId: dispatch.id,
         dispatchSequence: sequence,
@@ -402,7 +467,7 @@ describe("jobs that take many attempts (#352)", () => {
       });
       await processCronJob({
         id: dispatch.queueJobId,
-        name: "catalog-sync",
+        name: job.jobType,
         data: {
           tenant,
           durableJobId: job.id,
@@ -510,6 +575,71 @@ describe("jobs that take many attempts (#352)", () => {
       expect(step).toHaveBeenLastCalledWith(
         expect.objectContaining({ correlationId: job.correlationId }),
       );
+    });
+
+    describe("while a long step runs", () => {
+      beforeEach(() => {
+        vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+      });
+
+      afterEach(() => {
+        vi.useRealTimers();
+      });
+
+      const openAttempt = () =>
+        prisma.jobAttempt.findFirstOrThrow({ where: { finishedAt: null } });
+
+      it("keeps the job's lease", async () => {
+        const job = await syncJob();
+        vi.mocked(runCatalogFactsSyncStep).mockImplementation(async () => {
+          const { id } = await openAttempt();
+          const old = new Date(Date.now() + 1_000);
+          await prisma.jobAttempt.update({
+            where: { id },
+            data: { leaseExpiresAt: old },
+          });
+          await vi.advanceTimersByTimeAsync(DEFAULT_HEARTBEAT_RENEW_MS);
+          await vi.waitFor(async () =>
+            expect(
+              (await openAttempt()).leaseExpiresAt!.getTime(),
+            ).toBeGreaterThan(old.getTime()),
+          );
+          return { status: "SUCCEEDED" };
+        });
+
+        expect(await deliver(job)).toMatchObject({ state: "SUCCEEDED" });
+      });
+
+      it.each(
+        Object.keys(LONG_STEPS) as LongJobType[],
+      )("stops %s once the job was given to another worker", async (jobType) => {
+        const job = await syncJob({ jobType });
+        const step = LONG_STEPS[jobType] as unknown as Mock<
+          (input: { signal?: AbortSignal }) => Promise<never>
+        >;
+        let stoppedBy: unknown;
+        step.mockImplementation(async ({ signal }) => {
+          await recoverExpiredRunningAttempts({
+            now: new Date(Date.now() + 120_000),
+          });
+          await vi.advanceTimersByTimeAsync(DEFAULT_HEARTBEAT_RENEW_MS);
+          await vi.waitFor(() => expect(signal?.aborted).toBe(true));
+          stoppedBy = signal!.reason;
+          throw stoppedBy;
+        });
+
+        await expect(deliver(job)).rejects.toMatchObject({
+          code: "attempt_conflict",
+        });
+
+        expect(stoppedBy).toBeInstanceOf(AttemptLeaseLostError);
+        // Recovery's record of the lost attempt stands: it cost one try.
+        const after = await current(job);
+        expect(after.state).toBe("RETRY_WAIT");
+        expect(await prisma.jobAttempt.findMany()).toMatchObject([
+          { outcome: "LEASE_EXPIRED" },
+        ]);
+      });
     });
 
     it("finishes a small store's sync while a large store's goes on (#362)", async () => {
