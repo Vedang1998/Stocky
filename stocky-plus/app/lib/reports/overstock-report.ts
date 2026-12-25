@@ -72,12 +72,10 @@ export function buildOverstockReport(
     diffLocalDays(paceStart, history.endLocalDate) + 1,
   );
   const sold = new Map(
-    aggregateVariantWindow(
-      history.events.filter((event) => event.localDate >= paceStart),
-    ).map((w) => [
-      w.variantGid,
-      Math.max(0, w.netUnits),
-    ]),
+    aggregateVariantWindow(history.events, {
+      startLocalDate: paceStart,
+      endLocalDate: history.endLocalDate,
+    }).map((w) => [w.variantGid, Math.max(0, w.netUnits)]),
   );
 
   const rows: OverstockRow[] = [];
