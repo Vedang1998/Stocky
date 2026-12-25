@@ -12,7 +12,7 @@ const page = (start: object = {}) => `
 import { createRoot } from "react-dom/client";
 import { createMemoryRouter } from "react-router";
 import { RouterProvider } from "react-router/dom";
-import StockyImport, { clientLoader } from "../../routes/app.stocky-import";
+import StockyImport, { clientAction, clientLoader, shouldRevalidate } from "../../routes/app.stocky-import";
 
 const counts = {
   suppliers: { created: 1, reused: 0, archived: 0, fromVendors: 0 },
@@ -36,21 +36,32 @@ const askedAgain = async (times = 1) => {
 // The page asks every ten seconds; here it does not wait that long.
 const everySoOften = window.setInterval.bind(window);
 window.setInterval = (run, ms) => everySoOften(run, ms === 10_000 ? 100 : ms);
-const router = createMemoryRouter([{
-  path: "/",
+// Without a connection every request fails, also those of the app around the page.
+let online = true;
+let failed = 0;
+const reach = (reached) => {
+  if (!reached) throw new TypeError("Failed to fetch");
+};
+const page = {
+  index: true,
   Component: StockyImport,
+  shouldRevalidate,
   loader: () => clientLoader({ serverLoader: async () => {
     asked++;
-    if (state === "unreachable") throw new TypeError("Failed to fetch");
+    reach(online && state !== "unreachable");
     return { planActive: true, planEnded: false, overLimit: null, run: null, last: null, timeZone: "UTC", ...state };
   } }),
-  action: async ({ request }) => {
+  action: ({ request }) => clientAction({ serverAction: async () => {
+    if (!online) failed++;
+    reach(online);
     const form = await request.formData();
     const file = form.get("export");
     sent.push({ intents: form.getAll("intent"), file: file.name, text: await file.text() });
     return { ok: true, intent: form.get("intent"), counts, problems: [], problemCount: 0, problemList: null, waitMs: 0, ...answer, ...answers.shift() };
-  },
-}]);
+  } }),
+};
+const app = { path: "/", loader: () => (reach(online && state !== "unreachable"), null), children: [page] };
+const router = createMemoryRouter([app]);
 createRoot(document.getElementById("root")).render(<RouterProvider router={router} />);
 
 const until = async (ready) => {
@@ -221,7 +232,7 @@ const STOPS = PARTS + `
 }`;
 
 const FOLLOWS = PARTS + `
-  answers.push({ running: "first" }, part(1_000, 500, 0));
+  answers.push({ running: "first" }, { running: "second" });
   // ProPo cannot be reached right after it took the file.
   state = "unreachable";
   press("Import");
@@ -243,6 +254,10 @@ const FOLLOWS = PARTS + `
   state = { run: { id: "first", outcome: outcome(part(0, 1_000, 500)) } };
   await until(progress);
   const afterFirst = { progress: progress(), next: text().includes("The next ones follow in") };
+  state = { run: { id: "second", outcome: null } };
+  await until(() => sent.length === 2);
+  await askedAgain(2);
+  state = { run: { id: "second", outcome: outcome(part(1_000, 500, 0)) } };
   await until(() => banner() === "Import finished");
   return {
     atFirst, running, unreachable, afterFirst, sent,
@@ -278,6 +293,33 @@ const OPENED_LATER = PARTS + `
     sent: sent.length,
   };
 }`;
+
+const OFFLINE = PARTS + `
+  answers.push(part(0, 1_000, 500), part(1_000, 500, 0));
+  press("Import");
+  await until(progress);
+  online = false;
+  const shown = [];
+  for (const failure of [1, 2]) {
+    await until(() => failed === failure && text().includes("follow in 15 seconds"));
+    shown.push(banner() + ": " + progress());
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    online = failure === 2;
+    skipped += 15_000;
+  }
+  await until(() => banner() === "Import finished");
+  return { shown, sent, added: text().includes("1,500 purchase orders added") };
+}`;
+
+it("stays on the page while there is no connection, and goes on by itself when it is back", async () => {
+  const file = { file: "stocky.zip", text: "made-up export" };
+  const running = "The import is running: 1,000 of 1,500 purchase orders are in ProPo";
+  expect(await runInBrowser(page() + OFFLINE, __dirname)).toEqual({
+    shown: [running, running],
+    sent: ["import", "continue"].map((intent) => ({ intents: [intent], ...file })),
+    added: true,
+  });
+}, 90_000);
 
 it("follows a part that outlasts its request, through a lost connection, and sends the next one", async () => {
   const file = { file: "stocky.zip", text: "made-up export" };

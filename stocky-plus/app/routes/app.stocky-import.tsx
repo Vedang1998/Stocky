@@ -10,7 +10,6 @@ import {
   isRouteErrorResponse,
   useFetcher,
   useLoaderData,
-  useRevalidator,
   useRouteError,
 } from "react-router";
 import { boundary } from "@shopify/shopify-app-react-router/server";
@@ -202,6 +201,12 @@ export const clientLoader = async ({ serverLoader }: ClientLoaderFunctionArgs) =
     return { ...shown, stale: true };
   }
 };
+
+/**
+ * The page is asked for again after a file was sent; the app around it, which
+ * has no answer of its own for a lost connection, is not.
+ */
+export const shouldRevalidate = () => true;
 
 /** A connection that drops for a moment does not end an import of many parts. */
 export const clientAction = async ({
@@ -607,7 +612,11 @@ function missingOrders({ left, next }: { left: number; next: string | null }): s
 const ASK_EVERY_MS = 10_000;
 
 export default function StockyImport() {
-  const data = useLoaderData<typeof loader>();
+  const loaded = useLoaderData<typeof loader>();
+  // Asks for this page's data alone. Once it has, both are read again after
+  // every file sent, so its answer is never the older one.
+  const asking = useFetcher<typeof loader>();
+  const data = asking.data ?? loaded;
   const { planActive, planEnded, overLimit, run: latest, last, timeZone } = data;
   useEffect(() => {
     shown = data;
@@ -639,12 +648,12 @@ export default function StockyImport() {
     setRun({ ...(own ? run : FROM_ANOTHER_PAGE), phase: "following", id: latest.id });
   }
   const following = run?.phase === "following";
-  const { revalidate } = useRevalidator();
+  const { load } = asking;
   useEffect(() => {
     if (!following) return;
-    const timer = setInterval(() => void revalidate(), ASK_EVERY_MS);
+    const timer = setInterval(() => void load("."), ASK_EVERY_MS);
     return () => clearInterval(timer);
-  }, [following, revalidate]);
+  }, [following, load]);
   const result = run?.last;
   // A running import is not sent again at once after a refusal without a wait.
   const pause = run?.total && result && !result.ok ? RETRY_AFTER_MS : 0;
@@ -665,8 +674,16 @@ export default function StockyImport() {
     data.set("intent", next.intent);
     data.set("export", next.file!);
     setRun({ ...next, phase: "sending" });
-    // At once, so the buttons are off before the second half of a double click.
-    void fetcher.submit(data, { method: "post", encType: "multipart/form-data", flushSync });
+    void fetcher.submit(data, {
+      method: "post",
+      encType: "multipart/form-data",
+      // At once, so the buttons are off before the second half of a double click.
+      flushSync,
+      // Only this page's data, by its own shouldRevalidate: a reload of the app
+      // around it that finds no connection would replace the page, and its
+      // file, with an error.
+      defaultShouldRevalidate: false,
+    });
   };
   const due = run?.phase === "waiting" && fetcher.state === "idle" && waitLeft === 0;
   useEffect(() => {
