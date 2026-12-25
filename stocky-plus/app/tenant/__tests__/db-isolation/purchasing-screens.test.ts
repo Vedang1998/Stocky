@@ -1869,6 +1869,25 @@ describe("purchase-order pages", () => {
         "A-2,Acme Supply,Warehouse,W-RED,,3,1.10,,",
       ].join("\n");
 
+      it("keeps a shop with no plan on the list, says why and links to Billing", async () => {
+        await createSupplier(dbA, BUYER, supplierProfile("Acme Supply"));
+        const route = await import("../../../routes/app.purchase-orders");
+
+        await withoutPlan(prisma, SHOP_A_DOMAIN, async () => {
+          const refused = await importFile(FILE);
+          const page = await renderRoute(
+            route.default,
+            await route.loader(loaderArgs("/app/purchase-orders")),
+            refused,
+          );
+
+          expect(refused).toMatchObject({ ok: false, needsPlan: true });
+          expect(page).toContain('heading="Purchase orders not imported"');
+          expect(page).toContain('<s-link href="/app/billing">Open Billing</s-link>');
+        });
+        expect(await prisma.purchaseOrder.count()).toBe(0);
+      });
+
       it("creates one draft per PO number, and none twice from the same file", async () => {
         await createSupplier(dbA, BUYER, supplierProfile("Acme Supply"));
 
@@ -2540,29 +2559,6 @@ describe("purchase-order pages", () => {
             await receiveRoute.loader(loaderArgs(receivePath, params)),
           ),
         ];
-        const writes = [
-          () =>
-            newRoute.action(
-              actionArgs(
-                newPath,
-                {},
-                {
-                  supplierId,
-                  locationGid: WAREHOUSE,
-                  creationKey: "screens-no-plan",
-                },
-              ),
-            ),
-          // Extra units are new work (R237-1).
-          () =>
-            receiveRoute.action(
-              actionArgs(receivePath, params, {
-                idempotencyKey: "screens-no-plan-extra",
-                [`accepted-${po.blueLineId}`]: "5000",
-                allowOverReceipt: "on",
-              }),
-            ),
-        ];
 
         for (const page of pages) expect(page).toContain(PLAN_REQUIRED_HEADING);
         expect(pages[1]).toContain(`Purchase order ${poNumber}`);
@@ -2578,10 +2574,38 @@ describe("purchase-order pages", () => {
         expect(pages[2]).toContain(
           "Receiving more units than the order still expects needs an active plan.",
         );
-        for (const write of writes) {
-          await expect(write()).rejects.toMatchObject({ status: 403 });
-        }
-        // The order's own page stays open and says why.
+        // Extra units are new work (R237-1).
+        await expect(
+          receiveRoute.action(
+            actionArgs(receivePath, params, {
+              idempotencyKey: "screens-no-plan-extra",
+              [`accepted-${po.blueLineId}`]: "5000",
+              allowOverReceipt: "on",
+            }),
+          ),
+        ).rejects.toMatchObject({ status: 403 });
+        // The new order page and the order's own page stay open and say why.
+        const notCreated = await newRoute.action(
+          actionArgs(
+            newPath,
+            {},
+            {
+              supplierId,
+              locationGid: WAREHOUSE,
+              creationKey: "screens-no-plan",
+            },
+          ),
+        );
+        expect(notCreated).toMatchObject({ ok: false, needsPlan: true });
+        const newAfter = await renderRoute(
+          newRoute.default,
+          await newRoute.loader(loaderArgs(newPath)),
+          notCreated,
+        );
+        expect(newAfter).toContain('heading="Purchase order not created"');
+        expect(newAfter).toContain(
+          '<s-link href="/app/billing">Open Billing</s-link>',
+        );
         const refused = await detailRoute.action(
           actionArgs(detailPath, params, {
             intent: "saveDetails",
@@ -2633,9 +2657,15 @@ describe("purchase-order pages", () => {
           expect(await readCostSyncState(dbA)).toEqual({ available: true, enabled: false });
 
           for (const intent of ["sync-on", "send-now"]) {
-            await expect(route.action(actionArgs(path, {}, { intent }))).rejects.toMatchObject({
-              status: 403,
-            });
+            const refused = await route.action(actionArgs(path, {}, { intent }));
+            expect(refused).toMatchObject({ ok: false, intent, needsPlan: true });
+            const page = await renderRoute(
+              route.default,
+              { kind: "list", sync: await readCostSyncState(dbA), backlog: null, page: 1, pages: 1, total: 0, rows: [] },
+              refused,
+            );
+            expect(page).toContain('heading="Costs not sent to Shopify"');
+            expect(page).toContain('<s-link href="/app/billing">Open Billing</s-link>');
           }
           expect(await readCostSyncState(dbA)).toEqual({ available: true, enabled: false });
         });
