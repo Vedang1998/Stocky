@@ -15,6 +15,7 @@ const {
   loadLowStockPreview,
   loadOverdueOrdersPreview,
   loadSmallWins,
+  readOrderHistoryStatus,
   readShopReportingProfile,
 } = vi.hoisted(() => ({
     db: {
@@ -40,6 +41,7 @@ const {
     loadLowStockPreview: vi.fn(),
     loadOverdueOrdersPreview: vi.fn(),
     loadSmallWins: vi.fn(),
+    readOrderHistoryStatus: vi.fn(async () => "ready"),
     readShopReportingProfile: vi.fn(),
   }));
 
@@ -90,6 +92,7 @@ vi.mock("../services/setup-guide.server", () => ({
 }));
 vi.mock("../sync/sync-status.server", () => ({
   readCatalogSyncStatus: vi.fn(async () => []),
+  readOrderHistoryStatus,
 }));
 vi.mock("../lib/order-facts/sync/history-state", () => ({
   readOrderHistoryState: vi.fn(async () => ({ state: null })),
@@ -494,6 +497,7 @@ describe("Home page plan gate (SEC-18)", () => {
       healthyCount: 30,
       notSellingCount: 5,
       overstockedCount: 4,
+      salesImport: null,
       limits: ["Main street only", "vendor Acme"],
       lines: [
         {
@@ -524,6 +528,42 @@ describe("Home page plan gate (SEC-18)", () => {
     expect(data.lowStock).toMatchObject({ hasWorksheet: false, lines: [] });
     expect(data.lowStock.generatedAt).toBeNull();
   });
+
+  it("warns that low stock is incomplete while a new store's orders are still being imported", async () => {
+    db.shopSettings.findUnique.mockResolvedValue({ subscriptionActive: true });
+    const { default: Dashboard } = await import("../routes/app._index");
+    const heading = "Your order history is still being imported";
+    const home = async (orderHistory: string, worksheet: object | null) => {
+      readOrderHistoryStatus.mockResolvedValueOnce(orderHistory);
+      loadLowStockPreview.mockResolvedValue({
+        worksheet: worksheet && {
+          generatedAt: new Date("2026-12-04T10:00:00Z"),
+          allLocations: true,
+          locationName: null,
+          selection: { vendor: null, productType: null, supplierId: null },
+          ...worksheet,
+        },
+        outOfStockCount: 0,
+        lowCount: 0,
+        healthyCount: 0,
+        notSellingCount: 0,
+        overstockedCount: 0,
+        lines: [],
+      });
+      page.loaderData = await load();
+      return renderToStaticMarkup(createElement(Dashboard));
+    };
+
+    expect(await home("importing", { orderHistory: "importing" })).toContain(heading);
+    expect(await home("importing", null)).toContain(heading);
+    expect(await home("ready", { orderHistory: "importing" })).toContain(
+      "The forecast was run before your order history was in",
+    );
+    const complete = await home("ready", { orderHistory: "ready" });
+    expect(complete).not.toContain(heading);
+    expect(complete).not.toContain("before your order history was in");
+  });
+
   it("asks for overdue orders on the shop's own calendar day, five at most", async () => {
     db.shopSettings.findUnique.mockResolvedValue({ subscriptionActive: true });
     // 02:00 UTC on the 11th is still the evening of the 10th in New York.

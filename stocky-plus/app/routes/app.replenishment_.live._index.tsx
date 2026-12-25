@@ -9,6 +9,7 @@ import {
 } from "../billing/entitlements.server";
 import { PlanRequiredBanner } from "../components/PlanRequiredBanner";
 import { ChoiceFields, ForecastPicker, LIVE_PATH } from "../components/replenishment/LiveForecast";
+import { BeforeForecastNotice } from "../components/replenishment/SalesImportNotice";
 import { getReplenishmentDefaults } from "../lib/replenishment/settings.server";
 import { SHOP_SCOPE } from "../lib/replenishment/scope";
 import { describeMethod } from "../lib/replenishment/worksheet/describe";
@@ -22,6 +23,7 @@ import { runLiveForecast } from "../lib/replenishment/worksheet/live.server";
 import { loadSetupOptions } from "../lib/replenishment/worksheet/options.server";
 import { purchasingSources } from "../lib/replenishment/worksheet/purchasing.server";
 import { listWorksheets } from "../lib/replenishment/worksheet/store.server";
+import { readOrderHistoryStatus } from "../sync/sync-status.server";
 import { readShopReportingProfile } from "../tenant/bootstrap.server";
 import { requireAdminTenant } from "../tenant/require-admin-tenant.server";
 
@@ -44,12 +46,13 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   if (newest) throw redirect(`${LIVE_PATH}/${newest.id}${url.search}`);
 
   const choice = requested ?? { scopeKey: SHOP_SCOPE, supplierId: null, vendor: null };
-  const [defaults, options, suppliers, profile, access] = await Promise.all([
+  const [defaults, options, suppliers, profile, access, orderHistory] = await Promise.all([
     getReplenishmentDefaults(db),
     loadSetupOptions(db),
     purchasingSources.listSuppliers(db),
     readShopReportingProfile(tenant),
     pagePlanLock(db, entitlements),
+    readOrderHistoryStatus(tenant),
   ]);
   const settings = forecastSettings(null, defaults, choice);
   return {
@@ -59,6 +62,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     locations: options.locations,
     vendors: options.vendors,
     suppliers: suppliers.map((supplier) => ({ id: supplier.id, name: supplier.name })),
+    orderHistory,
     storeDetailsMissing: !profile.ianaTimezone || !profile.currencyCode,
     hasForecasts: worksheets.length > 0,
   };
@@ -96,6 +100,7 @@ export default function LiveReplenishmentStart() {
           <s-paragraph>{STORE_DETAILS_MISSING}</s-paragraph>
         </s-banner>
       )}
+      <BeforeForecastNotice orderHistory={data.orderHistory} />
       {result && !result.ok && (
         <s-banner tone="critical" heading="No forecast was made">
           <s-paragraph>{result.message}</s-paragraph>

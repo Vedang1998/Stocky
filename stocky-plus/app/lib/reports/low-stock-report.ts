@@ -8,6 +8,12 @@
  */
 import { Decimal, ZERO } from "../analytics/money";
 import type { LowStock, LowStockLine } from "../analytics/low-stock.server";
+import type { OrderHistoryStatus } from "../../sync/sync-status.server";
+import {
+  beforeForecastText,
+  forecastImportText,
+  salesImportOf,
+} from "../replenishment/sales-import";
 import { countOf, formatCell, formatShopInstant } from "./present";
 import type {
   CellValue,
@@ -57,6 +63,8 @@ export type LowStockRow = {
 
 export type LowStockInput = {
   lowStock: LowStock;
+  /** Whether the shop's orders are all in today. */
+  orderHistory: OrderHistoryStatus;
   view: string;
   timeZone: string;
   currencyCode: string;
@@ -339,9 +347,13 @@ function facetsFor(view: LowStockView): ReportFacet<LowStockRow>[] {
 }
 
 function noticesFor(input: LowStockInput): ReportNotice[] {
+  const { orderHistory } = input;
   const { worksheet } = input.lowStock;
   if (!worksheet) {
     return [
+      ...(orderHistory === "ready"
+        ? []
+        : [{ tone: "warning" as const, ...beforeForecastText(orderHistory) }]),
       {
         tone: "info",
         heading: "No replenishment worksheet yet",
@@ -349,7 +361,11 @@ function noticesFor(input: LowStockInput): ReportNotice[] {
       },
     ];
   }
+  const salesImport = salesImportOf(worksheet.orderHistory, orderHistory);
   const notices: ReportNotice[] = [
+    ...(salesImport
+      ? [{ tone: "warning" as const, ...forecastImportText(salesImport) }]
+      : []),
     {
       tone: "info",
       heading: `From the worksheet generated ${formatShopInstant(worksheet.generatedAt, input.timeZone)}`,

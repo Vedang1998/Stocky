@@ -5,6 +5,7 @@ import { SHOP_SCOPE } from "../../lib/replenishment/scope";
 import { LOCATION_SALES_HELP } from "../../lib/replenishment/types";
 import { useChangesLocked } from "./changes-locked";
 import { DeliveryLocation, OrderResult } from "./OrderPanel";
+import { LowQuantitiesWarning } from "./SalesImportNotice";
 import type { WorksheetActionResult } from "./types";
 
 export const LIVE_PATH = "/app/replenishment/live";
@@ -137,11 +138,14 @@ export function TickedOrderBar({
   ticks,
   destination,
   locations,
+  lowQuantities,
   rowsKey,
 }: {
   ticks: RefObject<HTMLFormElement | null>;
   destination: { gid: string; name: string } | null;
   locations: Array<{ gid: string; name: string }>;
+  /** The forecast was run before all orders were in. */
+  lowQuantities: boolean;
   /** Changes whenever the rows on the page change, so the count is read again. */
   rowsKey: string;
 }) {
@@ -195,6 +199,7 @@ export function TickedOrderBar({
 
   return (
     <s-stack direction="block" gap="base">
+      {lowQuantities && <LowQuantitiesWarning />}
       <s-grid
         gridTemplateColumns="repeat(auto-fit, minmax(200px, 1fr))"
         gap="base"
@@ -218,7 +223,7 @@ export function TickedOrderBar({
         </s-button>
       </s-grid>
       <div ref={message}>
-        <OrderResult result={result} />
+        <OrderResult result={result} lowQuantities={lowQuantities} />
       </div>
     </s-stack>
   );
