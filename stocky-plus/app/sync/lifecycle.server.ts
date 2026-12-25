@@ -15,6 +15,11 @@ import { assertTransition } from "./state-machine.server";
 const DEFAULT_BACKOFF_MS = 1000;
 /** The doubling delay stops here, or a job's later tries would be days apart. */
 const MAX_DEFAULT_BACKOFF_MS = 5 * 60_000;
+/**
+ * A webhook job has many tries for an outage of Shopify. One whose worker died
+ * this often may be what stops the worker, for every store, and is given up.
+ */
+const MAX_STOPPED_WEBHOOK_ATTEMPTS = 3;
 export const DEFAULT_ATTEMPT_LEASE_MS = 60_000;
 export const DEFAULT_HEARTBEAT_RENEW_MS = 20_000;
 
@@ -795,7 +800,12 @@ export async function recoverExpiredRunningAttempts(options?: {
           return "dead_lettered" as const;
         }
 
-        if (job.attemptCount >= job.maxAttempts) {
+        const stoppedTooOften =
+          job.jobType.startsWith("webhook:") &&
+          (await tx.jobAttempt.count({
+            where: { durableJobId: job.id, outcome: "LEASE_EXPIRED" },
+          })) >= MAX_STOPPED_WEBHOOK_ATTEMPTS;
+        if (stoppedTooOften || job.attemptCount >= job.maxAttempts) {
           await tx.$executeRaw`
             UPDATE "DurableJob" SET state = 'FAILED', "updatedAt" = ${now}
             WHERE id = ${job.id} AND state = 'RUNNING'

@@ -550,7 +550,7 @@ describe("catalog sync of a store of any size", () => {
       variantsPerProduct: 1,
       locations: 1,
     });
-    await prisma.durableJob.create({
+    const webhook = await prisma.durableJob.create({
       data: {
         shopId: shopAId,
         jobType: "webhook:products/update",
@@ -576,6 +576,15 @@ describe("catalog sync of a store of any size", () => {
     expect(await attempt(shopify)).toMatchObject({ reason: "bulk_submitted" });
     // Its own work just now: the webhooks go first again.
     expect(await attempt(shopify)).toMatchObject({
+      reason: "webhook_backlog_preferred",
+    });
+
+    // A webhook that is not due yet, such as one that failed, holds nobody up.
+    await prisma.durableJob.update({
+      where: { id: webhook.id },
+      data: { nextEligibleAt: new Date(Date.now() + 60_000) },
+    });
+    expect(await attempt(shopify)).not.toMatchObject({
       reason: "webhook_backlog_preferred",
     });
   });
