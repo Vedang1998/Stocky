@@ -45,6 +45,7 @@ import {
   ORDER_FACTS_SCRATCH_WAIT_RETRY_MS,
   ORDER_FACTS_SYNC_DOMAIN,
   ORDER_FACTS_SYNC_JOB_TYPE,
+  ORDER_FACTS_GONE_BEFORE_STORED_REASON,
 } from "./constants";
 import { DiskOrdinalAck } from "./ordinal-ack";
 import {
@@ -597,6 +598,13 @@ export async function runOrderFactsImportStep(input: {
       ledgerCounts.fallbackTransportAttempts += fallbackUsed;
       if (result.status === "applied" || result.status === "already_applied") {
         applied += 1;
+        await noteCommitted(assembly.lineOrdinals);
+        return;
+      }
+      if (
+        result.status === "blocked" &&
+        result.reason === ORDER_FACTS_GONE_BEFORE_STORED_REASON
+      ) {
         await noteCommitted(assembly.lineOrdinals);
         return;
       }

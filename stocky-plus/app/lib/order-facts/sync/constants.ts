@@ -159,6 +159,14 @@ export const ORDER_FACTS_OBSERVATION_WAIT_REASON =
 export const ORDER_FACTS_READ_OLDER_THAN_LISTED_REASON =
   "order_read_older_than_listed" as const;
 /**
+ * Why an order a listing or a file named was not written: Shopify no longer
+ * has it, and ProPo never stored it, so there is nothing to write. The first
+ * import counts such an order as done: no later pass over the same file could
+ * bring it back.
+ */
+export const ORDER_FACTS_GONE_BEFORE_STORED_REASON =
+  "order_gone_before_stored" as const;
+/**
  * A reconcile sweep that is left with only held-back orders comes back the
  * way a webhook job does: once no read that held it back can still be open.
  */
