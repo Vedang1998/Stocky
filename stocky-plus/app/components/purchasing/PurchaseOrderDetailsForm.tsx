@@ -2,9 +2,12 @@ import { useState } from "react";
 import { destinationName, formatDay } from "../../lib/purchasing/display";
 import type { FieldErrors } from "../../lib/purchasing/form-input";
 import { submitOnEnter } from "../../lib/submit-on-enter";
+import { OpenedPanel } from "../OpenedPanel";
 import { SaveBarForm } from "../SaveBarForm";
 import type { PurchasingActionResult } from "../../services/purchasing/action-result.server";
 import type { PurchaseOrderView } from "../../services/purchasing/purchase-order-view.server";
+
+const EDIT_BUTTON_ID = "edit-order-details";
 
 type HeaderKey = keyof PurchaseOrderView["header"];
 
@@ -250,7 +253,7 @@ export function PurchaseOrderDetailsPanel({
     (opened.refusal || opened.order.version === order.version)
   ) {
     return (
-      <>
+      <OpenedPanel openerId={EDIT_BUTTON_ID}>
         <PurchaseOrderDetailsForm
           key={opened.order.version}
           order={opened.order}
@@ -261,14 +264,18 @@ export function PurchaseOrderDetailsPanel({
         <s-button variant="tertiary" onClick={() => setOpened(null)}>
           Close without saving
         </s-button>
-      </>
+      </OpenedPanel>
     );
   }
   return (
     <s-section heading="Details">
       <s-stack direction="block" gap="base">
         <ReadOnlyDetails order={order} />
-        {editHeader && <s-button onClick={open}>Edit details</s-button>}
+        {editHeader && (
+          <s-button id={EDIT_BUTTON_ID} onClick={open}>
+            Edit details
+          </s-button>
+        )}
       </s-stack>
     </s-section>
   );

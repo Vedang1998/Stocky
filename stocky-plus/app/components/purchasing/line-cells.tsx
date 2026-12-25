@@ -1,5 +1,6 @@
 /** How an order line reads in the table. */
 import { formatDecimal, formatMoney } from "../../lib/decimal-format";
+import { NO_COST_LABEL } from "../../lib/purchasing/line-pages";
 import type { PurchaseOrderLineView } from "../../services/purchasing/purchase-order-view.server";
 import { percent } from "../replenishment/format";
 
@@ -41,7 +42,7 @@ export function LineNotes({ line }: { line: PurchaseOrderLineView }) {
       {(line.missingCost || line.cancelledQty > 0) && (
         <s-stack direction="inline" gap="small-200">
           {line.missingCost && (
-            <s-badge tone="warning">No cost on file</s-badge>
+            <s-badge tone="warning">{NO_COST_LABEL}</s-badge>
           )}
           {line.cancelledQty > 0 && (
             <s-badge>{line.cancelledQty} cancelled</s-badge>

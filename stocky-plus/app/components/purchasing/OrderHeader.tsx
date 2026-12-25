@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { formatMoney, MISSING_VALUE } from "../../lib/decimal-format";
 import { destinationName, formatDay } from "../../lib/purchasing/display";
 import type { PurchaseOrderView } from "../../services/purchasing/purchase-order-view.server";
+import { plural, quantity } from "../replenishment/format";
 import { OrderStatusBadges } from "./OrderPanels";
 
 function Fact({
@@ -95,11 +96,11 @@ export function OrderHeader({
               />
               <Fact
                 label="Received"
-                value={`${totals.receivedUnits} of ${totals.units} units`}
+                value={`${quantity(totals.receivedUnits)} of ${quantity(totals.units)} units`}
               >
                 <s-text color="subdued">
-                  {linesReceived} of {order.lines.length}{" "}
-                  {order.lines.length === 1 ? "line" : "lines"} complete
+                  {quantity(linesReceived)} of{" "}
+                  {plural(order.lines.length, "line", "lines")} complete
                 </s-text>
               </Fact>
               <Fact
