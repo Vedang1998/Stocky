@@ -69,6 +69,8 @@ export const MAX_ACTIVE_PER_SHOP_IN_TROUBLE = 2;
 export const MAX_ACTIVE_IN_TROUBLE = WEBHOOK_WORKER_CONCURRENCY - 2;
 /** A webhook takes well under a second, unless it is waiting for Shopify. */
 export const SLOW_WEBHOOK_MS = 5_000;
+/** A shop is out of trouble this long after its last failure. */
+export const TROUBLE_MEMORY_MS = 60_000;
 /** Age after which ENQUEUED without unfinished attempt is considered stranded. */
 export const DEFAULT_STRANDED_ENQUEUED_MS = 5 * 60_000;
 
@@ -194,8 +196,8 @@ type ClaimLimits = {
 
 /**
  * The shops in trouble, among these and those with a webhook in the queue or in
- * work: a webhook of theirs failed and waits for its next try, or has been in
- * work for long. With each comes how many it has in the queue and in work.
+ * work: a webhook of theirs failed a moment ago, or has been in work for long.
+ * With each comes how many it has in the queue and in work.
  */
 async function findShopsInTrouble(
   tx: Prisma.TransactionClient,
@@ -224,6 +226,7 @@ async function findShopsInTrouble(
         AND j.state = 'RETRY_WAIT'
         AND j."jobType" LIKE 'webhook:%'
         AND j."failureCode" = 'processor_error'
+        AND j."updatedAt" > ${new Date(now.getTime() - TROUBLE_MEMORY_MS)}
     ) OR EXISTS (
       SELECT 1
       FROM "DurableJob" j

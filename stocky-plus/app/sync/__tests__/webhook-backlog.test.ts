@@ -15,6 +15,7 @@ import {
   MAX_ACTIVE_IN_TROUBLE,
   MAX_ACTIVE_PER_SHOP_IN_TROUBLE,
   SLOW_WEBHOOK_MS,
+  TROUBLE_MEMORY_MS,
   WEBHOOK_QUEUE_WINDOW,
   dispatchPendingJobs,
 } from "../dispatcher.server";
@@ -335,6 +336,16 @@ describe("a backlog of webhooks (issue 363)", () => {
           where: { shopId: failing, state: "RETRY_WAIT" },
         }),
       ).toBe(0);
+    });
+
+    it("gives a store all places again a minute after its last failure", async () => {
+      const recovered = await createShop("recovered");
+      await addJobs(recovered, TOPIC, 6, 2 * TROUBLE_MEMORY_MS, {
+        ...FAILED,
+        updatedAt: new Date(Date.now() - TROUBLE_MEMORY_MS),
+      });
+
+      expect((await dispatchPendingJobs()).enqueued).toBe(6);
     });
 
     it("keeps places free for the others when many stores are in trouble, and lets those take turns", async () => {
