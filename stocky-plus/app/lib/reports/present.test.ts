@@ -430,3 +430,35 @@ describe("orderHistoryNotices", () => {
     expect(notice?.body).toContain("Start a sync");
   });
 });
+
+describe("the CSV file against the screen", () => {
+  const many = Array.from({ length: 130 }, (_, i) =>
+    row(`r${String(i).padStart(3, "0")}`, {
+      units: (i * 7) % 11,
+      vendor: i % 3 === 0 ? "Contoso" : "Northwind",
+    }),
+  );
+  const data = report(many);
+  const view = {
+    ...VIEW,
+    search: "r",
+    facets: { vendor: "Northwind" },
+    sortKey: "units",
+    sortDirection: "desc" as const,
+  };
+
+  it("holds the same rows in the same order as every page on screen put together", () => {
+    const first = tablePage(data, view, "USD");
+    const onScreen: string[] = [];
+    for (let page = 1; page <= first.pageCount; page += 1) {
+      onScreen.push(
+        ...tablePage(data, { ...view, page }, "USD").rows.map((r) => r.key),
+      );
+    }
+    const inFile = exportTable(data, view, "USD").rows.map((r) => r[0]);
+
+    expect(first.pageCount).toBeGreaterThan(1);
+    expect(inFile).toEqual(onScreen);
+    expect(inFile).toHaveLength(first.filteredRows);
+  });
+});
