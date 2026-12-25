@@ -122,8 +122,8 @@ export function buildSuppliersReport(
       : [
           {
             tone: "warning",
-            heading: "Some spend is blank",
-            body: `${countOf(blank.length, "supplier has", "suppliers have")} a purchase order in a currency other than ${input.currencyCode} with no exchange rate, so spend cannot be shown for ${blank.length === 1 ? "it" : "them"}. Add the rate on the purchase order to include it.`,
+            heading: "Some values are blank",
+            body: `${countOf(blank.length, "supplier has", "suppliers have")} a purchase order in a currency other than ${input.currencyCode} with no exchange rate, so the value ordered cannot be shown for ${blank.length === 1 ? "it" : "them"}. Add the rate on the purchase order to include it.`,
           },
         ];
 
@@ -166,10 +166,10 @@ export function buildSuppliersReport(
       },
       {
         key: "spend",
-        label: "Spend",
+        label: "Value ordered",
         kind: "money",
         definition:
-          "Order totals (merchandise, tax and charges) in your store currency. Blank when one of the supplier's orders is in another currency with no exchange rate.",
+          "Order totals (merchandise, tax and charges) in your store currency, delivered or not: not what you paid. Blank when one of the supplier's orders is in another currency with no exchange rate.",
         value: (r) => r.spend,
       },
       {
@@ -219,7 +219,7 @@ export function buildSuppliersReport(
       return [
         { label: "Suppliers", value: formatCell("integer", shown.length, "") },
         {
-          label: "Spend",
+          label: "Value ordered",
           value: formatCell("money", spend, input.currencyCode),
           detail:
             missing === 0

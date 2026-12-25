@@ -24,9 +24,13 @@ import {
   pdfPartCount,
 } from "../../lib/pdf/parts";
 import { paperSizeForCountry, type PaperSize } from "../../lib/pdf/paper-size";
+import { toFixed, UNIT_COST_SCALE } from "../../lib/purchasing/decimal";
 import { formatDay } from "../../lib/purchasing/display";
 import { STATUS_LABELS } from "../../lib/purchasing/status";
-import { CHARGE_KIND_LABELS } from "../../lib/purchasing/totals";
+import {
+  CHARGE_KIND_LABELS,
+  signedChargeAmount,
+} from "../../lib/purchasing/totals";
 import type { PurchaseOrderExport } from "./purchase-order-list.server";
 import type {
   PurchaseOrderLineView,
@@ -110,6 +114,11 @@ export function purchaseOrderDocument(
 ): ReactElement<DocumentProps> {
   const { Document, Page, Text, View } = pdf;
   const money = (amount: string) => formatMoney(amount, order.currency);
+  // In full: quantity times a cost cut to cents is not the line's amount.
+  const unitCost = (amount: string) =>
+    formatMoney(amount, order.currency, {
+      maximumFractionDigits: UNIT_COST_SCALE,
+    });
   const shown = pdfPart(printedLines(order), part);
   const title = partTitle(`Purchase order ${order.poNumber}`, shown);
   const columns = {
@@ -199,7 +208,7 @@ export function purchaseOrderDocument(
             line.note ? h(Text, { style: PDF_STYLES.detail }, line.note) : null,
           ),
           h(Text, { style: columns.qty }, String(orderedUnits(line))),
-          h(Text, { style: columns.cost }, money(line.unitCost)),
+          h(Text, { style: columns.cost }, unitCost(line.unitCost)),
           h(
             Text,
             { style: columns.discount },
@@ -224,7 +233,7 @@ export function purchaseOrderDocument(
             ...order.charges.map((charge) =>
               totalRow(
                 charge.description || CHARGE_KIND_LABELS[charge.kind],
-                charge.amount,
+                toFixed(signedChargeAmount(charge)),
               ),
             ),
             h(

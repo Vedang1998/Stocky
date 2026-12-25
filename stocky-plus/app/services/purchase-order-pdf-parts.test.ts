@@ -310,6 +310,42 @@ describe("Purchase order PDF in parts", () => {
     );
   });
 
+  it("prints unit costs in full and takes a discount off, so the figures add up", () => {
+    const subject = order(
+      [
+        line({ orderedQty: 6, unitCost: "4.4450", netAmount: "26.67" }),
+        line({
+          id: "line-2",
+          orderedQty: 1000,
+          unitCost: "0.0125",
+          netAmount: "12.50",
+        }),
+        line({ id: "line-3", unitCost: "9.9900", netAmount: "99.90" }),
+      ],
+      {
+        charges: [
+          { kind: "DISCOUNT", description: null, amount: "5.00", allocate: true },
+          {
+            kind: "DISCOUNT",
+            description: "Spring offer",
+            amount: "2.00",
+            allocate: false,
+          },
+          { kind: "DUTY", description: null, amount: "10.01", allocate: true },
+        ],
+      },
+    );
+
+    const text = supplierText(subject);
+    // The last one: "Discount" is a column too.
+    const after = (label: string) => text[text.lastIndexOf(label) + 1];
+
+    expect(text).toEqual(expect.arrayContaining(["$4.445", "$0.0125", "$9.99"]));
+    expect(after("Discount")).toBe("-$5.00");
+    expect(after("Spring offer")).toBe("-$2.00");
+    expect(after("Duties and customs")).toBe("$10.01");
+  });
+
   it("prints 250 lines to a part and says where the totals are", () => {
     const subject = order(manyLines(600));
 
