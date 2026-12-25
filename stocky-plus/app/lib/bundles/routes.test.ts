@@ -5,7 +5,13 @@
  */
 import { Prisma } from "@prisma/client";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import {
+  createRoutesStub,
+  type ActionFunctionArgs,
+  type LoaderFunctionArgs,
+} from "react-router";
 
 const db = vi.hoisted(() => ({
   authority: { shopId: "shop-a", myshopifyDomain: "shop-a.myshopify.com" },
@@ -22,7 +28,7 @@ vi.mock("../../tenant/require-admin-tenant.server", () => ({
   })),
 }));
 
-import { action, loader } from "../../routes/app.bundles";
+import Bundles, { action, loader } from "../../routes/app.bundles";
 
 function post(fields: Record<string, string>): ActionFunctionArgs {
   const body = new FormData();
@@ -203,5 +209,18 @@ describe("bundles action", () => {
     await expect(action(post({ intent: "purge" }))).rejects.toMatchObject({ status: 400 });
     expect(db.bomComponent.upsert).not.toHaveBeenCalled();
     expect(db.bomComponent.deleteMany).not.toHaveBeenCalled();
+  });
+});
+
+describe("bundles page", () => {
+  it("does not promise that a sold bundle counts its components", async () => {
+    const loaderData = await load();
+    const Stub = createRoutesStub([{ id: "bundles", path: "/", Component: Bundles }]);
+    const html = renderToStaticMarkup(
+      createElement(Stub, { hydrationData: { loaderData: { bundles: loaderData } } }),
+    ).replace(/\s+/g, " ");
+
+    expect(html).toContain("ProPo counts the bundle as sold, but not its components.");
+    expect(html).toContain("Bundles made in the Shopify Bundles app need no list.");
   });
 });
