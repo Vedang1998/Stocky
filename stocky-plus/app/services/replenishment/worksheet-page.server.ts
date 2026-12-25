@@ -23,11 +23,11 @@ import {
   saveWorksheetColumns,
 } from "../../lib/replenishment/settings.server";
 import {
-  INCOMING_SOURCE_LABELS,
   MAX_QUANTITY,
   PARITY_METHOD_LABELS,
 } from "../../lib/replenishment/types";
 import {
+  describeIncoming,
   describeMethod,
   describeSelection,
   formatInstant,
@@ -173,7 +173,7 @@ export async function loadWorksheetScreen({
               : null,
           )
         : "",
-      incoming: settings ? INCOMING_SOURCE_LABELS[settings.incomingSource] : "",
+      incoming: settings ? describeIncoming(settings.incomingSource, summary?.incomingNotCounted) : "",
       rounding: describeRounding(worksheet),
       readable: settings != null,
     },
