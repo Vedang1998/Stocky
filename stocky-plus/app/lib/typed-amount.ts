@@ -15,6 +15,8 @@ const POINT_DECIMALS = /^\d{1,3}(?:,\d{3})+\.\d+$/;
 const COMMA_DECIMALS = /^\d{1,3}(?:\.\d{3})+,\d+$/;
 /** Three digits after the comma can also be thousands: 1,234. */
 const ONE_COMMA = /^(?:\d*,(?:\d{1,2}|\d{4,})|0,\d+)$/;
+/** 1,234 and 1,234,567, and an amount left at its comma: 12, */
+const THOUSANDS = /^(?:\d{1,3}(?:,\d{3})+|\d+,)$/;
 
 /**
  * The amount that was meant, or null when the characters leave no doubt that
@@ -31,8 +33,8 @@ export function meantAmount(typed: string): string | null {
 
 /** What the other browsers make of an amount that Firefox does not read. */
 function withoutCommas(typed: string): string | null {
-  const text = typed.replace(NOT_IN_A_NUMBER, "").replaceAll(",", "");
-  return /^\d+(?:\.\d+)?$/.test(text) ? text : null;
+  const text = typed.replace(NOT_IN_A_NUMBER, "");
+  return THOUSANDS.test(text) ? text.replaceAll(",", "") : null;
 }
 
 const digits = (text: string) => text.replace(/\D/g, "");
@@ -44,10 +46,25 @@ type NumberField = { value: string; validity: { badInput: boolean } };
 export class TypedAmount {
   /** What the field can hold after the last change, the likeliest first. */
   private candidates = [""];
+  private caretMoved = false;
+  /** A change was made somewhere else than at the end. */
+  private lost = false;
+
+  /** Call when the next change can be anywhere in the field. */
+  moveCaret(): void {
+    this.caretMoved = true;
+  }
 
   /** Call before a change, with the field as it still is. */
   change(field: NumberField, inputType: string, data: string | null): void {
     const before = this.matching(field);
+    const atTheEnd =
+      inputType.startsWith("insert") || inputType === "deleteContentBackward";
+    this.lost =
+      this.caretMoved ||
+      !atTheEnd ||
+      (this.lost && this.known(field) === undefined);
+    this.caretMoved = false;
     const insert = data ?? "";
     const joined =
       inputType === "deleteContentBackward"
@@ -69,12 +86,17 @@ export class TypedAmount {
 
   /**
    * What was typed to arrive at this value. Typing over a selection starts
-   * anew, and after any other change only the value itself is known.
+   * anew, and after any other change only the value itself is known. Without a
+   * value nothing tells a change in the middle, so then nothing is known.
    */
-  private matching({ value, validity }: NumberField): string {
-    if (validity.badInput) return this.candidates[0];
-    const kept = this.candidates.find((text) => digits(text) === digits(value));
-    return kept ?? value;
+  private matching(field: NumberField): string {
+    if (field.validity.badInput) return this.lost ? "" : this.candidates[0];
+    return this.known(field) ?? field.value;
+  }
+
+  private known({ value, validity }: NumberField): string | undefined {
+    if (validity.badInput) return undefined;
+    return this.candidates.find((text) => digits(text) === digits(value));
   }
 }
 
@@ -99,9 +121,8 @@ export function readAmountsAsTyped(): () => void {
     if (meant === null) return;
     input.value = meant;
     input.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
-    // Leaving the field without a change event: the stored amount was typed
-    // again with the other sign.
-    if (event.type === "focusout") {
+    // A browser sends no change event of its own for an amount set here.
+    if (event.type !== "change") {
       input.dispatchEvent(new Event("change", { bubbles: true }));
     }
   };
@@ -119,17 +140,23 @@ export function readAmountsAsTyped(): () => void {
     const data = event.data === "" ? pressed : event.data;
     amount.change(input, event.inputType, data);
   };
+  const followCaret = (event: Event) => {
+    if (numberField(event) === field) amount.moveCaret();
+  };
   const followKey = (event: KeyboardEvent) => {
     pressed = event.key.length === 1 ? event.key : "";
     if (event.key === "Enter") correct(event);
+    if (/^(?:Arrow(?:Left|Right)|Home)$/.test(event.key)) followCaret(event);
   };
 
   document.addEventListener("beforeinput", follow, true);
   document.addEventListener("focusout", correct, true);
   document.addEventListener("keydown", followKey, true);
+  document.addEventListener("pointerdown", followCaret, true);
   return () => {
     document.removeEventListener("beforeinput", follow, true);
     document.removeEventListener("focusout", correct, true);
     document.removeEventListener("keydown", followKey, true);
+    document.removeEventListener("pointerdown", followCaret, true);
   };
 }

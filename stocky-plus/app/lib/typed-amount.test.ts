@@ -143,6 +143,40 @@ describe("TypedAmount", () => {
       expect(amount.correction(unread)).toBe("1234.5");
     });
 
+    it("does not guess once a comma amount is changed in the middle", () => {
+      const amount = new TypedAmount();
+      amount.change(read("12"), "insertText", ",");
+      amount.change(unread, "insertText", "5");
+      amount.moveCaret();
+      amount.change(unread, "deleteContentBackward", null);
+      amount.change(unread, "insertText", "3");
+      expect(amount.correction(unread)).toBeNull();
+    });
+
+    it("does not guess where a comma was put between typed digits", () => {
+      const amount = new TypedAmount();
+      amount.change(read("125"), "insertText", "0");
+      amount.moveCaret();
+      amount.change(read("1250"), "insertText", ",");
+      expect(amount.correction(unread)).toBeNull();
+    });
+
+    it("follows an amount typed over the one before it", () => {
+      const amount = new TypedAmount();
+      amount.change(read("1"), "insertText", "2");
+      amount.moveCaret(); // a double click that selects it
+      amount.change(read("12"), "insertText", "9");
+      amount.change(read("9"), "insertText", ",");
+      amount.change(unread, "insertText", "5");
+      expect(amount.correction(unread)).toBe("9.5");
+    });
+
+    it("does not take a comma typed twice for thousands", () => {
+      const amount = new TypedAmount();
+      amount.change(read(""), "insertFromPaste", "12,,50");
+      expect(amount.correction(unread)).toBeNull();
+    });
+
     it("does not guess at other characters", () => {
       const amount = new TypedAmount();
       amount.change(read(""), "insertFromPaste", "1.2.3");
