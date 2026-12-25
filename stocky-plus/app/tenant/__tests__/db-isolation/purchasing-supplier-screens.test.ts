@@ -35,6 +35,8 @@ import {
   setSupplierArchived,
   updateSupplier,
 } from "../../../services/purchasing/suppliers.server";
+import { supplierTermFields } from "../../../lib/purchasing/supplier-terms";
+import { CHANGED_SINCE_SHOWN_MESSAGE, shownValues } from "../../../lib/shown-values";
 import { renderRoute, unsafeWirePaths } from "../../../test-utils/render-route";
 import {
   completeLocationData,
@@ -1313,6 +1315,49 @@ describe("supplier pages", () => {
         params: {},
         context: {},
       }) as unknown as ActionFunctionArgs;
+
+    it("does not put back details or terms that someone else changed after the page was opened", async () => {
+      const id = await supplier();
+      await addSupplierProducts(dbA, BUYER, id, [BLUE]);
+      const [product] = await mappings(id);
+      const path = `/app/suppliers/${id}?edit=${product!.id}`;
+      const route = await import("../../../routes/app.suppliers_.$id");
+      const opened = async () => {
+        const data = await route.loader(loaderArgs(path, { id }));
+        return {
+          html: await renderRoute(route.default, data),
+          details: shownValues(data.supplier.profile),
+          terms: shownValues(supplierTermFields(data.supplier.products[0]!)),
+        };
+      };
+      const details = { intent: "saveProfile", ...PROFILE_FIELDS, preferredContactMethod: "NONE" };
+      const terms = { intent: "saveProduct", variantGid: BLUE, packSize: "1" };
+      const before = await opened();
+      expect(before.html.match(/name="shown"/g)).toHaveLength(2);
+
+      succeeded(await submit(id, { ...details, contactEmail: "new@acme.example", shown: before.details }));
+      succeeded(await submit(id, { ...terms, moq: "1", supplierCost: "7.50", shown: before.terms }));
+      const staleDetails = { ...details, contactPhone: "555", shown: before.details };
+      const staleTerms = { ...terms, moq: "12", shown: before.terms };
+      expect(failed(await submit(id, staleDetails)).error).toBe(CHANGED_SINCE_SHOWN_MESSAGE);
+      expect(failed(await submit(id, staleTerms)).error).toBe(CHANGED_SINCE_SHOWN_MESSAGE);
+      expect(await prisma.supplier.findUniqueOrThrow({ where: { id } })).toMatchObject({
+        contactEmail: "new@acme.example",
+        contactPhone: null,
+      });
+      expect(await mappings(id)).toMatchObject([{ moq: 1, supplierCost: new Prisma.Decimal("7.5") }]);
+
+      const after = await opened();
+      succeeded(
+        await submit(id, {
+          ...staleDetails,
+          contactEmail: "new@acme.example",
+          shown: after.details,
+        }),
+      );
+      succeeded(await submit(id, { ...staleTerms, supplierCost: "7.5", shown: after.terms }));
+      expect(await mappings(id)).toMatchObject([{ moq: 12, supplierCost: new Prisma.Decimal("7.5") }]);
+    });
 
     it("lists active and archived suppliers, and says so when nothing matches", async () => {
       const id = await supplier();
