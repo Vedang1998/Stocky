@@ -2,8 +2,15 @@
  * The form intents of the supplier pages. Each intent parses its fields
  * strictly and runs one command; supplier rules live in the commands.
  */
+import type { Supplier, SupplierSkuMapping } from "@prisma/client";
 import { redirect } from "react-router";
+import { serializeDecimals } from "../../lib/decimal-wire.server";
 import { FormReader } from "../../lib/purchasing/form-input";
+import { supplierTermFields } from "../../lib/purchasing/supplier-terms";
+import {
+  CHANGED_SINCE_SHOWN_MESSAGE,
+  changedSinceShown,
+} from "../../lib/shown-values";
 import {
   actionFailure,
   invalidForm,
@@ -13,6 +20,7 @@ import {
 import type { PurchasingContext } from "./actor.server";
 import { readCsvFile } from "./csv-import.server";
 import { importSupplierCatalog } from "./supplier-catalog-import.server";
+import { supplierProfileValues } from "./supplier-view.server";
 import {
   addPriceTier,
   addSupplierProducts,
@@ -95,6 +103,19 @@ export async function runSupplierIntent(
       const input = parseSupplierProfileForm(form);
       if (!input) return invalidForm(intent, form);
       return purchasingAction(intent, async () => {
+        const stored: Supplier | null = await db.supplier.findFirst({
+          where: { id: supplierId },
+        });
+        if (
+          stored &&
+          changedSinceShown(
+            formData,
+            supplierProfileValues(stored),
+            supplierProfileValues(input),
+          )
+        ) {
+          return actionFailure(intent, CHANGED_SINCE_SHOWN_MESSAGE);
+        }
         await updateSupplier(db, actor, supplierId, input);
         return "Supplier saved.";
       });
@@ -162,6 +183,20 @@ export async function runSupplierIntent(
       const input = parseSupplierProductForm(form);
       if (!input) return invalidForm(intent, form);
       return purchasingAction(intent, async () => {
+        const stored: SupplierSkuMapping | null =
+          await db.supplierSkuMapping.findFirst({
+            where: { supplierId, shopifyVariantId: input.variantGid },
+          });
+        if (
+          stored &&
+          changedSinceShown(
+            formData,
+            supplierTermFields(serializeDecimals(stored)),
+            supplierTermFields(serializeDecimals(input)),
+          )
+        ) {
+          return actionFailure(intent, CHANGED_SINCE_SHOWN_MESSAGE);
+        }
         const { created } = await saveSupplierProduct(
           db,
           actor,

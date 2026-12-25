@@ -14,7 +14,11 @@ import { boundary } from "@shopify/shopify-app-react-router/server";
 import { PlanRequiredBanner } from "../components/PlanRequiredBanner";
 import { isInventoryWriteEnabled } from "../lib/feature-flags.server";
 import { RECEIVING_OFF_MESSAGE } from "../lib/po-display";
-import { findScannedLine, readCount } from "../lib/purchasing/receiving-scan";
+import {
+  fillExpected,
+  findScannedLine,
+  readCount,
+} from "../lib/purchasing/receiving-scan";
 import { STATUS_LABELS, STATUS_TONES } from "../lib/purchasing/status";
 import { submitOnEnter } from "../lib/submit-on-enter";
 import { useReviewRequest } from "../lib/use-review-request";
@@ -65,7 +69,6 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
     planActive,
     planEnded,
     overLimit,
-    fillAll: new URL(request.url).searchParams.get("fill") === "all",
     receivingEnabled: isInventoryWriteEnabled("receiptWrites"),
     // One key per rendered form: submitting it twice records one receipt.
     idempotencyKey: crypto.randomUUID(),
@@ -103,7 +106,6 @@ export default function ReceiveDelivery() {
     planActive,
     planEnded,
     overLimit,
-    fillAll,
     receivingEnabled,
     idempotencyKey,
   } = useLoaderData<typeof loader>();
@@ -181,9 +183,8 @@ export default function ReceiveDelivery() {
             </s-banner>
           ) : (
             <ReceiveForm
-              key={`${formKey}-${fillAll}`}
+              key={formKey}
               lines={worksheet.lines}
-              fillAll={fillAll}
               idempotencyKey={formKey}
               fieldErrors={failure?.fieldErrors ?? {}}
               orderHref={orderHref}
@@ -196,28 +197,14 @@ export default function ReceiveDelivery() {
   );
 }
 
-function initialCounts(
-  lines: ReceivableLine[],
-  fillAll: boolean,
-): Record<string, string> {
-  return Object.fromEntries(
-    lines.map((line) => [
-      line.lineItemId,
-      fillAll && line.openQty > 0 ? String(line.openQty) : "",
-    ]),
-  );
-}
-
 function ReceiveForm({
   lines,
-  fillAll,
   idempotencyKey,
   fieldErrors,
   orderHref,
   extraUnitsAllowed,
 }: {
   lines: ReceivableLine[];
-  fillAll: boolean;
   idempotencyKey: string;
   fieldErrors: Record<string, string>;
   orderHref: string;
@@ -225,7 +212,8 @@ function ReceiveForm({
   extraUnitsAllowed: boolean;
 }) {
   const navigation = useNavigation();
-  const [counts, setCounts] = useState(() => initialCounts(lines, fillAll));
+  const [counts, setCounts] = useState<Record<string, string>>({});
+  const [rejected, setRejected] = useState<Record<string, string>>({});
   const [scanMessage, setScanMessage] = useState<{
     tone: "success" | "warning" | "critical";
     text: string;
@@ -289,11 +277,14 @@ function ReceiveForm({
             details="Each scan counts one unit on its line."
           />
           <s-button type="submit">Count 1</s-button>
-          {!fillAll && (
-            <s-button href={`${orderHref}/receive?fill=all`} variant="tertiary">
-              Fill in everything still expected
-            </s-button>
-          )}
+          <s-button
+            variant="tertiary"
+            onClick={() =>
+              setCounts((current) => fillExpected(current, rejected, lines))
+            }
+          >
+            Fill in everything still expected
+          </s-button>
         </s-stack>
       </Form>
       {scanMessage && (
@@ -369,6 +360,13 @@ function ReceiveForm({
                         min={0}
                         step={1}
                         error={fieldErrors[`rejected-${line.lineItemId}`]}
+                        onInput={(event) => {
+                          const { value } = event.currentTarget;
+                          setRejected((current) => ({
+                            ...current,
+                            [line.lineItemId]: value,
+                          }));
+                        }}
                       />
                       <s-text-field
                         label={`Why ${line.name} was rejected`}

@@ -1,5 +1,6 @@
 import { useNavigation } from "react-router";
 import { SaveBarForm } from "../SaveBarForm";
+import { SHOWN_FIELD, shownValues } from "../../lib/shown-values";
 import { submitOnEnter } from "../../lib/submit-on-enter";
 import type { SupplierProfileValues } from "../../services/purchasing/supplier-view.server";
 
@@ -37,6 +38,7 @@ export function SupplierProfileForm({
       onKeyDown={submitOnEnter}
     >
       <input type="hidden" name="intent" value={intent} />
+      <input type="hidden" name={SHOWN_FIELD} value={shownValues(values)} />
       <s-stack direction="block" gap="base">
         <s-text-field
           label="Supplier name"

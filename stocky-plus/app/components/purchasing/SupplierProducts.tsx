@@ -1,5 +1,7 @@
 import { Form } from "react-router";
 import { formatMoney } from "../../lib/decimal-format";
+import { supplierTermFields } from "../../lib/purchasing/supplier-terms";
+import { SHOWN_FIELD, shownValues } from "../../lib/shown-values";
 import { submitOnEnter } from "../../lib/submit-on-enter";
 import { FoldedSection } from "./FoldedSection";
 import type {
@@ -170,6 +172,11 @@ export function SupplierProductEditor({
         <s-text color="subdued">{productCodes(product)}</s-text>
         <Form method="post" onKeyDown={submitOnEnter}>
           <input type="hidden" name="intent" value="saveProduct" />
+          <input
+            type="hidden"
+            name={SHOWN_FIELD}
+            value={shownValues(supplierTermFields(product))}
+          />
           <input type="hidden" name="variantGid" value={product.variantGid} />
           <s-stack direction="block" gap="base">
             <s-stack direction="inline" gap="base">

@@ -54,6 +54,7 @@ import SettingsPage, {
   loader as settingsLoader,
 } from "../../routes/app.replenishment_.settings";
 import { renderRoute } from "../../test-utils/render-route";
+import { CHANGED_SINCE_SHOWN_MESSAGE, shownValues } from "../shown-values";
 import { PLAN_REFUSAL_HEADER } from "../../billing/entitlements.server";
 import { forgetPlanLimitCountsForTests } from "../../billing/plan-limits.server";
 
@@ -202,6 +203,25 @@ describe("replenishment settings page", () => {
     });
   });
 
+  it("refuses to put back a setting that changed after the page was opened", async () => {
+    const opened = await settingsLoader(get(SETTINGS));
+    const page = await renderRoute(SettingsPage, opened);
+    const old = { ...VALID, suggestDays: "30", defaultLeadTimeDays: "9" };
+    mocks.getReplenishmentDefaults.mockResolvedValue({
+      ...INITIAL_DEFAULTS,
+      suggestDays: 45,
+      updatedAt: new Date(),
+    });
+
+    const refused = await settingsAction(
+      post(SETTINGS, { ...old, shown: shownValues(opened.form) }),
+    );
+
+    expect(page).toContain('name="shown"');
+    expect(refused).toEqual({ ok: false, errors: { form: CHANGED_SINCE_SHOWN_MESSAGE } });
+    expect(mocks.saveReplenishmentDefaults).not.toHaveBeenCalled();
+  });
+
   it("reports each invalid field and saves nothing", async () => {
     const result = await settingsAction(
       post(SETTINGS, {
@@ -300,6 +320,22 @@ describe("planning levels route", () => {
         },
       }),
     );
+  });
+
+  it("refuses to put back a level that changed after the detail was opened", async () => {
+    mocks.getVariantRule.mockResolvedValue({ ...EMPTY_RULE, minimumQuantity: 20 });
+
+    await expect(
+      levelsAction(
+        post(LEVELS, {
+          variantGid: VARIANT,
+          scopeKey: "SHOP",
+          leadTimeDays: "7",
+          shown: shownValues(EMPTY_RULE),
+        }),
+      ),
+    ).resolves.toEqual({ ok: false, errors: {}, message: CHANGED_SINCE_SHOWN_MESSAGE });
+    expect(mocks.saveVariantRule).not.toHaveBeenCalled();
   });
 
   it("reports clearing every level as cleared", async () => {
