@@ -2979,4 +2979,13 @@ describe("Recount history on the count page", () => {
     expect(html).toContain('href="#start-count"');
     expect(html).toContain("No count in progress");
   });
+
+  it("names the item on each row's Save, and the button that asks to cancel can be found again", async () => {
+    const html = await renderCount();
+
+    expect(html).toMatch(
+      /<s-button type="submit" variant="secondary" accessibilityLabel="Save the count of [^"]+"/,
+    );
+    expect(html).toMatch(/<s-button id="cancel-count"[^>]*>Cancel this count</);
+  });
 });

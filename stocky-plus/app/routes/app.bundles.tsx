@@ -184,6 +184,7 @@ export default function Bundles() {
                         type="submit"
                         tone="critical"
                         variant="tertiary"
+                        accessibilityLabel={`Remove ${variantTitle(part.componentVariantId)}`}
                         {...(planActive ? {} : { disabled: true })}
                       >
                         Remove

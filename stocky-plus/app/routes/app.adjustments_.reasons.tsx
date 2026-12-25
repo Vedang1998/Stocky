@@ -13,6 +13,7 @@ import {
 import { boundary } from "@shopify/shopify-app-react-router/server";
 import { requireActivePlanSnapshot } from "../billing/entitlements.server";
 import { ActionFeedback } from "../components/ActionFeedback";
+import { OpenedPanel } from "../components/OpenedPanel";
 import { PlanRequiredBanner } from "../components/PlanRequiredBanner";
 import { chosen } from "../lib/chosen-option";
 import { submitOnEnter } from "../lib/submit-on-enter";
@@ -120,6 +121,8 @@ function ShopifyReasonSelect({ value }: { value: string | undefined }) {
     </s-select>
   );
 }
+
+const editButtonId = (reasonId: string) => `edit-reason-${reasonId}`;
 
 function EditReason({
   reason,
@@ -232,7 +235,9 @@ export default function AdjustmentReasons() {
                         <input type="hidden" name="id" value={reason.id} />
                         <s-stack direction="inline" gap="small">
                           <s-button
+                            id={editButtonId(reason.id)}
                             variant="secondary"
+                            accessibilityLabel={`Edit ${reason.name}`}
                             onClick={() =>
                               setEdit({ id: reason.id, since: actionData })
                             }
@@ -244,6 +249,7 @@ export default function AdjustmentReasons() {
                             type="submit"
                             variant="tertiary"
                             tone="critical"
+                            accessibilityLabel={`Remove ${reason.name}`}
                             {...disabled}
                           >
                             Remove
@@ -266,12 +272,13 @@ export default function AdjustmentReasons() {
 
       {editing && (
         // Remounted for each reason so the fields start from its values.
-        <EditReason
-          key={editing.id}
-          reason={editing}
-          locked={locked}
-          onDone={() => setEdit(null)}
-        />
+        <OpenedPanel key={editing.id} openerId={editButtonId(editing.id)}>
+          <EditReason
+            reason={editing}
+            locked={locked}
+            onDone={() => setEdit(null)}
+          />
+        </OpenedPanel>
       )}
 
       <s-section heading="Add a reason">

@@ -3,6 +3,7 @@ import { Outlet, useLoaderData, useRouteError } from "react-router";
 import { boundary } from "@shopify/shopify-app-react-router/server";
 import { AppProvider } from "@shopify/shopify-app-react-router/react";
 
+import { KeepFocus } from "../components/KeepFocus";
 import { RouteErrorPage } from "../components/RouteErrorPage";
 import { APP_HOME, APP_NAV_ITEMS } from "../lib/navigation";
 import { POLARIS_URL } from "../lib/polaris";
@@ -32,6 +33,7 @@ export default function App() {
         ))}
       </s-app-nav>
       <Outlet />
+      <KeepFocus />
     </AppProvider>
   );
 }

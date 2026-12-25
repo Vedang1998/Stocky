@@ -3405,4 +3405,15 @@ describe("Transfer times on the shop's clock", () => {
     expect(html).toContain('href="#new-transfer"');
     expect(html).toContain("No transfers in progress");
   });
+
+  it("names the item on each row's Save, and the button that asks to cancel can be found again", async () => {
+    const html = await renderDetail();
+
+    expect(html).toMatch(
+      /accessibilityLabel="Save: Quantity of [^"]+"[^>]*>Save</,
+    );
+    expect(html).toMatch(
+      /<s-button id="transfer-cancel"[^>]*>Cancel this transfer</,
+    );
+  });
 });

@@ -8,6 +8,7 @@ import {
   type WorksheetShow,
   type WorksheetView,
 } from "../../lib/replenishment/worksheet/view";
+import { submitOnEnter } from "../../lib/submit-on-enter";
 import { plural } from "./format";
 
 type ViewChanges = Parameters<typeof worksheetViewSearch>[1];
@@ -33,15 +34,7 @@ export function WorksheetFilters({
   const navigate = useNavigate();
   const to = (changes: ViewChanges) => viewHref(path, view, changes);
   return (
-    <Form
-      method="get"
-      onKeyDown={(event) => {
-        // Polaris text fields do not submit their form on Enter.
-        if (event.key !== "Enter") return;
-        event.preventDefault();
-        event.currentTarget.requestSubmit();
-      }}
-    >
+    <Form method="get" onKeyDown={submitOnEnter}>
       {view.show !== "ALL" && <input type="hidden" name="show" value={view.show} />}
       {(view.sort.key !== "product" || view.sort.direction !== "asc") && (
         <>

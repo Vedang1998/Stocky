@@ -29,6 +29,8 @@ function tierRange(tier: { minQty: number; maxQty: number | null }): string {
     : `${tier.minQty} to ${tier.maxQty}`;
 }
 
+export const editLinkId = (productId: string) => `edit-product-${productId}`;
+
 function productsHref(supplierId: string, page: number, edit?: string) {
   const params = new URLSearchParams();
   if (page > 1) params.set("page", String(page));
@@ -115,11 +117,13 @@ export function SupplierProducts({
                         <s-text color="subdued">Editing</s-text>
                       ) : (
                         <s-link
+                          id={editLinkId(product.id)}
                           href={productsHref(
                             supplier.id,
                             productPage,
                             product.id,
                           )}
+                          accessibilityLabel={`Edit ${product.name}`}
                         >
                           Edit
                         </s-link>
@@ -279,6 +283,7 @@ export function SupplierProductEditor({
                         type="submit"
                         variant="tertiary"
                         tone="critical"
+                        accessibilityLabel={`Remove the price for ${tierRange(tier)}`}
                       >
                         Remove
                       </s-button>
@@ -415,7 +420,11 @@ export function AddSupplierProducts({
                           name="variantGid"
                           value={result.variantGid}
                         />
-                        <s-button type="submit" variant="secondary">
+                        <s-button
+                          type="submit"
+                          variant="secondary"
+                          accessibilityLabel={`Add ${result.name}`}
+                        >
                           Add
                         </s-button>
                       </Form>

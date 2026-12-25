@@ -4,10 +4,15 @@ import { showPanel } from "./OpenedPanel";
 
 function page() {
   const body = {};
-  const opener = { focus: vi.fn() };
+  const opener = {
+    isConnected: true,
+    getAttribute: () => null,
+    focus: vi.fn(() => (document.activeElement = opener)),
+  };
   const document = {
     body,
     activeElement: body as object,
+    hasFocus: () => true,
     getElementById: (id: string) => (id === "edit-line-1" ? opener : null),
   };
   vi.stubGlobal("document", document);

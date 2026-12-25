@@ -12,6 +12,7 @@ import {
 } from "react-router";
 import { boundary } from "@shopify/shopify-app-react-router/server";
 import { ActionFeedback } from "../components/ActionFeedback";
+import { OpenedPanel } from "../components/OpenedPanel";
 import { ScanResults } from "../components/ScanResults";
 import { PlanRequiredBanner } from "../components/PlanRequiredBanner";
 import { isInventoryWriteEnabled } from "../lib/feature-flags.server";
@@ -511,6 +512,8 @@ function RecountControl({ line, locked }: { line: PageLine; locked: boolean }) {
 /** Up to this many parts are offered as buttons; a longer count lists its parts under one heading. */
 const MAX_SHEET_PART_BUTTONS = 4;
 
+const CANCEL_BUTTON_ID = "cancel-count";
+
 export default function StocktakeCount() {
   const {
     stocktake,
@@ -1001,6 +1004,7 @@ export default function StocktakeCount() {
                               <s-button
                                 type="submit"
                                 variant="secondary"
+                                accessibilityLabel={`Save the count of ${line.title}`}
                                 {...disabledWhen(locked)}
                               >
                                 Save
@@ -1122,32 +1126,35 @@ export default function StocktakeCount() {
             <s-divider />
 
             {confirmingCancel ? (
-              <Form method="post" onSubmit={() => setConfirmingCancel(false)}>
-                <input type="hidden" name="intent" value="cancel" />
-                <s-stack direction="inline" gap="small" alignItems="center">
-                  <s-text>
-                    Cancel this count? Its counts are kept for the record and
-                    nothing changes in Shopify.
-                  </s-text>
-                  <s-button
-                    type="submit"
-                    variant="primary"
-                    tone="critical"
-                    {...disabledWhen(locked)}
-                  >
-                    Cancel count
-                  </s-button>
-                  <s-button
-                    variant="tertiary"
-                    onClick={() => setConfirmingCancel(false)}
-                  >
-                    Keep counting
-                  </s-button>
-                </s-stack>
-              </Form>
+              <OpenedPanel openerId={CANCEL_BUTTON_ID}>
+                <Form method="post" onSubmit={() => setConfirmingCancel(false)}>
+                  <input type="hidden" name="intent" value="cancel" />
+                  <s-stack direction="inline" gap="small" alignItems="center">
+                    <s-text>
+                      Cancel this count? Its counts are kept for the record and
+                      nothing changes in Shopify.
+                    </s-text>
+                    <s-button
+                      type="submit"
+                      variant="primary"
+                      tone="critical"
+                      {...disabledWhen(locked)}
+                    >
+                      Cancel count
+                    </s-button>
+                    <s-button
+                      variant="tertiary"
+                      onClick={() => setConfirmingCancel(false)}
+                    >
+                      Keep counting
+                    </s-button>
+                  </s-stack>
+                </Form>
+              </OpenedPanel>
             ) : (
               <s-stack direction="inline">
                 <s-button
+                  id={CANCEL_BUTTON_ID}
                   variant="tertiary"
                   tone="critical"
                   onClick={() => setConfirmingCancel(true)}

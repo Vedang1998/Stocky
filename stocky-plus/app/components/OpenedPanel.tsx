@@ -1,4 +1,5 @@
 import { useEffect, useRef, type ReactNode } from "react";
+import { giveFocusBack } from "../lib/keep-focus";
 import { revealWhenSized } from "./ActionFeedback";
 
 /** Returns what to do when the panel closes. */
@@ -6,10 +7,8 @@ export function showPanel(panel: HTMLElement, openerId: string): () => void {
   const stop = revealWhenSized(panel);
   return () => {
     stop();
-    // Not when focus has already gone on, such as to a refusal.
-    if (document.activeElement === document.body) {
-      document.getElementById(openerId)?.focus();
-    }
+    const opener = document.getElementById(openerId);
+    if (opener) giveFocusBack(opener, document);
   };
 }
 

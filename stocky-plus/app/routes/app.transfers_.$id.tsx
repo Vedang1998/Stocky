@@ -12,6 +12,7 @@ import {
 } from "react-router";
 import { boundary } from "@shopify/shopify-app-react-router/server";
 import { ActionFeedback } from "../components/ActionFeedback";
+import { OpenedPanel } from "../components/OpenedPanel";
 import { ScanResults } from "../components/ScanResults";
 import { PlanRequiredBanner } from "../components/PlanRequiredBanner";
 import { isInventoryWriteEnabled } from "../lib/feature-flags.server";
@@ -631,7 +632,12 @@ function LineQuantityForm({
           min={min}
           max={max}
         />
-        <s-button type="submit" variant="secondary" {...disabledWhen(locked)}>
+        <s-button
+          type="submit"
+          variant="secondary"
+          accessibilityLabel={`Save: ${label}`}
+          {...disabledWhen(locked)}
+        >
           Save
         </s-button>
       </s-stack>
@@ -647,6 +653,11 @@ function ItemCell({ line }: { line: TransferLineView }) {
     </s-stack>
   );
 }
+
+type ConfirmedStep = "cancel" | "RETURNED" | "WRITTEN_OFF";
+
+/** The button that asks for the step, which gets focus back when it is not taken. */
+const openerId = (step: ConfirmedStep) => `transfer-${step}`;
 
 /** Part buttons the title bar holds before the parts fold into the card. */
 const MAX_HEADER_PARTS = 1;
@@ -685,9 +696,7 @@ export default function TransferDetail() {
   const enterFor = (step: string) =>
     stepOpen(step) ? submitOnEnter : undefined;
   const onEnter = planActive ? submitOnEnter : undefined;
-  const [confirming, setConfirming] = useState<
-    "cancel" | "RETURNED" | "WRITTEN_OFF" | null
-  >(null);
+  const [confirming, setConfirming] = useState<ConfirmedStep | null>(null);
 
   const { totals } = lines;
   const draft = transfer.status === "DRAFT";
@@ -1292,6 +1301,7 @@ export default function TransferDetail() {
                             <s-button
                               type="submit"
                               variant="secondary"
+                              accessibilityLabel={`Save the rejected units of ${line.title}`}
                               {...disabledWhen(lockedFor("reject"))}
                             >
                               Save
@@ -1476,33 +1486,36 @@ export default function TransferDetail() {
             <s-divider />
 
             {confirming === "cancel" ? (
-              <Form method="post" onSubmit={() => setConfirming(null)}>
-                <input type="hidden" name="intent" value="cancel" />
-                <s-stack direction="inline" gap="small" alignItems="center">
-                  <s-text>
-                    Cancel this transfer? Its items are kept for the record.
-                    {attention === "SHIPMENT_UNFINISHED" &&
-                      " Stock that already left the source is put back."}
-                  </s-text>
-                  <s-button
-                    type="submit"
-                    variant="primary"
-                    tone="critical"
-                    {...disabledWhen(lockedFor("cancel"))}
-                  >
-                    Cancel transfer
-                  </s-button>
-                  <s-button
-                    variant="tertiary"
-                    onClick={() => setConfirming(null)}
-                  >
-                    Keep the draft
-                  </s-button>
-                </s-stack>
-              </Form>
+              <OpenedPanel openerId={openerId("cancel")}>
+                <Form method="post" onSubmit={() => setConfirming(null)}>
+                  <input type="hidden" name="intent" value="cancel" />
+                  <s-stack direction="inline" gap="small" alignItems="center">
+                    <s-text>
+                      Cancel this transfer? Its items are kept for the record.
+                      {attention === "SHIPMENT_UNFINISHED" &&
+                        " Stock that already left the source is put back."}
+                    </s-text>
+                    <s-button
+                      type="submit"
+                      variant="primary"
+                      tone="critical"
+                      {...disabledWhen(lockedFor("cancel"))}
+                    >
+                      Cancel transfer
+                    </s-button>
+                    <s-button
+                      variant="tertiary"
+                      onClick={() => setConfirming(null)}
+                    >
+                      Keep the draft
+                    </s-button>
+                  </s-stack>
+                </Form>
+              </OpenedPanel>
             ) : (
               <s-stack direction="inline">
                 <s-button
+                  id={openerId("cancel")}
                   variant="tertiary"
                   tone="critical"
                   onClick={() => setConfirming("cancel")}
@@ -1673,36 +1686,38 @@ export default function TransferDetail() {
               </s-stack>
             </Form>
           ) : confirming === "RETURNED" || confirming === "WRITTEN_OFF" ? (
-            <Form method="post" onSubmit={() => setConfirming(null)}>
-              <input type="hidden" name="intent" value="close" />
-              <input type="hidden" name="resolution" value={confirming} />
-              <s-stack direction="inline" gap="small" alignItems="center">
-                <s-text>
-                  {confirming === "RETURNED"
-                    ? `Close this transfer and add ${unitCount(totals.outstandingUnits)} back to stock at ${sourceName} in Shopify?`
-                    : `Close this transfer and write off ${unitCount(totals.outstandingUnits)}? They stay out of stock at both locations.`}{" "}
-                  Nothing more can be received
-                  {totals.toShipUnits > 0 ? " or shipped" : ""} afterwards.
-                </s-text>
-                <s-button
-                  type="submit"
-                  variant="primary"
-                  tone="critical"
-                  {...disabledWhen(
-                    lockedFor("close") ||
-                      (confirming === "RETURNED" && !writesEnabled),
-                  )}
-                >
-                  Close transfer
-                </s-button>
-                <s-button
-                  variant="tertiary"
-                  onClick={() => setConfirming(null)}
-                >
-                  Keep it in transit
-                </s-button>
-              </s-stack>
-            </Form>
+            <OpenedPanel openerId={openerId(confirming)}>
+              <Form method="post" onSubmit={() => setConfirming(null)}>
+                <input type="hidden" name="intent" value="close" />
+                <input type="hidden" name="resolution" value={confirming} />
+                <s-stack direction="inline" gap="small" alignItems="center">
+                  <s-text>
+                    {confirming === "RETURNED"
+                      ? `Close this transfer and add ${unitCount(totals.outstandingUnits)} back to stock at ${sourceName} in Shopify?`
+                      : `Close this transfer and write off ${unitCount(totals.outstandingUnits)}? They stay out of stock at both locations.`}{" "}
+                    Nothing more can be received
+                    {totals.toShipUnits > 0 ? " or shipped" : ""} afterwards.
+                  </s-text>
+                  <s-button
+                    type="submit"
+                    variant="primary"
+                    tone="critical"
+                    {...disabledWhen(
+                      lockedFor("close") ||
+                        (confirming === "RETURNED" && !writesEnabled),
+                    )}
+                  >
+                    Close transfer
+                  </s-button>
+                  <s-button
+                    variant="tertiary"
+                    onClick={() => setConfirming(null)}
+                  >
+                    Keep it in transit
+                  </s-button>
+                </s-stack>
+              </Form>
+            </OpenedPanel>
           ) : (
             <s-stack direction="block" gap="small">
               <s-text>
@@ -1714,12 +1729,14 @@ export default function TransferDetail() {
               </s-text>
               <s-stack direction="inline" gap="small">
                 <s-button
+                  id={openerId("RETURNED")}
                   variant="secondary"
                   onClick={() => setConfirming("RETURNED")}
                 >
                   Put back into stock at {sourceName}
                 </s-button>
                 <s-button
+                  id={openerId("WRITTEN_OFF")}
                   variant="secondary"
                   onClick={() => setConfirming("WRITTEN_OFF")}
                 >

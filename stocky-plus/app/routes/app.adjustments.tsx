@@ -14,6 +14,7 @@ import {
 import { boundary } from "@shopify/shopify-app-react-router/server";
 import { ActionFeedback } from "../components/ActionFeedback";
 import { AdjustmentItemSearch } from "../components/adjustments/ItemSearch";
+import { OpenedPanel } from "../components/OpenedPanel";
 import { PlanRequiredBanner } from "../components/PlanRequiredBanner";
 import { chosen } from "../lib/chosen-option";
 import { isInventoryWriteEnabled } from "../lib/feature-flags.server";
@@ -259,6 +260,8 @@ function olderHref(filter: { from: string; to: string }, cursor: string) {
   return `/app/adjustments?${params.toString()}`;
 }
 
+const reverseButtonId = (operationId: string) => `reverse-${operationId}`;
+
 function HistoryEntry({
   entry,
   locationName,
@@ -360,6 +363,7 @@ function HistoryEntry({
         {entry.canReverse && !confirmingReversal && (
           <s-stack direction="inline">
             <s-button
+              id={reverseButtonId(entry.operationId)}
               variant="tertiary"
               tone="critical"
               onClick={() => setConfirmingReversal(true)}
@@ -369,37 +373,43 @@ function HistoryEntry({
           </s-stack>
         )}
         {entry.canReverse && confirmingReversal && (
-          <Form method="post" onSubmit={() => setConfirmingReversal(false)}>
-            <input type="hidden" name="intent" value="reverse" />
-            <input type="hidden" name="operationId" value={entry.operationId} />
-            <s-stack direction="block" gap="small">
-              <s-paragraph>
-                Reversing applies the opposite of every applied line above. It
-                can be done once and cannot itself be reversed.
-              </s-paragraph>
-              <s-text-field
-                label="Why it is being reversed (optional)"
-                name="note"
-                maxLength={MAX_ADJUSTMENT_NOTE_LENGTH}
+          <OpenedPanel openerId={reverseButtonId(entry.operationId)}>
+            <Form method="post" onSubmit={() => setConfirmingReversal(false)}>
+              <input type="hidden" name="intent" value="reverse" />
+              <input
+                type="hidden"
+                name="operationId"
+                value={entry.operationId}
               />
-              <s-stack direction="inline" gap="small">
-                <s-button
-                  type="submit"
-                  variant="primary"
-                  tone="critical"
-                  {...(locked ? { disabled: true } : {})}
-                >
-                  Reverse in Shopify
-                </s-button>
-                <s-button
-                  variant="secondary"
-                  onClick={() => setConfirmingReversal(false)}
-                >
-                  Keep it
-                </s-button>
+              <s-stack direction="block" gap="small">
+                <s-paragraph>
+                  Reversing applies the opposite of every applied line above. It
+                  can be done once and cannot itself be reversed.
+                </s-paragraph>
+                <s-text-field
+                  label="Why it is being reversed (optional)"
+                  name="note"
+                  maxLength={MAX_ADJUSTMENT_NOTE_LENGTH}
+                />
+                <s-stack direction="inline" gap="small">
+                  <s-button
+                    type="submit"
+                    variant="primary"
+                    tone="critical"
+                    {...(locked ? { disabled: true } : {})}
+                  >
+                    Reverse in Shopify
+                  </s-button>
+                  <s-button
+                    variant="secondary"
+                    onClick={() => setConfirmingReversal(false)}
+                  >
+                    Keep it
+                  </s-button>
+                </s-stack>
               </s-stack>
-            </s-stack>
-          </Form>
+            </Form>
+          </OpenedPanel>
         )}
       </s-stack>
     </s-box>

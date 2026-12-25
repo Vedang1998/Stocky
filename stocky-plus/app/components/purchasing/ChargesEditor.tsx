@@ -1,8 +1,9 @@
-import { useState } from "react";
+import { useEffect, useRef, useState, type ComponentRef } from "react";
 import { Form } from "react-router";
 import { formatMoney } from "../../lib/decimal-format";
 import type { FieldErrors } from "../../lib/purchasing/form-input";
 import { submitOnEnter } from "../../lib/submit-on-enter";
+import { whenSized } from "../../lib/when-sized";
 import type { PurchasingActionResult } from "../../services/purchasing/action-result.server";
 import type { PurchaseOrderView } from "../../services/purchasing/purchase-order-view.server";
 import { useRefusedSave } from "./use-refused-save";
@@ -41,6 +42,16 @@ export function ChargesEditor({
     })),
   );
   const [nextKey, setNextKey] = useState(order.charges.length);
+
+  // A row that was just added stands before the button that added it, so it
+  // takes keyboard focus, and a row that is removed hands it to that button.
+  const addButton = useRef<ComponentRef<"s-button">>(null);
+  const newestType = useRef<ComponentRef<"s-select">>(null);
+  useEffect(() => {
+    const type = newestType.current;
+    if (nextKey === order.charges.length || !type) return;
+    return whenSized(type, () => type.focus());
+  }, [nextKey, order.charges.length]);
 
   if (!order.permissions.editTerms) {
     return (
@@ -110,6 +121,7 @@ export function ChargesEditor({
               alignItems="end"
             >
               <s-select
+                ref={row.key === nextKey - 1 ? newestType : undefined}
                 label="Type"
                 name={`charge-kind-${index}`}
                 value={row.kind}
@@ -146,11 +158,12 @@ export function ChargesEditor({
                 variant="tertiary"
                 tone="critical"
                 accessibilityLabel={`Remove charge ${index + 1}`}
-                onClick={() =>
+                onClick={() => {
                   setRows((current) =>
                     current.filter((candidate) => candidate.key !== row.key),
-                  )
-                }
+                  );
+                  addButton.current?.focus();
+                }}
               >
                 Remove
               </s-button>
@@ -171,6 +184,7 @@ export function ChargesEditor({
           </s-select>
           <s-stack direction="inline" gap="small-200">
             <s-button
+              ref={addButton}
               variant="secondary"
               {...(rows.length >= MAX_CHARGES ? { disabled: true } : {})}
               onClick={addRow}

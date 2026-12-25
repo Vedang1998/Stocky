@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Form } from "react-router";
 
 import { FACET_ALL } from "../../lib/reports/params";
@@ -7,24 +7,13 @@ import {
   CUSTOM_RANGE_PRESET,
   RANGE_PRESETS,
 } from "../../lib/reports/range-presets";
+import { submitOnEnter } from "../../lib/submit-on-enter";
 import type { ReportPage } from "../../lib/reports/registry.server";
 
 type Props = Pick<
   ReportPage,
   "report" | "request" | "view" | "facets" | "table" | "searchLabels"
 >;
-
-// Polaris text fields do not submit their form on Enter.
-function submitOnEnter(event: KeyboardEvent<HTMLFormElement>) {
-  const target = event.target as HTMLElement;
-  if (
-    event.key === "Enter" &&
-    target.tagName.toLowerCase() === "s-search-field"
-  ) {
-    event.preventDefault();
-    event.currentTarget.requestSubmit();
-  }
-}
 
 /**
  * The report's settings as a GET form: applying it puts the whole view in the
