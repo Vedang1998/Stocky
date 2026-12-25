@@ -16,6 +16,7 @@
 | `app.purchase-orders.tsx` | PO list with views and search | F-046–F-059 | Keep | On `services/purchasing`; money as exact decimal strings |
 | `app.purchase-orders_.new.tsx` | New PO draft | F-046 | Keep | Idempotent creation key |
 | `app.purchase-orders_.$id.tsx` | PO lines, charges, lifecycle, receipts, history | F-046–F-059 | Keep | Version-claimed forms |
+| `app.purchase-orders_.$id_.sales.ts` | Recent sales of a PO's products, as data for the PO page | F-046–F-059 | Keep | Read only; asked for after the page opens |
 | `app.purchase-orders_.$id_.receive.tsx` | Receive a delivery (scan/count, rejects, over-receipt) | F-057, F-062 | Keep | Inventory ledger `RECEIPT`; `FEATURE_RECEIPT_WRITES` off by default |
 | `app.purchase-orders_.$id_.receiver.tsx` | Receiver PDF | F-052 | Keep/refactor | Shop-scoped loader; still legacy content |
 | `app.warehouse.tsx` | Receiving queue: incoming POs by destination, linked to the receive page | F-057, F-062 | Keep | Receiving itself happens on the PO receive page |

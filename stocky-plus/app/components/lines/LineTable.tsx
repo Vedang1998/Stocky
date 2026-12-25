@@ -53,11 +53,16 @@ export type LineTableProps<Row> = {
   rowKey: (row: Row) => string;
   product: (row: Row) => LineProduct;
   columns: readonly LineColumn<Row>[];
-  /** Adds a tick-box column on a computer and a tick box on each phone row. */
+  /**
+   * Adds a tick-box column on a computer and a tick box on each phone row.
+   * Read the submitted keys as a set: until the width is measured both layouts
+   * are in the form, so a row that starts ticked is in it twice.
+   */
   selection?: LineSelection<Row>;
   /**
    * What a phone tap does. Without it the tap shows the row's "more" columns
-   * in place; with it the caller opens its own detail view.
+   * in place; with it the caller opens its own detail view, which must not
+   * repeat the name of a field in a "more" column: that field is still sent.
    */
   onOpen?: (row: Row) => void;
   /** Below this width (in pixels) of the surrounding container, rows become phone rows. */
