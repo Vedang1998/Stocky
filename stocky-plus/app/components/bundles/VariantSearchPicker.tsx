@@ -90,13 +90,22 @@ export function VariantSearchPicker({
           Search
         </s-button>
       </s-stack>
-      {problem ? <s-text tone="critical">{problem}</s-text> : null}
-      {resultsOpen && searched && items.length === 0 ? (
-        <s-paragraph>
-          No variant matches “{searchedFor}”. Products added in Shopify in the
-          last few minutes may not have synced yet.
-        </s-paragraph>
-      ) : null}
+      <div role="status">
+        {problem ? <s-text tone="critical">{problem}</s-text> : null}
+        {resultsOpen && searched && items.length === 0 ? (
+          <s-paragraph>
+            No variant matches “{searchedFor}”. Products added in Shopify in the
+            last few minutes may not have synced yet.
+          </s-paragraph>
+        ) : null}
+        {resultsOpen && searched && items.length > 0 ? (
+          <s-text color="subdued">
+            {search.data?.truncated
+              ? `Showing the first ${items.length} matches for “${searchedFor}”. Type more to narrow it down.`
+              : `${items.length} ${items.length === 1 ? "match" : "matches"} for “${searchedFor}”.`}
+          </s-text>
+        ) : null}
+      </div>
       {(resultsOpen ? items : []).map((item) => (
         <s-stack key={item.variantGid} direction="block" gap="small-100">
           <s-text>{item.displayName}</s-text>
@@ -122,11 +131,6 @@ export function VariantSearchPicker({
           </s-button>
         </s-stack>
       ))}
-      {resultsOpen && search.data?.truncated ? (
-        <s-text color="subdued">
-          Showing the first matches. Type more to narrow it down.
-        </s-text>
-      ) : null}
     </s-stack>
   );
 }
