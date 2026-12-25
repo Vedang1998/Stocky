@@ -39,15 +39,18 @@ import { readOrderHistoryState } from "../lib/order-facts/sync/history-state";
 import { orderHistoryNote } from "../lib/order-history-note";
 import { readCatalogSyncStatus, readOrderHistoryStatus } from "../sync/sync-status.server";
 import { planSummary } from "../billing/plan-display";
-import { storedPlanLacks } from "../billing/entitlements";
+import {
+  snapshotPlanUnrecognized,
+  storedPlanLacks,
+} from "../billing/entitlements";
 import { planNamesWith } from "../billing/plans";
 import {
+  planHasLapsed,
   planLimitRefusal,
   planLimitWarning,
   readPlanSnapshot,
   requireActivePlanSnapshot,
   snapshotAllowsChanges,
-  shopHadPlan,
   snapshotHasEnded,
 } from "../billing/entitlements.server";
 import { PlanRequiredBanner } from "../components/PlanRequiredBanner";
@@ -154,7 +157,8 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     planEnded,
     // Shopify confirmed the plan is over, unlike `planEnded`, which waits for
     // the plan to be read again.
-    planLapsed: !planActive && !planEnded && (await shopHadPlan(db)),
+    planLapsed: await planHasLapsed(db, settings),
+    planUnrecognized: snapshotPlanUnrecognized(settings),
     posIncluded: !storedPlanLacks(settings, "pos.receiving"),
     overLimit,
     nearLimit,
@@ -243,6 +247,7 @@ export default function Dashboard() {
     planActive,
     planEnded,
     planLapsed,
+    planUnrecognized,
     posIncluded,
     overLimit,
     nearLimit,
@@ -277,6 +282,7 @@ export default function Dashboard() {
           records="Your ProPo records"
           ended={planEnded}
           lapsed={planLapsed}
+          unrecognized={planUnrecognized}
           overLimit={overLimit}
         />
       )}

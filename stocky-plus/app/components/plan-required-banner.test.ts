@@ -37,6 +37,20 @@ describe("PlanRequiredBanner", () => {
     );
   });
 
+  it("does not tell a shop with an unknown subscription that its plan ended (R219-6)", () => {
+    const html = renderToStaticMarkup(
+      createElement(PlanRequiredBanner, {
+        records: "Stocktakes",
+        unrecognized: true,
+      }),
+    );
+    expect(html).toContain('heading="Subscription not recognized"');
+    expect(html).toContain("Stocktakes can still be viewed and exported.");
+    expect(html).toContain('<s-link href="/app/billing">Open Billing</s-link>');
+    expect(html).not.toContain("has ended");
+    expect(html).not.toContain("Choose a plan");
+  });
+
   it("tells a shop whose plan ended that it ended and sends it to Billing", () => {
     const html = render(true);
     expect(html).toContain("Your ProPo plan&#x27;s end date has passed");

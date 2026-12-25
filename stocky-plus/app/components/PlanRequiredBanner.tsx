@@ -1,4 +1,7 @@
-import { PLAN_ENDED_MESSAGE } from "../billing/entitlements";
+import {
+  PLAN_ENDED_MESSAGE,
+  PLAN_UNRECOGNIZED_MESSAGE,
+} from "../billing/entitlements";
 
 /**
  * Shown on a page whose records stay readable without an active plan while
@@ -8,15 +11,17 @@ import { PLAN_ENDED_MESSAGE } from "../billing/entitlements";
  * what is known, in the Plan card's words, and sends the shop to Billing,
  * which reads the plan again. `lapsed`: the shop had a plan and Shopify now
  * reports none; Home says so because the app opens there (owner decision
- * 2026-12-22). `finishing`: the sentence that says what can
- * still be done to a record already under way (owner decision 5: a shop
- * without a plan may finish what it started). `exportable`: false for records
- * the page has no export for, such as settings.
+ * 2026-12-22). `unrecognized`: Shopify reports an active subscription that
+ * matches no ProPo plan, which Billing explains. `finishing`: the sentence
+ * that says what can still be done to a record already under way (owner
+ * decision 5: a shop without a plan may finish what it started).
+ * `exportable`: false for records the page has no export for, such as settings.
  */
 export function PlanRequiredBanner({
   records,
   ended = false,
   lapsed = false,
+  unrecognized = false,
   finishing,
   overLimit = null,
   exportable = true,
@@ -25,6 +30,7 @@ export function PlanRequiredBanner({
   exportable?: boolean;
   ended?: boolean;
   lapsed?: boolean;
+  unrecognized?: boolean;
   finishing?: string;
   /** The over-limit reason from `readPlanAccess` (owner decision 4). */
   overLimit?: string | null;
@@ -50,6 +56,18 @@ export function PlanRequiredBanner({
           {PLAN_ENDED_MESSAGE} {records} {readable}.
           Creating or changing them is unavailable until this shop has an active
           plan. {finishing} <s-link href="/app/billing">Open Billing</s-link>
+        </s-paragraph>
+      </s-banner>
+    );
+  }
+  if (unrecognized) {
+    return (
+      <s-banner tone="warning" heading="Subscription not recognized">
+        <s-paragraph>
+          {PLAN_UNRECOGNIZED_MESSAGE} {records} can still be viewed and
+          exported. Creating or changing them is unavailable until this shop has
+          a current ProPo plan. {finishing}{" "}
+          <s-link href="/app/billing">Open Billing</s-link>
         </s-paragraph>
       </s-banner>
     );

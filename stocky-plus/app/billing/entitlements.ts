@@ -50,6 +50,11 @@ export type ShopEntitlements =
 
 export interface EntitlementSnapshot {
   subscriptionActive: boolean;
+  /**
+   * The plan's handle while `subscriptionActive`. On an inactive snapshot, the
+   * handle or name of a subscription Shopify reports as active but the catalog
+   * does not know (`snapshotPlanUnrecognized`); null when there is none.
+   */
   subscriptionPlan: string | null;
   /**
    * When the active subscription will not renew, the end of its billing
@@ -104,11 +109,11 @@ export function selectActiveSubscription(
 export function planForSubscription(
   subscription: SubscriptionRecord,
 ): SelfServePlan | null {
-  return findSelfServePlan(
-    subscription.planHandle !== null
-      ? subscription.planHandle
-      : subscription.name,
-  );
+  return findSelfServePlan(planKeyOf(subscription));
+}
+
+function planKeyOf(subscription: SubscriptionRecord): string {
+  return subscription.planHandle ?? subscription.name;
 }
 
 export function resolveEntitlements(
@@ -140,14 +145,23 @@ export function entitlementSnapshot(
   entitlements: ShopEntitlements,
   now: Date = new Date(),
 ): EntitlementSnapshot {
-  return entitlements.state === "active"
-    ? {
+  switch (entitlements.state) {
+    case "active":
+      return {
         subscriptionActive: true,
         subscriptionPlan: entitlements.plan.handle,
         subscriptionEndsAt: scheduledEnd(entitlements.subscription),
         trialEndsAt: trialEndsAt(entitlements.subscription, now),
-      }
-    : { ...NO_PLAN_SNAPSHOT };
+      };
+    case "unrecognized_plan":
+      // Unlocks nothing; kept so the shop is not told its plan has ended (R219-6).
+      return {
+        ...NO_PLAN_SNAPSHOT,
+        subscriptionPlan: planKeyOf(entitlements.subscription),
+      };
+    case "no_subscription":
+      return { ...NO_PLAN_SNAPSHOT };
+  }
 }
 
 export const NO_PLAN_SNAPSHOT: Readonly<EntitlementSnapshot> = {
@@ -160,6 +174,10 @@ export const NO_PLAN_SNAPSHOT: Readonly<EntitlementSnapshot> = {
 /** Shown when the stored plan was set to end and that end has passed. */
 export const PLAN_ENDED_MESSAGE =
   "Your ProPo plan was set to end with its billing period, which has passed. Open Billing to check your plan.";
+
+/** Shown when the stored subscription matches no plan in the catalog. */
+export const PLAN_UNRECOGNIZED_MESSAGE =
+  "This store's subscription does not match a current ProPo plan.";
 
 /** An enforced plan limit the shop is over (owner decision 4). */
 export interface PlanLimitBreach {
@@ -300,6 +318,20 @@ export function snapshotHasEnded(
     settings?.subscriptionActive === true &&
     !snapshotAllowsChanges(settings, now)
   );
+}
+
+/**
+ * The last read found an active subscription whose plan the catalog does not
+ * know: the store may be paying, but nothing is unlocked (R219-6).
+ */
+export function snapshotPlanUnrecognized(
+  settings: Pick<
+    EntitlementSnapshot,
+    "subscriptionActive" | "subscriptionPlan"
+  > | null,
+): boolean {
+  if (!settings?.subscriptionPlan || settings.subscriptionActive) return false;
+  return findSelfServePlan(settings.subscriptionPlan) === null;
 }
 
 /**
