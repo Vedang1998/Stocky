@@ -18,8 +18,8 @@ import type { AdminGraphQLClient } from "../shopify-gql.server";
 import type { PurchasingActor } from "./actor.server";
 import {
   columnIndexes,
+  costReader,
   matchVariants,
-  parseUnitCost,
   parseWholeNumber,
   problemMessage,
   PRODUCT_COLUMN_NAMES,
@@ -79,7 +79,7 @@ export type PurchaseOrderImportResult = {
   missingCostLines: number;
 };
 
-function parseRows(records: string[][]): { rows: ImportRow[]; problems: string[] } {
+function parseRows(csv: string, records: string[][]): { rows: ImportRow[]; problems: string[] } {
   if (records[0]) {
     const columns = columnIndexes(records[0], COLUMN_NAMES);
     for (const [column, label] of [
@@ -90,6 +90,13 @@ function parseRows(records: string[][]): { rows: ImportRow[]; problems: string[]
       if (columns[column] === undefined) throw invalidInput(`The file needs a ${label} column.`);
     }
   }
+  const readCost = costReader(
+    csv,
+    records,
+    COLUMN_NAMES.unitCost,
+    MAX_LINE_UNIT_COST,
+    "the unit cost must be a number such as 12.50, with at most 4 decimals.",
+  );
   return readProductRows(records, COLUMN_NAMES, (line, cell): Fields | string => {
     const order = cell("order");
     if (order === null) return `Row ${line}: give the PO number the line belongs to.`;
@@ -103,10 +110,8 @@ function parseRows(records: string[][]): { rows: ImportRow[]; problems: string[]
       return `Row ${line}: the quantity must be a whole number from 1 to ${MAX_ORDER_QUANTITY.toLocaleString("en-US")}.`;
     }
     const costText = cell("unitCost");
-    const unitCost = costText === null ? null : parseUnitCost(costText, MAX_LINE_UNIT_COST);
-    if (costText !== null && unitCost === null) {
-      return `Row ${line}: the unit cost must be a number such as 12.50, with at most 4 decimals.`;
-    }
+    const unitCost = costText === null ? null : readCost(line, costText);
+    if (typeof unitCost === "string") return unitCost;
     const expectedText = cell("expectedOn");
     const expectedOn = expectedText === null ? null : parseCalendarDate(expectedText);
     if (expectedText !== null && expectedOn === null) {
@@ -213,7 +218,7 @@ export async function importPurchaseOrders(
   if (records.length > MAX_ROWS + 1) {
     throw invalidInput(`A file can have at most ${MAX_ROWS.toLocaleString("en-US")} rows.`);
   }
-  const { rows, problems } = parseRows(records);
+  const { rows, problems } = parseRows(csv, records);
   if (problems.length > 0) throw invalidInput(problemMessage(problems));
   if (rows.length === 0) throw invalidInput("The file has no rows to import.");
   const groups = groupOrders(rows, problems);

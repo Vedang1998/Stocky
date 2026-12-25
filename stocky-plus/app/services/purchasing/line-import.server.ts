@@ -10,8 +10,8 @@ import type { AdminGraphQLClient } from "../shopify-gql.server";
 import type { PurchasingActor } from "./actor.server";
 import {
   columnIndexes,
+  costReader,
   matchVariants,
-  parseUnitCost,
   parseWholeNumber,
   problemMessage,
   PRODUCT_COLUMN_NAMES,
@@ -47,13 +47,21 @@ export type LineImportResult = {
   missingCostVariantGids: string[];
 };
 
-function parseRows(records: string[][]): {
+function parseRows(csv: string): {
   rows: ImportRow[];
   problems: string[];
 } {
+  const records = readCsvRecords(csv);
   if (records[0] && columnIndexes(records[0], COLUMN_NAMES).quantity === undefined) {
     throw invalidInput("The file needs a Quantity column.");
   }
+  const readCost = costReader(
+    csv,
+    records,
+    COLUMN_NAMES.unitCost,
+    MAX_LINE_UNIT_COST,
+    "the unit cost must be a number such as 12.50, with at most 4 decimals.",
+  );
   return readProductRows(records, COLUMN_NAMES, (line, cell) => {
     const quantityText = cell("quantity");
     const quantity =
@@ -63,12 +71,8 @@ function parseRows(records: string[][]): {
     }
     const costText = cell("unitCost");
     if (costText === null) return { quantity, unitCost: null };
-    if (!/^\d{1,6}(?:\.\d{1,4})?$/.test(costText)) {
-      return `Row ${line}: the unit cost must be a number such as 12.50, with at most 4 decimals.`;
-    }
-    const unitCost = parseUnitCost(costText, MAX_LINE_UNIT_COST);
-    if (unitCost === null) return `Row ${line}: the unit cost is too large.`;
-    return { quantity, unitCost };
+    const unitCost = readCost(line, costText);
+    return typeof unitCost === "string" ? unitCost : { quantity, unitCost };
   });
 }
 
@@ -84,7 +88,7 @@ export async function importPurchaseOrderLines(
   csv: string,
   options: { admin?: AdminGraphQLClient } = {},
 ): Promise<LineImportResult> {
-  const { rows, problems } = parseRows(readCsvRecords(csv));
+  const { rows, problems } = parseRows(csv);
   if (problems.length > 0) throw invalidInput(problemMessage(problems));
   if (rows.length === 0) throw invalidInput("The file has no rows to import.");
   if (rows.length > MAX_LINES_PER_ORDER) {

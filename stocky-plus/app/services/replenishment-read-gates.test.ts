@@ -23,6 +23,8 @@ vi.mock("../billing/entitlements.server", async (original) => ({
 import { loader as replenishment } from "../routes/app.replenishment";
 import { loader as worksheet } from "../routes/app.replenishment_.$worksheetId";
 import { loader as worksheetExport } from "../routes/app.replenishment_.$worksheetId_.export";
+import { loader as liveForecast } from "../routes/app.replenishment_.live.$forecastId";
+import { loader as live } from "../routes/app.replenishment_.live._index";
 import { loader as levelHistory } from "../routes/app.replenishment_.level-history";
 import { loader as levels } from "../routes/app.replenishment_.levels";
 import { loader as settings } from "../routes/app.replenishment_.settings";
@@ -31,6 +33,8 @@ import { loader as smartForecast } from "../routes/app.replenishment_.smart-fore
 describe("Replenishment loaders for a plan without Replenishment", () => {
   it.each<[string, (args: LoaderFunctionArgs) => unknown]>([
     ["the Replenishment page", replenishment],
+    ["the live table", live],
+    ["a forecast in the live table", liveForecast],
     ["a worksheet", worksheet],
     ["the worksheet export", worksheetExport],
     ["level history", levelHistory],
