@@ -432,6 +432,14 @@ function Summary({ result }: { result: Success }) {
             </s-list-item>
           )}
         </s-unordered-list>
+        {!will && !partial && counts.purchaseOrders.open > 0 && (
+          <s-paragraph>
+            Go through the <s-link href="/app/purchase-orders">open purchase orders</s-link> now. If
+            you already have the goods, or they will never come, cancel or close the order. Do not
+            receive it: receiving adds the units to your stock in Shopify, a second time if you
+            already counted them.
+          </s-paragraph>
+        )}
       </s-stack>
     </s-banner>
   );

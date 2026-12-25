@@ -165,6 +165,8 @@ const PARTS = `
   let skipped = 0;
   const now = Date.now;
   Date.now = () => now() + skipped;
+  const settleOpenOrders = () =>
+    text().includes("Do not receive it") && !!document.querySelector('s-link[href="/app/purchase-orders"]');
   chooseFile();
 `;
 
@@ -195,10 +197,12 @@ const GOES_ON = PARTS + `
   const sentDuringPause = sent.length;
   skipped += 15_000;
   await until(() => progress()?.startsWith("2,400"));
+  const settle = [settleOpenOrders()];
   await until(() => banner() === "Import finished");
   await new Promise((resolve) => setTimeout(resolve, 1_500));
+  settle.push(settleOpenOrders());
   return {
-    first, refused, sentDuringPause, sent,
+    first, refused, sentDuringPause, sent, settle,
     items: [...document.querySelectorAll("s-list-item")].map((item) => item.textContent)
       .filter((item) => /purchase order|First note/.test(item)),
   };
@@ -228,6 +232,7 @@ const STOPS = PARTS + `
     atStart, partway, sentWhileStopped, goneAtOnce,
     intents: sent.map(({ intents }) => intents[0]),
     added: text().includes("1,500 purchase orders added"),
+    settle: settleOpenOrders(),
   };
 }`;
 
@@ -439,6 +444,8 @@ it("adds a long history part by part after one press, with the same file, and su
     refused: { banner: "The import is running", progress: "1,500 of 2,500 purchase orders are in ProPo" },
     sentDuringPause: 2,
     sent: ["import", "continue", "continue", "continue"].map((intent) => ({ intents: [intent], ...file })),
+    // What to do with orders still open is said once all are in.
+    settle: [false, true],
     items: [
       "2,000 purchase orders added (5 still open, counted as incoming stock); 500 already imported and kept as they are.",
       "3 suppliers added for purchase orders Stocky made out to a vendor.",
@@ -460,6 +467,7 @@ it("stops with what is in so far when a part fails, and goes on from there when 
     goneAtOnce: true,
     intents: ["import", "import", "continue", "continue"],
     added: true,
+    settle: false,
   });
 }, 90_000);
 

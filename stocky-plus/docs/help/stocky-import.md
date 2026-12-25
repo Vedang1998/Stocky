@@ -18,6 +18,8 @@ Just installed ProPo? **Import** is available once ProPo has read your products 
 
 Nothing is written to Shopify. Importing the same file again adds nothing new.
 
+Go through the open purchase orders right after the import. Stocky may still call an order open although its goods arrived long ago. If you already have the goods, or they will never come, open the order and choose **Cancel order**, or **Close order** when part of it was received. Do not receive it: receiving adds the units to your stock in Shopify, a second time if you already counted them.
+
 ## What comes over
 
 | From Stocky                                                                                       | In ProPo                                                                                                                                                                                              |
