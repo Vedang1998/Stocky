@@ -1,5 +1,12 @@
 import type { LoaderFunctionArgs } from "react-router";
-import { csvDownloadResponse, toCsv, type CsvCell } from "../lib/csv.server";
+import {
+  csvDownloadResponse,
+  csvFileName,
+  csvFlavorOf,
+  csvNumber,
+  toCsv,
+  type CsvCell,
+} from "../lib/csv.server";
 import { requireAdminTenant } from "../tenant/require-admin-tenant.server";
 import { readFormId } from "../services/inventory-writes/form-values";
 import { listSyncedLocations } from "../services/inventory-writes/locations.server";
@@ -94,8 +101,8 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
     const valued = values.get(lineId);
     return [
       transfer.shopifyTransferId ? null : (valued?.units ?? 0),
-      valued?.unitCost?.amount.toFixed(),
-      valued?.value,
+      csvNumber(valued?.unitCost?.amount.toFixed()),
+      csvNumber(valued?.value),
       valued?.unitCost?.currencyCode,
     ];
   };
@@ -125,8 +132,9 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
   ]);
 
   const day = shopDay(transfer.createdAt, timeZone);
+  const flavor = csvFlavorOf(new URL(request.url));
   return csvDownloadResponse(
-    toCsv(headers(timeZone), rows),
-    `transfer-${reference}-${day}.csv`,
+    toCsv(headers(timeZone), rows, flavor),
+    csvFileName(`transfer-${reference}-${day}.csv`, flavor),
   );
 };

@@ -267,6 +267,7 @@ function columnsFor(view: LowStockView): ReportColumn<LowStockRow>[] {
           key: "unitsPerDay",
           label: "Units per day",
           kind: "text",
+          decimal: true,
           definition:
             "Net units sold per day over the worksheet's sales period.",
           value: (r) => r.unitsPerDay?.toFixed(2) ?? null,
@@ -275,6 +276,7 @@ function columnsFor(view: LowStockView): ReportColumn<LowStockRow>[] {
           key: "daysOfStock",
           label: "Days of stock",
           kind: "text",
+          decimal: true,
           definition: "Available units ÷ units per day, to one decimal.",
           value: (r) => r.daysOfStock?.toFixed(1) ?? null,
         },

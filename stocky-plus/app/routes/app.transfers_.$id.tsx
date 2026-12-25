@@ -1,3 +1,4 @@
+import { EXCEL_CSV_LABEL, excelCsvHref } from "../lib/csv-number";
 import { useState } from "react";
 import type {
   ActionFunctionArgs,
@@ -799,6 +800,14 @@ export default function TransferDetail() {
             variant="secondary"
           >
             Download transfer report (CSV)
+          </s-button>
+          <s-button
+            slot="secondary-actions"
+            href={excelCsvHref(`/app/transfers/${transfer.id}/export`)}
+            target="_blank"
+            variant="secondary"
+          >
+            {EXCEL_CSV_LABEL}
           </s-button>
           {transfer.status !== "CANCELLED" && (
             <s-button

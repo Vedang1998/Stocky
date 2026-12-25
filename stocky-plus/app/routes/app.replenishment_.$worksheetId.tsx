@@ -1,3 +1,4 @@
+import { EXCEL_CSV_LABEL, excelCsvHref } from "../lib/csv-number";
 import { useState } from "react";
 import type { ActionFunctionArgs, HeadersFunction, LoaderFunctionArgs } from "react-router";
 import { useLoaderData } from "react-router";
@@ -113,6 +114,13 @@ function WorksheetPage() {
         target="_blank"
       >
         Export CSV
+      </s-button>
+      <s-button
+        slot="secondary-actions"
+        href={excelCsvHref(`${path}/export${exportSearch ? `?${exportSearch}` : ""}`)}
+        target="_blank"
+      >
+        {EXCEL_CSV_LABEL}
       </s-button>
       <s-button slot="secondary-actions" href={`/app/replenishment?from=${worksheet.id}`}>
         Generate again

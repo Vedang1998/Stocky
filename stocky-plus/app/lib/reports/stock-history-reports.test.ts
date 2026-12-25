@@ -1,3 +1,4 @@
+import { csvNumber } from "../csv-number";
 import { describe, expect, it } from "vitest";
 import { Decimal } from "../analytics/money";
 import type {
@@ -395,6 +396,6 @@ describe("buildStockOnDateReport", () => {
     const column = (name: string) => file.headers.indexOf(name);
 
     expect(file.rows[0]?.[column("On hand")]).toBe(7);
-    expect(file.rows[0]?.[column("Cost value (USD)")]).toBe("28.00");
+    expect(file.rows[0]?.[column("Cost value (USD)")]).toEqual(csvNumber("28.00"));
   });
 });

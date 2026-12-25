@@ -1,7 +1,12 @@
 import type { LoaderFunctionArgs } from "react-router";
 
 import { AnalyticsPrerequisiteError } from "../lib/analytics/errors";
-import { csvDownloadResponse, toCsv } from "../lib/csv.server";
+import {
+  csvDownloadResponse,
+  csvFileName,
+  csvFlavorOf,
+  toCsv,
+} from "../lib/csv.server";
 import { findReport, loadReportContext } from "../lib/reports/registry.server";
 import { requireAdminTenant } from "../tenant/require-admin-tenant.server";
 
@@ -24,16 +29,15 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
     throw error;
   }
 
-  const result = await report.export(
-    context,
-    new URL(request.url).searchParams,
-  );
+  const url = new URL(request.url);
+  const flavor = csvFlavorOf(url);
+  const result = await report.export(context, url.searchParams);
   const period = report.usesDateRange
     ? `${result.request.range.startLocalDate}-to-${result.request.range.endLocalDate}`
     : context.today;
   const response = csvDownloadResponse(
-    toCsv(result.headers, result.rows),
-    `${report.id}-${period}.csv`,
+    toCsv(result.headers, result.rows, flavor),
+    csvFileName(`${report.id}-${period}.csv`, flavor),
   );
   if (result.truncated) response.headers.set("X-Report-Truncated", "true");
   return response;

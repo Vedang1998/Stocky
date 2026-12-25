@@ -1,6 +1,15 @@
 import { Prisma } from "@prisma/client";
 import { describe, expect, it } from "vitest";
-import { csvCell, csvDownloadResponse, csvRow, toCsv } from "./csv.server";
+import {
+  csvCell,
+  csvDownloadResponse,
+  csvFileName,
+  csvFlavorOf,
+  csvNumber,
+  csvRow,
+  toCsv,
+} from "./csv.server";
+import { excelCsvHref } from "./csv-number";
 
 describe("csvCell formula neutralization", () => {
   it.each([
@@ -85,5 +94,104 @@ describe("csvDownloadResponse", () => {
     expect(response.headers.get("Cache-Control")).toBe("private, no-store");
     expect(response.headers.get("X-Content-Type-Options")).toBe("nosniff");
     expect(await response.text()).toBe("a,b\r\n");
+  });
+});
+
+describe("a spreadsheet's view of a download", () => {
+  it("starts with a byte-order mark so accents open correctly in Excel", async () => {
+    const bytes = new Uint8Array(
+      await csvDownloadResponse(toCsv(["Name"], [["Café Crème"]]), "a.csv").arrayBuffer(),
+    );
+    expect([...bytes.slice(0, 3)]).toEqual([0xef, 0xbb, 0xbf]);
+    expect(new TextDecoder("utf-8", { ignoreBOM: true }).decode(bytes)).toContain("Café Crème");
+  });
+
+  it("keeps commas, quotes and accents in one cell and defuses formulas", () => {
+    const csv = toCsv(
+      ["Name", "Note"],
+      [
+        ['Crème "brûlée", large', "=HYPERLINK(\"http://x\")"],
+        ["+1 deal", "@SUM(A1)"],
+        ["-3 off", "naïve"],
+      ],
+    );
+    expect(csv).toBe(
+      [
+        "Name,Note",
+        '"Crème ""brûlée"", large","\'=HYPERLINK(""http://x"")"',
+        "'+1 deal,'@SUM(A1)",
+        "'-3 off,naïve",
+        "",
+      ].join("\r\n"),
+    );
+  });
+});
+
+describe("the Excel spelling for regions with decimal commas", () => {
+  it("separates fields with semicolons and writes the decimal sign as a comma", () => {
+    expect(
+      csvRow(
+        ["Trail Shoe", 3, csvNumber("23.750"), csvNumber("-1.5")],
+        "excel",
+      ),
+    ).toBe("Trail Shoe;3;23,750;-1,5");
+  });
+
+  it("keeps the standard spelling unchanged", () => {
+    expect(csvRow(["Trail Shoe", 3, csvNumber("23.750")])).toBe(
+      "Trail Shoe,3,23.750",
+    );
+    expect(csvRow(["a", csvNumber("1.5")], "standard")).toBe("a,1.5");
+  });
+
+  it("never rewrites text that only looks like a number", () => {
+    expect(csvRow(["1.5", "00123.4", "SKU-1.5"], "excel")).toBe(
+      "1.5;00123.4;SKU-1.5",
+    );
+  });
+
+  it("rewrites numbers and exact decimals but not whole numbers or dates", () => {
+    const date = new Date("2026-12-24T10:00:00Z");
+    expect(
+      csvRow(
+        [12, 1234.5, new Prisma.Decimal("0.0500"), true, 9n, date, null],
+        "excel",
+      ),
+    ).toBe("12;1234,5;0,05;true;9;2026-12-24T10:00:00.000Z;");
+  });
+
+  it("quotes a field that holds the new separator or a decimal comma", () => {
+    expect(csvRow(["Wine; red", "a,b", 'say "hi"'], "excel")).toBe(
+      '"Wine; red";"a,b";"say ""hi"""',
+    );
+  });
+
+  it("still defuses formulas and keeps non-Latin text", () => {
+    expect(csvRow(["=SUM(A1)", "寿司 Größe"], "excel")).toBe(
+      "'=SUM(A1);寿司 Größe",
+    );
+  });
+
+  it("writes a document with CRLF line ends and the same rows as the standard one", () => {
+    const rows = [["a", csvNumber("1.25")]] as const;
+    expect(toCsv(["Name", "Price"], rows, "excel")).toBe(
+      "Name;Price\r\na;1,25\r\n",
+    );
+  });
+
+  it("reads the choice from the address and names the file apart", () => {
+    expect(csvFlavorOf(new URL("https://x.test/a?format=excel"))).toBe("excel");
+    expect(csvFlavorOf(new URL("https://x.test/a?format=other"))).toBe(
+      "standard",
+    );
+    expect(csvFlavorOf(new URL("https://x.test/a"))).toBe("standard");
+    expect(csvFileName("orders-2026.csv", "excel")).toBe(
+      "orders-2026-excel.csv",
+    );
+    expect(csvFileName("orders-2026.csv", "standard")).toBe("orders-2026.csv");
+    expect(excelCsvHref("/app/x/export")).toBe("/app/x/export?format=excel");
+    expect(excelCsvHref("/app/x/export?view=open")).toBe(
+      "/app/x/export?view=open&format=excel",
+    );
   });
 });

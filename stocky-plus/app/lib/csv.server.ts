@@ -13,9 +13,19 @@
  */
 
 import { Prisma } from "@prisma/client";
+import { CsvNumber, type CsvFlavor } from "./csv-number";
 import { downloadHeaders } from "./http/download.server";
 
+export {
+  CsvNumber,
+  csvFileName,
+  csvFlavorOf,
+  csvNumber,
+  type CsvFlavor,
+} from "./csv-number";
+
 export type CsvCell =
+  | CsvNumber
   | string
   | number
   | bigint
@@ -55,40 +65,70 @@ function neutralizeFormula(text: string): string {
   return text;
 }
 
-function quote(text: string): string {
-  return NEEDS_QUOTING.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+/** Fields in the Excel spelling are also quoted for a semicolon (and a comma, to be safe). */
+const NEEDS_QUOTING_EXCEL = /[";,\r\n]|^\s|\s$/;
+
+function quote(text: string, flavor: CsvFlavor): string {
+  const needs = flavor === "excel" ? NEEDS_QUOTING_EXCEL : NEEDS_QUOTING;
+  return needs.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
 }
 
+/** The decimal sign of a number's text, as the file's spelling writes it. */
+function decimalSign(text: string, flavor: CsvFlavor): string {
+  return flavor === "excel" ? text.replace(".", ",") : text;
+}
+
+/**
+ * Excel reads a CSV with no byte-order mark in the computer's old text
+ * encoding, which turns accented letters into garbage. The mark tells it the
+ * file is UTF-8. Other readers, and this app's own CSV import, ignore it.
+ */
+const BYTE_ORDER_MARK = "\uFEFF";
+
 /** Encode one value as a CSV field. */
-export function csvCell(value: CsvCell): string {
+export function csvCell(
+  value: CsvCell,
+  flavor: CsvFlavor = "standard",
+): string {
   if (value === null || value === undefined) return "";
+  if (value instanceof CsvNumber) {
+    return NUMERIC_LITERAL.test(value.text)
+      ? decimalSign(value.text, flavor)
+      : quote(neutralizeFormula(value.text), flavor);
+  }
   if (typeof value === "number") {
-    return Number.isFinite(value) ? String(value) : "";
+    return Number.isFinite(value) ? decimalSign(String(value), flavor) : "";
   }
   if (typeof value === "bigint" || typeof value === "boolean") {
     return String(value);
   }
   if (Prisma.Decimal.isDecimal(value)) {
-    return value.toString();
+    return decimalSign(value.toString(), flavor);
   }
   if (value instanceof Date) {
     return Number.isNaN(value.getTime()) ? "" : value.toISOString();
   }
-  return quote(neutralizeFormula(value));
+  return quote(neutralizeFormula(value), flavor);
 }
 
 /** Encode one row (no trailing line break). */
-export function csvRow(cells: readonly CsvCell[]): string {
-  return cells.map(csvCell).join(",");
+export function csvRow(
+  cells: readonly CsvCell[],
+  flavor: CsvFlavor = "standard",
+): string {
+  return cells
+    .map((cell) => csvCell(cell, flavor))
+    .join(flavor === "excel" ? ";" : ",");
 }
 
 /** Encode a header row and data rows as a complete CSV document. */
 export function toCsv(
   headers: readonly string[],
   rows: Iterable<readonly CsvCell[]>,
+  flavor: CsvFlavor = "standard",
 ): string {
-  const lines = [csvRow(headers)];
-  for (const row of rows) lines.push(csvRow(row));
+  const lines = [csvRow(headers, flavor)];
+  for (const row of rows) lines.push(csvRow(row, flavor));
   return `${lines.join("\r\n")}\r\n`;
 }
 
@@ -100,7 +140,9 @@ export function csvDownloadResponse(
   body: string | ReadableStream<Uint8Array>,
   filename: string,
 ): Response {
-  return new Response(body, {
+  const content =
+    typeof body === "string" ? `${BYTE_ORDER_MARK}${body}` : body;
+  return new Response(content, {
     headers: downloadHeaders({
       contentType: "text/csv; charset=utf-8",
       filename,

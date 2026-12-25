@@ -5,6 +5,7 @@ import { tablePage } from "./present";
 import {
   catalogVariant,
   cellsByColumn,
+  excelDecimalCells,
   salesHistory,
   salesInput,
   stockLevel,
@@ -167,5 +168,17 @@ describe("buildOverstockReport", () => {
     expect(build().notices.map((n) => n.heading)).not.toContain(
       "Stock is today's, not the end of the range",
     );
+  });
+});
+
+describe("overstock report: the Excel file", () => {
+  it("writes every decimal column with a decimal comma", () => {
+    const cells = excelDecimalCells(build(), ["unitsPerDay", "daysOfCover"]);
+    for (const [key, texts] of Object.entries(cells)) {
+      expect(texts.length, `${key} has filled cells`).toBeGreaterThan(0);
+      for (const text of texts) {
+        expect(text, key).toMatch(/^-?\d+,\d+$/);
+      }
+    }
   });
 });

@@ -11,6 +11,7 @@ import { tablePage } from "./present";
 import {
   catalogVariant,
   cellsByColumn,
+  excelDecimalCells,
   salesHistory,
   salesInput,
   unitEvent,
@@ -307,5 +308,17 @@ describe("buildInventoryTurnsReport", () => {
     expect(build().methodNotes.join(" ")).toContain(
       "up to six hours after the day ends",
     );
+  });
+});
+
+describe("inventory turns report: the Excel file", () => {
+  it("writes every decimal column with a decimal comma", () => {
+    const cells = excelDecimalCells(build(), ["average", "turns", "yearlyTurns", "daysOfStock", "gmroi"]);
+    for (const [key, texts] of Object.entries(cells)) {
+      expect(texts.length, `${key} has filled cells`).toBeGreaterThan(0);
+      for (const text of texts) {
+        expect(text, key).toMatch(/^-?\d+,\d+$/);
+      }
+    }
   });
 });

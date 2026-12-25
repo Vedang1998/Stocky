@@ -1,3 +1,4 @@
+import { EXCEL_CSV_LABEL, excelCsvHref } from "../lib/csv-number";
 import { useRef, useState } from "react";
 import type { ActionFunctionArgs, HeadersFunction, LoaderFunctionArgs } from "react-router";
 import { redirect, useActionData, useLoaderData, useNavigation, useSubmit } from "react-router";
@@ -213,6 +214,15 @@ function LiveReplenishmentPage() {
         target="_blank"
       >
         Export CSV
+      </s-button>
+      <s-button
+        slot="secondary-actions"
+        href={excelCsvHref(
+          `/app/replenishment/${worksheet.id}/export${exportSearch ? `?${exportSearch}` : ""}`,
+        )}
+        target="_blank"
+      >
+        {EXCEL_CSV_LABEL}
       </s-button>
       <s-button slot="secondary-actions" href="/app/replenishment/settings">
         Settings

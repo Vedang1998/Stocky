@@ -6,7 +6,13 @@
  */
 import { createElement as h, type ReactElement } from "react";
 import type { DocumentProps } from "@react-pdf/renderer";
-import { csvDownloadResponse, toCsv } from "../../lib/csv.server";
+import {
+  csvDownloadResponse,
+  csvFileName,
+  csvNumber,
+  toCsv,
+  type CsvFlavor,
+} from "../../lib/csv.server";
 import { formatDecimal, formatMoney } from "../../lib/decimal-format";
 import {
   PDF_STYLES,
@@ -429,7 +435,10 @@ const LINE_COLUMNS = [
 ] as const;
 
 /** One row per line, every amount as an exact decimal. */
-export function purchaseOrderLinesCsv(order: PurchaseOrderView): Response {
+export function purchaseOrderLinesCsv(
+  order: PurchaseOrderView,
+  flavor: CsvFlavor = "standard",
+): Response {
   const csv = toCsv(
     LINE_COLUMNS,
     order.lines.map((line) => [
@@ -444,19 +453,20 @@ export function purchaseOrderLinesCsv(order: PurchaseOrderView): Response {
       line.receivedQty,
       line.remainingQty,
       order.currency,
-      line.unitCost,
-      line.discountPercentInput || "0",
-      line.taxRatePercentInput || "0",
-      line.netAmount,
-      line.taxAmount,
-      line.landedUnitCost,
-      line.retailPrice,
+      csvNumber(line.unitCost),
+      csvNumber(line.discountPercentInput || "0"),
+      csvNumber(line.taxRatePercentInput || "0"),
+      csvNumber(line.netAmount),
+      csvNumber(line.taxAmount),
+      csvNumber(line.landedUnitCost),
+      csvNumber(line.retailPrice),
       line.note,
     ]),
+    flavor,
   );
   return csvDownloadResponse(
     csv,
-    purchaseOrderFilename(order, "-lines", "csv"),
+    csvFileName(purchaseOrderFilename(order, "-lines", "csv"), flavor),
   );
 }
 
@@ -480,6 +490,7 @@ export function purchaseOrderListCsv(
   list: PurchaseOrderExport,
   locationNames: ReadonlyMap<string, string>,
   filename: string,
+  flavor: CsvFlavor = "standard",
 ): Response {
   const csv = toCsv(
     LIST_COLUMNS,
@@ -495,11 +506,12 @@ export function purchaseOrderListCsv(
       po.receivedUnits,
       po.remainingUnits,
       po.currency,
-      po.total,
+      csvNumber(po.total),
       po.updatedAt,
     ]),
+    flavor,
   );
-  return csvDownloadResponse(csv, filename);
+  return csvDownloadResponse(csv, csvFileName(filename, flavor));
 }
 
 /** Longest email body offered; mail apps and browsers cut longer links. */

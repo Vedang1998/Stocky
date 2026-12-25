@@ -1,6 +1,11 @@
 import type { LoaderFunctionArgs } from "react-router";
 import { getShopEntitlements, requireCapabilityToRead } from "../billing/entitlements.server";
-import { csvDownloadResponse, toCsv } from "../lib/csv.server";
+import {
+  csvDownloadResponse,
+  csvFileName,
+  csvFlavorOf,
+  toCsv,
+} from "../lib/csv.server";
 import {
   WORKSHEET_CSV_HEADERS,
   worksheetCsvRow,
@@ -25,14 +30,16 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
     });
   }
 
-  const view = parseWorksheetView(new URL(request.url).searchParams);
+  const url = new URL(request.url);
+  const flavor = csvFlavorOf(url);
+  const view = parseWorksheetView(url.searchParams);
   const salesDays = worksheet.summary?.salesWindow.days ?? null;
   const rows = [];
   for await (const lines of streamWorksheetLines(db, worksheet.id, view)) {
     for (const line of lines) rows.push(worksheetCsvRow(line, salesDays));
   }
   return csvDownloadResponse(
-    toCsv(WORKSHEET_CSV_HEADERS, rows),
-    `replenishment-${worksheet.asOfLocalDate}.csv`,
+    toCsv(WORKSHEET_CSV_HEADERS, rows, flavor),
+    csvFileName(`replenishment-${worksheet.asOfLocalDate}.csv`, flavor),
   );
 };

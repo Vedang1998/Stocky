@@ -1,5 +1,11 @@
 import type { LoaderFunctionArgs } from "react-router";
-import { csvDownloadResponse, toCsv, type CsvCell } from "../lib/csv.server";
+import {
+  csvDownloadResponse,
+  csvFileName,
+  csvFlavorOf,
+  toCsv,
+  type CsvCell,
+} from "../lib/csv.server";
 import { requireAdminTenant } from "../tenant/require-admin-tenant.server";
 import { adjustmentReasonLabel } from "../services/adjustments/adjustment-input";
 import { readAdjustmentHistoryQuery } from "../services/adjustments/adjustment-history-query";
@@ -117,8 +123,9 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     query.fromDay || query.toDay
       ? `${query.fromDay || "start"}-to-${query.toDay || "today"}`
       : shopDay(new Date(), timeZone);
+  const flavor = csvFlavorOf(new URL(request.url));
   return csvDownloadResponse(
-    toCsv(headers(timeZone), rows),
-    `adjustments-${period}.csv`,
+    toCsv(headers(timeZone), rows, flavor),
+    csvFileName(`adjustments-${period}.csv`, flavor),
   );
 };

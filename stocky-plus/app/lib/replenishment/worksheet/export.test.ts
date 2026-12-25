@@ -1,3 +1,4 @@
+import { csvNumber } from "../../csv-number";
 import { describe, expect, it } from "vitest";
 import { toCsv } from "../../csv.server";
 import { WORKSHEET_CSV_HEADERS, worksheetCsvRow } from "./export";
@@ -90,12 +91,12 @@ describe("worksheetCsvRow", () => {
       Incoming: 3,
       "Net units sold": 30,
       "Sales orders": 2,
-      "Net sales": "600",
-      "Net sales per day": "20.00",
-      "Units per day": "1.00",
-      "Forecast demand": "30.00",
+      "Net sales": csvNumber("600"),
+      "Net sales per day": csvNumber("20.00"),
+      "Units per day": csvNumber("1.00"),
+      "Forecast demand": csvNumber("30.00"),
       "ABC class": "B",
-      "Days of stock": "10.0",
+      "Days of stock": csvNumber("10.0"),
       "Runs out around": "2026-11-20",
       "Stock status": "Low",
       "Lead time (days)": 7,
@@ -108,14 +109,14 @@ describe("worksheetCsvRow", () => {
       "Suggested quantity": 24,
       "Order quantity": 36,
       Edited: "Yes",
-      Price: "20",
+      Price: csvNumber("20"),
       "Price currency": "USD",
-      "Shopify unit cost": "9.25",
+      "Shopify unit cost": csvNumber("9.25"),
       "Shopify unit cost currency": "USD",
-      "Supplier cost": "8.5",
+      "Supplier cost": csvNumber("8.5"),
       "Supplier cost currency": "USD",
-      "Margin %": "57.5",
-      "Markup %": "135.3",
+      "Margin %": csvNumber("57.5"),
+      "Markup %": csvNumber("135.3"),
       Warnings: "Partial sales history; Oversold",
       "Purchase order": "PO-1001",
     });
