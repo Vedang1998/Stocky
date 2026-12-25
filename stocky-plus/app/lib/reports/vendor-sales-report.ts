@@ -46,9 +46,10 @@ type Bucket = {
 export function buildVendorSalesReport(
   input: SalesReportInput,
 ): ReportData<VendorSalesRow> {
+  const { history, catalog, directory, currencyCode } = input;
   const buckets = new Map<string, Bucket>();
-  for (const event of input.history.events) {
-    const info = input.directory(event.variantGid);
+  for (const event of history.events) {
+    const info = directory(event.variantGid);
     const named = info.vendor?.trim() ?? "";
     // Vendors are matched ignoring case ("Acme" and "ACME" are one vendor).
     // The empty bucket has its own key so a vendor literally named
@@ -68,7 +69,7 @@ export function buildVendorSalesReport(
       buckets.set(key, bucket);
     }
     bucket.products.add(
-      input.catalog.get(event.variantGid)?.productGid ??
+      catalog.get(event.variantGid)?.productGid ??
         event.productGid ??
         event.variantGid,
     );
@@ -159,7 +160,7 @@ export function buildVendorSalesReport(
         value: formatCell(
           "money",
           shown.reduce((sum, r) => sum.plus(r.revenue), ZERO),
-          input.currencyCode,
+          currencyCode,
         ),
       },
       {
@@ -172,8 +173,8 @@ export function buildVendorSalesReport(
       },
       { label: "Vendors", value: formatCell("integer", shown.length, "") },
     ],
-    notices: salesNotices(input.history),
-    dataAsOf: input.history.coverage.latestOrderChangeAt,
+    notices: salesNotices(history),
+    dataAsOf: history.coverage.latestOrderChangeAt,
     methodNotes: [
       "The vendor is the one on the product in Shopify today. A product whose vendor was changed is counted under its current vendor for the whole range. A product that is no longer in the catalogue keeps the vendor recorded on its order line. Vendor names that differ only in capital letters or spaces at the ends are one vendor. Sales with no vendor are grouped under No vendor.",
       ...SALES_METHOD_NOTES,
