@@ -439,7 +439,7 @@ async function runBulkDomain(input: {
     }
   }
 
-  if (!polled.canonicalSuccessEligible || !polled.snapshot.url) {
+  if (!polled.canonicalSuccessEligible) {
     await persistBulkCounts({
       shopId: input.authority.shopId,
       syncRunId: run.id,

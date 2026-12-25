@@ -12,11 +12,13 @@ export type BulkResultRead =
 /**
  * Opens a bulk result, at `resumePoint` when there is one. A file host that
  * ignores the range sends the whole file, whose first bytes are then skipped.
+ * Without a url there is no file, because the export found nothing.
  */
 export async function fetchBulkResult(
-  url: string,
+  url: string | null,
   resumePoint: JsonlResumePoint | null,
 ): Promise<BulkResultRead> {
+  if (!url) return { ok: true, source: noBytes() };
   const resumeFrom =
     resumePoint && resumePoint.byteOffset > 0 ? resumePoint : undefined;
   const response = await fetch(url, {
