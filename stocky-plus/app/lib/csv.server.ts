@@ -55,6 +55,12 @@ function neutralizeFormula(text: string): string {
   return text;
 }
 
+/** Text read back from an export, without the apostrophe the export put before it. */
+export function unguardedText(text: string): string {
+  const rest = text.slice(1);
+  return text.startsWith("'") && neutralizeFormula(rest) === text ? rest : text;
+}
+
 function quote(text: string): string {
   return NEEDS_QUOTING.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
 }

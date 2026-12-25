@@ -24,6 +24,8 @@ Moving from Stocky? You can [import suppliers and planning levels from a Stocky 
 2. On the supplier's page, under **Add products**, use **Add every product from a Shopify vendor** to add all of one vendor's products at once, or add products one by one.
 3. Click **Edit** on a product to enter the **Supplier SKU**, **Cost**, **Minimum order quantity** and **Pack size**. Add price tiers with **From quantity** and **Unit cost**.
 
+To keep a copy of your suppliers and their products, use the two CSV files under **Download your suppliers** on the **Suppliers** page. Price tiers are not in the files.
+
 ## 4. Plan your first order
 
 Open **Replenishment** and generate a worksheet for a supplier. See [Replenishment worksheets](worksheets.md).

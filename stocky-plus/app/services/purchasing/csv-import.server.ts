@@ -5,6 +5,7 @@
  * SKU. Every import checks the whole file before it changes anything.
  */
 import { Prisma } from "@prisma/client";
+import { unguardedText } from "../../lib/csv.server";
 import type { TenantDb } from "../../tenant/tenant-db.server";
 import type { AdminGraphQLClient } from "../shopify-gql.server";
 import { invalidInput } from "./errors";
@@ -62,7 +63,8 @@ export async function readUploadedCsv(
  * The file's records. A text CSV never holds a NUL; a spreadsheet or a
  * UTF-16 export does, and PostgreSQL cannot look one up or store it. A file
  * saved in an older encoding decodes with replacement characters where its
- * accented letters were, which would end up in names and notes.
+ * accented letters were, which would end up in names and notes. The
+ * apostrophe our own exports put before text such as -ABC is taken off.
  */
 export function readCsvRecords(csv: string): string[][] {
   if (csv.includes("\u0000")) {
@@ -75,7 +77,9 @@ export function readCsvRecords(csv: string): string[][] {
       "Some letters in the file can't be read. Save it as CSV UTF-8 and try again.",
     );
   }
-  return parseCsvRecords(csv, Infinity, separatorOf(csv), true);
+  return parseCsvRecords(csv, Infinity, separatorOf(csv), true).map((record) =>
+    record.map(unguardedText),
+  );
 }
 
 /**
@@ -278,6 +282,23 @@ export function unreadCostNotice(csv: string, names: readonly string[]): string 
   return price === undefined
     ? null
     : `No Cost column was found, so "${price.trim()}" was not read. Name it Cost to import it.`;
+}
+
+/** Columns of our own lines file that an import of lines does not read. */
+const UNREAD_LINE_COLUMNS = /^(?:discount|tax(?: rate)?|vat)(?: ?%| percent| \(%\))?$|^notes?$/;
+
+/** Names the discount, tax and note columns with something in them; null when there are none. */
+export function unreadLineColumnsNotice(csv: string): string | null {
+  const [header = [], ...body] = readCsvRecords(csv);
+  const unread = header.filter(
+    (name, index) =>
+      UNREAD_LINE_COLUMNS.test(plainHeading(name)) &&
+      body.some((record) => !/^(?:0+(?:[.,]0*)?)?$/.test((record[index] ?? "").trim())),
+  );
+  if (unread.length === 0) return null;
+  const names = unread.map((name) => name.trim());
+  const last = names.pop()!;
+  return `${names.length > 0 ? `${names.join(", ")} and ${last} were` : `${last} was`} in the file but not read. Enter ${names.length > 0 ? "them" : "it"} on the lines.`;
 }
 
 /** What a spreadsheet leaves of a long number, or of a formula that failed. */
