@@ -526,6 +526,7 @@ function emptyCounts(problems: StockyProblem[]): StockyImportCounts {
       open: 0,
       deleted: 0,
       left: 0,
+      next: null,
       withoutRate: 0,
       relocated: 0,
       relocatedTo: null,

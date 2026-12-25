@@ -18,17 +18,17 @@ import {
 } from "../../test-utils/stocky-export";
 import type { StockyExport, StockyProblem } from "./stocky-export.server";
 
-const mocks = vi.hoisted(() => ({ apply: vi.fn(), proceed: vi.fn(), preview: vi.fn(), routeError: vi.fn(), shop: 0 }));
+const mocks = vi.hoisted(() => ({ apply: vi.fn(), proceed: vi.fn(), preview: vi.fn(), profile: vi.fn(), routeError: vi.fn(), shop: 0 }));
 
 vi.mock("../../shopify.server", () => ({
   // A shop of its own for each upload, so that none waits for its next turn.
   authenticate: { admin: async () => ({ session: { shop: `shop-${mocks.shop++}` }, admin: {} }) },
 }));
 vi.mock("../purchasing/upload-context.server", () => ({
-  requireUploadContext: async () => ({ db: {}, admin: {}, actor: { type: "STAFF", id: "1" } }),
+  requireUploadContext: async () => ({ db: { purchasingEvent: { create: async () => ({}) } }, admin: {}, actor: { type: "STAFF", id: "1" } }),
 }));
 vi.mock("../purchasing/shop-profile.server", () => ({
-  readShopProfile: async () => ({ currencyCode: "CAD" }),
+  readShopProfile: mocks.profile,
 }));
 vi.mock("../../billing/entitlements.server", async (original) => ({
   ...(await original<object>()),
@@ -46,7 +46,7 @@ vi.mock("react-router", async (original) => ({
 
 const { action, clientAction, ErrorBoundary } = await import("../../routes/app.stocky-import");
 
-const counts = { suppliers: { created: 0 } };
+const counts = { suppliers: { created: 0 }, purchaseOrders: { added: 0, alreadyImported: 0, left: 0, next: null } };
 const withNotes = (problems: StockyProblem[]) => async (_db: unknown, data: StockyExport) => ({
   ...counts,
   problems: [...data.problems, ...problems],
@@ -74,13 +74,14 @@ beforeEach(() => {
   mocks.apply.mockReset();
   mocks.proceed.mockReset();
   mocks.preview.mockReset();
+  mocks.profile.mockReset().mockResolvedValue({ currencyCode: "CAD" });
 });
 
 it("hands over the whole list of notes when the page shows only some", async () => {
   mocks.preview.mockImplementation(withNotes(notes(21)));
   const result = await send("check");
   expect(result).toMatchObject({ ok: true, problemCount: 21 });
-  if (!result.ok) throw new Error("refused");
+  if ("running" in result || !result.ok) throw new Error("refused");
   expect(result.problems).toHaveLength(20);
   const lines = result.problemList!.trim().split("\r\n");
   expect(lines).toHaveLength(22);
@@ -112,10 +113,16 @@ it("says that an import stopped partway keeps what it added, and logs why", asyn
 });
 
 it("goes on with the next part without starting the import again", async () => {
-  mocks.proceed.mockResolvedValue({ ...counts, purchaseOrders: { left: 0 }, problems: [] });
+  mocks.proceed.mockResolvedValue({ ...counts, problems: [] });
   expect(await send("continue")).toMatchObject({ ok: true, intent: "continue" });
   expect(mocks.apply).not.toHaveBeenCalled();
   expect(mocks.proceed).toHaveBeenCalledOnce();
+});
+
+it("lets an import go on when Shopify does not answer for a moment", async () => {
+  mocks.profile.mockRejectedValue(new Error("Throttled"));
+  expect(await send("continue")).toMatchObject({ ok: false, retry: true });
+  expect(mocks.proceed).not.toHaveBeenCalled();
 });
 
 it("lets an import go on after a dropped connection, and leaves other failures to the page", async () => {
@@ -126,6 +133,11 @@ it("lets an import go on after a dropped connection, and leaves other failures t
     stopped: true,
     retry: true,
   });
+  const proxyPage = (status: number) => ({ status, statusText: "", internal: false, data: "<html>" });
+  for (const status of [503, 524]) {
+    expect(await failing(proxyPage(status))).toMatchObject({ stopped: true, retry: true });
+  }
+  await expect(failing(proxyPage(500))).rejects.toMatchObject({ status: 500 });
   const refusal = new Response("Your plan has ended.", { status: 403 });
   await expect(failing(refusal)).rejects.toBe(refusal);
 });
@@ -133,7 +145,7 @@ it("lets an import go on after a dropped connection, and leaves other failures t
 it("says the same when the connection breaks before the answer arrives", () => {
   mocks.routeError.mockReturnValue(new TypeError("Failed to fetch"));
   expect(renderToStaticMarkup(createElement(ErrorBoundary))).toContain(
-    "Open this page again and import the same file: it adds what is missing, and nothing twice.",
+    "Open this page again: it says how far the import came. Importing the same file again adds what is missing, and nothing twice.",
   );
   mocks.routeError.mockReturnValue({ status: 403, statusText: "", internal: false, data: "Your plan has ended." });
   expect(renderToStaticMarkup(createElement(ErrorBoundary))).toContain("Your plan has ended.");

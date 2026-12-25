@@ -58,6 +58,9 @@ describe("Stocky import page action", () => {
         planActive,
         planEnded: !planActive,
         overLimit: null,
+        run: null,
+        last: null,
+        timeZone: null,
       });
       const label = (tag: string) => tag.slice(tag.indexOf(">") + 1);
       const tags = html.match(/<s-button\b[^>]*>(?:Check file|Import)(?=<)/g) ?? [];
@@ -68,6 +71,35 @@ describe("Stocky import page action", () => {
     // A Polaris element takes disabled="false" for disabled.
     expect(await buttons(true)).toEqual({ "Check file": null, Import: null });
     expect(await buttons(false)).toEqual({ "Check file": null, Import: "true" });
+  });
+
+  it("says how the last import ended when the page is opened", async () => {
+    const at = new Date("2026-12-24T22:05:00Z");
+    const shown = async (last: { finished: boolean; orders: object | null }) => {
+      const html = await renderRoute(StockyImport, {
+        planActive: true,
+        planEnded: false,
+        overLimit: null,
+        run: null,
+        last: { at, ...last },
+        timeZone: "America/Toronto",
+      });
+      return html.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ");
+    };
+    const whatToDo =
+      "Choose the same file and press Import. ProPo adds only what is missing, and nothing twice.";
+
+    expect(await shown({ finished: true, orders: null })).toMatch(
+      /The last import from Stocky finished on Dec 24, 2026, 5:05.PM\./,
+    );
+    const stopped = await shown({ finished: false, orders: null });
+    expect(stopped).toMatch(/It started on Dec 24, 2026, 5:05.PM and stopped partway\./);
+    expect(stopped).toContain(whatToDo);
+    const some = await shown({ finished: false, orders: { done: 3_000, left: 4_375, next: "3107" } });
+    expect(some).toContain(
+      "3,000 of 7,375 purchase orders are in ProPo. 4,375 are missing, from purchase order 3107 in the file on.",
+    );
+    expect(some).toContain(whatToDo);
   });
 
   it("signs in first and refuses a second upload while one is being read", async () => {
@@ -85,7 +117,7 @@ describe("Stocky import page action", () => {
     expect(second).toEqual({
       ok: false,
       message:
-        "ProPo is reading another Stocky export right now. Try again in a minute; nothing was imported.",
+        "ProPo is reading another Stocky export right now. Try again in a few minutes; nothing was imported.",
       retry: true,
       waitMs: 0,
     });

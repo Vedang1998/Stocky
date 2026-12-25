@@ -8,16 +8,16 @@
 import { expect, it } from "vitest";
 import { runInBrowser } from "../../test-utils/browser-page";
 
-const PAGE = `
+const page = (start: object = {}) => `
 import { createRoot } from "react-dom/client";
 import { createMemoryRouter } from "react-router";
 import { RouterProvider } from "react-router/dom";
-import StockyImport, { clientAction } from "../../routes/app.stocky-import";
+import StockyImport, { clientAction, clientLoader, shouldRevalidate } from "../../routes/app.stocky-import";
 
 const counts = {
   suppliers: { created: 1, reused: 0, archived: 0, fromVendors: 0 },
   supplierProducts: { added: 0, alreadyLinked: 0, notInCatalog: 0 },
-  purchaseOrders: { added: 1, open: 0, alreadyImported: 0, deleted: 0, left: 0, withoutRate: 0, relocated: 0, relocatedTo: null },
+  purchaseOrders: { added: 1, open: 0, alreadyImported: 0, deleted: 0, left: 0, next: null, withoutRate: 0, relocated: 0, relocatedTo: null },
   averageCosts: { set: 0, alreadySet: 0, notInCatalog: 0 },
   levels: { variants: 0, notInLocations: 0, notInCatalog: 0 },
 };
@@ -26,26 +26,42 @@ const sent = [];
 let answer = {};
 // Answers to come first, one a turn.
 const answers = [];
+// What the server knows of the latest import, and how often the page asked.
+let state = ${JSON.stringify(start)};
+let asked = 0;
+const askedAgain = async (times = 1) => {
+  const before = asked;
+  await until(() => asked >= before + times);
+};
+// The page asks every ten seconds; here it does not wait that long.
+const everySoOften = window.setInterval.bind(window);
+window.setInterval = (run, ms) => everySoOften(run, ms === 10_000 ? 100 : ms);
 // Without a connection every request fails, also those of the app around the page.
 let online = true;
 let failed = 0;
-const reach = () => {
-  if (!online) throw new TypeError("Failed to fetch");
+const reach = (reached) => {
+  if (!reached) throw new TypeError("Failed to fetch");
 };
 const page = {
   index: true,
   Component: StockyImport,
-  loader: () => (reach(), { planActive: true, planEnded: false, overLimit: null }),
+  shouldRevalidate,
+  loader: () => clientLoader({ serverLoader: async () => {
+    asked++;
+    reach(online && state !== "unreachable");
+    return { planActive: true, planEnded: false, overLimit: null, run: null, last: null, timeZone: "UTC", ...state };
+  } }),
   action: ({ request }) => clientAction({ serverAction: async () => {
     if (!online) failed++;
-    reach();
+    reach(online);
     const form = await request.formData();
     const file = form.get("export");
     sent.push({ intents: form.getAll("intent"), file: file.name, text: await file.text() });
     return { ok: true, intent: form.get("intent"), counts, problems: [], problemCount: 0, problemList: null, waitMs: 0, ...answer, ...answers.shift() };
   } }),
 };
-const router = createMemoryRouter([{ path: "/", loader: () => (reach(), null), children: [page] }]);
+const app = { path: "/", loader: () => (reach(online && state !== "unreachable"), null), children: [page] };
+const router = createMemoryRouter([app]);
 createRoot(document.getElementById("root")).render(<RouterProvider router={router} />);
 
 const until = async (ready) => {
@@ -215,6 +231,69 @@ const STOPS = PARTS + `
   };
 }`;
 
+const FOLLOWS = PARTS + `
+  answers.push({ running: "first" }, { running: "second" });
+  // ProPo cannot be reached right after it took the file.
+  state = "unreachable";
+  press("Import");
+  await askedAgain(2);
+  const atFirst = banner();
+  state = { run: { id: "first", outcome: null } };
+  await askedAgain(2);
+  const running = {
+    banner: banner(),
+    large: text().includes("it can take several minutes"),
+    off: ["Check file", "Import"].map((label) => button(label).getAttribute("disabled")),
+  };
+  const known = state;
+  state = "unreachable";
+  await askedAgain(2);
+  const unreachable = banner();
+  state = known;
+  const outcome = (part) => ({ ok: true, intent: "import", problems: [], problemCount: 0, problemList: null, ...part });
+  state = { run: { id: "first", outcome: outcome(part(0, 1_000, 500)) } };
+  await until(progress);
+  const afterFirst = { progress: progress(), next: text().includes("The next ones follow in") };
+  state = { run: { id: "second", outcome: null } };
+  await until(() => sent.length === 2);
+  await askedAgain(2);
+  state = { run: { id: "second", outcome: outcome(part(1_000, 500, 0)) } };
+  await until(() => banner() === "Import finished");
+  return {
+    atFirst, running, unreachable, afterFirst, sent,
+    added: text().includes("1,500 purchase orders added"),
+  };
+}`;
+
+const RESTARTED = PARTS + `
+  answers.push({ running: "first" });
+  state = { run: { id: "first", outcome: null } };
+  press("Import");
+  await askedAgain(2);
+  state = { run: null, last: { at: new Date(), finished: false, orders: null } };
+  await until(() => button("Go on"));
+  const stopped = { banner: banner(), noDoubles: text().includes("only what is missing is added, and nothing twice") };
+  press("Go on");
+  await until(() => banner() === "Import finished");
+  return { stopped, sent };
+}`;
+
+const OPENED_LATER = PARTS + `
+  await until(() => banner());
+  await askedAgain();
+  const running = banner();
+  state = { run: { id: "other", outcome: { ok: true, intent: "import", problems: [], problemCount: 0, problemList: null, ...part(0, 1_000, 500, { next: "2001" }) } } };
+  await until(() => banner() !== running);
+  await new Promise((resolve) => setTimeout(resolve, 1_500));
+  return {
+    running,
+    banners: [...document.querySelectorAll("s-banner")].map((each) => each.getAttribute("heading")),
+    missing: text().includes("1,000 of 1,500 purchase orders are in ProPo. 500 are missing, from purchase order 2001 in the file on."),
+    whatToDo: text().includes("Choose the same file and press Import. ProPo adds only what is missing, and nothing twice."),
+    sent: sent.length,
+  };
+}`;
+
 const OFFLINE = PARTS + `
   answers.push(part(0, 1_000, 500), part(1_000, 500, 0));
   press("Import");
@@ -232,19 +311,79 @@ const OFFLINE = PARTS + `
   return { shown, sent, added: text().includes("1,500 purchase orders added") };
 }`;
 
+const ANSWER_LOST = PARTS + `
+  const lost = { ok: false, stopped: true, retry: true, message: "The connection broke." };
+  answers.push(
+    lost,
+    { ok: false, retry: true, message: "This store's import is still running." },
+    // The orders of this turn are in, but its answer never came.
+    lost,
+    part(2_000, 500, 0),
+  );
+  press("Import");
+  await until(() => button("Go on"));
+  state = { run: { id: "first", outcome: null } };
+  press("Go on");
+  await until(() => banner() === "The import is running" && sent.length === 2);
+  await askedAgain(2);
+  state = { run: { id: "first", outcome: { ok: true, intent: "import", problems: [], problemCount: 0, problemList: null, ...part(0, 1_000, 1_500) } } };
+  await until(() => sent.length === 3 && text().includes("follow in 15 seconds"));
+  skipped += 15_000;
+  await until(() => banner() === "Import finished");
+  return { intents: sent.map(({ intents }) => intents[0]), added: text().match(/[0-9,]+ purchase orders added/)[0] };
+}`;
+
+it("keeps the file and counts every order when answers are lost on the way", async () => {
+  expect(await runInBrowser(page() + ANSWER_LOST, __dirname)).toEqual({
+    intents: ["import", "import", "continue", "continue"],
+    added: "2,500 purchase orders added",
+  });
+}, 90_000);
+
 it("stays on the page while there is no connection, and goes on by itself when it is back", async () => {
   const file = { file: "stocky.zip", text: "made-up export" };
   const running = "The import is running: 1,000 of 1,500 purchase orders are in ProPo";
-  expect(await runInBrowser(PAGE + OFFLINE, __dirname)).toEqual({
+  expect(await runInBrowser(page() + OFFLINE, __dirname)).toEqual({
     shown: [running, running],
     sent: ["import", "continue"].map((intent) => ({ intents: [intent], ...file })),
     added: true,
   });
 }, 90_000);
 
+it("follows a part that outlasts its request, through a lost connection, and sends the next one", async () => {
+  const file = { file: "stocky.zip", text: "made-up export" };
+  expect(await runInBrowser(page() + FOLLOWS, __dirname)).toEqual({
+    atFirst: "The import is running",
+    running: { banner: "The import is running", large: true, off: ["true", "true"] },
+    unreachable: "The import is running",
+    afterFirst: { progress: "1,000 of 1,500 purchase orders are in ProPo", next: true },
+    sent: ["import", "continue"].map((intent) => ({ intents: [intent], ...file })),
+    added: true,
+  });
+}, 90_000);
+
+it("says that an import stopped when the server running it is gone, and starts it again when asked", async () => {
+  const file = { file: "stocky.zip", text: "made-up export" };
+  expect(await runInBrowser(page() + RESTARTED, __dirname)).toEqual({
+    stopped: { banner: "The import stopped partway", noDoubles: true },
+    sent: ["import", "import"].map((intent) => ({ intents: [intent], ...file })),
+  });
+}, 90_000);
+
+it("shows a running import on a page opened later, and then which orders are missing and what to do", async () => {
+  const start = { run: { id: "other", outcome: null } };
+  expect(await runInBrowser(page(start) + OPENED_LATER, __dirname)).toEqual({
+    running: "The import is running",
+    banners: ["Some purchase orders are not in ProPo yet", "What was added"],
+    missing: true,
+    whatToDo: true,
+    sent: 0,
+  });
+}, 90_000);
+
 it("adds a long history part by part after one press, with the same file, and sums it up", async () => {
   const file = { file: "stocky.zip", text: "made-up export" };
-  expect(await runInBrowser(PAGE + GOES_ON, __dirname)).toEqual({
+  expect(await runInBrowser(page() + GOES_ON, __dirname)).toEqual({
     first: {
       banner: "The import is running",
       progress: "1,500 of 2,500 purchase orders are in ProPo",
@@ -266,7 +405,7 @@ it("adds a long history part by part after one press, with the same file, and su
 }, 90_000);
 
 it("stops with what is in so far when a part fails, and goes on from there when asked", async () => {
-  expect(await runInBrowser(PAGE + STOPS, __dirname)).toEqual({
+  expect(await runInBrowser(page() + STOPS, __dirname)).toEqual({
     atStart: { banner: "The import stopped partway", progress: null },
     partway: {
       banner: "The import stopped partway",
@@ -280,7 +419,7 @@ it("stops with what is in so far when a part fails, and goes on from there when 
 }, 90_000);
 
 it("says whether an import stopped or never began, and saves the whole list of notes", async () => {
-  expect(await runInBrowser(PAGE + OUTCOMES, __dirname)).toEqual({
+  expect(await runInBrowser(page() + OUTCOMES, __dirname)).toEqual({
     stopped: "The import stopped partway",
     refused: "The file was not imported",
     more: true,
@@ -290,7 +429,7 @@ it("says whether an import stopped or never began, and saves the whole list of n
 
 it("sends what the pressed button says, once, with the chosen file, and nothing without one", async () => {
   const file = { file: "stocky.zip", text: "made-up export" };
-  expect(await runInBrowser(PAGE + PRESSES, __dirname)).toEqual({
+  expect(await runInBrowser(page() + PRESSES, __dirname)).toEqual({
     sentWithoutFile: 0,
     sent: [
       { intents: ["check"], ...file },
@@ -305,7 +444,7 @@ it.each([
   ["a check", {}],
   ["a refused upload (R327-2)", { ok: false, message: "This is not a ZIP file." }],
 ])("keeps both buttons off and counts down while the store waits after %s", async (_, outcome) => {
-  const script = PAGE + WAIT.replace("OUTCOME", JSON.stringify({ ...outcome, waitMs: 1_500 }));
+  const script = page() + WAIT.replace("OUTCOME", JSON.stringify({ ...outcome, waitMs: 1_500 }));
   expect(await runInBrowser(script, __dirname)).toEqual({
     atFirst: { off: ["true", "true"], waiting: "You can send a file again in 2 seconds" },
     later: { off: ["true", "true"], waiting: "You can send a file again in 1 second" },
