@@ -183,6 +183,21 @@ export function subscriptionSourceKind(
   return loadPartnerApiConfig(env) ? "partner_api" : "admin_api";
 }
 
+/**
+ * Whether "no subscription" from the source in use means the shop has none.
+ * The Admin API likely lists no App Pricing subscription (R-195), and with
+ * incomplete Partner API settings nothing is read at all.
+ */
+export function noPlanAnswerIsTrusted(
+  env: NodeJS.ProcessEnv = process.env,
+): boolean {
+  try {
+    return subscriptionSourceKind(env) !== "admin_api";
+  } catch {
+    return false;
+  }
+}
+
 let warnedAboutAdminSource = false;
 
 /**
