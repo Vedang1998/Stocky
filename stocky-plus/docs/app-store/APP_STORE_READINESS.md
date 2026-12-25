@@ -70,7 +70,7 @@ Still open:
 
 | Decision | Why it blocks |
 |---|---|
-| Days an uninstalled shop's data is kept: confirm 28 days or shorter, with counsel | Shopify's API Terms (section 6.2.3) cap it below 30 days, and #154 makes 28 the default and the maximum. The value inside the cap and the privacy policy wording are the owner's and counsel's (`OPEN_QUESTIONS.md` Q-008). |
+| Days an uninstalled shop's data is kept: 28 days, chosen by the owner on 2026-12-25; the policy wording still goes to counsel | Shopify's API Terms (section 6.2.3) cap it below 30 days, and #154 makes 28 the default and the maximum. The privacy policy wording is counsel's (`OPEN_QUESTIONS.md` Q-008). |
 | Whether order rows named in `customers/redact` are deleted | `DATA_DELETION.md`. Must match the privacy policy. |
 | How long backups are kept | Shopify's API Terms (section 6.2.3) cover all copies of merchant data, so backups should expire within 30 days of an uninstall unless the law requires otherwise. Depends on the host; the privacy policy draft leaves it `OWNER TO FILL`. |
 | Listing copy, screenshots, icon, support contact | The texts are ready to paste (`LISTING_DRAFT.md`, #427), the icon and four of six pictures are ready. The owner approves them, and enters what each plan includes under Top features: Shopify's plan page shows only names and prices until then. |

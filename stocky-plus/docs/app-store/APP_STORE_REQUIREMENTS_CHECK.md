@@ -27,7 +27,7 @@ Shopify's own app review skill for Claude did not load in this workspace, so the
 | 1.2.2 Billing works: accept, decline, ask again after a reinstall | No one has approved a plan on Shopify's plan page. In the rehearsal the page opened and showed all three plans at $0 | The steps in `PLAN_TEST.md` on the live app after the launch release. The owner agreed on 2026-12-24, as long as every amount is $0.00 |
 | 1.2.3 Plans can be changed | Same: "Change plan" opens Shopify's page, but no change has been made there | Same test: choose, move up, move down, cancel |
 | 2.1.1 No error that stops the review | No page crashed in the rehearsal (53 pages, two screen sizes). The app a reviewer opens is the one at `app.propohq.com`, which runs older code with receiving, counts and transfers switched off | The launch release, then the reviewer steps once more on the live app |
-| 4.1.2 Unique name | `apps.shopify.com/propo` was unused on 2026-12-24. Whether the name is too close to another app or brand is a judgement | Owner: search the App Store for "ProPo" before approving the name |
+| 4.1.2 Unique name | `apps.shopify.com/propo` was unused on 2026-12-24. Whether the name is too close to another app or brand is a judgement | The owner chose "ProPo Purchase Orders & Stock" on 2026-12-25. Search the App Store for "ProPo" once more on the day of submission |
 | 4.5.6 Emergency developer contact | It is set in the Partner account, which this check did not open | Owner: confirm it is there, with an email and a phone number |
 
 ## Every requirement
@@ -102,7 +102,7 @@ Judged on the texts and pictures ready to paste (#427). The form itself is empty
 
 | No. | Requirement | Verdict | Proof |
 |---|---|---|---|
-| 4.1.1 | Similar names in both places | Met | "ProPo" in the app settings, "ProPo Inventory & Purchasing" on the listing |
+| 4.1.1 | Similar names in both places | Met | "ProPo" in the app settings, "ProPo Purchase Orders & Stock" on the listing (the owner's choice, 2026-12-25; the text is in #427) |
 | 4.1.2 | Unique name | **Not checkable yet** | See above |
 | 4.2.1 | Complete pricing | Met | Three plans, monthly and yearly, 14-day trial, equal to `app/billing/plans.ts`. What each plan includes still has to be pasted under Top features |
 | 4.2.2 | No prices in images | Met | None in the icon or the four pictures taken |
