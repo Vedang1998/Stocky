@@ -5,8 +5,8 @@
 **Branch:** `phase-1/sync-control-plane`
 **Generator:** `scripts/sync-control-plane/inventory.ts` (deterministic)
 **Inventory version:** `phase1-pr4-sync-inventory-v3-d048-pr6d`
-**Content digest:** `ada947f330780e03cfc3df8a69192ac9a433a0fc12ead8ff695035895e76531f`
-**Surfaces:** 69
+**Content digest:** `859d82f6d62902f48864f8b58f395ea4f1c6e261759c07e913822b981ed22f04`
+**Surfaces:** 70
 
 > This file is mechanically generated. Do not edit by hand.
 > Regenerate with `npm run sync:inventory`.
@@ -20,7 +20,7 @@
 | dispatcher | 2 |
 | merchant_table | 1 |
 | producer | 9 |
-| queue | 2 |
+| queue | 3 |
 | replay_path | 1 |
 | sanitizer | 9 |
 | webhook_route | 12 |
@@ -32,6 +32,7 @@
 |---|---|---|---|---|
 | queue | `queue:stocky-webhooks` | `app/jobs/queue.server.ts` | `WEBHOOK_QUEUE` | BullMQ delivery for durable webhook jobs |
 | queue | `queue:stocky-cron` | `app/jobs/queue.server.ts` | `CRON_QUEUE` | BullMQ delivery for catalog/ABC cron jobs |
+| queue | `queue:stocky-orders` | `app/lib/order-facts/sync/constants.ts` | `ORDER_FACTS_CRON_QUEUE` | BullMQ delivery for order import, reconcile and history jobs |
 | producer | `producer:webhook-intake` | `app/sync/intake.server.ts` | `ingestAuthenticatedWebhook` | Durable DB-first webhook intake |
 | producer | `producer:catalog-sync` | `app/jobs/queue.server.ts` | `enqueueCatalogSync` | Creates durable job then relies on dispatcher |
 | producer | `producer:after-auth-catalog-sync` | `app/jobs/queue.server.ts` | `enqueueAfterAuthCatalogSync` | AfterAuth durable catalog sync producer |
